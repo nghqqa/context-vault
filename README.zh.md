@@ -65,6 +65,8 @@ python tools/cv.py mcp install --all   # 接入已检测到主程序的客户端
 python tools/cv.py mcp uninstall --client cursor  # 安全移除指定客户端 context-vault 配置 (.bak-cv 备份)
 ```
 
+> **端口回退**：`8791` 不可用时（被其他程序占用，或落在 Windows 保留端口段——启用 Hyper-V / WSL / Docker 后的已知现象），服务自动顺延到 `18791`、`28791`，仍不可用则取任意空闲端口。`cv serve` 终端与托盘菜单都会显示实际地址，MCP 客户端经 `vault/serve.json` 自动发现，无需改任何配置。
+
 迁移（默认 dry-run，不加 `--apply` 绝不碰真实会话目录）：
 
 ```bash
@@ -121,7 +123,7 @@ vault/
 - 195MB Codex rollout → **1.5 秒**导出 → 12MB 快照；39 个压缩边界、2.24 亿 token 用量、838 对工具调用全部保真。
 - **双向迁移真机验证全部通过**：Codex→Claude 在 2.1.181 里 resume 续写；Claude→Codex 在 0.153.4 里恢复 **373,160 tokens 全量上下文**。
 - 逆向并规避 codex 两代格式陷阱（`ordinal` 数字/字符串互不兼容、resume 走 SQLite thread-store、"rollout is empty" 误导性报错）。
-- 测试 **274 项用例**，含有界分化时间衰减（`DEFAULT_DECAY_FLOOR` / `no_decay`）、长项目路径匹配（`<=512` 字符完整保留与跨平台基名兜底）、冷热三路等价与 `project`/`agent`/`since` 作用域过滤（及演进链叶子 `since`）、双向 MCP（`vault_memorize` 推翻链 / `vault_handoff` / 401 与旧版 404 回退保护）、`cv memory compile-rules`（哨兵保护/预算裁剪/`.bak-cv` 备份/HTTP 白名单校验）、账本 CSV/Markdown 导出、备份 ZIP CRC+SQLite 校验与路径穿越防护、审计 SQL 过滤、托盘 SHA-256 自更新、SWR 非阻塞缓存、DeepSeek Harness V4/Zstd/Cordis 全链路、整端全量批量会话迁移（`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`）、MCP 按需自选与卸载残留隔离、Skill 工作台（Diff 预览 / 路径安全移除 / 备份一键回滚 / `connected_only` 与自失效缓存）、HTTP 安全响应头与 IPv6 `[::1]` 守卫、`/stats` 与数据库迁移缓存、POST 413 限流与 gzip 压测——常驻索引与文件扫描回退必须结果一致；并在 **DeepSeek Harness Desktop**（MCP 工具调用、V4 压缩会话渲染、`/tdd` Skill 识别）、**Claude Code 2.1.181** 与 **Codex 0.153.4** 完成真机实测；CI 另有控制台 JS 执行/单元回归（`S1-S8`、`MB1-MB4`、`MR1a-MR1d`、`B07`、`Q7`、`O4-O5`）、真实浏览器多视口显隐与布局探针（380–2560px × 8 面板 32/32 零溢出）、26 模块纯标准库导入校验与安装包冒烟测试。
+- 测试 **275 项用例**，含有界分化时间衰减（`DEFAULT_DECAY_FLOOR` / `no_decay`）、长项目路径匹配（`<=512` 字符完整保留与跨平台基名兜底）、冷热三路等价与 `project`/`agent`/`since` 作用域过滤（及演进链叶子 `since`）、双向 MCP（`vault_memorize` 推翻链 / `vault_handoff` / 401 与旧版 404 回退保护）、`cv memory compile-rules`（哨兵保护/预算裁剪/`.bak-cv` 备份/HTTP 白名单校验）、账本 CSV/Markdown 导出、备份 ZIP CRC+SQLite 校验与路径穿越防护、审计 SQL 过滤、托盘 SHA-256 自更新、SWR 非阻塞缓存、DeepSeek Harness V4/Zstd/Cordis 全链路、整端全量批量会话迁移（`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`）、MCP 按需自选与卸载残留隔离、Skill 工作台（Diff 预览 / 路径安全移除 / 备份一键回滚 / `connected_only` 与自失效缓存）、HTTP 安全响应头与 IPv6 `[::1]` 守卫、`/stats` 与数据库迁移缓存、POST 413 限流与 gzip 压测——常驻索引与文件扫描回退必须结果一致；并在 **DeepSeek Harness Desktop**（MCP 工具调用、V4 压缩会话渲染、`/tdd` Skill 识别）、**Claude Code 2.1.181** 与 **Codex 0.153.4** 完成真机实测；CI 另有控制台 JS 执行/单元回归（`S1-S8`、`MB1-MB4`、`MR1a-MR1d`、`B07`、`Q7`、`O4-O5`）、真实浏览器多视口显隐与布局探针（380–2560px 5 档视口 × 8 面板 40/40 零溢出）、26 模块纯标准库导入校验与安装包冒烟测试。
 
 ## 设计原则
 
@@ -172,7 +174,7 @@ vault/
 - **M2 ✅** 常驻服务 + Web 控制台 · MCP 后端 · 缓存预热 · 哨兵/守望 · 18 格式桥接接入
 - **M3 ✅** 记忆层（引擎可插拔）· fork/谱系 · 审计时间线
 - **M4 ✅** 深度检索内核（代码感知 BM25 + Lineage 折叠 + SQLite 倒排）· 双时态记忆（superseded 覆盖）· 预算受限交接压缩 · CodingVault-Bench 公开消融基准
-- **M5 ✅** 本地多端账本与 5h 配额 ETA · 原生 Antigravity WAL 同步 · AML 多租户适配 · 本地 Ollama 语义层（`cv semantic`）· 控制台「设置与运维」工作台 · 首屏并发 SWR 秒开 · 14 MB 免 Python Windows 托盘与原生 `--mcp` 直出
+- **M5 ✅** 本地多端账本与 5h 配额 ETA · 原生 Antigravity WAL 同步 · AML 多租户适配 · 本地 Ollama 语义层（`cv semantic`）· 控制台「设置与运维」工作台 · 首屏并发 SWR 秒开 · 免 Python 单文件 Windows 托盘与原生 `--mcp` 直出
 - **下一步** macOS/Linux 托盘支持 · 可选端到端加密备份 · 持续社区反馈迭代
 
 ## FAQ

@@ -65,6 +65,8 @@ python tools/cv.py mcp install --all   # register MCP in detected apps (or --cli
 python tools/cv.py mcp uninstall --client cursor  # safely remove context-vault entry (.bak-cv backup)
 ```
 
+> **If `8791` is unavailable** — taken by another program, or inside a port range reserved by Windows (a known quirk once Hyper-V / WSL / Docker are enabled) — the service automatically falls back to `18791`, then `28791`, then any free port. The `cv serve` terminal and the tray menu show the address actually in use, and MCP clients discover it through `vault/serve.json`; nothing needs reconfiguring.
+
 Migrate a session (dry-run by default — nothing touches real session dirs without `--apply`):
 
 ```bash
@@ -121,7 +123,7 @@ Two rules that don't bend: **snapshots are immutable** (any derived data lives i
 - 195 MB Codex rollout → 12 MB snapshot in **1.5 s**; 39 compaction boundaries, 224M tokens of usage, 838 tool-call pairs intact.
 - **Bidirectional migration, both directions real-machine verified**: Codex→Claude resumes and continues accurately in Claude 2.1.181; Claude→Codex restores **373,160 tokens of full context** in Codex 0.153.4.
 - Reverse-engineered and dodged the two-generation Codex format trap (numeric vs string `ordinal`, resume reading the SQLite thread-store, misleading "rollout is empty").
-- Test suite: **274 tests** including bounded/differentiated time decay (`DEFAULT_DECAY_FLOOR` / `no_decay`), long-path project scoping (`<=512` chars + basename fallback), hot/cold three-way equivalence with `project`/`agent`/`since` scoped filtering (and evolution-chain leaf `since`), bidirectional MCP (`vault_memorize` with `supersedes`, `vault_handoff`, 401/legacy-404 cold fallback), project rules compiler (`cv memory compile-rules` sentinel safety, `.bak-cv` backups & HTTP path guards), ledger CSV/Markdown export, backup CRC/SQLite verification & traversal guards, audit SQL filtering, Windows SHA-256 tray self-updater, SWR non-blocking caching, DeepSeek Harness V4/Zstd/Cordis round-trip, full-harness batch session migration (`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`), selective MCP install/uninstall with residual isolation, cross-agent skill workbench (`inspect` diff, safe `remove`, verified `rollback`, `connected_only` enforcement & self-invalidating caches), HTTP security headers / IPv6 guard / pre-body auth rejection, `/stats` & DB migration caching, 413 payload guards, and gzip compression — the resident index and the file-scan fallback must return identical results. Real-machine verified in **DeepSeek Harness Desktop** (live MCP tool invocation, migrated Antigravity V4 `.jsonl.zstd` session rendering, and `/tdd` Skill recognition), **Claude Code 2.1.181**, and **Codex 0.153.4**. CI runs JS syntax/runtime/unit checks (`S1-S8`, `MB1-MB4`, `MR1a-MR1d`, `B07`, `Q7`, `O4-O5`), a real-browser visibility + layout probe (380–2560px × all views, 32/32 OK, zero overflow), stdlib-only 26-module verification, and package smoke tests across Linux, Windows, and macOS.
+- Test suite: **275 tests** including bounded/differentiated time decay (`DEFAULT_DECAY_FLOOR` / `no_decay`), long-path project scoping (`<=512` chars + basename fallback), hot/cold three-way equivalence with `project`/`agent`/`since` scoped filtering (and evolution-chain leaf `since`), bidirectional MCP (`vault_memorize` with `supersedes`, `vault_handoff`, 401/legacy-404 cold fallback), project rules compiler (`cv memory compile-rules` sentinel safety, `.bak-cv` backups & HTTP path guards), ledger CSV/Markdown export, backup CRC/SQLite verification & traversal guards, audit SQL filtering, Windows SHA-256 tray self-updater, SWR non-blocking caching, DeepSeek Harness V4/Zstd/Cordis round-trip, full-harness batch session migration (`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`), selective MCP install/uninstall with residual isolation, cross-agent skill workbench (`inspect` diff, safe `remove`, verified `rollback`, `connected_only` enforcement & self-invalidating caches), HTTP security headers / IPv6 guard / pre-body auth rejection, `/stats` & DB migration caching, 413 payload guards, and gzip compression — the resident index and the file-scan fallback must return identical results. Real-machine verified in **DeepSeek Harness Desktop** (live MCP tool invocation, migrated Antigravity V4 `.jsonl.zstd` session rendering, and `/tdd` Skill recognition), **Claude Code 2.1.181**, and **Codex 0.153.4**. CI runs JS syntax/runtime/unit checks (`S1-S8`, `MB1-MB4`, `MR1a-MR1d`, `B07`, `Q7`, `O4-O5`), a real-browser visibility + layout probe (5 viewports 380–2560px × 8 routes, 40/40 OK, zero overflow), stdlib-only 26-module verification, and package smoke tests across Linux, Windows, and macOS.
 
 ## Design principles
 
@@ -131,7 +133,16 @@ Two rules that don't bend: **snapshots are immutable** (any derived data lives i
 
 ## Dependencies & data sources
 
-**Core features have zero external dependencies** (pure Python 3.9+ stdlib, modular architecture, `pip install -e .`). The token ledger works from usage records inside your own session files. Optional integrations (headroom proxy, relay billing APIs) are enhancements with environment-variable fallbacks (`CV_RELAY_PROFILES`, `CV_RELAY_KEY`) — see [README.zh.md](README.zh.md) for the full boundary table. Uninstall every integration: the vault loses one byte of nothing.
+**Core features have zero external dependencies** (pure Python 3.9+ stdlib, modular architecture, `pip install -e .`). The token ledger works from usage records inside your own session files. Optional integrations (headroom proxy, relay billing APIs) are enhancements with environment-variable fallbacks (`CV_RELAY_PROFILES`, `CV_RELAY_KEY`):
+
+| Feature | Provided by headroom | Without headroom |
+|---|---|---|
+| Savings-ledger import | `~/.headroom/savings_events.jsonl` + `proxy_savings.json` | built-in multi-client local collection (`cv ledger sync` / `quota`, no proxy) plus generic relay billing / web API (`cv ledger import-relay`) |
+| Relay discovery for upstream probe / warm-up | `switcher-profiles.json` | environment variable `CV_RELAY_PROFILES='[{"id":"x","openai_api_url":"https://…","default_model":"…"}]'` |
+| Auth for probe / warm-up | `headroom-auth-token.ps1` fetches the token automatically | environment variable `CV_RELAY_KEY` |
+| Switch watch | listens for the `upstream-profile.json` written by Switcher | any program writing that file triggers it; or `cv watch --file` to watch any config |
+
+Uninstall every integration: the vault loses one byte of nothing — only the enhancements above degrade, and imported ledger history belongs to the vault for good.
 
 ## 🆚 How this relates to neighbors
 
@@ -163,7 +174,7 @@ Porters are upstream adapters, not competitors — `cv ingest` and `cv export-ha
 - **M2 ✅** resident service + web console · MCP backend · cache warming · sentry/watch · 18-format bridged intake
 - **M3 ✅** memory layer (pluggable engine) · fork/tree lineage · audit timeline
 - **M4 ✅** deep retrieval core (code-aware BM25 + lineage folding + SQLite inverted index) · temporal memory (superseded conflict resolution) · budgeted handoff compression · CodingVault-Bench open ablation
-- **M5 ✅** local multi-client ledger & 5h quota ETA · native Antigravity WAL sync · AML multi-tenant adapter · local Ollama semantic layer (`cv semantic`) · Web Console Settings & Ops workbench · parallel SWR sub-100ms load · slim 14 MB zero-Python Windows tray with native `--mcp`
+- **M5 ✅** local multi-client ledger & 5h quota ETA · native Antigravity WAL sync · AML multi-tenant adapter · local Ollama semantic layer (`cv semantic`) · Web Console Settings & Ops workbench · parallel SWR sub-100ms load · slim zero-Python Windows tray with native `--mcp`
 - **Next** macOS/Linux tray companion · optional encrypted backups · community feedback iterations
 
 ## FAQ
