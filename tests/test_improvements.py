@@ -792,6 +792,7 @@ class TestProjectImprovements(unittest.TestCase):
         self.assertNotIn("<script>alert(1)</script>", html_txt)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_txt)
         self.assertIn("&lt;img src=x&gt;", html_txt)
+        self.assertNotIn("headroom", html_txt.lower())
 
         with mock.patch("cv_ops.subprocess.run") as m_run:
             cv_ops.toast("T'&<x>", "M'&<y>")

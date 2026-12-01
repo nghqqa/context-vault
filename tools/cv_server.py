@@ -333,6 +333,11 @@ def _get_root(h, ctx: _ServerCtx, q: dict):
     h._send(_load_console_html().encode("utf-8"), "text/html; charset=utf-8")
 
 
+def _get_dashboard(h, ctx: _ServerCtx, q: dict):
+    import cv_ops
+    h._send(cv_ops.render_dashboard_html(ctx.vault).encode("utf-8"), "text/html; charset=utf-8")
+
+
 def _get_healthz(h, ctx: _ServerCtx, q: dict):
     ctx.idx.request_rebuild(60)
     h._json({"service": "context-vault", "status": "ok",
@@ -878,6 +883,7 @@ def _get_snapshot(h, ctx: _ServerCtx, q: dict):
 
 GET_ROUTES = {
     "/": _get_root,
+    "/dashboard": _get_dashboard,
     "/healthz": _get_healthz,
     "/audit": _get_audit,
     "/memory": _get_memory,

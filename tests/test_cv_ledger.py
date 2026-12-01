@@ -1266,6 +1266,71 @@ def test_mcp_stats_no_headroom(env, monkeypatch):
     assert "本地多端直采" in out2 and "headroom" not in out2
 
 
+def test_dashboard_uses_usage_events_and_ignores_headroom(env, tmp_path):
+    """cmd_dashboard / GET /dashboard 仅消费 usage_events, 彻底忽略旧 headroom-* 记录。"""
+    import http.client
+    import threading
+    import cv_ops
+
+    _home, vault = env
+    conn = cv.db(vault)
+    conn.execute(
+        "INSERT INTO ledger_events(source,occurred_at,kind,model,provider,client,"
+        "tokens_saved,cost_usd,snapshot_id,raw) VALUES"
+        "('headroom-lifetime','2026-10-27T22:40:08+08:00','summary',NULL,'aggregate',NULL,"
+        "999,1947.05,NULL,'{\"cache_savings_usd\":3840.07}'),"
+        "('headroom-savings','2026-09-01T10:00:00+08:00','compression','gpt-5.6-sol',"
+        "'openai','codex',123456,326.04,NULL,'{}')"
+    )
+    cl.ensure_schema(conn)
+    t_oct = dt.datetime(2026, 10, 15, 12, 0, tzinfo=dt.timezone.utc).timestamp()
+    t_nov = dt.datetime(2026, 11, 15, 12, 0, tzinfo=dt.timezone.utc).timestamp()
+    conn.execute(
+        "INSERT INTO usage_events(event_key,source,client,model,project,session_ref,"
+        "occurred_at,tokens_in,tokens_out,reasoning_tokens,cache_read,cache_write,"
+        "cost_est_usd,is_estimated,price_known,raw) VALUES"
+        "('ue-dash-1','zcode','zcode','GLM-5.3-Flash','/p','s1',?,100000,5000,0,900000,0,1.25,0,1,'{}'),"
+        "('ue-dash-2','codex','codex','<img src=x>','/p','s2',?,200000,1000,0,0,0,NULL,0,0,'{}')",
+        (t_oct, t_nov),
+    )
+    conn.commit()
+    conn.close()
+
+    out_html = tmp_path / "dash.html"
+    cv_ops.cmd_dashboard(SimpleNamespace(vault=str(vault), out=str(out_html), open=False))
+    txt = out_html.read_text(encoding="utf-8")
+    assert "GLM-5.3-Flash" in txt
+    assert "&lt;img src=x&gt;" in txt
+    assert "按模型用量明细（本地多端账本）" in txt
+    assert "月度 Token 用量走势（2 个月）" in txt
+    assert "$1.25" in txt
+    assert "<img src=x>" not in txt
+    assert "headroom" not in txt.lower()
+    assert "gpt-5.6-sol" not in txt
+    assert "1,947.05" not in txt
+
+    direct_txt = cv_ops.render_dashboard_html(vault)
+    assert "GLM-5.3-Flash" in direct_txt and "headroom" not in direct_txt.lower()
+
+    srv, _idx = cv.build_vault_server(vault, 0)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        c.request("GET", "/dashboard")
+        resp = c.getresponse()
+        body = resp.read().decode("utf-8")
+        assert resp.status == 200
+        assert "GLM-5.3-Flash" in body
+        assert "&lt;img src=x&gt;" in body
+        assert "headroom" not in body.lower()
+        assert "gpt-5.6-sol" not in body
+    finally:
+        c.close()
+        srv.shutdown()
+        srv.server_close()
+
+
 # ---------------------------------------------------------------- gen_metadata 精确记账 (2026-11-21 逆向)
 
 def varint_b(v):

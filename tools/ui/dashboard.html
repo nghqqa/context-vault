@@ -70,10 +70,10 @@ section.panel{
 }
 h2{font-size:13.5px;font-weight:650;margin-bottom:12px;color:var(--ink);display:flex;align-items:center;gap:8px}
 .bar{display:flex;align-items:center;gap:12px;margin:8px 0}
-.bar .name{width:220px;color:var(--ink-2);font:12px/1.4 var(--mono);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .name{width:240px;color:var(--ink-2);font:12px/1.4 var(--mono);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar .track{flex:1;background:var(--bg-inset);border:1px solid var(--line-soft);border-radius:var(--rad-s);height:16px;overflow:hidden}
 .bar .fill{height:100%;border-radius:var(--rad-s);background:var(--acc)}
-.bar .val{width:170px;font:12px/1.4 var(--mono);font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.bar .val{width:200px;font:12px/1.4 var(--mono);font-variant-numeric:tabular-nums;color:var(--ink-2);white-space:nowrap}
 .months{display:flex;align-items:flex-end;gap:8px;height:128px;padding-top:8px}
 .mcol{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:5px;height:100%}
 .mcol .stick{width:100%;max-width:44px;background:var(--acc);opacity:.88;border-radius:var(--rad-s) var(--rad-s) 0 0}
@@ -118,11 +118,11 @@ td:first-child{font-family:var(--mono);color:var(--link)}
   </header>
   <div class="cards">__CARDS__</div>
   <section class="panel">
-    <h2>按模型节省明细</h2>
+    <h2>按模型用量明细（本地多端账本）</h2>
     __BYMODEL__
   </section>
   <section class="panel">
-    <h2>月度节省走势（__MONTHS__ 个月）</h2>
+    <h2>月度 Token 用量走势（__MONTHS__ 个月）</h2>
     <div class="months">__TIMELINE__</div>
   </section>
   <section class="panel">
@@ -140,6 +140,7 @@ td:first-child{font-family:var(--mono);color:var(--link)}
   function ap(v){if(m)m.setAttribute('content',v);bs.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.theme===v))});}
   bs.forEach(function(b){b.addEventListener('click',function(){var v=b.dataset.theme;try{if(v==='light dark')localStorage.removeItem(K);else localStorage.setItem(K,v)}catch(e){}ap(v)})});
   try{ap(localStorage.getItem(K)||'light dark')}catch(e){ap('light dark')}
+  if(location.protocol==='file:'){var bk=document.querySelector('.back');if(bk)bk.href='http://127.0.0.1:8791/';}
 })();
 </script>
 </body>

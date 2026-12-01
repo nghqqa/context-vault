@@ -246,49 +246,191 @@ def cmd_warm(args):
 DASH_TMPL = _load_dashboard_html()
 
 
-def cmd_dashboard(args):
-    vault = _cv().vault_dir(args)
-    conn = _cv().db(vault)
-    cards, bymodel, months, probews, snaps = [], [], [], [], []
-    row = conn.execute("SELECT tokens_saved, cost_usd, raw FROM ledger_events "
-                       "WHERE source='headroom-lifetime'").fetchone()
-    raw = json.loads(row["raw"]) if row else {}
+def _fmt_tok(n: int | float) -> str:
+    v = float(n or 0)
+    if v >= 1_000_000_000:
+        return f"{v / 1_000_000_000:,.2f}B"
+    if v >= 1_000_000:
+        return f"{v / 1_000_000:,.1f}M"
+    if v >= 1_000:
+        return f"{v / 1_000:,.1f}K"
+    return f"{int(v):,}"
+
+
+def render_dashboard_html(vault: Path) -> str:
+    """渲染静态 Token 经济面板 HTML (纯本地自有快照 + 多端直采 usage_events, 零 headroom 依赖)。"""
+    vault = Path(vault)
+    cards, bymodel, months, snaps = [], [], [], []
     usd = lambda v: f"${v:,.2f}" if isinstance(v, (int, float)) else "-"
-    # 自有账本卡 (零外部依赖, 人人开箱即有) — headroom 未装时仍是主视觉
+
     own = _cv().owned_stats(vault)
     if own["snapshots"]:
-        cards.append(f'<div class="card"><div class="v">{own["tokens_in"]/(10**6):,.0f}M</div>'
-                     f'<div class="k">会话累计消耗 tokens ({own["snapshots"]} 快照 · 自有)</div></div>')
-        cards.append(f'<div class="card alt"><div class="v">{own["cache_hit_rate"]*100:.0f}%</div>'
-                     f'<div class="k">缓存命中率 (cache读 {own["cache_read"]/(10**6):,.0f}M)</div></div>')
+        cards.append(
+            f'<div class="card"><div class="v">{_fmt_tok(own["tokens_in"])}</div>'
+            f'<div class="k">会话累计输入 tokens ({own["snapshots"]} 快照 · 自有)</div></div>'
+        )
+        cards.append(
+            f'<div class="card alt"><div class="v">{own["cache_hit_rate"] * 100:.1f}%</div>'
+            f'<div class="k">快照缓存命中率 (cache 读 {_fmt_tok(own["cache_read"])})</div></div>'
+        )
         top = own["by_agent"][0] if own["by_agent"] else None
         if top:
-            cards.append(f'<div class="card alt"><div class="v">{top["snapshots"]}</div>'
-                         f'<div class="k">{html.escape(str(top["agent"]))} 会话 · '
-                         f'{(top["tokens_in"] or 0)/(10**6):,.0f}M tok</div></div>')
-    if row:  # headroom 增强 (装了才有)
-        total_saved = ((row["cost_usd"] or 0) + (raw.get("cache_savings_usd") or 0)) if row else 0
-        cards.append(f'<div class="card"><div class="v">{usd(total_saved)}</div><div class="k">累计节省 (headroom 通路层)</div></div>')
-        cards.append(f'<div class="card alt"><div class="v">{usd(raw.get("cache_savings_usd"))}</div><div class="k">缓存节省</div></div>')
+            cards.append(
+                f'<div class="card alt"><div class="v">{top["snapshots"]}</div>'
+                f'<div class="k">{html.escape(str(top["agent"]))} 快照 · '
+                f'{_fmt_tok(top["tokens_in"] or 0)} tok</div></div>'
+            )
+
+    ue_events = ue_tin = ue_tout = ue_cr = ue_cw = ue_pk = n_clients = 0
+    ue_usd = ue_cache_save = 0.0
+    m_rows, t_rows = [], []
+
+    conn = _cv().db(vault)
+    try:
+        try:
+            m_rows = conn.execute(
+                "SELECT model, source, COUNT(*) n,"
+                " SUM(COALESCE(tokens_in,0)) tin,"
+                " SUM(COALESCE(tokens_out,0)) tout,"
+                " SUM(COALESCE(cache_read,0)) cr,"
+                " SUM(COALESCE(cache_write,0)) cw,"
+                " SUM(COALESCE(cost_est_usd,0)) usd,"
+                " SUM(CASE WHEN cost_est_usd IS NOT NULL THEN 1 ELSE 0 END) pk"
+                " FROM usage_events GROUP BY model, source"
+            ).fetchall()
+            n_clients = int(
+                conn.execute(
+                    "SELECT COUNT(DISTINCT COALESCE(NULLIF(client,''), source)) FROM usage_events"
+                ).fetchone()[0]
+                or 0
+            )
+            t_rows = conn.execute(
+                "SELECT strftime('%Y-%m', occurred_at, 'unixepoch', 'localtime') AS m,"
+                " COUNT(*) n,"
+                " SUM(COALESCE(tokens_in,0)+COALESCE(cache_read,0)+COALESCE(cache_write,0)+COALESCE(tokens_out,0)) tok,"
+                " SUM(COALESCE(cost_est_usd,0)) usd,"
+                " SUM(CASE WHEN cost_est_usd IS NOT NULL THEN 1 ELSE 0 END) pk"
+                " FROM usage_events WHERE occurred_at IS NOT NULL GROUP BY m ORDER BY m"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            m_rows, t_rows, n_clients = [], [], 0
+
+        for r in conn.execute("SELECT * FROM snapshots ORDER BY created_at DESC LIMIT 20"):
+            snaps.append(
+                f'<tr><td>{html.escape(str(r["id"] or ""))}</td>'
+                f'<td>{html.escape(str(r["agent"] or ""))}</td>'
+                f'<td>{r["blocks_total"]}</td>'
+                f'<td>{r["tokens_in"]:,}</td><td>{r["cache_read"]:,}</td>'
+                f'<td>{html.escape(str(r["completeness"] or ""))}</td>'
+                f'<td>{html.escape(str(r["created_at"])[:19])}</td></tr>'
+            )
+    finally:
+        conn.close()
+
+    import cv_ledger as _cl
+
+    pricing = _cl.load_pricing(vault)
+    merged: dict[str, dict] = {}
+    for r in m_rows:
+        raw_model = r["model"]
+        disp_name = raw_model if raw_model else (
+            "antigravity · 估算" if r["source"] == "antigravity" else "(未知)"
+        )
+        n = int(r["n"] or 0)
+        tin = int(r["tin"] or 0)
+        tout = int(r["tout"] or 0)
+        cr = int(r["cr"] or 0)
+        cw = int(r["cw"] or 0)
+        cost = float(r["usd"] or 0)
+        pk = int(r["pk"] or 0)
+
+        ue_events += n
+        ue_tin += tin
+        ue_tout += tout
+        ue_cr += cr
+        ue_cw += cw
+        ue_usd += cost
+        ue_pk += pk
+
+        rule, _ = _cl.price_for(pricing, raw_model)
+        if rule:
+            cin = float(rule["input"])
+            ue_cache_save += (
+                cr * (cin - _cl._num(rule.get("cache_read"), cin))
+                + cw * (cin - _cl._num(rule.get("cache_write"), cin))
+            ) / 1e6
+
+        blk = merged.setdefault(disp_name, {"tok": 0, "usd": 0.0, "n": 0, "pk": 0})
+        blk["tok"] += tin + cr + cw + tout
+        blk["usd"] += cost
+        blk["n"] += n
+        blk["pk"] += pk
+
+    ue_denom = ue_tin + ue_cr + ue_cw
+    ue_hit = (ue_cr / ue_denom) if ue_denom else None
+
+    if ue_events > 0:
+        if ue_pk > 0:
+            cards.append(
+                f'<div class="card"><div class="v">{usd(ue_usd)}</div>'
+                f'<div class="k">多端账本估算费用 ({ue_events:,} 条 · {n_clients} 端)</div></div>'
+            )
+        else:
+            cards.append(
+                f'<div class="card"><div class="v">{_fmt_tok(ue_tin + ue_tout)}</div>'
+                f'<div class="k">多端账本累计 ({ue_events:,} 条 · {n_clients} 端 · 未定价)</div></div>'
+            )
+        if ue_cache_save > 0:
+            hit_txt = f"{ue_hit * 100:.1f}%" if ue_hit is not None else "0.0%"
+            cards.append(
+                f'<div class="card alt"><div class="v">{usd(ue_cache_save)}</div>'
+                f'<div class="k">缓存折扣估算节省 (命中率 {hit_txt} · 本地价表)</div></div>'
+            )
+        else:
+            hit_val = f"{ue_hit * 100:.1f}%" if ue_hit is not None else "—"
+            cards.append(
+                f'<div class="card alt"><div class="v">{hit_val}</div>'
+                f'<div class="k">多端缓存命中率 (cache 读 {_fmt_tok(ue_cr)})</div></div>'
+            )
     else:
-        cards.append('<div class="card alt"><div class="v">—</div>'
-                     '<div class="k">节省金额: 接入 headroom 解锁 (cv ledger import-headroom)</div></div>')
-    rows = conn.execute("SELECT model, COUNT(*) n, SUM(tokens_saved) t, SUM(cost_usd) c "
-                        "FROM ledger_events WHERE kind='compression' GROUP BY model ORDER BY c DESC").fetchall()
-    mx = max((r["c"] or 0) for r in rows) if rows else 1
-    for r in rows:
-        w = int(100 * (r["c"] or 0) / mx) if mx else 0
-        bymodel.append(f'<div class="bar"><div class="name">{html.escape(str(r["model"] or ""))}</div>'
-                       f'<div class="track"><div class="fill" style="width:{w}%"></div></div>'
-                       f'<div class="val">{usd(r["c"] or 0)} · {(r["t"] or 0):,} tok</div></div>')
-    rows = conn.execute("SELECT substr(occurred_at,1,7) m, SUM(cost_usd) c FROM ledger_events "
-                        "WHERE kind='compression' GROUP BY m ORDER BY m").fetchall()
-    mx = max((r["c"] or 0) for r in rows) if rows else 1
-    for r in rows:
-        h = int(100 * (r["c"] or 0) / mx) if mx else 0
-        m_txt = html.escape(str((r["m"] or "")[2:]))
-        months.append(f'<div class="mcol"><div class="stick" style="height:{max(h,3)}%" title="{usd(r["c"] or 0)}"></div>'
-                      f'<div class="lb">{m_txt}</div></div>')
+        cards.append(
+            '<div class="card alt"><div class="v">—</div>'
+            '<div class="k">多端账本暂无记录（运行 cv ledger sync 采集）</div></div>'
+        )
+
+    top_models = sorted(merged.items(), key=lambda kv: (-kv[1]["tok"], kv[0]))[:15]
+    mx_m = max((item["tok"] for _, item in top_models), default=1) or 1
+    for name, item in top_models:
+        w = int(100 * item["tok"] / mx_m)
+        esc_name = html.escape(str(name))
+        val_str = (
+            f'{usd(item["usd"])} · {_fmt_tok(item["tok"])} tok'
+            if item["pk"] > 0
+            else f'{_fmt_tok(item["tok"])} tok · {item["n"]:,} 次'
+        )
+        bymodel.append(
+            f'<div class="bar"><div class="name" title="{esc_name}">{esc_name}</div>'
+            f'<div class="track"><div class="fill" style="width:{w}%"></div></div>'
+            f'<div class="val">{val_str}</div></div>'
+        )
+
+    valid_months = [r for r in t_rows if r["m"]][-12:]
+    mx_t = max((int(r["tok"] or 0) for r in valid_months), default=1) or 1
+    for r in valid_months:
+        m_full = str(r["m"])
+        m_tok = int(r["tok"] or 0)
+        h_pct = int(100 * m_tok / mx_t) if mx_t else 0
+        m_txt = html.escape(m_full[2:] if len(m_full) >= 7 else m_full)
+        tip_parts = [m_full, f"{_fmt_tok(m_tok)} tok"]
+        if int(r["pk"] or 0) > 0:
+            tip_parts.append(usd(float(r["usd"] or 0)))
+        tip_parts.append(f'{int(r["n"] or 0):,} 条')
+        tip = html.escape(" · ".join(tip_parts))
+        months.append(
+            f'<div class="mcol" title="{tip}"><div class="stick" style="height:{max(h_pct, 3)}%"></div>'
+            f'<div class="lb">{m_txt}</div></div>'
+        )
+
     ops_rows = []
     ops_data = ops_log_summary_and_timeline(vault, kind="all", limit=15)
     kind_names = {"sync": "同步", "backup": "备份", "migrate": "迁移", "mcp": "MCP", "error": "失败"}
@@ -309,19 +451,23 @@ def cmd_dashboard(args):
     if not ops_rows:
         ops_rows.append('<tr><td colspan="5" style="color:var(--ink-3)">暂无本地运维记录</td></tr>')
     ops_html = "".join(ops_rows)
-    for r in conn.execute("SELECT * FROM snapshots ORDER BY created_at DESC LIMIT 20"):
-        snaps.append(f'<tr><td>{html.escape(str(r["id"] or ""))}</td><td>{html.escape(str(r["agent"] or ""))}</td><td>{r["blocks_total"]}</td>'
-                     f'<td>{r["tokens_in"]:,}</td><td>{r["cache_read"]:,}</td>'
-                     f'<td>{html.escape(str(r["completeness"] or ""))}</td><td>{html.escape(str(r["created_at"])[:19])}</td></tr>')
-    doc_html = (DASH_TMPL.replace("__GENERATED__", _cv().now_iso())
-                .replace("__CARDS__", "".join(cards))
-                .replace("__BYMODEL__", "".join(bymodel) or '<div class="sub">明细为空</div>')
-                .replace("__MONTHS__", str(len(months)))
-                .replace("__TIMELINE__", "".join(months))
-                .replace("__OPS__", ops_html)
-                .replace("__PROBE__", ops_html)
-                .replace("__NSNAP__", str(len(snaps)))
-                .replace("__SNAPS__", "".join(snaps)))
+    tmpl = _load_dashboard_html()
+    return (
+        tmpl.replace("__GENERATED__", _cv().now_iso())
+        .replace("__CARDS__", "".join(cards))
+        .replace("__BYMODEL__", "".join(bymodel) or '<div class="sub">暂无多端账本记录（运行 cv ledger sync 采集）</div>')
+        .replace("__MONTHS__", str(len(months)))
+        .replace("__TIMELINE__", "".join(months) or '<div class="sub" style="align-self:center">暂无月度用量记录</div>')
+        .replace("__OPS__", ops_html)
+        .replace("__PROBE__", ops_html)
+        .replace("__NSNAP__", str(len(snaps)))
+        .replace("__SNAPS__", "".join(snaps))
+    )
+
+
+def cmd_dashboard(args):
+    vault = _cv().vault_dir(args)
+    doc_html = render_dashboard_html(vault)
     out = Path(args.out) if args.out else vault / "dashboard.html"
     out.write_text(doc_html, encoding="utf-8")
     print(f"面板已生成: {out.resolve()}")
