@@ -47,7 +47,7 @@ Your AI coding sessions are your most valuable work asset — yet they're locked
 
 ## 🚀 Quick Start
 
-> **Windows ready-to-run tray app (no Python required, 17.5 MB single binary)**: Download [ContextVault.exe (v0.16.2)](https://github.com/nghqqa/context-vault/releases/download/v0.16.2/ContextVault.exe) ([Release notes & SHA256](https://github.com/nghqqa/context-vault/releases/tag/v0.16.2)) and double-click to launch the resident Web Console (`127.0.0.1:8791`), **built-in zero-Python MCP server (`--mcp`)**, periodic sync, daily backups, and SHA-256 self-update checks.
+> **Windows ready-to-run tray app (no Python required, 17.8 MiB single binary)**: Download [ContextVault.exe (v0.16.2)](https://github.com/nghqqa/context-vault/releases/download/v0.16.2/ContextVault.exe) ([Release notes & SHA256](https://github.com/nghqqa/context-vault/releases/tag/v0.16.2)) and double-click to launch the resident Web Console (`127.0.0.1:8791`), **built-in zero-Python MCP server (`--mcp`)**, periodic sync, daily backups, and SHA-256 self-update checks.
 
 ```bash
 pip install -e .                   # optional: installs global `cv`, `cv-mcp`, `cv-aml` commands (zero deps)

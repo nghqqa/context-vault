@@ -680,7 +680,7 @@ def cmd_doctor(args):
             svc_port = int(json.loads((vault / "serve.json").read_text(encoding="utf-8")).get("port") or 8791)
         except (OSError, ValueError):
             pass
-    svc_ok = _cv_service_alive(svc_port)
+    svc_ok = _cv_service_alive(svc_port, vault)
 
     print(f"Context Vault v{VERSION} · 环境诊断")
     print("\n[1/3] 核心资产库")

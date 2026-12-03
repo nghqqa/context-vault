@@ -6,7 +6,7 @@
 
 ## 0. 3 分钟快速上手（90% 用户只需要这 3 步）
 
-> **路径 A · Windows 绿色托盘版（免装 Python，17.5 MB 单文件双击即用）**
+> **路径 A · Windows 绿色托盘版（免装 Python，17.8 MiB 单文件双击即用）**
 > 1. 前往 [GitHub Releases (v0.16.2)](https://github.com/nghqqa/context-vault/releases/tag/v0.16.2) 下载 [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.16.2/ContextVault.exe)（可用同页 `SHA256SUMS.txt` 校验：`certutil -hashfile ContextVault.exe SHA256`）。
 > 2. 双击启动：如首次触发 Windows SmartScreen 未知发布者提示，点击「更多信息 → 仍要运行」即可。托盘图标出现在右下角系统托盘，双击图标打开 Web 控制台 `http://127.0.0.1:8791/`。
 > 3. **免命令行用满全部功能**：首次空库会在概览顶部显示 **3 步引导卡**——点击即可完成全端会话同步、账本同步，并在「设置与运维」页按需勾选将 `ContextVault.exe --mcp` 接入 Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness（全程无需安装 Python）。
