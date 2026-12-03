@@ -22,7 +22,8 @@ _CONSOLE_JS_PARTS = (
     "console_ops.js",
 )
 _MIG_TARGETS = (
-    ("codex", "Codex", "rollout 文件 · codex resume", "Codex", "rollout 文件 · codex resume"),
+    ("codex", "Codex / ChatGPT 桌面端", "自动识别桌面端保留项目目录 · 写入前备份",
+     "Codex / ChatGPT 桌面端", "保留项目目录 · 整批前备份 1 次"),
     ("claude", "Claude Code", "projects jsonl · --resume", "Claude Code", "projects jsonl · --resume"),
     ("antigravity", "Antigravity", "原生 .db（重启 app 生效）", "Antigravity", "原生 .db（重启 app 生效）"),
     ("zcode", "ZCode 写回", "实验性 · 先备份后写主库", "ZCode 写回", "实验性 · 整批前备份 1 次"),
@@ -32,7 +33,7 @@ _MIG_TARGETS = (
         "Markdown 交接简报 · 任意 agent",
         "≤48KB 结构化交接简报（停点 / 最近动作 / 活上下文尾部）",
         "Markdown 交接简报",
-        "批量输出结构化简报至 outbox",
+        "支持按项目分文件夹导出 · 始终 outbox",
     ),
 )
 _MIG_BUDGET_OPTS = (

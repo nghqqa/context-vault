@@ -824,9 +824,113 @@ def _record_migration(vault: Path, dest: Path, sid: str, baseline=None, target: 
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
+def _safe_export_slug(text: str, max_len: int = 48, fallback: str = "session") -> str:
+    """将项目名或标题规范化为跨平台安全的文件/文件夹名。"""
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", str(text or "").strip())
+    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-_")
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip("-_")
+    return cleaned or fallback
+
+
+def _md_project_folder_name(cwd: str | None) -> str:
+    import cv_codex
+
+    norm = cv_codex.norm_cwd(cwd)
+    if not norm or _cv()._is_ungrouped_cwd(norm):
+        return "_ungrouped"
+    leaf = Path(norm).name or norm
+    return _safe_export_slug(leaf, max_len=48, fallback="project")
+
+
+def _write_grouped_markdown(
+    vault: Path,
+    env: dict,
+    sid: str,
+    *,
+    budget_tokens: int | None = None,
+) -> tuple[Path, int, str]:
+    """按项目文件夹导出 Markdown 交接简报（适合直接上传至 ChatGPT/Claude 网页版 Projects）。"""
+    import cv_codex
+
+    cap = env.get("capture") or {}
+    cwd = cap.get("cwd") or ""
+    folder_name = _md_project_folder_name(cwd)
+
+    created_raw = str(env.get("created_at") or "")
+    day = created_raw[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", created_raw) else dt.datetime.now().strftime("%Y-%m-%d")
+
+    summary_title = ""
+    vdb = vault / "vault.db"
+    if vdb.is_file():
+        conn = None
+        try:
+            conn = sqlite3.connect(vdb, timeout=10)
+            row = conn.execute("SELECT summary_title FROM snapshots WHERE id=?", (sid,)).fetchone()
+            if row and row[0]:
+                summary_title = str(row[0])
+        except sqlite3.Error:
+            summary_title = ""
+        finally:
+            if conn is not None:
+                conn.close()
+
+    first_user = ""
+    for b in (env.get("conversation") or []):
+        if isinstance(b, dict) and b.get("type") == "text" and b.get("role") == "user":
+            txt = str(b.get("content") or "").strip()
+            if txt:
+                first_user = txt
+                break
+    disp_title = cv_codex.clean_display_title(summary_title, [], first_user, fallback=sid)
+    slug = _safe_export_slug(disp_title, max_len=36, fallback=sid[:11])
+    dest = vault / "outbox" / "projects" / folder_name / f"{day}-{slug}-{sid[:11]}.md"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    lines_text = blocks_to_brief(env, budget_tokens=budget_tokens)
+    _cv().atomic_write_text(dest, lines_text)
+    return dest, len(lines_text.splitlines()), folder_name
+
+
+def _write_project_index_mds(vault: Path, grouped_items: list[dict]) -> None:
+    """为按项目分组导出的 Markdown 目录生成 _INDEX.md 导航页。"""
+    by_folder: dict[Path, list[dict]] = {}
+    for rec in grouped_items:
+        d = rec.get("dest")
+        if not d:
+            continue
+        p = Path(d)
+        by_folder.setdefault(p.parent, []).append(rec)
+
+    now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    for folder, recs in by_folder.items():
+        if not folder.is_dir():
+            continue
+        cwds = sorted({str(r.get("cwd") or "").strip() for r in recs if r.get("cwd")})
+        proj_label = folder.name if folder.name != "_ungrouped" else "未关联工作区"
+        lines = [
+            f"# {proj_label} — Context Vault 交接档案索引",
+            "",
+            f"- 导出时间: `{now_str}`",
+            f"- 涵盖会话数: {len(recs)}",
+            f"- 项目目录: {', '.join(f'`{c}`' for c in cwds) if cwds else '(未关联工作区)'}",
+            "",
+            "| 日期 | 会话标题 | 来源 | 快照 ID | 简报文件 |",
+            "| :--- | :--- | :--- | :--- | :--- |",
+        ]
+        for r in recs:
+            day = str(r.get("created_at") or "")[:10] or "-"
+            title = str(r.get("title") or r.get("id") or "").replace("|", "/").replace("\n", " ")[:60]
+            agent = str(r.get("agent") or "?")
+            sid = str(r.get("id") or "")
+            fname = Path(str(r["dest"])).name
+            lines.append(f"| {day} | {title} | {agent} | `{sid}` | [{fname}](./{fname}) |")
+        _cv().atomic_write_text(folder / "_INDEX.md", "\n".join(lines) + "\n")
+
+
 def do_import(vault: Path, sid: str, target: str, apply: bool, strip_thinking=False,
               session_id: str | None = None, budget_tokens: int | None = None,
-              skip_backup: bool = False) -> dict:
+              skip_backup: bool = False, group_by_project: bool = False,
+              codex_ctx=None) -> dict:
     """迁移执行核心 (CLI 与控制台 HTTP 共用)。返回 {lines, dropped, dest, new_sid, applied}。
     session_id 缺省按源会话 (agent+session_ref) 确定性派生: 同一会话重复导出/演进后重导出
     在目标端同名覆盖 (原位更新), 不再产生并排副本。antigravity apply 同时登记
@@ -898,12 +1002,23 @@ def do_import(vault: Path, sid: str, target: str, apply: bool, strip_thinking=Fa
                 "new_sid": None, "applied": False}
     (vault / "outbox").mkdir(parents=True, exist_ok=True)
     if target == "markdown":  # 交接简报: 可携降级档, 不写真实会话目录, 无 apply 语义
+        if group_by_project:
+            dest, line_cnt, _folder = _write_grouped_markdown(vault, env, sid, budget_tokens=budget_tokens)
+            return {"lines": line_cnt, "dropped": 0, "dest": str(dest),
+                    "new_sid": None, "applied": False}
         dest = vault / "outbox" / f"brief-{sid}.md"
         lines_text = blocks_to_brief(env, budget_tokens=budget_tokens)
         _cv().atomic_write_text(dest, lines_text)
         return {"lines": len(lines_text.splitlines()), "dropped": 0, "dest": str(dest),
                 "new_sid": None, "applied": False}
     if target == "codex":
+        if apply:
+            import cv_codex
+            if codex_ctx is not None or cv_codex.has_codex_desktop():
+                return cv_codex.import_to_codex_desktop(
+                    vault, env, sid, session_id,
+                    skip_backup=skip_backup, batch=codex_ctx,
+                )
         lines, dropped, new_sid, name = blocks_to_codex(env, strip_thinking, session_id=session_id)
         dest = vault / "outbox" / name
         if apply:
@@ -1015,10 +1130,13 @@ def plan_batch_migration(
     include_archived: bool = False,
     include_subagents: bool = False,
     skip_migrated: bool = True,
+    valid_projects_only: bool = False,
     limit: int = 0,
     ui_limit: int = 300,
 ) -> dict:
     """盘点并预演整端 / 批量跨 Harness 会话迁移计划 (纯只读)。"""
+    import cv_codex
+
     tgt = _validate_mig_target(target)
     c = _cv()
     all_top = c.resolve_top_conversations(
@@ -1051,6 +1169,8 @@ def plan_batch_migration(
         it for it in all_top
         if want_sources is None or _canonical_harness(it.get("agent")) in want_sources
     ]
+    if valid_projects_only:
+        src_items = [it for it in src_items if cv_codex.is_valid_project_cwd(it.get("cwd"))]
 
     proj_groups: dict[str, dict] = {}
     for it in src_items:
@@ -1126,6 +1246,8 @@ def plan_batch_migration(
     return {
         "source": src_norm,
         "target": tgt,
+        "valid_projects_only": bool(valid_projects_only),
+        "codex_desktop_detected": bool(cv_codex.has_codex_desktop()),
         "total_all": len(all_top),
         "total": len(annotated),
         "sources": sources,
@@ -1153,14 +1275,20 @@ def run_batch_migration(
     include_archived: bool = False,
     include_subagents: bool = False,
     skip_migrated: bool = True,
+    valid_projects_only: bool = False,
+    group_by_project: bool = False,
     strip_thinking: bool = False,
     budget_tokens: int | None = None,
     limit: int = 0,
     apply: bool = False,
 ) -> dict:
     """执行整端 / 多选会话批量迁移 (默认 dry-run 至 outbox; apply=True 写入真实目录并单条容错)。"""
+    from contextlib import ExitStack
+    import cv_codex
+
     tgt = _validate_mig_target(target)
     eff_apply = bool(apply) and tgt != "markdown"
+    eff_group_md = bool(group_by_project and tgt == "markdown")
     t0 = time.time()
     plan = plan_batch_migration(
         vault,
@@ -1171,6 +1299,7 @@ def run_batch_migration(
         include_archived=include_archived,
         include_subagents=include_subagents,
         skip_migrated=skip_migrated,
+        valid_projects_only=valid_projects_only,
         limit=limit,
         ui_limit=0,
     )
@@ -1221,6 +1350,7 @@ def run_batch_migration(
                 "canonical_agent": ca,
                 "cwd": raw_it.get("cwd") or "",
                 "title": raw_it.get("title") or "",
+                "created_at": raw_it.get("created_at") or "",
                 "same_origin": same_origin,
                 "migrated": migrated,
                 "status": st,
@@ -1229,7 +1359,9 @@ def run_batch_migration(
         candidates = list(plan["items"])
 
     zcode_backup_name = None
+    codex_backup_name = None
     has_ready = any(it["status"] == "ready" for it in candidates)
+    use_codex_desktop = bool(tgt == "codex" and eff_apply and has_ready and cv_codex.has_codex_desktop())
     if tgt == "zcode" and eff_apply and has_ready:
         zdb = Path(c.ZCODE_DB)
         if not zdb.exists():
@@ -1241,63 +1373,90 @@ def run_batch_migration(
         zcode_backup_name = bp.name
 
     results: list[dict] = []
+    md_grouped_meta: list[dict] = []
     n_mig = n_skip_mig = n_skip_same = n_fail = total_lines = 0
     first_dest_dir = ""
-    for it in candidates:
-        sid = it["id"]
-        st = it["status"]
-        base_row = {
-            "id": sid,
-            "agent": it.get("agent") or "",
-            "title": it.get("title") or "",
-            "cwd": it.get("cwd") or "",
-        }
-        if st == "skip_same_origin":
-            n_skip_same += 1
-            results.append({**base_row, "action": "skipped_same_origin", "reason": "源与目标同 Harness"})
-            continue
-        if st == "skip_migrated":
-            n_skip_mig += 1
-            results.append({**base_row, "action": "skipped_migrated", "reason": "已在 migrations.jsonl 登记"})
-            continue
-        try:
-            r = c.do_import(
-                vault, sid, tgt, eff_apply,
-                strip_thinking=bool(strip_thinking),
-                budget_tokens=budget_tokens,
-                skip_backup=(tgt == "zcode" and eff_apply),
-            )
-        except c.BadMigrateTarget:
-            raise
-        except Exception as e:
-            n_fail += 1
-            results.append({**base_row, "action": "failed", "error": str(e)[:200]})
-            continue
-        n_mig += 1
-        total_lines += int(r.get("lines") or 0)
-        dest_val = str(r.get("dest") or "")
-        if not first_dest_dir and dest_val:
-            if tgt == "zcode" and eff_apply:
-                first_dest_dir = str(c.ZCODE_DB)
-            else:
-                first_dest_dir = str(Path(dest_val).parent)
-        results.append({
-            **base_row,
-            "action": "migrated" if r.get("applied") else "outbox",
-            "dest": dest_val,
-            "new_sid": r.get("new_sid"),
-            "lines": int(r.get("lines") or 0),
-            "dropped": int(r.get("dropped") or 0),
-        })
+    with ExitStack() as stack:
+        codex_ctx = None
+        if use_codex_desktop:
+            codex_ctx = stack.enter_context(cv_codex.CodexDesktopSession(vault))
+            codex_backup_name = codex_ctx.backup_name
+        for it in candidates:
+            sid = it["id"]
+            st = it["status"]
+            base_row = {
+                "id": sid,
+                "agent": it.get("agent") or "",
+                "title": it.get("title") or "",
+                "cwd": it.get("cwd") or "",
+            }
+            if st == "skip_same_origin":
+                n_skip_same += 1
+                results.append({**base_row, "action": "skipped_same_origin", "reason": "源与目标同 Harness"})
+                continue
+            if st == "skip_migrated":
+                n_skip_mig += 1
+                results.append({**base_row, "action": "skipped_migrated", "reason": "已在 migrations.jsonl 登记"})
+                continue
+            try:
+                imp_kw = dict(
+                    strip_thinking=bool(strip_thinking),
+                    budget_tokens=budget_tokens,
+                    skip_backup=(tgt == "zcode" and eff_apply),
+                )
+                if eff_group_md:
+                    imp_kw["group_by_project"] = True
+                if codex_ctx is not None:
+                    imp_kw["codex_ctx"] = codex_ctx
+                r = c.do_import(vault, sid, tgt, eff_apply, **imp_kw)
+            except c.BadMigrateTarget:
+                raise
+            except Exception as e:
+                n_fail += 1
+                results.append({**base_row, "action": "failed", "error": str(e)[:200]})
+                continue
+            n_mig += 1
+            total_lines += int(r.get("lines") or 0)
+            dest_val = str(r.get("dest") or "")
+            if eff_group_md and dest_val:
+                md_grouped_meta.append({
+                    **base_row,
+                    "created_at": it.get("created_at") or "",
+                    "dest": dest_val,
+                })
+            if not first_dest_dir and dest_val:
+                if tgt == "zcode" and eff_apply:
+                    first_dest_dir = str(c.ZCODE_DB)
+                elif use_codex_desktop:
+                    first_dest_dir = str(cv_codex.codex_home())
+                elif eff_group_md:
+                    first_dest_dir = str(vault / "outbox" / "projects")
+                else:
+                    first_dest_dir = str(Path(dest_val).parent)
+            results.append({
+                **base_row,
+                "action": "migrated" if r.get("applied") else "outbox",
+                "dest": dest_val,
+                "new_sid": r.get("new_sid"),
+                "lines": int(r.get("lines") or 0),
+                "dropped": int(r.get("dropped") or 0),
+            })
+
+    if eff_group_md and md_grouped_meta:
+        _write_project_index_mds(vault, md_grouped_meta)
+        first_dest_dir = str(vault / "outbox" / "projects")
 
     if not first_dest_dir:
-        first_dest_dir = str(vault / "outbox")
+        first_dest_dir = str(vault / "outbox" / "projects") if eff_group_md else str(vault / "outbox")
     return {
         "applied": eff_apply,
         "source": plan["source"],
         "target": tgt,
         "dest_dir": first_dest_dir,
         "zcode_backup": zcode_backup_name,
+        "codex_backup": codex_backup_name,
+        "codex_desktop": use_codex_desktop,
+        "group_by_project": eff_group_md,
         "counts": {
             "matched": len(candidates),
             "migrated": n_mig,
@@ -1320,7 +1479,11 @@ def _print_import_result(r: dict, target: str):
           + (f"  (丢弃无法配对的 tool_result×{r['dropped']})" if r["dropped"] else ""))
     print(f"  {where}")
     if target == "codex" and r["applied"]:
-        print("  验证: codex resume --last 或 codex resume <session-id>")
+        if r.get("desktop_registered"):
+            bak = f"（已自动备份至 {r['backup']}）" if r.get("backup") else ""
+            print(f"  验证: 已写入 Codex / ChatGPT 桌面端并保留项目目录{bak}，重新打开 ChatGPT / Codex 即可查看")
+        else:
+            print("  验证: codex resume --last 或 codex resume <session-id>")
     if target == "claude" and r["applied"]:
         print("  验证: claude --resume (会话列表应出现迁移会话)")
     if target == "antigravity" and r["applied"]:
@@ -1340,14 +1503,21 @@ def _check_single_sid_agent(vault: Path, sid: str, agent: str | None):
 
 
 def cmd_import(args):
+    from contextlib import ExitStack
+    import cv_codex
+
     vault = _cv().vault_dir(args)
     sid = getattr(args, "snapshot_id", None)
     project = getattr(args, "project", None)
     req_agent = getattr(args, "agent", None)
+    valid_proj = bool(getattr(args, "valid_projects_only", False))
+    group_proj = bool(getattr(args, "group_by_project", False))
     if sid:
         _check_single_sid_agent(vault, sid, req_agent)
-        r = _cv().do_import(vault, sid, args.target, args.apply, args.strip_thinking,
-                      budget_tokens=getattr(args, "budget_tokens", None))
+        kw = dict(budget_tokens=getattr(args, "budget_tokens", None))
+        if group_proj and args.target == "markdown":
+            kw["group_by_project"] = True
+        r = _cv().do_import(vault, sid, args.target, args.apply, args.strip_thinking, **kw)
         _print_import_result(r, args.target)
         return
     if project:
@@ -1359,25 +1529,42 @@ def cmd_import(args):
             include_archived=getattr(args, "include_archived", False),
             agent=req_agent,
         )
+        if valid_proj:
+            items = [it for it in items if cv_codex.is_valid_project_cwd(it.get("cwd"))]
         if not items:
             print(f"未找到匹配项目「{project}」的顶层主对话")
             return
-        for it in items:
-            title = (it["title"] or "(无标题)")[:50]
-            print(f"\n[{it['id']}] {it['cwd'] or '(无项目)'} — {title}")
-            r = _cv().do_import(vault, it["id"], args.target, args.apply, args.strip_thinking,
-                          budget_tokens=getattr(args, "budget_tokens", None))
-            _print_import_result(r, args.target)
+        use_cd = bool(args.target == "codex" and args.apply and cv_codex.has_codex_desktop())
+        eff_group_md = bool(args.target == "markdown" and group_proj)
+        grouped_meta: list[dict] = []
+        with ExitStack() as stack:
+            codex_ctx = stack.enter_context(cv_codex.CodexDesktopSession(vault)) if use_cd else None
+            for it in items:
+                title = (it["title"] or "(无标题)")[:50]
+                print(f"\n[{it['id']}] {it['cwd'] or '(无项目)'} — {title}")
+                kw = dict(budget_tokens=getattr(args, "budget_tokens", None))
+                if eff_group_md:
+                    kw["group_by_project"] = True
+                if codex_ctx is not None:
+                    kw["codex_ctx"] = codex_ctx
+                r = _cv().do_import(vault, it["id"], args.target, args.apply, args.strip_thinking, **kw)
+                _print_import_result(r, args.target)
+                if eff_group_md and r.get("dest"):
+                    grouped_meta.append({**it, "dest": r["dest"]})
+        if eff_group_md and grouped_meta:
+            _write_project_index_mds(vault, grouped_meta)
         print(f"\n共导入 {len(items)} 条主对话 → {args.target}")
         return
-    if req_agent:
+    if req_agent or valid_proj or group_proj:
         res = run_batch_migration(
             vault,
-            source=req_agent,
+            source=req_agent or "all",
             target=args.target,
             include_archived=getattr(args, "include_archived", False),
             include_subagents=getattr(args, "include_subagents", False),
             skip_migrated=not bool(getattr(args, "no_skip_migrated", False)),
+            valid_projects_only=valid_proj,
+            group_by_project=group_proj,
             strip_thinking=getattr(args, "strip_thinking", False),
             budget_tokens=getattr(args, "budget_tokens", None),
             limit=getattr(args, "limit", 0),
@@ -1388,6 +1575,8 @@ def cmd_import(args):
         print(f"整端批量迁移 [{res['source']} -> {res['target']}] ({mode}): "
               f"成功 {c['migrated']} · 跳过已迁移 {c['skipped_migrated']} · "
               f"同源跳过 {c['skipped_same_origin']} · 失败 {c['failed']} · 总行数 {c['total_lines']}")
+        if res.get("codex_backup"):
+            print(f"  Codex 状态备份: {res['codex_backup']}")
         if res.get("dest_dir"):
             print(f"  输出位置: {res['dest_dir']}")
         return

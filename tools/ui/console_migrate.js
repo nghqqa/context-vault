@@ -126,7 +126,7 @@ function targetLossNote(t){
   if(t==="antigravity")return "Antigravity 目标：经 smigrate 转换并自动补步级时间戳与项目目录；产物落 vault/outbox/，导入后出现在 Conversations 列表。";
   if(t==="zcode")return "ZCode 写回（实验性）：转换为 ZCode session/message/part 写入主库；执行写入前自动先备份 ZCode 数据库。";
   if(t==="dsh")return "DeepSeek Harness 目标：生成规范 V4 会话（.v4.jsonl.zstd）并同步登记 workspace.json；developer 注入块被过滤，未配对 tool_result 逐条计数。";
-  if(t==="codex")return "Codex 目标：developer 注入块被过滤（由目标运行时重新注入）；未配对 tool_result 逐条计数进迁移报告。";
+  if(t==="codex")return "Codex 目标：developer 注入块被过滤（由目标运行时重新注入）；若检测到 Codex / ChatGPT 桌面端，写入前自动备份并保留各会话原属项目目录。";
   if(t==="claude")return "Claude Code 目标：developer 注入块被过滤；未配对 tool_result 逐条计数进迁移报告。";
   return "";
 }
@@ -208,7 +208,11 @@ function renderMigResult(r,ctx){
   let cmd="",cmdNote="";
   if(ctx.target==="codex"&&r.new_sid){
     cmd=r.applied?("codex resume "+r.new_sid):"codex resume";
-    cmdNote=r.applied?"session id 来自迁移结果, 可直接恢复":"outbox 产物 — 写入模式才会进会话目录; 或手动复制后再 resume";
+    cmdNote=r.applied
+      ?(r.desktop_registered
+        ?("已写入 Codex / ChatGPT 桌面端并保留项目目录"+(r.backup?"（已备份 "+r.backup+"）":"")+"，重新打开 ChatGPT / Codex 即可在对应项目下查看")
+        :"session id 来自迁移结果, 可直接恢复")
+      :"outbox 产物 — 写入模式才会进会话目录; 或手动复制后再 resume";
   }else if(ctx.target==="codex"){
     cmd="codex resume";cmdNote="此产物无独立 session id (rollout 文件名内含) — 写入模式后 codex resume 列表可见";
   }else if(ctx.target==="claude"){
@@ -276,8 +280,18 @@ function _syncMbTargetUi(){
     }
   });
   const isMd=(mbTarget==="markdown");
-  const note=$("#mb-md-note");if(note)note.style.display=isMd?"block":"none";
+  const gp=!!($("#mb-group-proj")&&$("#mb-group-proj").checked);
+  const note=$("#mb-md-note");
+  if(note){
+    note.style.display=isMd?"block":"none";
+    if(isMd){
+      note.textContent=gp
+        ?"按项目输出至 vault/outbox/projects/<项目名>/ 并生成 _INDEX.md，可直接上传到 ChatGPT / Claude 网页版 Projects。"
+        :"Markdown 目标始终批量输出至 vault/outbox/brief-*.md，不写入任何会话目录。";
+    }
+  }
   const br=$("#mb-budget-row");if(br)br.style.display=isMd?"flex":"none";
+  const gpr=$("#mb-group-proj-row");if(gpr)gpr.style.display=isMd?"flex":"none";
   const ob=$("#mb-outbox");if(ob)ob.textContent=isMd?"导出批量交接简报（始终 outbox）":"批量生成到 outbox（安全）";
   const ap=$("#mb-apply");if(ap)ap.style.display=isMd?"none":"inline-flex";
 }
@@ -402,7 +416,8 @@ function mbUpdateSummary(){
       '<div>目标：<b>'+esc(tgtLbl)+'</b> · 计划处理 <b style="color:var(--acc-strong)">'+num(n)+'</b> 条'+
       (c.skip_migrated?' · 自动跳过已迁移 '+num(c.skip_migrated)+' 条':'')+
       (c.skip_same_origin?' · 同源跳过 '+num(c.skip_same_origin)+' 条':'')+
-      (mbTarget==="zcode"?' · ZCode 写入前仅备份 1 次主库':'')+'</div>';
+      (mbTarget==="zcode"?' · ZCode 写入前仅备份 1 次主库':'')+
+      (mbTarget==="codex"?' · 写入 Codex / ChatGPT 桌面端前自动备份 1 次（请先关闭桌面端）':'')+'</div>';
   }
   const ob=$("#mb-outbox"),ap=$("#mb-apply");
   if(ob)ob.disabled=(n===0);
@@ -419,11 +434,13 @@ async function loadMigBatch(opts){
   const proj=(($("#mb-proj")&&$("#mb-proj").value)||"").trim();
   const skipMig=!($("#mb-skip-mig")&&$("#mb-skip-mig").checked===false);
   const incArch=!!($("#mb-inc-arch")&&$("#mb-inc-arch").checked);
+  const validProj=!!($("#mb-valid-proj")&&$("#mb-valid-proj").checked);
   const qs=[
     "source="+encodeURIComponent(mbSource||"all"),
     "target="+encodeURIComponent(mbTarget||"codex"),
     "skip_migrated="+(skipMig?1:0),
     "archived="+(incArch?1:0),
+    "valid_projects="+(validProj?1:0),
   ];
   if(q)qs.push("q="+encodeURIComponent(q));
   if(proj)qs.push("project="+encodeURIComponent(proj));
@@ -466,6 +483,7 @@ async function mbRun(apply){
   const proj=(($("#mb-proj")&&$("#mb-proj").value)||"").trim();
   const skipMig=!($("#mb-skip-mig")&&$("#mb-skip-mig").checked===false);
   const incArch=!!($("#mb-inc-arch")&&$("#mb-inc-arch").checked);
+  const validProj=!!($("#mb-valid-proj")&&$("#mb-valid-proj").checked);
   const payload={
     source:mbSource||"all",
     target:mbTarget||"codex",
@@ -473,12 +491,14 @@ async function mbRun(apply){
     query:q||null,
     skip_migrated:skipMig,
     archived:incArch,
+    valid_projects_only:validProj,
     apply:effApply,
   };
   if(!mbSelectAllMatched)payload.selected=[...mbSelected];
   if(mbTarget==="markdown"){
     const bv=Number(($("#mb-budget")&&$("#mb-budget").value)||0);
     if(bv>0)payload.budget_tokens=bv;
+    payload.group_by_project=!!($("#mb-group-proj")&&$("#mb-group-proj").checked);
   }
   try{
     const r=await api("/migrate/batch",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -502,7 +522,8 @@ async function mbRun(apply){
         '<div class="hint">成功 '+num(c.migrated||0)+' · 跳过已迁 '+num(c.skipped_migrated||0)+
         ' · 同源跳过 '+num(c.skipped_same_origin||0)+' · 失败 '+num(c.failed||0)+
         ' · 共 '+num(c.total_lines||0)+' 行 · 耗时 '+esc(String(r.elapsed||0))+'s'+
-        (r.zcode_backup?' · 已备份 ZCode 主库 '+esc(r.zcode_backup):'')+'</div>'+
+        (r.zcode_backup?' · 已备份 ZCode 主库 '+esc(r.zcode_backup):'')+
+        (r.codex_backup?' · 已备份 Codex 状态 '+esc(r.codex_backup):'')+'</div>'+
         (r.applied?'<div class="hint" style="margin-top:4px">'+esc(agyApplyHint(mbTarget))+'</div>':'')+
         (rowsHtml?'<div class="sk-res-tbl">'+rowsHtml+'</div>':"")+'</div>';
     }
@@ -515,4 +536,3 @@ async function mbRun(apply){
   btns.forEach(b=>b&&(b.disabled=false));
   mbUpdateSummary();
 }
-

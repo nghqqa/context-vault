@@ -87,7 +87,7 @@ from cv_index import (  # noqa: F401 — re-exported as public engine API
 
 FORMAT_VERSION = "0.1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # noconsole 进程 spawn 控制台程序不弹窗   # context-snapshot 格式版本
-VERSION = "0.15.3"  # 静态面板纯本地多端账本 / GET /dashboard 路由 / 暗色 AA 校准 / 官网实拍截图与首屏优化
+VERSION = "0.16.0"  # Codex/ChatGPT 桌面端原生保留项目目录迁移 / 有效项目过滤 / Markdown 按项目分文件夹导出
 TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
 HOME = Path.home()
 HEADROOM_DIR = HOME / ".headroom"
@@ -903,6 +903,10 @@ def main(argv=None):
     i.add_argument("--include-archived", action="store_true", help="包含 ZCode 已归档会话 (不含子代理)")
     i.add_argument("--apply", action="store_true", help="写入真实会话目录 (默认 dry-run)")
     i.add_argument("--no-skip-migrated", action="store_true", help="整端批量导入时不跳过已迁移会话")
+    i.add_argument("--valid-projects-only", action="store_true",
+                   help="整端批量迁移时仅保留本机真实存在的有效项目目录（过滤空/已删/dist/tmp）")
+    i.add_argument("--group-by-project", action="store_true",
+                   help="markdown 目标按项目拆分子目录导出并生成 _INDEX.md（适合 ChatGPT/Claude 网页版 Projects）")
     i.add_argument("--strip-thinking", action="store_true", help="不迁移 reasoning 摘要")
     i.add_argument("--budget-tokens", type=int, default=None,
                    help="markdown 目标的简报 token 预算 (建议 2000|4000|8000; 缺省按 48KB 推导)")

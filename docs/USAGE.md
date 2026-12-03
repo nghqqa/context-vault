@@ -7,7 +7,7 @@
 ## 0. 3 分钟快速上手（90% 用户只需要这 3 步）
 
 > **路径 A · Windows 绿色托盘版（免装 Python，17.5 MB 单文件双击即用）**
-> 1. 前往 [GitHub Releases (v0.15.3)](https://github.com/nghqqa/context-vault/releases/tag/v0.15.3) 下载 [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.15.3/ContextVault.exe)（可用同页 `SHA256SUMS.txt` 校验：`certutil -hashfile ContextVault.exe SHA256`）。
+> 1. 前往 [GitHub Releases (v0.16.0)](https://github.com/nghqqa/context-vault/releases/tag/v0.16.0) 下载 [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.16.0/ContextVault.exe)（可用同页 `SHA256SUMS.txt` 校验：`certutil -hashfile ContextVault.exe SHA256`）。
 > 2. 双击启动：如首次触发 Windows SmartScreen 未知发布者提示，点击「更多信息 → 仍要运行」即可。托盘图标出现在右下角系统托盘，双击图标打开 Web 控制台 `http://127.0.0.1:8791/`。
 > 3. **免命令行用满全部功能**：首次空库会在概览顶部显示 **3 步引导卡**——点击即可完成全端会话同步、账本同步，并在「设置与运维」页按需勾选将 `ContextVault.exe --mcp` 接入 Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness（全程无需安装 Python）。
 > 4. **数据存放在哪 / 如何卸载**：首次在独立目录运行时自动初始化到 `~/.context-vault/vault`，并在 `~/.context-vault/config.json` 记录正本路径（移动 exe 位置也不丢数据）；右键托盘菜单提供「立即同步」「立即备份」「检查新版本」（Windows 冻结版支持 SHA-256 校验后自动更新重启）「开机自启」。如需彻底卸载：先取消勾选「开机自启」→ 退出托盘 → 删除 exe 及 `~/.context-vault/` 即可。
@@ -156,12 +156,16 @@ cv import cv_xxxxxxxx --target dsh --apply             # 或写为 DeepSeek Harn
   cv migrate ~/.claude/transcripts/ses_xxx.jsonl --target codex --apply --yes
   ```
 
-### 4.2 整端全量 / 按项目批量导入与 Antigravity 维护
+### 4.2 整端全量 / 按项目批量导入与 Antigravity / Codex 桌面端维护
 ```bash
 # 整端全量盘点与批量迁移（按来源 Harness 一键迁出，自动跳过已迁与同源，默认 dry-run）
 cv import --agent claude --target codex
 cv import --agent zcode --target dsh --apply
 cv import --agent claude --target codex --no-skip-migrated --apply  # 强制重跑含已迁会话
+
+# Antigravity / 其他源 → Codex / ChatGPT 桌面端保留项目目录直写（仅保留本机真实存在的非临时目录）
+# 若本机已安装 Codex / ChatGPT 桌面端，请先完全关闭桌面端（ChatGPT.exe）；写入前自动整批备份 1 次至 vault/backups/
+cv import --agent antigravity --target codex --valid-projects-only --apply
 
 # 按项目将顶层主对话批量导入 Antigravity（默认 dry-run）
 cv import --project context-vault --target antigravity
@@ -172,11 +176,14 @@ cv sync-antigravity --project context-vault --dedup
 cv sync-antigravity --project context-vault --dedup --apply
 ```
 
-### 4.3 生成 Token 预算受限的 Markdown 交接简报
+### 4.3 生成 Token 预算受限的 Markdown 交接简报（及网页版按项目导出）
 将长会话按五槽位效用（停靠态 / 关键裁决 / 已证伪死路 / 触碰文件拓扑 / 活上下文尾部）压缩成结构化简报：
 ```bash
 # 建议预算：2000 | 4000 | 8000（缺省按 48KB 推导）
 cv import cv_xxxxxxxx --target markdown --budget-tokens 4000
+
+# 按项目分文件夹导出至 vault/outbox/projects/<项目名>/ 并生成 _INDEX.md（直接上传到 ChatGPT / Claude 网页版 Projects）
+cv import --agent antigravity --target markdown --valid-projects-only --group-by-project
 ```
 
 ### 4.4 桥接 18 种外部 Harness（需 `session-migrate`）
@@ -362,6 +369,7 @@ cv repair                 # 一次性 lineage 与历史用量回填（幂等）
 | `CV_RELAY_PROFILES` | 无 headroom 时的 relay 配置 | JSON 数组，见 README 依赖边界说明 |
 | `CV_RELAY_KEY` | `probe` / `warm` / `import-relay` API Key | 优先级高于 `--key` |
 | `DSH_HOME` | DeepSeek Harness 主目录覆盖 | 默认 `~/.dsh`；同时影响会话、Skill 与 `cordis.patch.yml` |
+| `CV_ALLOW_RUNNING_CODEX` | 跳过 Codex / ChatGPT 桌面端运行中进程拦截 | 设为 `1` 允许在桌面端开启时强制写入（默认关闭以防覆盖 SQLite 状态） |
 
 ---
 
@@ -372,6 +380,7 @@ cv repair                 # 一次性 lineage 与历史用量回填（幂等）
    - 注：同步本机 Antigravity / Claude / Codex / ZCode / DeepSeek Harness 会话均为**纯 Python 原生实现**，不依赖 `smigrate`。
 2. **执行 `import` 或 `migrate` 后目标客户端里看不到新会话（或接入 MCP 后工具未出现）**
    - 检查是否漏加 `--apply`（不加 `--apply` 只写 `vault/outbox/` 而不写真实目录）。
+   - 若目标为 **Codex / ChatGPT 桌面端**，请先完全关闭桌面端（`ChatGPT.exe`）后再执行 `import --target codex --apply`（默认会在写入前拦截运行中进程并自动备份 4 个 SQLite 库至 `vault/backups/`），写入完成后重新打开 ChatGPT / Codex 即可在左侧按原项目目录查看。
    - 若目标为 **Antigravity**，执行 `import --apply` 或 `sync-antigravity --apply` 前请先完全退出 Antigravity 客户端，避免内存状态覆盖磁盘索引。
    - 若目标为 **DeepSeek Harness**，迁移会话与写入 `$DSH_HOME/cordis.patch.yml` 后**重启 DeepSeek Harness 桌面端**即可自动加载新会话与 `context-vault` MCP；若本机同时无 `zstandard` 与 `node` / `zstd`，`--apply` 写入 V4 `.jsonl.zstd` 时会明确提示安装其一。
 3. **`cv serve` 控制台打开返回 401 / 403**

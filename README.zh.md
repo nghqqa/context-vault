@@ -31,9 +31,9 @@
 ## ✨ 核心能力
 
 - **快照资产库**——把 Codex / Claude Code / ZCode / Antigravity / DeepSeek Harness (`dsh`) / 18 种桥接 harness 的会话导出为供应商中立的 [context-snapshot](docs/snapshot-format.md) 格式：内容寻址、不可变、幂等、自动 lineage（会话树与 fork），并支持按天保留裁剪（`cv prune`）。
-- **交接简报档**——`--target markdown --budget-tokens 4000` 在显式 token 预算下按五槽位效用装配（停靠态/关键裁决/已证伪死路/触碰文件拓扑/活上下文尾部），自动折叠重复读文件与重复报错，附压缩统计。
+- **交接简报与网页版按项目导出**——`--target markdown --budget-tokens 4000` 在显式 token 预算下按五槽位效用装配（停靠态/关键裁决/已证伪死路/触碰文件拓扑/活上下文尾部），自动折叠重复读文件与重复报错；追加 `--group-by-project`（或在控制台勾选「按项目分文件夹导出」）按项目拆分子目录至 `vault/outbox/projects/<项目名>/` 并生成 `_INDEX.md`，适合直接上传至 ChatGPT / Claude 网页版 Projects。
 - **vault 备份与校验**——`cv backup`（新增 `--list`、`--verify` 校验 ZIP CRC 与 SQLite `PRAGMA quick_check`）：一致性快照 + 轮换 zip，支持审计筛选（`cv audit --kind`）与托盘 SHA-256 自动更新；常驻控制台可选 `CV_SERVE_TOKEN` 鉴权。
-- **诚实迁移与双向同步**——Codex ⇄ Claude Code 双向（双端真机验证）、Antigravity 原生 `.db`/Proto 双向迁回与项目树批量清理/补齐、DeepSeek Harness 原生 V4 拼接式 `.jsonl.zstd` 迁入与 `workspace.json` 工作区自动登记、实验性 ZCode 写回（自动备份），以及**整端全量 / 批量会话迁移**（控制台「迁移工作台 → 会话迁移 → 整端批量迁移」与 `cv import --agent <src> --target <tgt> [--no-skip-migrated]`，支持按源 Harness/项目/关键词筛选、同源与 `migrations.jsonl` 已迁会话自动去重、单条失败隔离与 ZCode 整批仅备份 1 次主库），默认 dry-run，每次迁移产出"什么保住了/什么丢了"的完整报告。
+- **诚实迁移与双向同步**——**Codex / ChatGPT 桌面端原生保留项目目录直写**（自动检测 `~/.codex/state_5.sqlite`，写入前拦截运行中桌面端并自动整批备份 1 次，同步写入 `project_id`/`project_roots`/Electron 侧栏双 ID 映射、精确字节偏移 `thread_history_1.sqlite` 与 `session_index.jsonl`；未装桌面端自动回退纯 CLI rollout）、Codex ⇄ Claude Code 双向（双端真机验证）、Antigravity 原生 `.db`/Proto 双向迁回与项目树批量清理/补齐、DeepSeek Harness 原生 V4 拼接式 `.jsonl.zstd` 迁入与 `workspace.json` 工作区自动登记、实验性 ZCode 写回（自动备份），以及**整端全量 / 批量会话迁移**（控制台「迁移工作台 → 会话迁移 → 整端批量迁移」与 `cv import --agent <src> --target <tgt> [--valid-projects-only] [--no-skip-migrated]`，支持按源 Harness/项目/关键词与有效真实项目过滤、同源与 `migrations.jsonl` 已迁会话自动去重、单条失败隔离与整批仅备份 1 次主库/桌面端状态），默认 dry-run，每次迁移产出"什么保住了/什么丢了"的完整报告。
 - **跨工具 Skill 技能工作台**——`cv skills`（`list|inspect|migrate|remove|backups|rollback`）与控制台「迁移工作台 → Skill 技能迁移」支持在 ZCode / Claude Code / Codex / Antigravity / Cursor / DeepSeek Harness 间批量扫描、对比差异并迁移 `SKILL.md` 技能包（Web 控制台与已接入 MCP 后端强一致，自动隐藏 0 Skill 与未接入工具、切源自动切换同源目标），迁入前可逐行预览 unified diff 与附属文件变化，移除/覆盖前自动保留完整备份并支持一键回滚，迁往 Antigravity 支持「直写全局目录」与「打包为可一键开关的独立插件」双模式切换。
 - **深度检索内核**——代码感知分词（camel/snake/路径/错误码复合+子词双索引）、块角色加权 BM25（全局 IDF + 长度归一）、Lineage 折叠（演进链命中折叠到最新版）、有界分化时间衰减（自然语言 `0.65` / 标识符 `0.80` + `no_decay` 开关，`Ours Recall@1` 达 `0.9298`）与可选稠密向量 RRF；SQLite 紧凑倒排取代巨型 pickle。
 - **公开可复现 Benchmark**——`python benchmarks/run_bench.py` 30 秒复现 162 题五维度消融（v0→v2+ 全演进链），见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
@@ -47,7 +47,7 @@
 
 ## 🚀 快速开始
 
-> **Windows 绿色托盘版（免装 Python，17.5 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.15.3)](https://github.com/nghqqa/context-vault/releases/download/v0.15.3/ContextVault.exe)（校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.15.3)），内置 Web 控制台（`127.0.0.1:8791`）、**免 Python 原生 MCP 服务（`--mcp`）**、定时同步全端会话、每日自动备份与 SHA-256 自更新。
+> **Windows 绿色托盘版（免装 Python，17.5 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.16.0)](https://github.com/nghqqa/context-vault/releases/download/v0.16.0/ContextVault.exe)（校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.16.0)），内置 Web 控制台（`127.0.0.1:8791`）、**免 Python 原生 MCP 服务（`--mcp`）**、定时同步全端会话、每日自动备份与 SHA-256 自更新。
 
 ```bash
 pip install -e .                   # 可选：注册全局命令 cv / cv-mcp / cv-aml (零第三方依赖)
@@ -72,7 +72,8 @@ python tools/cv.py mcp uninstall --client cursor  # 安全移除指定客户端 
 ```bash
 python tools/cv.py migrate ~/.claude/transcripts/ses_xxx.jsonl --target codex
 python tools/cv.py import cv_xxxx --target codex --apply
-python tools/cv.py import --agent claude --target codex     # 整端全量批量迁移预演
+python tools/cv.py import --agent antigravity --target codex --valid-projects-only --apply  # 保留项目目录写入 Codex/ChatGPT 桌面端（写入前自动备份，需先关闭桌面端）
+python tools/cv.py import --agent antigravity --target markdown --valid-projects-only --group-by-project  # 按项目分文件夹导出（适合 ChatGPT/Claude 网页版 Projects）
 ```
 
 更多：`cv ingest <会话文件>`（桥接读 18 种格式，经 session-migrate）、`cv export-harness cv_xxxx --to opencode`（桥接写 18 个目标）、`cv memory extract`（记忆提取）、`cv probe --watch 300`（哨兵）、`cv backup`（一致性备份轮换）、`cv dashboard --open`（自包含面板）。完整命令与场景指南见 [docs/USAGE.md](docs/USAGE.md)。
@@ -118,12 +119,12 @@ vault/
 
 两条铁律不打折：**快照不可变**（任何派生数据住索引层，绝不回写快照）；**源会话文件只读**（vault 永不修改 agent 写下的东西）。`cv serve` 只绑回环地址，校验 Host/Origin、写入强制 JSON content-type——本地进程畅通，恶意网页 403。
 
-## 真实数据验证（2026-10-27/29，本机）
+## 真实数据验证（2026-10-27 ~ 12-03，本机）
 
 - 195MB Codex rollout → **1.5 秒**导出 → 12MB 快照；39 个压缩边界、2.24 亿 token 用量、838 对工具调用全部保真。
-- **双向迁移真机验证全部通过**：Codex→Claude 在 2.1.181 里 resume 续写；Claude→Codex 在 0.153.4 里恢复 **373,160 tokens 全量上下文**。
-- 逆向并规避 codex 两代格式陷阱（`ordinal` 数字/字符串互不兼容、resume 走 SQLite thread-store、"rollout is empty" 误导性报错）。
-- 测试 **276 项用例**，含有界分化时间衰减（`DEFAULT_DECAY_FLOOR` / `no_decay`）、长项目路径匹配（`<=512` 字符完整保留与跨平台基名兜底）、冷热三路等价与 `project`/`agent`/`since` 作用域过滤（及演进链叶子 `since`）、双向 MCP（`vault_memorize` 推翻链 / `vault_handoff` / 401 与旧版 404 回退保护）、`cv memory compile-rules`（哨兵保护/预算裁剪/`.bak-cv` 备份/HTTP 白名单校验）、账本 CSV/Markdown 导出、备份 ZIP CRC+SQLite 校验与路径穿越防护、审计 SQL 过滤、托盘 SHA-256 自更新、SWR 非阻塞缓存、DeepSeek Harness V4/Zstd/Cordis 全链路、整端全量批量会话迁移（`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`）、MCP 按需自选与卸载残留隔离、Skill 工作台（Diff 预览 / 路径安全移除 / 备份一键回滚 / `connected_only` 与自失效缓存）、HTTP 安全响应头与 IPv6 `[::1]` 守卫、`/stats` 与数据库迁移缓存、POST 413 限流与 gzip 压测——常驻索引与文件扫描回退必须结果一致；并在 **DeepSeek Harness Desktop**（MCP 工具调用、V4 压缩会话渲染、`/tdd` Skill 识别）、**Claude Code 2.1.181** 与 **Codex 0.153.4** 完成真机实测；CI 另有控制台 JS 执行/单元回归（`S1-S8`、`MB1-MB4`、`MR1a-MR1d`、`B07`、`Q7`、`O4-O5`）、真实浏览器多视口显隐与布局探针（380–2560px 5 档视口 × 8 面板 40/40 零溢出）、26 模块纯标准库导入校验与安装包冒烟测试。
+- **多端双向迁移真机验证全部通过**：Codex→Claude 在 2.1.181 里 resume 续写；Claude→Codex 在 0.153.4 里恢复 **373,160 tokens 全量上下文**；Antigravity → **Codex / ChatGPT 桌面端 (`0.173.0`)** 原生保留项目目录、精确字节偏移投影与 Electron 侧栏双 ID 映射全部直通。
+- 逆向并规避 codex 两代格式与桌面端状态陷阱（`ordinal` 数字/字符串互不兼容、SQLite thread-store + `.codex-global-state.sqlite` 侧栏双 ID 映射）。
+- 测试 **278 项用例**，含 Codex / ChatGPT 桌面端沙箱全链路与幂等重跑（`cv_codex.py`）、`--valid-projects-only` 与按项目分文件夹 Markdown 导出（`_INDEX.md`）、有界分化时间衰减（`DEFAULT_DECAY_FLOOR` / `no_decay`）、长项目路径匹配（`<=512` 字符完整保留与跨平台基名兜底）、冷热三路等价与 `project`/`agent`/`since` 作用域过滤（及演进链叶子 `since`）、双向 MCP（`vault_memorize` 推翻链 / `vault_handoff` / 401 与旧版 404 回退保护）、`cv memory compile-rules`（哨兵保护/预算裁剪/`.bak-cv` 备份/HTTP 白名单校验）、账本 CSV/Markdown 导出、备份 ZIP CRC+SQLite 校验与路径穿越防护、审计 SQL 过滤、托盘 SHA-256 自更新、SWR 非阻塞缓存、DeepSeek Harness V4/Zstd/Cordis 全链路、整端全量批量会话迁移（`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`）、MCP 按需自选与卸载残留隔离、Skill 工作台（Diff 预览 / 路径安全移除 / 备份一键回滚 / `connected_only` 与自失效缓存）、HTTP 安全响应头与 IPv6 `[::1]` 守卫、`/stats` 与数据库迁移缓存、POST 413 限流与 gzip 压测——常驻索引与文件扫描回退必须结果一致；并在 **Codex / ChatGPT 桌面端**、**DeepSeek Harness Desktop**（MCP 工具调用、V4 压缩会话渲染、`/tdd` Skill 识别）、**Claude Code 2.1.181** 与 **Codex CLI 0.153.4** 完成真机实测；CI 另有控制台 JS 执行/单元回归（`S1-S8`、`MB1-MB5`、`MR1a-MR1d`、`B07`、`Q7`、`O4-O5`）、真实浏览器多视口显隐与布局探针（380–2560px 5 档视口 × 8 面板 40/40 零溢出）、27 模块纯标准库导入校验与安装包冒烟测试。
 
 ## 设计原则
 

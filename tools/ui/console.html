@@ -250,6 +250,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               <label class="sk-chk-inline" title="默认跳过 ZCode 已归档/已删会话（不含子代理）">
                 <input type="checkbox" id="mb-inc-arch" onchange="loadMigBatch()">包含已归档
               </label>
+              <label class="sk-chk-inline" title="仅保留本机真实存在的项目目录，自动过滤未关联工作区与 dist/tmp 等临时目录">
+                <input type="checkbox" id="mb-valid-proj" onchange="loadMigBatch()">仅有效项目目录
+              </label>
             </div>
             <div class="sk-bulk-bar">
               <button type="button" class="btn sm" onclick="mbSelectBatch('ready')">全选整端待迁</button>
@@ -274,13 +277,18 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 <!--__MIG_BATCH_TARGETS__-->
             </div>
             <div class="hint" id="mb-md-note" style="display:none;margin-top:8px">
-              Markdown 目标始终批量输出至 vault/outbox/brief-*.md，不写入任何会话目录。
+              Markdown 目标始终批量输出至 vault/outbox/，支持按项目拆分子目录。
             </div>
             <div class="mig-budget-row" id="mb-budget-row" style="display:none">
               <label for="mb-budget">单条简报预算</label>
               <select id="mb-budget" aria-label="批量 Markdown 简报预算">
 <!--__MIG_BATCH_BUDGETS__-->
               </select>
+            </div>
+            <div class="mb-filters" id="mb-group-proj-row" style="display:none;margin-top:6px">
+              <label class="sk-chk-inline" title="按项目拆分子目录并生成 _INDEX.md，可直接上传到 ChatGPT / Claude 网页版 Projects">
+                <input type="checkbox" id="mb-group-proj" checked onchange="_syncMbTargetUi()">按项目分文件夹导出（适合 ChatGPT 网页版 Projects）
+              </label>
             </div>
           </div>
         </div>

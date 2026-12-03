@@ -37,12 +37,12 @@
   "description": "把 Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等会话与 Skill 导出为供应商中立快照：双向迁移、深度检索、token 账本、双时态记忆、按需 MCP 后端。纯标准库零依赖，数据不出机器。",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Windows, Linux, macOS",
-  "softwareVersion": "0.15.3",
+  "softwareVersion": "0.16.0",
   "programmingLanguage": "Python",
   "runtimePlatform": "Python 3.9+ (pure stdlib) + SQLite",
   "license": "https://opensource.org/licenses/MIT",
   "codeRepository": "https://github.com/nghqqa/context-vault",
-  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.15.3/ContextVault.exe",
+  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.16.0/ContextVault.exe",
   "featureList": [
     "本地优先的内容寻址不可变 AI 会话与 Skill 快照资产库",
     "Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等多端双向迁移",
@@ -490,11 +490,11 @@ details.cl-item:not([open])::details-content{block-size:0}
   <!-- ============ Hero ============ -->
   <section class="hero" aria-label="简介">
     <div class="wrap">
-      <a class="badge" href="#changelog"><span class="dot" aria-hidden="true"></span>v0.15.3 · 静态面板纯本地多端账本 · /dashboard 路由补齐 · 暗色 AA 校准 · 全平台 6/6 CI 绿</a>
+      <a class="badge" href="#changelog"><span class="dot" aria-hidden="true"></span>v0.16.0 · Codex/ChatGPT 桌面端保留项目目录迁移 · 有效项目过滤 · 网页版按项目导出</a>
       <h1>换模型、换工具，<br>会话上下文<em>不再清零</em></h1>
       <p class="lede">Context Vault 把 AI 编程会话导出为<b>你自己机器上的中立快照</b>：内容寻址、不可变、带谱系。双向迁移、深度检索、token 账本、双时态记忆、MCP 后端——agent 来来去去，vault 一直在。</p>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.15.3/ContextVault.exe">
+        <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.16.0/ContextVault.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
           下载 Windows 托盘版 (.exe)
         </a>
@@ -507,7 +507,7 @@ details.cl-item:not([open])::details-content{block-size:0}
           GitHub 仓库
         </a>
       </div>
-      <p class="meta">v0.15.3 · Windows 精简单文件 (17.5 MB, 免配 Python · 内置原生 MCP) · 或 Python 3.9+ 纯标准库零依赖 · MIT 开源免费</p>
+      <p class="meta">v0.16.0 · Windows 精简单文件 (17.5 MB, 免配 Python · 内置原生 MCP) · 或 Python 3.9+ 纯标准库 27 模块零依赖 · MIT 开源免费</p>
     </div>
   </section>
 
@@ -532,8 +532,8 @@ details.cl-item:not([open])::details-content{block-size:0}
         </article>
         <article class="card">
           <div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8H19m0 0-3-3m3 3-3 3M19.5 16H5m0 0 3-3m-3 3 3 3"/></svg></div>
-          <h3>整端批量 + 双向会话与 Skill 迁移</h3>
-          <p>支持 <code>Codex ⇄ Claude Code</code>、Antigravity <code>.db</code>、DeepSeek Harness V4 <code>.jsonl.zstd</code> 与 ZCode 的单条及<b>整端全量批量迁移</b>（按源 Harness/项目/关键词盘点、自动跳过同源与已迁会话、单条容错与单次主库备份），以及跨端 <b>Skill 技能工作台</b>（unified diff 预览、安全移除及自动备份一键回滚）；默认 dry-run，支持五槽位 Markdown 简报。</p>
+          <h3>整端批量 + 桌面端保留目录与网页版导出</h3>
+          <p>支持 <code>Codex / ChatGPT 桌面端</code>保留项目目录直写（自动备份 4 个 SQLite 库）、<code>Codex ⇄ Claude Code</code>、Antigravity <code>.db</code>、DeepSeek Harness V4 <code>.jsonl.zstd</code> 与 ZCode 的单条及<b>整端全量批量迁移</b>（含有效项目目录过滤、自动去重与单条容错），以及 <b>Skill 技能工作台</b>与<b>按项目分文件夹 Markdown 导出</b>（<code>_INDEX.md</code>，适合 ChatGPT / Claude 网页版 Projects）。</p>
         </article>
         <article class="card">
           <div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7.5h8M8 11h8M8 14.5h5"/></svg></div>
@@ -641,17 +641,17 @@ details.cl-item:not([open])::details-content{block-size:0}
       <div class="sec-head">
         <span class="kicker">03 · 实测</span>
         <h2>真机验证记录</h2>
-        <p class="sub">2026-10-27 ~ 12-01 真机实测；与 docs/BENCHMARK.md、benchmarks/results 同源，不挑选、不修饰。</p>
+        <p class="sub">2026-10-27 ~ 12-03 真机实测；与 docs/BENCHMARK.md、benchmarks/results 同源，不挑选、不修饰。</p>
       </div>
       <div class="stats">
-        <div class="stat"><span class="v">276</span><span class="k">自动化单测 · 含有界衰减、跨端迁移、账本导出与纯本地运维</span></div>
+        <div class="stat"><span class="v">278</span><span class="k">自动化单测 · 含 Codex 桌面端保留目录、有效项目过滤与网页版分组导出</span></div>
         <div class="stat"><span class="v">-87<small>%</small></span><span class="k">千级快照索引体积（778.5 → 100.9 MiB）</span></div>
         <div class="stat"><span class="v">0.93</span><span class="k">Ours Recall@1（162 题基准 · Recall@5 1.0 · P95 1.0ms）</span></div>
         <div class="stat"><span class="v">0.0</span><span class="k">过期记忆入侵率（双时态冲突覆盖）</span></div>
         <div class="stat"><span class="v">162</span><span class="k">金标评测题 · 五维度 + 抗噪 / 流式消融</span></div>
-        <div class="stat"><span class="v">0</span><span class="k">第三方依赖 · 纯 Python 标准库</span></div>
+        <div class="stat"><span class="v">0</span><span class="k">第三方依赖 · 纯 Python 标准库（27 模块）</span></div>
       </div>
-      <p class="note">在 <strong>DeepSeek Harness Desktop</strong>（V4 <code>.jsonl.zstd</code> 迁移渲染 / Cordis MCP 工具调用 / <code>/tdd</code> Skill 识别）、<strong>Claude Code <code>2.1.181</code></strong> 与 <strong>Codex <code>0.153.4</code></strong> 完成真机实测；桥接读 / 写各覆盖 18 种 harness 格式。<strong>CodingVault-Bench</strong>：162 题五维度金标消融随仓库开源，<code>python benchmarks/run_bench.py</code> 一键复现，详见 <a href="https://github.com/nghqqa/context-vault/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>。</p>
+      <p class="note">在 <strong>Codex / ChatGPT Desktop (`0.173.0`)</strong>（141 条 Antigravity 会话 / 1,401 轮次 / 17 个项目目录原生直写与侧栏显示）、<strong>DeepSeek Harness Desktop</strong>（V4 <code>.jsonl.zstd</code> 迁移渲染 / Cordis MCP 工具调用 / <code>/tdd</code> Skill 识别）、<strong>Claude Code <code>2.1.181</code></strong> 与 <strong>Codex CLI <code>0.153.4</code></strong> 完成真机实测；桥接读 / 写各覆盖 18 种 harness 格式。<strong>CodingVault-Bench</strong>：162 题五维度金标消融随仓库开源，<code>python benchmarks/run_bench.py</code> 一键复现，详见 <a href="https://github.com/nghqqa/context-vault/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>。</p>
     </div>
   </section>
 
@@ -665,18 +665,18 @@ details.cl-item:not([open])::details-content{block-size:0}
       </div>
       <div class="dl-card">
         <div class="dl-info">
-          <div class="dl-head">Windows 绿色托盘版（免装 Python，双击即用）<span class="dl-tag">v0.15.3 · 17.5 MB</span></div>
-          <p class="dl-desc">精简单文件可执行程序，默认监听 <code>127.0.0.1:8791</code>（若端口被占用或落在 Windows 保留段，自动顺延 <code>18791</code> / <code>28791</code> 并经 <code>vault/serve.json</code> 供 MCP 自动发现）；内置热索引（有界衰减/<code>no_decay</code>、账本 CSV/MD 导出与纯本地运维日志）、<strong>原生免 Python 双向 MCP 服务（8 工具）</strong>、规则编译器、整端批量迁移、Skill 工作台、zip 备份校验及 <strong>SHA-256 托盘自动更新</strong>。</p>
+          <div class="dl-head">Windows 绿色托盘版（免装 Python，双击即用）<span class="dl-tag">v0.16.0 · 17.5 MB</span></div>
+          <p class="dl-desc">精简单文件可执行程序，默认监听 <code>127.0.0.1:8791</code>（若端口被占用或落在 Windows 保留段，自动顺延 <code>18791</code> / <code>28791</code> 并经 <code>vault/serve.json</code> 供 MCP 自动发现）；内置热索引（有界衰减/<code>no_decay</code>、账本 CSV/MD 导出与纯本地运维日志）、<strong>Codex / ChatGPT 桌面端保留项目目录迁移 &amp; 网页版按项目目录导出</strong>、<strong>原生免 Python 双向 MCP 服务（8 工具）</strong>、规则编译器、整端批量迁移、Skill 工作台、zip 备份校验及 <strong>SHA-256 托盘自动更新</strong>。</p>
         </div>
         <div class="dl-acts">
-          <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.15.3/ContextVault.exe">
+          <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.16.0/ContextVault.exe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
             下载 ContextVault.exe
           </a>
-          <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.15.3">Release 说明 &amp; SHA256</a>
+          <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.16.0">Release 说明 &amp; SHA256</a>
         </div>
       </div>
-      <p class="term-label" style="margin-top:0">命令行安装（Windows / Linux / macOS，纯 Python 3.9+ 标准库零依赖）</p>
+      <p class="term-label" style="margin-top:0">命令行安装（Windows / Linux / macOS，纯 Python 3.9+ 标准库 27 模块零依赖）</p>
       <div class="term">
         <div class="term-hd">
           <span class="term-title">shell · install &amp; launch</span>
@@ -690,8 +690,8 @@ details.cl-item:not([open])::details-content{block-size:0}
       <div class="term">
         <div class="term-hd"><span class="term-title">shell · dry-run &amp; migrate</span></div>
 <pre><span class="pr">$</span> cv migrate ~/.claude/transcripts/ses_xxx.jsonl --target codex  <span class="cm"># 产物先落 vault/outbox/</span>
-<span class="pr">$</span> cv import --agent claude --target codex                        <span class="cm"># 整端全量批量盘点与预演（去重/容错）</span>
-<span class="pr">$</span> cv import cv_xxxx --target dsh --apply                         <span class="cm"># --apply 写入 DSH V4 压缩会话并登记工作区</span></pre>
+<span class="pr">$</span> cv import --agent antigravity --target codex --valid-projects-only --apply  <span class="cm"># Codex/ChatGPT 桌面端保留项目目录直写</span>
+<span class="pr">$</span> cv import --agent antigravity --target markdown --valid-projects-only --group-by-project  <span class="cm"># ChatGPT/Claude 网页版按项目导出</span></pre>
       </div>
       <div class="privacy-row">
         <span class="pv"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>只读源文件 · 永不改写</span>
@@ -732,15 +732,47 @@ details.cl-item:not([open])::details-content{block-size:0}
           <button type="button" id="cl-toggle-all" class="cl-act" commandfor="cl-list" command="--toggle-all" aria-expanded="false">
             <span class="expand">全部展开</span><span class="collapse">全部收起</span>
           </button>
-          <span id="cl-count" class="cl-count" aria-live="polite">显示 17 / 17 个版本</span>
+          <span id="cl-count" class="cl-count" aria-live="polite">显示 18 / 18 个版本</span>
         </div>
       </div>
 
       <div id="cl-list" class="cl-list">
 
-        <details class="cl-item" id="v0.15.3" data-cats="ledger ui" open>
+        <details class="cl-item" id="v0.16.0" data-cats="migrate ui" open>
           <summary>
-            <span class="cl-ver latest">v0.15.3 <b>最新</b></span>
+            <span class="cl-ver latest">v0.16.0 <b>最新</b></span>
+            <span class="cl-title">Codex / ChatGPT 桌面端保留项目目录迁移 · 有效项目过滤 · Markdown 按项目文件夹导出</span>
+            <span class="cl-tags"><span class="cl-tag">迁移与 Skill</span><span class="cl-tag">界面与托盘</span></span>
+            <time datetime="2026-12-03">2026-12-03</time>
+          </summary>
+          <div class="cl-body">
+            <p class="cl-lead">把已真机跑通 141 条会话的跨端能力正式产品化：新增第 27 个纯标准库模块 <code>cv_codex.py</code>，写入 Codex / ChatGPT 桌面端时自动保留原属项目目录并完成 4 个 SQLite 库与侧栏双 ID 映射同步（先检运行进程并整批备份 1 次，纯 CLI 自动无损回退）；同时上线 <code>--valid-projects-only</code> 有效真实项目过滤与适合 ChatGPT / Claude 网页版 Projects 的按项目分文件夹 Markdown 导出（含 <code>_INDEX.md</code>）。</p>
+            <ul class="cl-pts">
+              <li><span class="cl-kind k-add">新增</span><span><b>Codex / ChatGPT 桌面端原生保留项目目录直写</b>（<code>tools/cv_codex.py</code> / <code>cv_migrate.py</code>）：自动识别 <code>~/.codex/state_5.sqlite</code>，写入前检测 <code>ChatGPT.exe</code> / <code>Codex</code> 进程并自动备份 4 个 SQLite 状态库，同步写出 <code>0.171+</code> 多轮 JSONL（剔除不兼容外部 tool_call 与 developer 注入）、精确字节偏移 <code>thread_history_1.sqlite</code>、<code>local_thread_catalog</code> 与 Electron 侧栏双 ID 映射；未装桌面端时自动无缝回退 <code>blocks_to_codex()</code>。</span></li>
+              <li><span class="cl-kind k-add">新增</span><span><b>有效项目目录过滤与 Antigravity 噪声标题清洗</b>（<code>--valid-projects-only</code> / <code>#mb-valid-proj</code>）：过滤空工作区、已删路径及 <code>dist</code>/<code>tmp</code>/<code>temp</code>/<code>build</code>/<code>node_modules</code> 等临时目录，跳过 <code>Analyzed ...</code> / <code>&lt;CONTEXT_SUMMARY&gt;</code> 等噪声前缀提取干净会话标题。</span></li>
+              <li><span class="cl-kind k-add">新增</span><span><b>Markdown 按项目分文件夹导出（适合 ChatGPT / Claude 网页版 Projects）</b>（<code>--group-by-project</code> / <code>#mb-group-proj</code>）：保持默认 <code>brief-*.md</code> 向后兼容的同时，支持按项目拆分子目录产出 <code>vault/outbox/projects/&lt;project&gt;/YYYY-MM-DD-*.md</code> 与 <code>_INDEX.md</code> 导航索引表。</span></li>
+              <li><span class="cl-kind k-opt">优化</span><span><b>Web 控制台批量工作台、JS 单测（MB5）与 27 模块发布流水线</b>（<code>console.html</code> / <code>console_migrate.js</code> / <code>check_console_js.py</code> / <code>tests/test_v016_codex_desktop.py</code>）：新增桌面端备份回执显示与溢出修复，<code>27</code> 个纯 stdlib 模块全部通过正反序导入与全平台 CI。</span></li>
+            </ul>
+            <div class="cl-metrics">
+              <span class="cl-m">pytest 278 passed</span>
+              <span class="cl-m">27 模块零三方依赖</span>
+              <span class="cl-m">JS 单元含 MB1-MB5 通过</span>
+              <span class="cl-m">5 档视口 × 8 面板 40/40 零溢出</span>
+              <span class="cl-m">Exe 17.49 MiB (18,339,770 B)</span>
+            </div>
+            <div class="cl-links">
+              <a href="https://github.com/nghqqa/context-vault/releases/tag/v0.16.0">GitHub Release</a>
+              <a href="https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.16.0.md">完整发布说明</a>
+              <a href="https://github.com/nghqqa/context-vault/compare/v0.15.3...v0.16.0">代码对比</a>
+              <a href="https://github.com/nghqqa/context-vault/releases/download/v0.16.0/ContextVault.exe">下载 .exe</a>
+              <button type="button" class="cl-copy-link" data-hash="#v0.16.0">复制版本链接</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="cl-item" id="v0.15.3" data-cats="ledger ui">
+          <summary>
+            <span class="cl-ver">v0.15.3</span>
             <span class="cl-title">静态面板纯本地多端账本 · GET /dashboard 路由补齐 · 暗色 AA 对比度校准 · 官网 WebP 实拍截图</span>
             <span class="cl-tags"><span class="cl-tag">账本与 MCP</span><span class="cl-tag">界面与托盘</span></span>
             <time datetime="2026-12-01">2026-12-01</time>
@@ -1246,8 +1278,8 @@ details.cl-item:not([open])::details-content{block-size:0}
 
 <footer>
   <div class="wrap foot-in">
-    <div>Context Vault v0.15.3 · 完全免费 · 代码 MIT · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a></div>
-    <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.15.3/ContextVault.exe">下载 Windows 托盘版</a> · <a href="#changelog">更新日志</a> · <a href="https://github.com/nghqqa/context-vault/releases.atom">Atom 订阅</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文手册</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md">English Guide</a> · <a href="https://github.com/nghqqa/context-vault">GitHub</a> · <a href="https://github.com/nghqqa/context-vault/releases">Releases</a> · <a href="https://raw.githubusercontent.com/nghqqa/context-vault/main/llms.txt">llms.txt</a></div>
+    <div>Context Vault v0.16.0 · 完全免费 · 代码 MIT · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a></div>
+    <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.16.0/ContextVault.exe">下载 Windows 托盘版</a> · <a href="#changelog">更新日志</a> · <a href="https://github.com/nghqqa/context-vault/releases.atom">Atom 订阅</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文手册</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md">English Guide</a> · <a href="https://github.com/nghqqa/context-vault">GitHub</a> · <a href="https://github.com/nghqqa/context-vault/releases">Releases</a> · <a href="https://raw.githubusercontent.com/nghqqa/context-vault/main/llms.txt">llms.txt</a></div>
   </div>
 </footer>
 

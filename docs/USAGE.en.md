@@ -9,7 +9,7 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
 ## 1. 3-Minute Quick Start
 
 ### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.5 MB)
-1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.15.3/ContextVault.exe) from [GitHub Releases (v0.15.3)](https://github.com/nghqqa/context-vault/releases/tag/v0.15.3) and optionally verify via `SHA256SUMS.txt`:
+1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.16.0/ContextVault.exe) from [GitHub Releases (v0.16.0)](https://github.com/nghqqa/context-vault/releases/tag/v0.16.0) and optionally verify via `SHA256SUMS.txt`:
    ```powershell
    certutil -hashfile ContextVault.exe SHA256
    ```
@@ -55,12 +55,14 @@ cv export ~/.claude/transcripts/ses_xxx.jsonl --redact  # redact API keys / JWTs
 Migrations are **dry-run by default** (written to `vault/outbox/`). Pass `--apply` only when ready to write into the target agent's live directory.
 ```bash
 cv migrate ~/.claude/transcripts/ses_xxx.jsonl --target codex      # preview + outbox
-cv import cv_xxxx --target codex --apply                           # write into Codex sessions
+cv import cv_xxxx --target codex --apply                           # write into Codex CLI or project-aware Codex / ChatGPT Desktop (close Desktop app first)
+cv import --agent antigravity --target codex --valid-projects-only --apply  # batch write real project dirs into Codex Desktop (auto-backups state once)
 cv import cv_xxxx --target dsh --apply                             # write DSH V4 .jsonl.zstd + workspace registration
 cv import cv_xxxx --target markdown --budget-tokens 4000           # 5-slot utility handoff brief
+cv import --agent antigravity --target markdown --valid-projects-only --group-by-project  # export per-project folders + _INDEX.md for ChatGPT/Claude Web Projects
 cv import --agent claude --target codex                            # full-harness batch dry-run (add --no-skip-migrated --apply to force overwrite)
 ```
-In the Web Console **Migrate (`3`)** tab, switch between **Single Session** and **Full-Harness Batch** (filter by source harness/project/query, auto-skip same-origin & already-migrated sessions recorded in `migrations.jsonl`, isolate per-session failures, and export all matching sessions beyond the 300-row UI preview limit); selecting **Markdown** lets you choose a token budget (`2K / 4K / 8K / Unlimited`) and copy the generated handoff brief in one click.
+In the Web Console **Migrate (`3`)** tab, switch between **Single Session** and **Full-Harness Batch** (filter by source harness/project/query or **仅有效项目目录** `valid_projects=1`, auto-skip same-origin & already-migrated sessions recorded in `migrations.jsonl`, automatically preserve project directories when Codex / ChatGPT Desktop is installed, isolate per-session failures, and export all matching sessions beyond the 300-row UI preview limit); selecting **Markdown** lets you choose a token budget (`2K / 4K / 8K / Unlimited`), copy briefs in one click, or group outputs by project folder (`--group-by-project`) for ChatGPT / Claude Web Projects.
 
 ### Cross-Agent Skill Workbench (`SKILL.md` Packages)
 ```bash

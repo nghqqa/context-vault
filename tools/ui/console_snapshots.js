@@ -289,7 +289,7 @@ function agyTargetLabel(t){
   if(t==="antigravity")return "Antigravity conversations 目录（需重启 Antigravity 生效）";
   if(t==="zcode")return "ZCode 主数据库（写回前自动备份，需重启 ZCode 生效）";
   if(t==="dsh")return "DeepSeek Harness 会话目录（~/.dsh/sessions + workspace.json）";
-  if(t==="codex")return "Codex 会话目录";
+  if(t==="codex")return "Codex / ChatGPT 桌面端（保留项目目录 · 写入前自动备份，请先关闭桌面端）";
   if(t==="claude")return "Claude Code projects 目录";
   return t+" 会话目录";
 }
@@ -297,6 +297,7 @@ function agyApplyHint(t){
   if(t==="antigravity")return "已写入 conversations 目录，完全重启 Antigravity 生效";
   if(t==="zcode")return "已写回 ZCode 主库（已自动备份），完全重启 ZCode 生效";
   if(t==="dsh")return "已写入 ~/.dsh/sessions 并登记工作区，刷新或重启 DeepSeek Harness 生效";
+  if(t==="codex")return "已写入 Codex / ChatGPT 桌面端并保留项目目录（已自动备份），重新打开 ChatGPT / Codex 即可在左侧项目列表查看";
   return "已写入目标原生会话目录";
 }
 async function agySyncPreview(){

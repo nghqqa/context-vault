@@ -843,6 +843,7 @@ def _get_migrate_batch(h, ctx: _ServerCtx, q: dict):
             include_archived=q.get("archived") in ("1", "true"),
             include_subagents=q.get("subagents") in ("1", "true"),
             skip_migrated=skip_raw not in ("0", "false", "no"),
+            valid_projects_only=q.get("valid_projects") in ("1", "true"),
             limit=lim,
         )
     except (_cv().BadMigrateTarget, ValueError) as e:
@@ -946,6 +947,10 @@ def _post_migrate(h, ctx: _ServerCtx, body: dict):
 
 
 def _post_migrate_project(h, ctx: _ServerCtx, body: dict):
+    from contextlib import ExitStack
+    import cv_codex
+    import cv_migrate
+
     proj = str(body.get("project") or "").strip()
     if not proj:
         return h._json({"error": "missing project: 需要 project 参数"}, 400)
@@ -961,10 +966,29 @@ def _post_migrate_project(h, ctx: _ServerCtx, body: dict):
     if not items:
         return h._json({"error": f"未找到项目的顶层主对话: {proj}"}, 404)
     apply_flag = bool(body.get("apply")) and target in ("codex", "claude", "antigravity", "zcode", "dsh")
+    group_proj = bool(body.get("group_by_project")) and target.lower() == "markdown"
+    use_cd = bool(target == "codex" and apply_flag and cv_codex.has_codex_desktop())
+    codex_backup_name = None
     results = []
     try:
-        for it in items:
-            results.append(_cv().do_import(ctx.vault, it["id"], target, apply_flag))
+        with ExitStack() as stack:
+            if apply_flag:
+                stack.enter_context(ctx._write_lock)
+            codex_ctx = stack.enter_context(cv_codex.CodexDesktopSession(ctx.vault)) if use_cd else None
+            if codex_ctx is not None:
+                codex_backup_name = codex_ctx.backup_name
+            for it in items:
+                kw = {}
+                if group_proj:
+                    kw["group_by_project"] = True
+                if codex_ctx is not None:
+                    kw["codex_ctx"] = codex_ctx
+                results.append(_cv().do_import(ctx.vault, it["id"], target, apply_flag, **kw))
+        if group_proj and results:
+            cv_migrate._write_project_index_mds(
+                ctx.vault,
+                [{**it, "dest": r["dest"]} for it, r in zip(items, results) if r.get("dest")],
+            )
     except _cv().SnapshotNotFound as e:
         return h._json({"error": str(e)}, 404)
     except _cv().BadMigrateTarget as e:
@@ -973,7 +997,9 @@ def _post_migrate_project(h, ctx: _ServerCtx, body: dict):
         _cv().record_ops_event(ctx.vault, "migrate", f"project→{target}", f"{proj} ({len(results)} 条)")
     h._json({
         "project": proj, "target": target, "applied": apply_flag,
-        "count": len(results), "dest_dir": str(Path(results[0]["dest"]).parent),
+        "codex_backup": codex_backup_name,
+        "count": len(results),
+        "dest_dir": str(cv_codex.codex_home()) if use_cd else str(Path(results[0]["dest"]).parent),
         "files": [r["dest"] for r in results], "total_lines": sum(r["lines"] for r in results),
     })
 
@@ -1194,6 +1220,8 @@ def _post_migrate_batch(h, ctx: _ServerCtx, body: dict):
         include_archived=bool(body.get("archived")),
         include_subagents=bool(body.get("subagents")),
         skip_migrated=bool(body.get("skip_migrated", True)),
+        valid_projects_only=bool(body.get("valid_projects_only")),
+        group_by_project=bool(body.get("group_by_project")),
         strip_thinking=bool(body.get("strip_thinking")),
         budget_tokens=bt,
         limit=lim,
