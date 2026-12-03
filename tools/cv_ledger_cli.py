@@ -97,7 +97,7 @@ def owned_stats(vault: Path) -> dict:
         versions = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
         rows = conn.execute(
             f"SELECT agent, source_format, tokens_in, tokens_out, cache_read, cache_write,"
-            f" total_tokens, migration_baseline FROM snapshots WHERE {leaf}"
+            f" total_tokens, originator, migration_baseline FROM snapshots WHERE {leaf}"
         ).fetchall()
     finally:
         conn.close()
@@ -108,7 +108,8 @@ def owned_stats(vault: Path) -> dict:
             int(r[k] or 0)
             for k in ("tokens_in", "tokens_out", "cache_read", "cache_write", "total_tokens")
         )
-        if r["migration_baseline"]:
+        desktop = r["source_format"] == "codex-rollout" and r["originator"] == "Codex Desktop"
+        if r["migration_baseline"] and not desktop:
             try:
                 b = json.loads(r["migration_baseline"]) or {}
             except ValueError:

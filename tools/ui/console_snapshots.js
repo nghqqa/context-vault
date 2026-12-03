@@ -414,7 +414,7 @@ async function quickExportConv(btn){
       '<div class="rt">'+GOOD+(r.applied?'已导入单条对话到真实会话目录「':'已导出单条对话「')+esc(title.slice(0,40))+'」→ '+esc(tgt)+'</div>'+
       '<div class="path-row"><span class="hint">文件:</span><span class="mono" style="word-break:break-all">'+esc(r.dest||"")+'</span>'+
       '<button class="btn sm" data-v="'+esc(r.dest||"")+'" onclick="copyData(this,\'已复制文件路径\')">复制路径</button></div>'+
-      '<div class="hint">'+num(r.lines||0)+' 行'+(r.dropped?' · 丢弃未配对 tool_result ×'+num(r.dropped):'')+
+      '<div class="hint">'+num(r.lines||0)+' 行'+esc(migLossReceipt(r))+
       (r.applied?' · '+agyApplyHint(tgt):'')+'</div>',false);
     toast((r.applied?"已写入 → ":"已导出 → ")+tgt);
   }catch(e){
@@ -443,7 +443,8 @@ async function quickExportProj(btn){
       '<div class="rt">'+GOOD+(r.applied?'已批量导入项目「':'已批量导出项目「')+esc(name)+'」共 '+num(r.count||0)+' 条主对话 → '+esc(tgt)+'</div>'+
       '<div class="path-row"><span class="hint">输出目录:</span><span class="mono" style="word-break:break-all">'+esc(r.dest_dir||"")+'</span>'+
       '<button class="btn sm" data-v="'+esc(r.dest_dir||"")+'" onclick="copyData(this,\'已复制输出目录\')">复制目录</button></div>'+
-      '<div class="hint">共 '+num(r.total_lines||0)+' 行 · '+(r.applied?agyApplyHint(tgt):'产物已全部落入 vault/outbox/')+'</div>',false);
+      '<div class="hint">共 '+num(r.total_lines||0)+' 行 · '+(r.applied?agyApplyHint(tgt):'产物已全部落入 vault/outbox/')+'</div>'+
+      (r.issues||[]).map(it=>'<div class="hint">'+esc(it.id)+' · '+esc(it.error)+'</div>').join(""),false);
     toast((r.applied?"已导入项目「":"已导出项目「")+name+"」×"+num(r.count||0));
   }catch(e){
     showTreeExportRes('<div class="rt">'+ERRIC+'批量导出失败</div><div class="hint">'+esc(e.message)+'</div>',true);

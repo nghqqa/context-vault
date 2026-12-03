@@ -8,12 +8,14 @@
 - .codex-global-state.sqlite: Electron 侧边栏双 ID 映射与展开状态
 - session_index.jsonl & vault/migrations.jsonl
 
-未检测到 state_5.sqlite 或 dry-run 模式自动由上层回退为纯 rollout 导出。
+未检测到 state_5.sqlite 时使用 CLI rollout。桌面端预演与写入共用转换规则。
 """
 
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
+from contextlib import ExitStack, closing
 import hashlib
 import json
 import os
@@ -21,11 +23,12 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
 
-from cv_core import cv_mod as _cv
+from cv_core import BadMigrateTarget, cv_mod as _cv, writer_lock
 
 CLI_VERSION = "0.171.0-alpha.13.2"
 ORIGINATOR = "Codex Desktop"
@@ -192,31 +195,35 @@ def check_codex_desktop_running(home: Path | None = None) -> list[str]:
     return found
 
 
+class MigrationConflict(BadMigrateTarget):
+    """Target history may have changed independently of the source."""
+
+
+def _copy_database(source: Path, dest: Path) -> None:
+    with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(dest)) as dst:
+        src.backup(dst)
+
+
 def backup_codex_desktop(vault: Path, home: Path | None = None) -> str:
     """备份 Codex Desktop 核心 SQLite 状态库与会话索引至 vault/backups/。"""
     src_home = home if home is not None else codex_home()
     broot = vault / "backups"
     broot.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    bdir = broot / f"codex-import-backup-{stamp}"
-    if bdir.exists():
-        bdir = broot / f"codex-import-backup-{stamp}-{os.getpid()}"
-    bdir.mkdir(parents=True, exist_ok=True)
+    bdir = Path(tempfile.mkdtemp(prefix=f"codex-import-backup-{stamp}-", dir=broot))
 
     for rel in _BACKUP_TARGETS:
-        candidates = [rel]
-        if rel.endswith((".sqlite", ".db")):
-            candidates.extend([f"{rel}-wal", f"{rel}-shm"])
-        for c_rel in candidates:
-            sp = src_home / c_rel
-            if sp.is_file():
-                dp = bdir / c_rel
-                dp.parent.mkdir(parents=True, exist_ok=True)
+        sp, dp = src_home / rel, bdir / rel
+        if sp.is_file():
+            dp.parent.mkdir(parents=True, exist_ok=True)
+            if rel.endswith((".sqlite", ".db")):
+                _copy_database(sp, dp)
+            else:
                 shutil.copy2(sp, dp)
     return bdir.name
 
 
-def extract_turns(env: dict, default_ts: float) -> tuple[list[dict], int, float, float]:
+def extract_turns(env: dict, default_ts: float) -> tuple[list[dict], dict, float, float]:
     """从快照提取干净的多轮 (user, assistants[]) 结构（过滤 developer 与外部工具块）。"""
     import cv_migrate
 
@@ -229,6 +236,7 @@ def extract_turns(env: dict, default_ts: float) -> tuple[list[dict], int, float,
         updated_ts = created_ts
 
     events: list[tuple[str, str, float]] = []
+    losses = Counter()
     cur_ts = created_ts
     for b in live:
         if b.get("ts"):
@@ -238,15 +246,22 @@ def extract_turns(env: dict, default_ts: float) -> tuple[list[dict], int, float,
             role = b.get("role")
             txt = (b.get("content") or "").strip()
             if not txt or role == "developer":
+                losses["developer" if role == "developer" else "empty text"] += 1
                 continue
             if role in ("user", "assistant"):
                 events.append((role, txt, cur_ts))
+            else:
+                losses[f"text:{role}"] += 1
         elif bt == "agent_message":
             txt = (b.get("content") or "").strip()
             if txt:
                 author = b.get("author") or "agent"
                 recipient = b.get("recipient") or "user"
                 events.append(("assistant", f"[{author} → {recipient}] {txt}", cur_ts))
+            else:
+                losses["empty agent_message"] += 1
+        else:
+            losses[str(bt or "unknown")] += 1
 
     if comp_summary and comp_summary.strip():
         prefix = f"[context-vault 迁移摘要] 此前会话经过压缩, 摘要如下:\n\n{comp_summary.strip()}"
@@ -279,8 +294,30 @@ def extract_turns(env: dict, default_ts: float) -> tuple[list[dict], int, float,
     if cur_turn is not None:
         turns.append(cur_turn)
 
-    total_msgs = sum(1 + len(t["assistants"]) for t in turns)
-    return turns, total_msgs, created_ts, updated_ts
+    return turns, dict(losses), created_ts, updated_ts
+
+
+def desktop_preview(vault: Path, env: dict, tid: str) -> dict:
+    turns, losses, start, end = extract_turns(env, _parse_ts(env.get("created_at"), time.time()))
+    cwd = norm_cwd(env["capture"].get("cwd")) or str(Path.cwd())
+    raw, lines, _, _ = build_desktop_rollout(env, tid, cwd, turns, start, end)
+    dest = vault / "outbox" / f"rollout-desktop-{tid}.jsonl"
+    _atomic_bytes(dest, raw)
+    return {"dest": str(dest), "new_sid": tid, "applied": False, "lines": lines,
+            "dropped": sum(losses.values()), "dropped_by_type": losses}
+
+
+def _atomic_bytes(dest: Path, raw: bytes) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".cv-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def build_desktop_rollout(
@@ -592,10 +629,9 @@ def _set_json_setting(conn: sqlite3.Connection, scope: str, key: str, val) -> No
 class CodexDesktopSession:
     """可复用的 Codex Desktop 状态写入上下文（支持整批只检查一次、仅备份一次、原子提交）。"""
 
-    def __init__(self, vault: Path, *, home: Path | None = None, skip_backup: bool = False):
+    def __init__(self, vault: Path, *, home: Path | None = None):
         self.vault = Path(vault)
         self.home = Path(home) if home is not None else codex_home()
-        self.skip_backup = bool(skip_backup)
         self.backup_name: str | None = None
         self.imported_count = 0
 
@@ -637,8 +673,11 @@ class CodexDesktopSession:
 
         self._proj_cache: dict[str, tuple[str, str]] = {}
         self._session_index_updates: dict[str, dict] = {}
-        self._existing_mig_pairs: set[tuple[str, str]] = set()
+        self._receipts: dict[str, dict] = {}
         self._new_migrations: list[str] = []
+        self._resources = ExitStack()
+        self._staged: dict[Path, tuple[Path, str | None]] = {}
+        self._pending = self.home / ".context-vault-import-pending.json"
 
     def __enter__(self) -> "CodexDesktopSession":
         c = _cv()
@@ -652,13 +691,20 @@ class CodexDesktopSession:
                 + ")，请先完全关闭桌面端再执行写入，避免覆盖 SQLite 状态"
                 "（或在确知安全时设置环境变量 CV_ALLOW_RUNNING_CODEX=1）"
             )
-        if not self.skip_backup:
-            self.backup_name = backup_codex_desktop(self.vault, self.home)
-
         try:
+            self._resources.enter_context(writer_lock(self.home / ".context-vault-import-lock.sqlite"))
+            if self._pending.exists():
+                raise BadMigrateTarget(f"上次迁移中断，请先核对恢复清单: {self._pending}")
             self._open_all()
+            for conn in (self.st_conn, self.th_conn, self.cdb_conn, self.gs_conn):
+                if conn is not None and not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
+            self.backup_name = backup_codex_desktop(self.vault, self.home)
+            self._backup = self.vault / "backups" / self.backup_name
+            self._stage = Path(self._resources.enter_context(tempfile.TemporaryDirectory(dir=self._backup)))
         except Exception:
             self._close_all()
+            self._resources.close()
             raise
         return self
 
@@ -776,7 +822,7 @@ class CodexDesktopSession:
                     src = str(e.get("source") or "").strip()
                     dest = str(e.get("dest") or "").strip()
                     if src and dest:
-                        self._existing_mig_pairs.add((src, dest))
+                        self._receipts[dest] = e
                 except ValueError:
                     pass
 
@@ -804,7 +850,6 @@ class CodexDesktopSession:
         else:
             server_pid = self._existing_roots.get(key) or _det_uuid4(f"codex-project:{key}")
             legacy_pid = self._existing_legacy_by_path.get(key) or _det_uuid4(f"codex-legacy-project:{key}")
-            self._proj_cache[key] = (server_pid, legacy_pid)
 
         pname = Path(cwd).name or cwd
 
@@ -835,7 +880,6 @@ class CodexDesktopSession:
                 "INSERT OR IGNORE INTO project_roots(project_id, position, path) VALUES(?, 0, ?)",
                 (server_pid, cwd),
             )
-            self._existing_roots.setdefault(key, server_pid)
 
         if self._has_idempotency_tbl:
             self.st_conn.execute(
@@ -844,6 +888,11 @@ class CodexDesktopSession:
                 (legacy_pid, server_pid, c_ms),
             )
 
+        return server_pid, legacy_pid
+
+    def _remember_project(self, cwd, c_ms, u_ms, server_pid, legacy_pid):
+        key = cwd.lower()
+        pname = Path(cwd).name or cwd
         if self._has_gs_settings:
             if legacy_pid not in self._local_projs or not isinstance(self._local_projs[legacy_pid], dict):
                 self._local_projs[legacy_pid] = {
@@ -874,9 +923,27 @@ class CodexDesktopSession:
                 self._saved_roots.append(cwd)
                 self._saved_roots_lower.add(key)
 
-        return server_pid, legacy_pid
+        self._proj_cache[key] = (server_pid, legacy_pid)
 
-    def import_one(
+    def import_one(self, env: dict, sid: str, session_id: str, *, summary_title: str = "") -> dict:
+        connections = [c for c in (self.st_conn, self.th_conn, self.cdb_conn, self.gs_conn) if c is not None]
+        for conn in connections:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            conn.execute("SAVEPOINT import_thread")
+        counters = self._next_pos, self._obs_seq, self._max_upd
+        try:
+            return self._import_one(env, sid, session_id, summary_title=summary_title)
+        except Exception:
+            self._next_pos, self._obs_seq, self._max_upd = counters
+            for conn in connections:
+                conn.execute("ROLLBACK TO import_thread")
+            raise
+        finally:
+            for conn in connections:
+                conn.execute("RELEASE import_thread")
+
+    def _import_one(
         self,
         env: dict,
         sid: str,
@@ -890,7 +957,7 @@ class CodexDesktopSession:
         cwd = norm_cwd(cap.get("cwd")) or norm_cwd(str(Path.cwd()))
         tid = str(session_id)
         fallback_ts = _parse_ts(env.get("created_at"), time.time())
-        turns, _msg_cnt, created_ts, updated_ts = extract_turns(env, fallback_ts)
+        turns, losses, created_ts, updated_ts = extract_turns(env, fallback_ts)
         c_sec, u_sec = int(created_ts), int(updated_ts)
         c_ms, u_ms = int(created_ts * 1000), int(updated_ts * 1000)
         self._max_upd = max(self._max_upd, float(updated_ts))
@@ -906,8 +973,6 @@ class CodexDesktopSession:
         if not title_str:
             title_str = "迁移会话"
 
-        server_pid, legacy_pid = self._ensure_project(cwd, c_ms, u_ms)
-
         sessions_root = self.home / "sessions"
         existing_rollouts = (
             sorted(sessions_root.glob(f"*/*/*/rollout-*-{tid}.jsonl"))
@@ -920,14 +985,18 @@ class CodexDesktopSession:
             day = dt.datetime.fromtimestamp(created_ts)
             fname_ts = day.strftime("%Y-%m-%dT%H-%M-%S")
             dest = sessions_root / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}" / f"rollout-{fname_ts}-{tid}.jsonl"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-
         raw_bytes, next_ord, db_turns, db_items = build_desktop_rollout(
             env, tid, cwd, turns, created_ts, updated_ts, self._creator_uid, self._creator_acc
         )
-        tmp_dest = dest.with_name(f".{dest.name}.tmp-{os.getpid()}")
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        norm_dest = _cv()._norm_path(dest)
+        previous = self._receipts.get(norm_dest, {})
+        original = hashlib.sha256(dest.read_bytes()).hexdigest() if dest.is_file() else None
+        if tid in self._session_index_updates or (original and original not in (previous.get("sha256"), digest)):
+            raise MigrationConflict(f"迁移冲突，目标会话已续写或旧记录缺少可验证的校验值，已保留: {dest}")
+        tmp_dest = self._stage / f"{tid}.jsonl"
         tmp_dest.write_bytes(raw_bytes)
-        os.replace(tmp_dest, dest)
+        server_pid, legacy_pid = self._ensure_project(cwd, c_ms, u_ms)
 
         model_name = cap.get("model") or "gpt-6.1-sol"
         full_cols = {
@@ -1037,6 +1106,8 @@ class CodexDesktopSession:
                 (tid, disp_name, float(c_sec), float(u_sec), cwd, self._obs_seq, float(u_sec), server_pid),
             )
 
+        self._remember_project(cwd, c_ms, u_ms, server_pid, legacy_pid)
+        self._staged[dest] = (tmp_dest, original)
         if self._has_gs_settings:
             self._t_assignments[tid] = {"projectKind": "local", "projectId": legacy_pid}
             self._t_host_ids[tid] = "local"
@@ -1047,24 +1118,14 @@ class CodexDesktopSession:
             "updated_at": _iso_z(updated_ts),
         }
 
-        norm_dest = _cv()._norm_path(dest)
-        if (sid, norm_dest) not in self._existing_mig_pairs:
-            self._existing_mig_pairs.add((sid, norm_dest))
-            st = env.get("stats") or {}
-            base = (
-                {
-                    k: st.get(k, 0)
-                    for k in ("tokens_in", "tokens_out", "cache_read", "cache_write", "total_tokens")
-                }
-                if st.get("usage_events")
-                else None
-            )
+        if previous.get("source") != sid or previous.get("sha256") != digest:
             self._new_migrations.append(
                 json.dumps(
                     {
                         "dest": norm_dest,
                         "source": sid,
-                        "baseline": base,
+                        "baseline": None,
+                        "sha256": digest,
                         "at": _cv().now_iso(),
                         "target": "codex",
                     },
@@ -1075,7 +1136,8 @@ class CodexDesktopSession:
         self.imported_count += 1
         return {
             "lines": next_ord,
-            "dropped": 0,
+            "dropped": sum(losses.values()),
+            "dropped_by_type": losses,
             "dest": str(dest),
             "new_sid": tid,
             "applied": True,
@@ -1087,9 +1149,11 @@ class CodexDesktopSession:
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         try:
             if exc_type is None and self.imported_count > 0:
-                self._commit_all()
+                with writer_lock(self.vault / ".migration-lock.sqlite"):
+                    self._commit_all()
         finally:
             self._close_all()
+            self._resources.close()
 
     def _commit_all(self) -> None:
         now_ms = int(time.time() * 1000)
@@ -1139,10 +1203,12 @@ class CodexDesktopSession:
                 self._saved_roots,
             )
 
-        for conn in (self.st_conn, self.th_conn, self.cdb_conn, self.gs_conn):
-            if conn is not None:
-                conn.commit()
-
+        files = {}
+        for dest, (staged, original) in self._staged.items():
+            current = hashlib.sha256(dest.read_bytes()).hexdigest() if dest.exists() else None
+            if current != original:
+                raise MigrationConflict(f"迁移冲突，准备期间目标已改变，已保留: {dest}")
+            files[dest] = (staged, self._backup / dest.relative_to(self.home))
         if self._session_index_updates:
             si_path = self.home / "session_index.jsonl"
             si_lines: list[str] = []
@@ -1159,12 +1225,56 @@ class CodexDesktopSession:
                     si_lines.append(ln)
             for obj in self._session_index_updates.values():
                 si_lines.append(json.dumps(obj, ensure_ascii=False))
-            _cv().atomic_write_text(si_path, "\n".join(si_lines) + "\n")
+            stage_index = self._stage / "index"
+            stage_index.write_bytes(("\n".join(si_lines) + "\n").encode("utf-8"))
+            files[si_path] = (stage_index, self._backup / "session_index.jsonl")
 
         if self._new_migrations:
             mig_path = self.vault / "migrations.jsonl"
-            with mig_path.open("a", encoding="utf-8") as fh:
-                fh.write("\n".join(self._new_migrations) + "\n")
+            stage_receipts = self._stage / "receipts"
+            previous = mig_path.read_bytes() if mig_path.exists() else b""
+            separator = b"\n" if previous and not previous.endswith(b"\n") else b""
+            stage_receipts.write_bytes(previous + separator + ("\n".join(self._new_migrations) + "\n").encode("utf-8"))
+            files[mig_path] = (stage_receipts, self._backup / "vault-migrations.jsonl")
+
+        preimages = {}
+        for dest, (_, backup) in files.items():
+            if dest.is_file():
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, backup)
+                preimages[dest] = backup
+            else:
+                preimages[dest] = None
+        manifest = {"backup": str(self._backup.resolve()), "vault": str(self.vault.resolve()),
+                    "files": {str(p.resolve()): str(b.resolve()) if b else None for p, b in preimages.items()}}
+        _cv().atomic_write_text(self._pending, json.dumps(manifest, ensure_ascii=False), fsync=True)
+        published, committed = [], []
+        try:
+            for dest, (staged, _) in files.items():
+                _atomic_bytes(dest, staged.read_bytes())
+                published.append(dest)
+            databases = (("state_5.sqlite", self.st_conn), ("thread_history_1.sqlite", self.th_conn),
+                         ("sqlite/codex.db", self.cdb_conn), (".codex-global-state.sqlite", self.gs_conn))
+            for rel, conn in databases:
+                if conn is not None:
+                    conn.commit()
+                    committed.append(rel)
+            self._pending.unlink()
+        except BaseException:
+            self._close_all()
+            try:
+                for rel in committed:
+                    _copy_database(self._backup / rel, self.home / rel)
+                for dest in reversed(published):
+                    backup = preimages[dest]
+                    if backup is None:
+                        dest.unlink(missing_ok=True)
+                    else:
+                        _atomic_bytes(dest, backup.read_bytes())
+                self._pending.unlink(missing_ok=True)
+            except Exception as recovery_error:
+                raise BadMigrateTarget(f"迁移恢复未完成，保留了备份及恢复清单: {self._pending}") from recovery_error
+            raise
 
     def _close_all(self) -> None:
         for attr in ("st_conn", "th_conn", "cdb_conn", "gs_conn"):
@@ -1184,11 +1294,10 @@ def import_to_codex_desktop(
     session_id: str,
     *,
     summary_title: str = "",
-    skip_backup: bool = False,
     batch: CodexDesktopSession | None = None,
 ) -> dict:
     """向 Codex / ChatGPT 桌面端导入单条或复用批次上下文导入会话。"""
     if batch is not None:
         return batch.import_one(env, sid, session_id, summary_title=summary_title)
-    with CodexDesktopSession(vault, skip_backup=skip_backup) as ctx:
+    with CodexDesktopSession(vault) as ctx:
         return ctx.import_one(env, sid, session_id, summary_title=summary_title)

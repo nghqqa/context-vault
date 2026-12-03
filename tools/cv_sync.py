@@ -101,7 +101,8 @@ def sync_one(conn, vault: Path, path: Path, migrations=None, debounce=False) -> 
     m = (migrations or {}).get(_norm_path(path))
     if m:  # --apply 迁移副本: 标注来源与首版用量基线 (lineage 不进内容哈希, 链上每版都带)
         envelope["lineage"]["migrated_from"] = m.get("source")
-        if m.get("baseline"):
+        desktop = fmt == "codex-rollout" and envelope["capture"].get("originator") == "Codex Desktop"
+        if m.get("baseline") and not desktop:
             envelope["lineage"]["migration_baseline"] = m["baseline"]
     sid = c.snapshot_id(envelope)
     if row and row["snapshot_id"]:

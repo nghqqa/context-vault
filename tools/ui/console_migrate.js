@@ -130,11 +130,20 @@ function targetLossNote(t){
   if(t==="claude")return "Claude Code 目标：developer 注入块被过滤；未配对 tool_result 逐条计数进迁移报告。";
   return "";
 }
+function migLossReceipt(result){
+  if(!result.dropped)return " · 无丢弃";
+  const detail=Object.entries(result.dropped_by_type||{}).map(([kind,n])=>kind+" ×"+num(n)).join(", ");
+  return " · 过滤 "+num(result.dropped)+" 块"+(detail?" ("+detail+")":"");
+}
 function renderMigPreview(){
   const p=migLastPreview;
   if(!p)return;
   const t=migTarget();
   const imm=immList(p);
+  if(t==="codex"&&p.codex_desktop_losses){
+    for(const [kind,count] of Object.entries(p.codex_desktop_losses))
+      imm.push("桌面端过滤 "+esc(kind)+" ×"+num(count));
+  }
   const prof=document.getElementById("mig-src-profile");
   if(prof)prof.innerHTML=
     "<div class='chips'>"+
@@ -238,7 +247,7 @@ function renderMigResult(r,ctx){
     (ctx.target==="markdown"?"（交接简报）":"")+"</div>"+
     '<div class="path-row"><span class="hint">文件:</span><span class="mono" style="word-break:break-all">'+esc(fpath)+"</span>"+
     '<button class="btn sm" data-v="'+esc(fpath)+'" onclick="copyData(this,\'已复制文件路径\')">复制路径</button></div>'+
-    '<div class="hint">'+num(r.lines)+" 行"+(r.dropped?" · 丢弃未配对 tool_result ×"+num(r.dropped):" · 无丢弃")+
+    '<div class="hint">'+num(r.lines)+" 行"+esc(migLossReceipt(r))+
     (r.new_sid?" · session id <span class='mono'>"+esc(r.new_sid)+"</span>":"")+"</div>"+
     mdPart+
     '<div class="term"><span class="tp">'+esc(cmdNote)+"</span><code>$ "+esc(cmd)+
@@ -504,11 +513,11 @@ async function mbRun(apply){
     const r=await api("/migrate/batch",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify(payload)});
     const c=r.counts||{};
-    const sortedItems=[...(r.items||[])].sort((a,b)=>(a.action==="failed"?-1:0)-(b.action==="failed"?-1:0));
-    const actLbl={migrated:"已写入",outbox:"outbox",skipped_migrated:"已迁过跳过",skipped_same_origin:"同源跳过",failed:"失败"};
+    const sortedItems=[...(r.issues||[]),...(r.items||[]).filter(it=>!r.issues||!it.error)];
+    const actLbl={migrated:"已写入",outbox:"outbox",skipped_migrated:"已迁过跳过",skipped_same_origin:"同源跳过",failed:"失败",conflict:"冲突，已保留"};
     const rowsHtml=sortedItems.slice(0,100).map(it=>{
-      const cls=it.action==="failed"?"err":((it.action==="migrated"||it.action==="outbox")?"ok":"muted");
-      const info=it.error||(it.lines?(num(it.lines)+" 行"):"")||(it.reason||"");
+      const cls=it.error?"err":((it.action==="migrated"||it.action==="outbox")?"ok":"muted");
+      const info=it.error||(it.lines?(num(it.lines)+" 行"+(it.dropped?migLossReceipt(it):"")):"")||(it.reason||"");
       return '<div class="sk-res-row"><span class="pill '+cls+'">'+esc(actLbl[it.action]||it.action)+'</span>'+
         '<span class="mono">'+esc(shortSid(it.id))+'</span>'+
         '<span>'+esc((it.title||"").slice(0,32))+'</span>'+

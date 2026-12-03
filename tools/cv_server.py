@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from cv_core import LocalThreadingHTTPServer, cv_mod as _cv, user_agent
+from cv_core import LocalThreadingHTTPServer, cv_mod as _cv, user_agent, vault_identity
 from cv_index import VaultIndex, block_text, format_snapshot_messages
 from cv_ui import load_console_html as _load_console_html
 
@@ -108,6 +108,7 @@ class _ServerCtx:
 
     def __init__(self, vault: Path, idx: VaultIndex, token: str | None, cv_ledger_mod, ledger_summary_fn):
         self.vault = vault
+        self.vault_id = vault_identity(vault)
         self.idx = idx
         self.token = token
         self.cache = _ServerCache()
@@ -340,7 +341,7 @@ def _get_dashboard(h, ctx: _ServerCtx, q: dict):
 
 def _get_healthz(h, ctx: _ServerCtx, q: dict):
     ctx.idx.request_rebuild(60)
-    h._json({"service": "context-vault", "status": "ok",
+    h._json({"service": "context-vault", "status": "ok", "vault_id": ctx.vault_id,
              "snapshots": len(ctx.idx.meta), "terms": ctx.idx.term_count})
 
 
@@ -637,6 +638,7 @@ def _get_ledger_export(h, ctx: _ServerCtx, q: dict):
 
 
 def _get_preview(h, ctx: _ServerCtx, q: dict):
+    import cv_codex
     qid = q.get("id", "")
     if not _sid_ok(qid):
         return h._json({"error": "invalid id: 需要 cv_ 前缀的快照 id"}, 400)
@@ -648,7 +650,9 @@ def _get_preview(h, ctx: _ServerCtx, q: dict):
     live, comp = _cv().live_context(blocks)
     live_dist = dict(Counter(b["type"] for b in live))
     s = ctx.stats_overlay(qid, env2["stats"])
+    desktop_losses = cv_codex.extract_turns(env2, 0)[1] if cv_codex.has_codex_desktop() else None
     h._json({"id": qid, "agent": env2["capture"].get("agent"),
+             "codex_desktop_losses": desktop_losses,
              "completeness": env2["capture"].get("completeness"),
              "cwd": env2["capture"].get("cwd"),
              "block_dist": dist, "live_blocks": len(live),
@@ -969,6 +973,7 @@ def _post_migrate_project(h, ctx: _ServerCtx, body: dict):
     group_proj = bool(body.get("group_by_project")) and target.lower() == "markdown"
     use_cd = bool(target == "codex" and apply_flag and cv_codex.has_codex_desktop())
     codex_backup_name = None
+    issues = []
     results = []
     try:
         with ExitStack() as stack:
@@ -980,10 +985,13 @@ def _post_migrate_project(h, ctx: _ServerCtx, body: dict):
             for it in items:
                 kw = {}
                 if group_proj:
-                    kw["group_by_project"] = True
+                    kw.update(group_by_project=True, defer_index=True)
                 if codex_ctx is not None:
                     kw["codex_ctx"] = codex_ctx
-                results.append(_cv().do_import(ctx.vault, it["id"], target, apply_flag, **kw))
+                try:
+                    results.append(_cv().do_import(ctx.vault, it["id"], target, apply_flag, **kw))
+                except cv_codex.MigrationConflict as exc:
+                    issues.append({"id": it["id"], "error": str(exc)})
         if group_proj and results:
             cv_migrate._write_project_index_mds(
                 ctx.vault,
@@ -993,11 +1001,13 @@ def _post_migrate_project(h, ctx: _ServerCtx, body: dict):
         return h._json({"error": str(e)}, 404)
     except _cv().BadMigrateTarget as e:
         return h._json({"error": str(e)}, 400)
+    if issues and not results:
+        return h._json({"error": issues[0]["error"], "issues": issues}, 409)
     if apply_flag:
         _cv().record_ops_event(ctx.vault, "migrate", f"project→{target}", f"{proj} ({len(results)} 条)")
     h._json({
         "project": proj, "target": target, "applied": apply_flag,
-        "codex_backup": codex_backup_name,
+        "codex_backup": codex_backup_name, "issues": issues,
         "count": len(results),
         "dest_dir": str(cv_codex.codex_home()) if use_cd else str(Path(results[0]["dest"]).parent),
         "files": [r["dest"] for r in results], "total_lines": sum(r["lines"] for r in results),
@@ -1559,6 +1569,9 @@ def _make_handler(ctx: _ServerCtx):
                 ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if ctype != "application/json":
                     return _reject("forbidden: POST 需要 Content-Type: application/json", 403)
+            expected_vault = self.headers.get("X-Context-Vault-Id")
+            if expected_vault and expected_vault != ctx.vault_id:
+                return _reject("所选 Vault 与常驻服务不匹配", 409)
             tok = ctx.token
             if tok:
                 header = self.headers.get("X-Vault-Token")
@@ -1652,7 +1665,7 @@ def build_vault_server(vault: Path, port: int, token: str | None = None):
             srv = LocalThreadingHTTPServer(("127.0.0.1", cand), handler)
             break
         except OSError as e:
-            if cand == port and _cv_service_alive(port):
+            if cand and _cv_service_alive(cand, vault):
                 ctx.close()
                 raise
             last_err = e
@@ -1705,16 +1718,26 @@ def build_vault_server(vault: Path, port: int, token: str | None = None):
     return srv, idx
 
 
-def _cv_service_alive(port: int) -> bool:
-    """该端口上是否已有 Context Vault 服务在应答 (区分"重复实例"与"端口被系统保留/他用")。"""
+def _cv_service_alive(port: int, vault: Path) -> bool:
+    """Only an instance serving this vault owns its listener."""
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{port}/healthz",
-                                     headers={"User-Agent": user_agent()})
+                                     headers={"User-Agent": user_agent(), "X-Context-Vault-Id": vault_identity(vault)})
         with urllib.request.urlopen(req, timeout=2) as r:
-            return json.loads(r.read().decode("utf-8")).get("service") == "context-vault"
+            health = json.loads(r.read().decode("utf-8"))
+            if health.get("service") != "context-vault":
+                return False
+            if health.get("vault_id"):
+                return health["vault_id"] == vault_identity(vault)
     except urllib.error.HTTPError as e:
-        return e.code == 401
+        if e.code != 401:
+            return False
     except Exception:
+        return False
+    # Older or authenticated listeners can still be identified by this vault's discovery record.
+    try:
+        return json.loads((vault / "serve.json").read_text(encoding="utf-8")).get("port") == port
+    except (OSError, ValueError, AttributeError):
         return False
 
 

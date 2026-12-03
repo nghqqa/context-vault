@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 from http.server import ThreadingHTTPServer
+from contextlib import contextmanager
+import hashlib
 import os
 import socketserver
 import sqlite3
@@ -103,6 +105,21 @@ def vault_dir(args) -> Path:
         if (repo_vault / "vault.db").exists():
             return repo_vault
     return p
+
+
+def vault_identity(vault: Path) -> str:
+    return hashlib.sha256(os.fsencode(os.path.normcase(str(vault.resolve())))).hexdigest()
+
+
+@contextmanager
+def writer_lock(path: Path):
+    """Serialize cooperating filesystem writers, releasing automatically on process exit."""
+    conn = sqlite3.connect(path, timeout=30)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        yield
+    finally:
+        conn.close()
 
 
 def db(vault: Path) -> sqlite3.Connection:

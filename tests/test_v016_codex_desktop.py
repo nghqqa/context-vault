@@ -400,9 +400,11 @@ class V016CodexDesktopTests(unittest.TestCase):
                     self.assertTrue(r_md_http["group_by_project"])
                     self.assertEqual(r_md_http["counts"]["migrated"], 2)
                     proj_root = vault / "outbox" / "projects"
-                    self.assertTrue((proj_root / "alpha-app" / "_INDEX.md").is_file())
-                    self.assertTrue((proj_root / "beta-service" / "_INDEX.md").is_file())
-                    alpha_mds = list((proj_root / "alpha-app").glob("2026-12-01-*.md"))
+                    alpha = proj_root / cv_migrate._md_project_folder_name(str(proj_a))
+                    beta = proj_root / cv_migrate._md_project_folder_name(str(proj_b))
+                    self.assertTrue((alpha / "_INDEX.md").is_file())
+                    self.assertTrue((beta / "_INDEX.md").is_file())
+                    alpha_mds = list(alpha.glob("2026-12-01-*.md"))
                     self.assertEqual(len(alpha_mds), 1)
                 finally:
                     srv.shutdown()
@@ -529,7 +531,7 @@ class V016CodexDesktopTests(unittest.TestCase):
                     "--agent", "antigravity", "--target", "markdown",
                     "--valid-projects-only", "--group-by-project",
                 ])
-                self.assertTrue((vault / "outbox" / "projects" / "alpha-app" / "_INDEX.md").is_file())
+                self.assertTrue((alpha / "_INDEX.md").is_file())
 
     def test_cli_fallback_when_no_state5_db(self):
         import tempfile

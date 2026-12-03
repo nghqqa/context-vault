@@ -2508,6 +2508,7 @@ def test_do_import_codex_claude_deterministic(isolated):
     r2 = cv.do_import(vault, sid, "codex", apply=False)
     assert r1["new_sid"] == r2["new_sid"]
     assert Path(r1["dest"]).name == Path(r2["dest"]).name      # 文件名时间戳也确定
+    assert Path(r1["dest"]).name.startswith("rollout-2026-11-16T00-00-00-")
     c1 = cv.do_import(vault, sid, "claude", apply=False)
     c2 = cv.do_import(vault, sid, "claude", apply=False)
     assert c1["new_sid"] == c2["new_sid"]

@@ -32,7 +32,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.16.1"
+SERVER_VERSION = "0.16.2"
 PROTO = "2025-06-18"
 SEARCH_CONTEXT_CHARS = 400  # vault_context 每个命中块返回的摘录长度
 MAX_TEXT_LEN = 2000
@@ -46,6 +46,7 @@ from cv_core import (  # noqa: E402
     truncate_to_tokens as _truncate_to_tokens,
     user_agent as _user_agent,
     vault_dir,
+    vault_identity,
 )
 from cv_index import VaultIndex, block_text  # noqa: F401,E402
 
@@ -390,7 +391,7 @@ def _resolve_base() -> str:
     服务会退到别的端口并把实际地址写进 serve.json; 只接受严格回环地址 (修复2),
     不合格条目视为无效 — 等效文件缺失/坏 JSON 的现有处理路径, 走默认发现并告警一行。"""
     global _SERVE_WARN_MTIME
-    if SVC_BASE != _DEFAULT_SVC:
+    if SVC_BASE != _DEFAULT_SVC or os.environ.get("CV_VAULT_SVC"):
         return SVC_BASE
     if _VAULT is not None:
         p = Path(_VAULT) / "serve.json"
@@ -425,13 +426,13 @@ def _svc_skip() -> bool:
     路径, 不再每个工具调用先耗 2s 探活; mtime 变化 (服务恢复重写 serve.json) 即重新探测。"""
     if _svc_neg_until <= 0 or time.monotonic() >= _svc_neg_until:
         return False
-    return _resolve_base() == _svc_neg_base and _serve_stamp() == _svc_neg_stamp
+    return (_resolve_base(), _VAULT) == _svc_neg_base and _serve_stamp() == _svc_neg_stamp
 
 
 def _svc_mark_down():
     global _svc_neg_until, _svc_neg_base, _svc_neg_stamp
     _svc_neg_until = time.monotonic() + _NEG_TTL
-    _svc_neg_base = _resolve_base()
+    _svc_neg_base = (_resolve_base(), _VAULT)
     _svc_neg_stamp = _serve_stamp()
 
 
@@ -487,25 +488,32 @@ def _svc_request(req: urllib.request.Request, timeout: float):
     return data
 
 
-def _svc_get(path: str, timeout: float = 0.5):
+def _service_headers(base: str) -> dict:
     headers = {"User-Agent": _user_agent()}
     tok = os.environ.get("CV_SERVE_TOKEN")  # 与 cv serve --token 配对: 鉴权档热索引联动
     if tok:
         headers["X-Vault-Token"] = tok
-    req = urllib.request.Request(_resolve_base() + path, headers=headers)
+    if _VAULT is not None and SVC_BASE == _DEFAULT_SVC and not os.environ.get("CV_VAULT_SVC"):
+        if _serve_stamp() is None:
+            raise OSError("所选 Vault 没有常驻服务记录")
+        expected = vault_identity(Path(_VAULT))
+        health = _svc_request(urllib.request.Request(base + "/healthz", headers=headers), 0.5)
+        if not isinstance(health, dict) or health.get("vault_id") != expected:
+            raise OSError("常驻服务与所选 Vault 不匹配")
+        headers["X-Context-Vault-Id"] = expected
+    return headers
+
+
+def _svc_get(path: str, timeout: float = 0.5):
+    base = _resolve_base()
+    req = urllib.request.Request(base + path, headers=_service_headers(base))
     return _svc_request(req, timeout)
 
 
 def _svc_post(path: str, payload: dict, timeout: float = 2.0):
     base = _resolve_base()
-    headers = {
-        "User-Agent": _user_agent(),
-        "Content-Type": "application/json; charset=utf-8",
-        "Origin": base,
-    }
-    tok = os.environ.get("CV_SERVE_TOKEN")
-    if tok:
-        headers["X-Vault-Token"] = tok
+    headers = _service_headers(base)
+    headers.update({"Content-Type": "application/json; charset=utf-8", "Origin": base})
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(base + path, data=raw, headers=headers, method="POST")
     return _svc_request(req, timeout)

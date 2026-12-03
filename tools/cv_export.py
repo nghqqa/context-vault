@@ -431,18 +431,26 @@ def redact_secrets(text: str) -> tuple[str, int]:
 def redact_envelope(envelope: dict) -> tuple[dict, int]:
     """原地对 context-snapshot 信封中所有对话块文本做脱敏, 返回 (envelope, 总命中数)。"""
     hits = 0
+
+    def clean(value):
+        nonlocal hits
+        if isinstance(value, str):
+            value, count = redact_secrets(value)
+            hits += count
+        elif isinstance(value, dict):
+            for key in value:
+                value[key] = clean(value[key])
+        elif isinstance(value, list):
+            for idx, item in enumerate(value):
+                value[idx] = clean(item)
+        return value
+
     for blk in envelope.get("conversation") or []:
         if not isinstance(blk, dict):
             continue
-        for k in ("content", "text", "summary", "output"):
-            if isinstance(blk.get(k), str) and blk[k]:
-                blk[k], n = redact_secrets(blk[k])
-                hits += n
-        if isinstance(blk.get("args"), dict):
-            for ak, av in list(blk["args"].items()):
-                if isinstance(av, str) and av:
-                    blk["args"][ak], n = redact_secrets(av)
-                    hits += n
+        for k in ("content", "text", "summary", "output", "args", "arguments"):
+            if k in blk:
+                blk[k] = clean(blk[k])
     return envelope, hits
 
 

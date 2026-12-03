@@ -315,7 +315,9 @@ def render_dashboard_html(vault: Path) -> str:
         except sqlite3.OperationalError:
             m_rows, t_rows, n_clients = [], [], 0
 
-        for r in conn.execute("SELECT * FROM snapshots ORDER BY created_at DESC LIMIT 20"):
+        has_snapshots = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshots'").fetchone()
+        recent = conn.execute("SELECT * FROM snapshots ORDER BY created_at DESC LIMIT 20") if has_snapshots else ()
+        for r in recent:
             snaps.append(
                 f'<tr><td>{html.escape(str(r["id"] or ""))}</td>'
                 f'<td>{html.escape(str(r["agent"] or ""))}</td>'
@@ -1060,7 +1062,17 @@ def prune_snapshots_api(vault: Path, apply: bool = False) -> dict:
         for r in day_last.values():
             keep.add(r["id"])
         drop = [r for r in rows if r["id"] not in keep]
-        reclaim = sum((os.path.getsize(r["path"]) if r["path"] and os.path.exists(r["path"]) else 0) for r in drop)
+        snap_dir = vault.resolve() / "snapshots"
+        paths = {}
+        for row in drop:
+            sid = row["id"]
+            if not isinstance(sid, str) or not re.fullmatch(r"cv_[a-zA-Z0-9_-]+", sid):
+                raise ValueError("索引中的快照 ID 无效，裁剪已停止")
+            path = snap_dir / f"{sid}.json"
+            if path.resolve() != path:
+                raise ValueError(f"快照路径指向其他位置，裁剪已停止: {path}")
+            paths[sid] = path
+        reclaim = sum(path.stat().st_size for path in paths.values() if path.is_file())
         kept_cnt = len(rows) - len(drop)
         summary = (
             f"保留 {kept_cnt} / {len(rows)} 版 (叶子 {sum(1 for r in rows if r['id'] in keep and r['id'] not in parents)} · "
@@ -1084,10 +1096,22 @@ def prune_snapshots_api(vault: Path, apply: bool = False) -> dict:
             }
         bres = backup_vault_api(vault, keep=10)
         logs.extend(bres.get("logs", []))
+        for r in drop:
+            try:
+                paths[r["id"]].unlink()
+            except OSError:
+                keep.add(r["id"])
+                continue
+            conn.execute("DELETE FROM snapshots WHERE id=?", (r["id"],))
+            removed += 1
         kept = {}
         for r in rows:
             if r["id"] in keep:
                 kept.setdefault((r["agent"], r["session_ref"]), []).append(r)
+                local_path = snap_dir / f"{r['id']}.json"
+                if (local_path.parent == snap_dir and local_path.is_file()
+                        and local_path.resolve() == local_path and r["path"] != str(local_path)):
+                    conn.execute("UPDATE snapshots SET path=? WHERE id=?", (str(local_path), r["id"]))
         for lst in kept.values():
             lst.sort(key=lambda r: (r["created_at"] or "", r["id"]))
             prev = None
@@ -1095,13 +1119,6 @@ def prune_snapshots_api(vault: Path, apply: bool = False) -> dict:
                 if r["parent_snapshot"] != prev:
                     conn.execute("UPDATE snapshots SET parent_snapshot=? WHERE id=?", (prev, r["id"]))
                 prev = r["id"]
-        for r in drop:
-            try:
-                os.unlink(r["path"])
-            except OSError:
-                continue
-            conn.execute("DELETE FROM snapshots WHERE id=?", (r["id"],))
-            removed += 1
         conn.execute(
             "INSERT INTO probe_events(ts,profile,endpoint,status,http_code,latency_ms,models,missing_models)"
             " VALUES(?,?,?,?,?,?,?,?)",

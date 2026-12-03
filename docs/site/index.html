@@ -37,12 +37,12 @@
   "description": "把 Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等会话与 Skill 导出为供应商中立快照：双向迁移、深度检索、token 账本、双时态记忆、按需 MCP 后端。纯标准库零依赖，数据不出机器。",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Windows, Linux, macOS",
-  "softwareVersion": "0.16.1",
+  "softwareVersion": "0.16.2",
   "programmingLanguage": "Python",
   "runtimePlatform": "Python 3.9+ (pure stdlib) + SQLite",
   "license": "https://opensource.org/licenses/MIT",
   "codeRepository": "https://github.com/nghqqa/context-vault",
-  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.16.1/ContextVault.exe",
+  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.16.2/ContextVault.exe",
   "featureList": [
     "本地优先的内容寻址不可变 AI 会话与 Skill 快照资产库",
     "Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等多端双向迁移",
@@ -490,11 +490,11 @@ details.cl-item:not([open])::details-content{block-size:0}
   <!-- ============ Hero ============ -->
   <section class="hero" aria-label="简介">
     <div class="wrap">
-      <a class="badge" href="#changelog"><span class="dot" aria-hidden="true"></span>v0.16.1 · 自动过滤 Antigravity 子代理 · Codex/ChatGPT 桌面端保留项目目录迁移</a>
+      <a class="badge" href="#changelog"><span class="dot" aria-hidden="true"></span>v0.16.2 · Codex 续写冲突保护 · 恢复库裁剪与多库 MCP 修复</a>
       <h1>换模型、换工具，<br>会话上下文<em>不再清零</em></h1>
       <p class="lede">Context Vault 把 AI 编程会话导出为<b>你自己机器上的中立快照</b>：内容寻址、不可变、带谱系。双向迁移、深度检索、token 账本、双时态记忆、MCP 后端——agent 来来去去，vault 一直在。</p>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.16.1/ContextVault.exe">
+        <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.16.2/ContextVault.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
           下载 Windows 托盘版 (.exe)
         </a>
@@ -507,7 +507,7 @@ details.cl-item:not([open])::details-content{block-size:0}
           GitHub 仓库
         </a>
       </div>
-      <p class="meta">v0.16.1 · Windows 精简单文件 (17.5 MB, 免配 Python · 内置原生 MCP) · 或 Python 3.9+ 纯标准库 27 模块零依赖 · MIT 开源免费</p>
+      <p class="meta">v0.16.2 · Windows 精简单文件 (17.5 MB, 免配 Python · 内置原生 MCP) · 或 Python 3.9+ 纯标准库 27 模块零依赖 · MIT 开源免费</p>
     </div>
   </section>
 
@@ -644,7 +644,7 @@ details.cl-item:not([open])::details-content{block-size:0}
         <p class="sub">2026-10-27 ~ 12-03 真机实测；与 docs/BENCHMARK.md、benchmarks/results 同源，不挑选、不修饰。</p>
       </div>
       <div class="stats">
-        <div class="stat"><span class="v">279</span><span class="k">自动化单测 · 含 Codex 桌面端保留目录、子代理过滤与网页版分组导出</span></div>
+        <div class="stat"><span class="v">292</span><span class="k">自动化单测 · 含 Codex 桌面端保留目录、子代理过滤与网页版分组导出</span></div>
         <div class="stat"><span class="v">-87<small>%</small></span><span class="k">千级快照索引体积（778.5 → 100.9 MiB）</span></div>
         <div class="stat"><span class="v">0.93</span><span class="k">Ours Recall@1（162 题基准 · Recall@5 1.0 · P95 1.0ms）</span></div>
         <div class="stat"><span class="v">0.0</span><span class="k">过期记忆入侵率（双时态冲突覆盖）</span></div>
@@ -665,15 +665,15 @@ details.cl-item:not([open])::details-content{block-size:0}
       </div>
       <div class="dl-card">
         <div class="dl-info">
-          <div class="dl-head">Windows 绿色托盘版（免装 Python，双击即用）<span class="dl-tag">v0.16.1 · 17.5 MB</span></div>
+          <div class="dl-head">Windows 绿色托盘版（免装 Python，双击即用）<span class="dl-tag">v0.16.2 · 17.5 MB</span></div>
           <p class="dl-desc">精简单文件可执行程序，默认监听 <code>127.0.0.1:8791</code>（若端口被占用或落在 Windows 保留段，自动顺延 <code>18791</code> / <code>28791</code> 并经 <code>vault/serve.json</code> 供 MCP 自动发现）；内置热索引（有界衰减/<code>no_decay</code>、账本 CSV/MD 导出与纯本地运维日志）、<strong>Codex / ChatGPT 桌面端保留项目目录迁移 &amp; 网页版按项目目录导出</strong>、<strong>原生免 Python 双向 MCP 服务（8 工具）</strong>、规则编译器、整端批量迁移、Skill 工作台、zip 备份校验及 <strong>SHA-256 托盘自动更新</strong>。</p>
         </div>
         <div class="dl-acts">
-          <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.16.1/ContextVault.exe">
+          <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.16.2/ContextVault.exe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
             下载 ContextVault.exe
           </a>
-          <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.16.1">Release 说明 &amp; SHA256</a>
+          <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.16.2">Release 说明 &amp; SHA256</a>
         </div>
       </div>
       <p class="term-label" style="margin-top:0">命令行安装（Windows / Linux / macOS，纯 Python 3.9+ 标准库 27 模块零依赖）</p>
@@ -738,9 +738,29 @@ details.cl-item:not([open])::details-content{block-size:0}
 
       <div id="cl-list" class="cl-list">
 
-        <details class="cl-item" id="v0.16.1" data-cats="migrate ui" open>
+        <details class="cl-item" id="v0.16.2" data-cats="migrate ui" open>
           <summary>
-            <span class="cl-ver latest">v0.16.1 <b>最新</b></span>
+            <span class="cl-ver latest">v0.16.2 <b>最新</b></span>
+            <span class="cl-title">保护迁移后续写的对话，修复备份恢复与多库读写</span>
+            <span class="cl-tags"><span class="cl-tag">迁移与 Skill</span></span>
+            <time datetime="2026-12-03">2026-12-03</time>
+          </summary>
+          <div class="cl-body">
+            <ul class="cl-pts">
+              <li><span class="cl-kind k-fix">修复</span><span>重复导入 Codex 会核对目标会话的校验值。发现续写时保留原文并报告冲突。桌面端迁移会备份原文，写入失败时回滚。</span></li>
+              <li><span class="cl-kind k-fix">修复</span><span>裁剪只操作所选库的快照，MCP 自动发现会核对库身份。脱敏导出覆盖嵌套工具参数。</span></li>
+              <li><span class="cl-kind k-fix">修复</span><span>桌面端预演与写入使用相同的转换规则，账本计入续聊用量。同名项目的 Markdown 分目录保存，增量导出保留完整索引。</span></li>
+            </ul>
+            <div class="cl-links">
+              <a href="https://github.com/nghqqa/context-vault/releases/tag/v0.16.2">GitHub Release</a>
+              <a href="https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.16.2.md">完整发布说明</a>
+              <a href="https://github.com/nghqqa/context-vault/releases/download/v0.16.2/ContextVault.exe">下载 .exe</a>
+            </div>
+          </div>
+        </details>
+        <details class="cl-item" id="v0.16.1" data-cats="migrate ui">
+          <summary>
+            <span class="cl-ver">v0.16.1</span>
             <span class="cl-title">自动识别并过滤 Antigravity 子代理会话 · 跳过通用来源噪声标题</span>
             <span class="cl-tags"><span class="cl-tag">迁移与 Skill</span><span class="cl-tag">界面与托盘</span></span>
             <time datetime="2026-12-03">2026-12-03</time>
@@ -1306,8 +1326,8 @@ details.cl-item:not([open])::details-content{block-size:0}
 
 <footer>
   <div class="wrap foot-in">
-    <div>Context Vault v0.16.1 · 完全免费 · 代码 MIT · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a></div>
-    <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.16.1/ContextVault.exe">下载 Windows 托盘版</a> · <a href="#changelog">更新日志</a> · <a href="https://github.com/nghqqa/context-vault/releases.atom">Atom 订阅</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文手册</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md">English Guide</a> · <a href="https://github.com/nghqqa/context-vault">GitHub</a> · <a href="https://github.com/nghqqa/context-vault/releases">Releases</a> · <a href="https://raw.githubusercontent.com/nghqqa/context-vault/main/llms.txt">llms.txt</a></div>
+    <div>Context Vault v0.16.2 · 完全免费 · 代码 MIT · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a></div>
+    <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.16.2/ContextVault.exe">下载 Windows 托盘版</a> · <a href="#changelog">更新日志</a> · <a href="https://github.com/nghqqa/context-vault/releases.atom">Atom 订阅</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文手册</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md">English Guide</a> · <a href="https://github.com/nghqqa/context-vault">GitHub</a> · <a href="https://github.com/nghqqa/context-vault/releases">Releases</a> · <a href="https://raw.githubusercontent.com/nghqqa/context-vault/main/llms.txt">llms.txt</a></div>
   </div>
 </footer>
 
