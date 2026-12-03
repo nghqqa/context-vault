@@ -104,6 +104,39 @@ def _zcode_subagent_refs() -> set[str]:
     ])
 
 
+def _antigravity_subagent_refs() -> set[str]:
+    """Antigravity 子代理会话 id：从 ~/.gemini/antigravity/conversation_summaries.db 识别带父级或嵌套深度>0 的记录。"""
+    cs_db = _cv().HOME / ".gemini" / "antigravity" / "conversation_summaries.db"
+    if not cs_db.is_file():
+        return set()
+    try:
+        conn = sqlite3.connect(cs_db, timeout=5)
+        try:
+            out: set[str] = set()
+            tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "conversation_summaries" in tbls:
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(conversation_summaries)")}
+                preds = []
+                if "parent_conversation_id" in cols:
+                    preds.append("COALESCE(parent_conversation_id, '') != ''")
+                if "nesting_depth" in cols:
+                    preds.append("COALESCE(nesting_depth, 0) > 0")
+                if preds:
+                    q = f"SELECT conversation_id FROM conversation_summaries WHERE {' OR '.join(preds)}"
+                    out |= {str(r[0]) for r in conn.execute(q) if r[0]}
+            if "conversation_parents" in tbls:
+                out |= {
+                    str(r[0])
+                    for r in conn.execute("SELECT conversation_id FROM conversation_parents")
+                    if r[0]
+                }
+            return out
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return set()
+
+
 def _zcode_archived_refs() -> set[str]:
     """ZCode 已归档/已删除主会话 id：兼容 CLI session 表、桌面端 v2 tasks 及已删项目。"""
     c = _cv()
@@ -135,7 +168,7 @@ def resolve_top_conversations(
     limit: int = 0,
     include_archived: bool = False,
 ) -> list[dict]:
-    """解析 vault 中每个会话最新的顶层主对话（叶子去重 + 过滤 ZCode 子代理与归档会话）。"""
+    """解析 vault 中每个会话最新的顶层主对话（叶子去重 + 过滤 ZCode / Antigravity 子代理与归档会话）。"""
     c = _cv()
     conn = c.db(vault)
     try:
@@ -170,8 +203,10 @@ def resolve_top_conversations(
             best_by_sess[key] = (score, r)
 
     hidden_zcode_refs = set()
+    hidden_agv_refs = set()
     if not include_subagents:
         hidden_zcode_refs |= _zcode_subagent_refs()
+        hidden_agv_refs |= _antigravity_subagent_refs()
     if not include_subagents and not include_archived:
         hidden_zcode_refs |= _zcode_archived_refs()
 
@@ -182,6 +217,8 @@ def resolve_top_conversations(
         ag = r["agent"] or ""
         sref = r["session_ref"] or ""
         if ag == "zcode" and sref in hidden_zcode_refs:
+            continue
+        if ag == "antigravity" and sref in hidden_agv_refs:
             continue
         p = Path(r["path"]) if r["path"] else (vault / "snapshots" / f"{sid}.json")
         if not p.exists():

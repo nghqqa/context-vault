@@ -31,6 +31,7 @@ CLI_VERSION = "0.171.0-alpha.13.2"
 ORIGINATOR = "Codex Desktop"
 EXCLUDED_LEAF_DIR_NAMES = frozenset({"dist", "tmp", "temp", "build", "node_modules"})
 BAD_TITLE_PREFIXES = ("Analyzed ", "<CONTEXT_SUMMARY>", "[context-vault", "[迁移自")
+GENERIC_TITLES = frozenset({"antigravity", "codex", "claude", "claude-code", "zcode", "dsh"})
 
 _BACKUP_TARGETS = (
     "state_5.sqlite",
@@ -119,21 +120,32 @@ def clean_display_title(
     raw_preview: str = "",
     fallback: str = "迁移会话",
 ) -> str:
-    """选取干净的会话显示标题，跳过 Analyzed / <CONTEXT_SUMMARY> 等噪声前缀。"""
+    """选取干净的会话显示标题，跳过通用来源名及 Analyzed / <CONTEXT_SUMMARY> 等噪声前缀。"""
     def clean_one(s: str) -> str:
         return " ".join(str(s or "").replace("\r", " ").replace("\n", " ").split())
 
+    def is_bad(s: str) -> bool:
+        return (not s) or (s.lower() in GENERIC_TITLES) or s.startswith(BAD_TITLE_PREFIXES)
+
     st = clean_one(summary_title)
-    if st and not st.startswith(BAD_TITLE_PREFIXES):
+    if not is_bad(st):
         return st[:80]
     for t in turns:
         cand = clean_one(_strip_summary_prefix(str(t.get("user_text") or "")))
-        if cand and not cand.startswith(BAD_TITLE_PREFIXES):
+        if not is_bad(cand):
             return cand[:80]
     rp = clean_one(raw_preview)
-    if rp and not rp.startswith(BAD_TITLE_PREFIXES):
+    if not is_bad(rp):
         return rp[:80]
-    return (st or rp or fallback)[:80]
+    for t in turns:
+        for a in (t.get("assistants") or ()):
+            raw_a = a[0] if isinstance(a, (tuple, list)) and a else a
+            cand_a = clean_one(str(raw_a or ""))
+            if not is_bad(cand_a):
+                return cand_a[:80]
+    safe_st = st if st and st.lower() not in GENERIC_TITLES else ""
+    safe_rp = rp if rp and rp.lower() not in GENERIC_TITLES else ""
+    return (safe_st or safe_rp or fallback)[:80]
 
 
 def check_codex_desktop_running(home: Path | None = None) -> list[str]:

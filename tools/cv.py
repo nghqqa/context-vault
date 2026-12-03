@@ -87,7 +87,7 @@ from cv_index import (  # noqa: F401 — re-exported as public engine API
 
 FORMAT_VERSION = "0.1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # noconsole 进程 spawn 控制台程序不弹窗   # context-snapshot 格式版本
-VERSION = "0.16.0"  # Codex/ChatGPT 桌面端原生保留项目目录迁移 / 有效项目过滤 / Markdown 按项目分文件夹导出
+VERSION = "0.16.1"  # 自动过滤 Antigravity 子代理会话与通用来源噪声标题
 TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
 HOME = Path.home()
 HEADROOM_DIR = HOME / ".headroom"
@@ -143,6 +143,7 @@ from cv_export import (  # noqa: F401,E402
 
 # ---- 已拆解至 tools/cv_projects.py (全量 re-export 保持向后兼容) ----
 from cv_projects import (  # noqa: F401,E402
+    _antigravity_subagent_refs,
     _is_ungrouped_cwd,
     _norm_project_match,
     _norm_win_path,

@@ -560,6 +560,80 @@ class V016CodexDesktopTests(unittest.TestCase):
                 self.assertTrue(Path(res["dest"]).is_file())
                 self.assertFalse((fake_sessions.parent / "state_5.sqlite").exists())
 
+    def test_antigravity_subagent_filtering_and_generic_title_skip(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            vault = _init_vault(root)
+            proj = root / "agv-main-proj"
+            proj.mkdir()
+
+            agv_root = root / ".gemini" / "antigravity"
+            agv_root.mkdir(parents=True, exist_ok=True)
+            cs = sqlite3.connect(agv_root / "conversation_summaries.db")
+            cs.executescript(
+                """
+                CREATE TABLE conversation_summaries (
+                  conversation_id TEXT PRIMARY KEY,
+                  parent_conversation_id TEXT,
+                  nesting_depth INTEGER
+                );
+                CREATE TABLE conversation_parents (
+                  conversation_id TEXT NOT NULL,
+                  parent_id TEXT NOT NULL
+                );
+                INSERT INTO conversation_summaries VALUES('agv_main_1', '', 0);
+                INSERT INTO conversation_summaries VALUES('agv_sub_depth_1', 'agv_main_1', 1);
+                INSERT INTO conversation_parents VALUES('agv_sub_par_1', 'agv_main_1');
+                """
+            )
+            cs.commit()
+            cs.close()
+
+            s_main = _add_snapshot(
+                vault, sid="cv_agv_main_1", agent="antigravity", session_ref="agv_main_1",
+                cwd=str(proj), created_at="2026-12-03T10:00:00+08:00",
+                summary_title="主对话标题", conversation=[{"type": "text", "role": "user", "content": "主任务"}],
+            )
+            _add_snapshot(
+                vault, sid="cv_agv_sub_1", agent="antigravity", session_ref="agv_sub_depth_1",
+                cwd=str(proj), created_at="2026-12-03T10:01:00+08:00",
+                summary_title="antigravity", conversation=[{"type": "text", "role": "assistant", "content": "子代理汇报"}],
+            )
+            _add_snapshot(
+                vault, sid="cv_agv_sub_2", agent="antigravity", session_ref="agv_sub_par_1",
+                cwd=str(proj), created_at="2026-12-03T10:02:00+08:00",
+                summary_title="antigravity", conversation=[{"type": "text", "role": "assistant", "content": "子代理2汇报"}],
+            )
+
+            with mock.patch.object(cv, "HOME", root):
+                tops = cv.resolve_top_conversations(vault, agent="antigravity", include_subagents=False)
+                self.assertEqual([x["id"] for x in tops], [s_main])
+
+                plan = cv_migrate.plan_batch_migration(vault, source="antigravity")
+                self.assertEqual([x["id"] for x in plan["items"]], [s_main])
+
+                all_with_sub = cv.resolve_top_conversations(vault, agent="antigravity", include_subagents=True)
+                self.assertEqual(len(all_with_sub), 3)
+
+            # generic title 'antigravity' / '[迁移自历史上下文]' 跳过，优先提取助手实质摘要
+            self.assertEqual(
+                cv_codex.clean_display_title(
+                    "antigravity",
+                    [{"user_text": "[迁移自历史上下文]", "assistants": [("核心重构结果摘要", 1.0)]}],
+                ),
+                "核心重构结果摘要",
+            )
+            self.assertEqual(
+                cv_codex.clean_display_title(
+                    "antigravity",
+                    [{"user_text": "[迁移自历史上下文]", "assistants": []}],
+                    raw_preview="antigravity",
+                ),
+                "迁移会话",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
