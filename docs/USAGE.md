@@ -156,6 +156,14 @@ cv import cv_xxxxxxxx --target dsh --apply             # 或写为 DeepSeek Harn
   cv migrate ~/.claude/transcripts/ses_xxx.jsonl --target codex --apply --yes
   ```
 
+#### 安全迁入 DeepSeek Harness
+
+写入真实目录前请退出 DeepSeek Harness。预演到 outbox 不需要退出。批量迁移会跳过有冲突的会话。其余会话先暂存，写入失败时会尝试回滚。覆盖已有文件前的备份保存在当前库的 `backups/dsh-import-*` 目录。
+
+在「设置与运维」中点击「检查 Harness 导入」，可以只读核对当前库里能找到的迁入文件、工作区归属和标题缓存。旧记录缺少 SHA-256 时无法确认是否有续聊，程序会阻止直接覆盖。文件变化也可能来自标题修改。
+
+如果断电或进程异常退出，`.dsh/.cv-import-pending.json` 会阻止再次写入。请先保留现场副本，再核对清单中每个文件的路径、写入前后的 SHA-256 和备份路径。备份为空表示原来没有该文件。对与两种校验值均不匹配的文件，应保留并单独检查。确认整个批次已恢复或完成后，再移走清单。
+
 ### 4.2 整端全量 / 按项目批量导入与 Antigravity / Codex 桌面端维护
 ```bash
 # 整端全量盘点与批量迁移（按来源 Harness 一键迁出，自动跳过已迁与同源，默认 dry-run）

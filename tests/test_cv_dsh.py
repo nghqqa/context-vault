@@ -474,6 +474,91 @@ def _save_source(vault, agent, ref, cwd, message="hello"):
     return sid
 
 
+def test_dsh_import_conflicts_and_cache_audit(isolated, monkeypatch):
+    import cv_dsh_import as migration
+    import hashlib
+
+    home, vault = isolated
+    monkeypatch.setattr(cv_dsh, "detect_root_compression", lambda root: "none")
+    source = _save_source(vault, "codex", "original", home)
+    first = cv.do_import(vault, source, "dsh", True)
+    dest = Path(first["dest"])
+    cache = cv_dsh.dsh_projcache_dir() / (dest.parent.name + ".json")
+    log = vault / "migrations.jsonl"
+    receipt = json.loads(log.read_bytes())
+    assert receipt["sha256"] == hashlib.sha256(dest.read_bytes()).hexdigest()
+    assert migration.audit_imports(vault)["verified"] == 1
+    cache.write_bytes(b"{}")
+    assert migration.audit_imports(vault)["invalid_cache"] == 1
+    cache.unlink()
+    assert migration.audit_imports(vault)["missing_cache"] == 1
+    original = dest.read_bytes()
+    continued = original + b'{"type":"turn/start","seq":100}\n'
+    dest.write_bytes(continued)
+    new_source = _save_source(vault, "codex", "original", home, "new message")
+    with pytest.raises(migration.MigrationConflict, match="续写"):
+        cv.do_import(vault, new_source, "dsh", True)
+    assert dest.read_bytes() == continued and not cache.exists()
+    assert migration.audit_imports(vault)["changed"] == 1
+    dest.write_bytes(original)
+    receipt.pop("sha256")
+    log.write_text(json.dumps(receipt), encoding="utf-8")
+    with pytest.raises(migration.MigrationConflict, match="校验值"):
+        cv.do_import(vault, new_source, "dsh", True)
+    assert dest.read_bytes() == original
+
+
+def test_dsh_batch_rollback_and_running_guard(isolated, monkeypatch):
+    import cv_dsh_import as migration
+
+    home, vault = isolated
+    ws = cv_dsh.dsh_workspace_json()
+    ws.parent.mkdir(parents=True)
+    ws.write_text(json.dumps({"global": {"workspaceIds": []}, "tables": {"workspaces": {}}}))
+    scans = []
+    monkeypatch.setattr(cv_dsh, "detect_root_compression", lambda root: scans.append(root) or "none")
+    first = _save_source(vault, "codex", "first", home)
+    second = _save_source(vault, "codex", "second", home)
+    old = Path(cv.do_import(vault, first, "dsh", True)["dest"])
+    cache = cv_dsh.dsh_projcache_dir() / (old.parent.name + ".json")
+    log = vault / "migrations.jsonl"
+    original = {p: p.read_bytes() for p in (ws, cache, old, log)}
+    scans.clear()
+    write = migration._atomic_bytes
+
+    def fail_last(path, data):
+        if path == log:
+            raise OSError("disk full")
+        write(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration, "_atomic_bytes", fail_last)
+        with pytest.raises(cv.BadMigrateTarget, match="已回滚"):
+            cv.run_batch_migration(vault, target="dsh", apply=True, skip_migrated=False)
+    assert len(scans) == 1
+    assert cv_dsh.discover_dsh_session_files() == [old]
+    assert list(cache.parent.glob("*.json")) == [cache]
+    assert all(path.read_bytes() == raw for path, raw in original.items())
+
+    def running():
+        raise cv.BadMigrateTarget("running")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration, "require_closed", running)
+        with pytest.raises(cv.BadMigrateTarget, match="running"):
+            cv.do_import(vault, second, "dsh", True)
+        assert not cv.do_import(vault, second, "dsh", False)["applied"]
+    result = cv.run_batch_migration(vault, target="dsh", apply=True, skip_migrated=False)
+    assert result["counts"]["migrated"] == 2
+    assert (vault / "backups" / result["dsh_backup"] / "migrations.jsonl").read_bytes() == original[log]
+    assert migration.audit_imports(vault)["verified"] == 2
+    marker = cv_dsh.dsh_home() / ".cv-import-pending.json"
+    assert not marker.exists()
+    marker.write_text("[]")
+    with pytest.raises(cv.BadMigrateTarget, match="异常中断"):
+        cv.do_import(vault, second, "dsh", True)
+
+
 def test_dsh_titles_and_historical_cache(isolated, monkeypatch):
     import repair_dsh
     import sqlite3

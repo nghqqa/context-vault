@@ -125,7 +125,7 @@ function targetLossNote(t){
   if(t==="markdown")return "Markdown 是降级档：仅保留停点/最近动作/活上下文尾部摘要，工具调用配对细节不进简报。";
   if(t==="antigravity")return "Antigravity 目标：经 smigrate 转换并自动补步级时间戳与项目目录；产物落 vault/outbox/，导入后出现在 Conversations 列表。";
   if(t==="zcode")return "ZCode 写回（实验性）：转换为 ZCode session/message/part 写入主库；执行写入前自动先备份 ZCode 数据库。";
-  if(t==="dsh")return "DeepSeek Harness 目标：生成规范 V4 会话（.v4.jsonl.zstd）并同步登记 workspace.json；developer 注入块被过滤，未配对 tool_result 逐条计数。";
+  if(t==="dsh")return "写入前请退出 DeepSeek Harness。已续聊、已归档或缺少校验值的目标会话将保留。预演无需退出。";
   if(t==="codex")return "Codex 目标：developer 注入块被过滤（由目标运行时重新注入）；若检测到 Codex / ChatGPT 桌面端，写入前自动备份并保留各会话原属项目目录。";
   if(t==="claude")return "Claude Code 目标：developer 注入块被过滤；未配对 tool_result 逐条计数进迁移报告。";
   return "";
@@ -484,7 +484,8 @@ async function mbRun(apply){
   if(effApply){
     const srcLbl=MB_NAMES[mbSource]||mbSource;
     const msg="源 Harness: "+srcLbl+"\n目标: "+agyTargetLabel(mbTarget)+"\n预计迁移: "+num(count)+" 条主对话\n\n"+
-      "单条异常不会中断整批，已迁移会话会自动登记 migrations.jsonl。";
+      (mbTarget==="dsh"?"请先退出 DeepSeek Harness。已修改或无法核验的会话会跳过，写入失败会回滚本批次。":
+      "单条异常不会中断整批，已迁移会话会自动登记 migrations.jsonl。");
     if(!await askConfirm(msg,"确认整端批量写入真实会话目录","确认批量迁移"))return;
   }
   const btns=[$("#mb-outbox"),$("#mb-apply")];
@@ -535,6 +536,7 @@ async function mbRun(apply){
         ' · 同源跳过 '+num(c.skipped_same_origin||0)+(c.skipped_duplicate?' · 重复跳过 '+num(c.skipped_duplicate):'')+' · 失败 '+num(c.failed||0)+
         ' · 共 '+num(c.total_lines||0)+' 行 · 耗时 '+esc(String(r.elapsed||0))+'s'+
         (r.zcode_backup?' · 已备份 ZCode 主库 '+esc(r.zcode_backup):'')+
+        (r.dsh_backup?' · Harness 备份 vault/backups/'+esc(r.dsh_backup):'')+
         (r.codex_backup?' · 已备份 Codex 状态 '+esc(r.codex_backup):'')+'</div>'+
         (r.applied?'<div class="hint" style="margin-top:4px">'+esc(agyApplyHint(mbTarget))+'</div>':'')+
         (rowsHtml?'<div class="sk-res-tbl">'+rowsHtml+'</div>':"")+'</div>';

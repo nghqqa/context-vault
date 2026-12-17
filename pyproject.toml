@@ -40,6 +40,7 @@ py-modules = [
   "cv_antigravity",
   "cv_antigravity_pb",
   "cv_dsh",
+  "cv_dsh_import",
   "cv_dsh_codec",
   "cv_server",
   "cv_ui",

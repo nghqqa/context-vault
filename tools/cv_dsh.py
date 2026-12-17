@@ -413,13 +413,17 @@ def session_title(env: dict) -> str:
     return f"{cap.get('agent') or '历史'} 会话 · {str(cap.get('session_ref') or env.get('created_at') or '')[:12]}"
 
 
-def write_title_cache(header: dict, events: list[dict]) -> None:
+def title_cache(header: dict, events: list[dict]) -> dict:
     """DSH 未打开的会话只从投影缓存获取标题。只预填已折叠到最后一条事件的 title 行。"""
     title = next(e["data"]["title"] for e in reversed(events) if e["type"] == "session/title")
     identity = {"formatVersion": header["version"], "createdAt": header["createdAt"],
                 "cwd": header["cwd"], "isSeeded": False, "inheritedEventCount": 0}
     row = {"ver": 1, "seq": events[-1]["seq"], "val": title}
-    cache = {"version": 7, "record": {"identity": identity, "rows": {"title": row}}}
+    return {"version": 7, "record": {"identity": identity, "rows": {"title": row}}}
+
+
+def write_title_cache(header: dict, events: list[dict]) -> None:
+    cache = title_cache(header, events)
     path = dsh_projcache_dir() / (encode_segment(header["id"]) + ".json")
     _cv().atomic_write_text(path, json.dumps(cache, ensure_ascii=False) + "\n")
 
@@ -780,6 +784,15 @@ def register_dsh_workspace(
     if not bak.exists():
         _cv().atomic_write_text(bak, raw)
 
+    attach_workspace(ws, dsh_sid, canonical_cwd)
+    _cv().atomic_write_text(ws_file, json.dumps(ws, ensure_ascii=False, indent=2) + "\n")
+    return True
+
+
+def attach_workspace(ws: dict, dsh_sid: str, canonical_cwd: str) -> None:
+    """只修改内存中的注册表，供单次登记及批量事务共用。"""
+    gl = ws["global"]
+    workspaces = ws["tables"]["workspaces"]
     arch = gl.get("archivedSessionIds")
     if isinstance(arch, list) and dsh_sid in arch:
         gl["archivedSessionIds"] = [s for s in arch if s != dsh_sid]
@@ -826,10 +839,6 @@ def register_dsh_workspace(
             gl["workspaceIds"] = [ws_id]
         elif ws_id not in wids:
             gl["workspaceIds"] = [ws_id] + wids
-
-    _cv().atomic_write_text(ws_file, json.dumps(ws, ensure_ascii=False, indent=2) + "\n")
-    return True
-
 
 # ------------------------------------------------------------------ MCP Cordis Patch 接入
 

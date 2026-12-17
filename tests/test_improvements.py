@@ -429,6 +429,20 @@ class TestProjectImprovements(unittest.TestCase):
             code, st = _j("GET", "/ops/status")
             self.assertEqual(code, 200)
             self.assertEqual(st["version"], cv.VERSION)
+            route = "/ops/autostart"
+            self.assertFalse(_j("GET", route)[1]["available"])
+            self.assertEqual(_j("POST", route, {"enabled": True})[0], 409)
+            srv.manage_autostart = mock.Mock(side_effect=lambda enabled: bool(enabled))
+            for invalid in ({}, {"enabled": "false"}, {"enabled": 1}, {"enabled": True, "path": "other"}):
+                self.assertEqual(_j("POST", route, invalid)[0], 400)
+            srv.manage_autostart.assert_not_called()
+            self.assertFalse(_j("GET", route)[1]["enabled"])
+            for enabled in (True, True, False):
+                self.assertEqual(_j("POST", route, {"enabled": enabled}),
+                                 (200, {"available": True, "enabled": enabled}))
+                srv.manage_autostart.assert_called_with(enabled)
+            srv.manage_autostart.side_effect = PermissionError("denied")
+            self.assertEqual(_j("POST", route, {"enabled": True})[0], 409)
             code, mcp = _j("GET", "/ops/mcp")
             self.assertEqual(code, 200)
             self.assertEqual(len(mcp["clients"]), 5)
@@ -452,7 +466,6 @@ class TestProjectImprovements(unittest.TestCase):
             self.assertIn("hello from codex", mg["content"])
 
             # 6) /stats 两次连续命中缓存 (owned_stats 只计算 1 次), 写入清缓存后再重算
-            from unittest import mock
             orig_owned = cv.owned_stats
             calls = [0]
 

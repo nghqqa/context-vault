@@ -404,6 +404,16 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 
   <!-- ============ 设置与运维 ============ -->
   <section id="t-ops" style="display:none" aria-label="设置与运维">
+    <div class="card ops-startup">
+      <div>
+        <b class="ops-row-name" id="ops-startup-label">开机自启</b>
+        <div class="hint" id="ops-startup-hint">登录 Windows 后自动启动 Context Vault 并常驻托盘。</div>
+      </div>
+      <span id="ops-startup-state" role="status">读取中…</span>
+      <button type="button" id="ops-startup-switch" role="switch" aria-checked="false"
+              aria-labelledby="ops-startup-label" aria-describedby="ops-startup-hint"
+              disabled onclick="setOpsStartup(this.getAttribute('aria-checked')!=='true')"></button>
+    </div>
     <div class="ops-grid">
       <div class="card">
         <div class="card-h">

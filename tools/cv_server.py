@@ -543,6 +543,35 @@ def _get_ops_mcp(h, ctx: _ServerCtx, q: dict):
     h._json(_cv().mcp_status_api(ctx.vault))
 
 
+def _ops_autostart(h, enabled=None):
+    # 只有 Windows 托盘进程提供此操作，启动目标由托盘决定。
+    manage = getattr(h.server, "manage_autostart", None)
+    if manage is None:
+        return h._json({"available": False, "error": "请从 Windows 托盘版打开控制台。"},
+                       200 if enabled is None else 409)
+    try:
+        current = manage(enabled)
+    except OSError as exc:
+        return h._json({"available": False, "error": str(exc)}, 409)
+    h._json({"available": True, "enabled": current})
+
+
+def _get_ops_autostart(h, ctx: _ServerCtx, q: dict):
+    _ops_autostart(h)
+
+
+def _post_ops_autostart(h, ctx: _ServerCtx, body: dict):
+    if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
+        return h._json({"error": "仅接受布尔值 enabled"}, 400)
+    _ops_autostart(h, body["enabled"])
+
+
+def _get_dsh_health(h, ctx: _ServerCtx, q: dict):
+    from cv_dsh_import import audit_imports
+    with ctx._write_lock:
+        h._json(audit_imports(ctx.vault))
+
+
 def _get_ops_status(h, ctx: _ServerCtx, q: dict):
     import cv_semantic as _sem
     vdb = ctx.vault / "vault.db"
@@ -901,6 +930,8 @@ GET_ROUTES = {
     "/ops/mcp": _get_ops_mcp,
     "/ops/log": _get_ops_log,
     "/ops/status": _get_ops_status,
+    "/ops/autostart": _get_ops_autostart,
+    "/ops/dsh-health": _get_dsh_health,
     "/ops/backups": _get_ops_backups,
     "/ops/backup/verify": _get_ops_backup_verify,
     "/ops/backup/download": _get_ops_backup_download,
@@ -980,6 +1011,10 @@ def _post_migrate_project(h, ctx: _ServerCtx, body: dict):
             if apply_flag:
                 stack.enter_context(ctx._write_lock)
             codex_ctx = stack.enter_context(cv_codex.CodexDesktopSession(ctx.vault)) if use_cd else None
+            dsh_ctx = None
+            if apply_flag and target == "dsh":
+                from cv_dsh_import import import_batch
+                dsh_ctx = stack.enter_context(import_batch(ctx.vault))
             if codex_ctx is not None:
                 codex_backup_name = codex_ctx.backup_name
             for it in items:
@@ -988,6 +1023,8 @@ def _post_migrate_project(h, ctx: _ServerCtx, body: dict):
                     kw.update(group_by_project=True, defer_index=True)
                 if codex_ctx is not None:
                     kw["codex_ctx"] = codex_ctx
+                if dsh_ctx is not None:
+                    kw["dsh_ctx"] = dsh_ctx
                 try:
                     results.append(_cv().do_import(ctx.vault, it["id"], target, apply_flag, **kw))
                 except cv_codex.MigrationConflict as exc:
@@ -1471,6 +1508,7 @@ POST_ROUTES = {
     "/ops/mcp/install": _post_ops_mcp_install,
     "/ops/mcp/uninstall": _post_ops_mcp_uninstall,
     "/ops/backup": _post_ops_backup,
+    "/ops/autostart": _post_ops_autostart,
     "/ops/prune": _post_ops_prune,
     "/ops/plan_token": _post_ops_plan_token,
     "/ops/ledger_sync": _post_ops_ledger_sync,

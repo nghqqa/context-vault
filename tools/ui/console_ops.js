@@ -154,7 +154,61 @@ async function loadOpsAudit(kind){
     if(box)box.innerHTML='<div class="hint">运维日志加载失败：'+esc((e&&e.message)||e)+'</div>';
   }
 }
+let startupSaving=false,startupReadId=0;
+function renderOpsStartup(data){
+  const btn=$("#ops-startup-switch");
+  const ok=data&&data.available&&typeof data.enabled==="boolean";
+  btn.disabled=!ok;
+  btn.setAttribute("aria-checked",String(!!(ok&&data.enabled)));
+  $("#ops-startup-state").textContent=ok?(data.enabled?"已开启":"已关闭"):"不可用";
+  $("#ops-startup-hint").textContent=ok?"登录 Windows 后自动启动 Context Vault 并常驻托盘。":
+    (data&&data.error||"请从 Windows 托盘版打开控制台。");
+}
+async function refreshOpsStartup(){
+  if(startupSaving||!$("#ops-startup-switch"))return;
+  const id=++startupReadId;
+  try{
+    const data=await api("/ops/autostart");
+    if(id===startupReadId)renderOpsStartup(data);
+  }catch(e){
+    if(id===startupReadId)renderOpsStartup({error:"无法读取开机自启设置，请刷新重试。"+e.message});
+  }
+}
+async function setOpsStartup(enabled){
+  const btn=$("#ops-startup-switch");
+  if(startupSaving||btn.disabled)return;
+  startupSaving=true;
+  ++startupReadId;
+  btn.disabled=true;
+  $("#ops-startup-state").textContent="保存中…";
+  try{
+    const data=await api("/ops/autostart",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({enabled})});
+    renderOpsStartup(data);
+  }catch(e){
+    startupSaving=false;
+    toast("开机自启设置失败："+e.message,1);
+    await refreshOpsStartup();
+  }finally{startupSaving=false}
+}
+window.addEventListener("focus",()=>{if(curTab==="ops")refreshOpsStartup()});
+async function checkDshImports(btn){
+  const out=$("#ops-dsh-result");
+  btn.disabled=true;
+  out.textContent="正在核对本机导入记录和标题缓存…";
+  try{
+    const d=await api("/ops/dsh-health");
+    out.textContent=d.checked?
+      "检查 "+num(d.checked)+" 条已导入会话。校验一致 "+num(d.verified)+"，内容有变化 "+num(d.changed)+
+      "，旧记录无校验值 "+num(d.legacy)+"。标题缓存缺失 "+num(d.missing_cache)+"，异常 "+num(d.invalid_cache)+
+      "，工作区不匹配 "+num(d.unregistered)+"，无法读取 "+num(d.unreadable)+"。"+
+      (d.changed||d.legacy?" 重导时将保留已变化或无校验值的会话。":""):
+      "当前 Vault 没有可检查的 Harness 导入文件。";
+  }catch(e){out.textContent="检查失败："+e.message}
+  finally{btn.disabled=false}
+}
 async function loadOps(probeSem){
+  refreshOpsStartup();
   try{
     const [mcp,st,bk,audit]=await opsSeq(()=>Promise.all([
       api("/ops/mcp"),
@@ -210,9 +264,10 @@ async function loadOps(probeSem){
         '</div>'+
         '<div class="ops-acts">'+
           '<button class="btn sm" id="ops-bk-btn" onclick="opsBackupNow()">立即备份 (zip)</button>'+
+          '<button class="btn sm" onclick="checkDshImports(this)">检查 Harness 导入</button>'+
           '<button class="btn sm" onclick="opsPrune(false)">预览可裁剪版本</button>'+
           '<button class="btn sm danger" onclick="opsPrune(true)">执行裁剪 (自动先备份)</button>'+
-        '</div>'+renderOpsBackupsList(bk)+'<div id="ops-maint-out"></div>';
+        '</div><div class="hint" id="ops-dsh-result" role="status"></div>'+renderOpsBackupsList(bk)+'<div id="ops-maint-out"></div>';
     }
     renderOpsAudit(audit);
   }catch(e){

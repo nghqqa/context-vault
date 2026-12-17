@@ -148,7 +148,10 @@ function setTab(t){
   if(t==="snap"&&booted&&!snapsLoaded){snapsLoaded=true;refreshSnaps();}
   if(t==="mig"&&!$("#mig-sid").dataset.filled)fillMig();
   if(t==="mig"&&typeof migMode!=="undefined"&&migMode==="skills"&&!skData)loadSkills({refresh:true});
-  if(t==="ops"&&!$("#ops-mcp-box").dataset.loaded)loadOps(false);
+  if(t==="ops"){
+    if(!$("#ops-mcp-box").dataset.loaded)loadOps(false);
+    else refreshOpsStartup();
+  }
   if(window.history)history.replaceState(null,"","#"+t);
 }
 $$("nav.side-nav button").forEach(b=>b.onclick=()=>setTab(b.dataset.t));

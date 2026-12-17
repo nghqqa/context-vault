@@ -961,7 +961,7 @@ def _rebuild_markdown_index(folder: Path, recs: list[dict], conn) -> None:
 def do_import(vault: Path, sid: str, target: str, apply: bool, strip_thinking=False,
               session_id: str | None = None, budget_tokens: int | None = None,
               skip_backup: bool = False, group_by_project: bool = False,
-              codex_ctx=None, defer_index: bool = False) -> dict:
+              codex_ctx=None, defer_index: bool = False, dsh_ctx=None) -> dict:
     """迁移执行核心 (CLI 与控制台 HTTP 共用)。返回 {lines, dropped, dest, new_sid, applied}。
     session_id 缺省按源会话 (agent+session_ref) 确定性派生: 同一会话重复导出/演进后重导出
     在目标端同名覆盖 (原位更新), 不再产生并排副本。antigravity apply 同时登记
@@ -1008,26 +1008,14 @@ def do_import(vault: Path, sid: str, target: str, apply: bool, strip_thinking=Fa
             cv_dsh.write_dsh_session(dest, header, events, compression="none")
             return {"lines": 1 + len(events), "dropped": dropped, "dest": str(dest),
                     "new_sid": dsh_sid, "applied": False}
-        sessions_root = cv_dsh.dsh_sessions_root()
-        comp = cv_dsh.detect_root_compression(sessions_root)
-        if comp == "zstd" and cv_dsh.zstd_backend() is None:
-            raise _cv().BadMigrateTarget(
-                "目标 ~/.dsh/sessions/ 使用 zstd 编码，但本机无可用 zstd 编码器 "
-                "(需 Node 22.18+ / Python 3.14+ / zstandard / zstd CLI)；已阻止破坏性写入，请先用 dry-run 导出纯文本到 outbox"
-            )
-        fname = "session.v4.jsonl.zstd" if comp == "zstd" else "session.v4.jsonl"
-        dest = sessions_root / cv_dsh.project_key(canonical_cwd) / cv_dsh.encode_segment(dsh_sid) / fname
-        # 已有安装可能仍把同一个 ID 存在旧项目下，不能直接再写一个同 ID 文件。
-        if sessions_root.is_dir() and any(
-            (folder / dest.parent.name).is_dir() and folder != dest.parent.parent
-            for folder in sessions_root.iterdir()
-        ):
-            import cv_codex
-            raise cv_codex.MigrationConflict("该会话仍在其他工作区，已保留原文件。请先运行 tools/repair_dsh.py 预演整理。")
-        cv_dsh.write_dsh_session(dest, header, events, compression=comp)
-        cv_dsh.write_title_cache(header, events)
-        ws_reg = cv_dsh.register_dsh_workspace(dsh_sid, canonical_cwd)
-        _record_migration(vault, dest, sid, baseline=None, target="dsh")
+        from cv_dsh_import import import_batch
+        if dsh_ctx is None:
+            with import_batch(vault) as batch:
+                dest = batch.stage_session(sid, header, events)
+        else:
+            batch = dsh_ctx
+            dest = batch.stage_session(sid, header, events)
+        ws_reg = batch.ws is not None
         return {"lines": 1 + len(events), "dropped": dropped, "dest": str(dest),
                 "new_sid": dsh_sid, "applied": True, "workspace_registered": ws_reg}
     if target not in ("markdown", "codex", "claude"):
@@ -1489,6 +1477,10 @@ def run_batch_migration(
     first_dest_dir = ""
     with ExitStack() as stack:
         codex_ctx = None
+        dsh_ctx = None
+        if tgt == "dsh" and eff_apply and has_ready:
+            from cv_dsh_import import import_batch
+            dsh_ctx = stack.enter_context(import_batch(vault))
         if use_codex_desktop:
             codex_ctx = stack.enter_context(cv_codex.CodexDesktopSession(vault))
             codex_backup_name = codex_ctx.backup_name
@@ -1522,6 +1514,8 @@ def run_batch_migration(
                     imp_kw.update(group_by_project=True, defer_index=True)
                 if codex_ctx is not None:
                     imp_kw["codex_ctx"] = codex_ctx
+                if dsh_ctx is not None:
+                    imp_kw["dsh_ctx"] = dsh_ctx
                 r = c.do_import(vault, sid, tgt, eff_apply, **imp_kw)
             except cv_codex.MigrationConflict as e:
                 n_fail += 1
@@ -1530,6 +1524,8 @@ def run_batch_migration(
             except c.BadMigrateTarget:
                 raise
             except Exception as e:
+                if dsh_ctx is not None:
+                    raise c.BadMigrateTarget(f"Harness 暂存失败，整批未写入：{e}") from e
                 n_fail += 1
                 results.append({**base_row, "action": "failed", "error": str(e)[:200]})
                 continue
@@ -1575,6 +1571,7 @@ def run_batch_migration(
         "dest_dir": first_dest_dir,
         "zcode_backup": zcode_backup_name,
         "codex_backup": codex_backup_name,
+        "dsh_backup": dsh_ctx.backup.name if dsh_ctx and dsh_ctx.backup.exists() else None,
         "codex_desktop": use_codex_desktop,
         "group_by_project": eff_group_md,
         "counts": {

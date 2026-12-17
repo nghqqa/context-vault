@@ -9,13 +9,12 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
-import sys
 import uuid
 
 import cv
 import cv_dsh as dsh
 from cv_core import atomic_write_text, writer_lock
+from cv_dsh_import import require_closed as _require_closed
 from cv_migrate import _deterministic_session_id, _dsh_deduplicate, _infer_migration_target
 
 
@@ -181,16 +180,6 @@ def repair(vault: Path, apply=False):
         with writer_lock(vault / ".migration-lock.sqlite"):
             result["backup"] = str(_commit(ws_file, receipts, before, log, ws, hashes, moves, additions))
     return result
-
-
-def _require_closed():
-    if sys.platform == "win32" and dsh.dsh_home().resolve() == (Path.home() / ".dsh").resolve():
-        running = subprocess.check_output(
-            ["tasklist", "/FI", "IMAGENAME eq DeepSeek Harness.exe", "/NH", "/FO", "CSV"],
-            timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        if b"deepseek harness.exe" in running.lower():
-            raise RuntimeError("请先退出 DeepSeek Harness，以免运行中的应用覆盖工作区注册表")
 
 
 def _commit(ws_file, receipts, before, log, ws, hashes, moves, additions):
