@@ -11,6 +11,8 @@ import datetime as dt
 import json
 import os
 import re
+import sqlite3
+from contextlib import closing
 import threading
 import time
 import uuid
@@ -299,15 +301,39 @@ def _norm_ws_path(p: str) -> str:
     return os.path.normcase(os.path.abspath(p))
 
 
+def project_cwd(raw_cwd: str | None) -> str:
+    """返回可归组的项目根。空值表示保留会话，但不为临时工作目录建项目。"""
+    import cv_codex
+
+    raw = cv_codex.norm_cwd(raw_cwd)
+    if not _is_fully_qualified_cwd(raw) or _cv()._is_ungrouped_cwd(raw):
+        return ""
+    path = Path(os.path.realpath(raw) if os.path.isdir(raw) else raw)
+    norm = path.as_posix().lower()
+    if path == path.parent or _cv()._is_ungrouped_cwd(norm):
+        return ""
+    # 保留真正的仓库，包括子模块、worktree 和位于临时目录内的独立仓库。
+    for folder in (path, *path.parents):
+        if (folder / ".git").exists():
+            return str(folder)
+    if (re.search(r"/appdata/local/temp/[^/]+$", norm) or re.search(r"/documents/codex/\d{4}-\d{2}-\d{2}/", norm)
+            or re.match(r"^[a-z]:/(?:tmp|temp)/", norm) or re.match(r"^/tmp/[^/]+$", norm)
+            or path.name.lower().startswith("tmp.")):
+        return ""
+    # 无 Git 的项目仅在有项目标记时向上收拢构建产物。
+    for folder in (path, *path.parents):
+        if folder.name.lower() in {"dist", "build", "node_modules"}:
+            root = folder.parent
+            if any((root / name).is_file() for name in ("pyproject.toml", "package.json", "Cargo.toml", "go.mod")):
+                return str(root)
+            return ""
+    return "" if path.name.lower() in {"temp", "tmp"} else str(path)
+
+
 def _resolve_canonical_cwd(raw_cwd: str | None) -> str:
-    if _is_fully_qualified_cwd(raw_cwd):
-        assert raw_cwd is not None
-        if os.path.isdir(raw_cwd):
-            try:
-                return os.path.realpath(raw_cwd)
-            except OSError:
-                pass
-        return os.path.abspath(raw_cwd)
+    project = project_cwd(raw_cwd)
+    if project:
+        return project
     ws_file = dsh_workspace_json()
     if ws_file.is_file():
         try:
@@ -321,7 +347,8 @@ def _resolve_canonical_cwd(raw_cwd: str | None) -> str:
                 return os.path.abspath(cand)
         except (OSError, ValueError, TypeError):
             pass
-    return os.path.realpath(str(Path.cwd()))
+    # 首次启动前没有 workspace.json，避免把未关联会话绑定到启动 CV 的目录。
+    return str(Path(_cv().HOME) / "Documents" / "deepseek-harness" / "default-workspace")
 
 
 def _iso_to_ms(ts: str | None, fallback_ms: int) -> int:
@@ -340,6 +367,63 @@ def _iso_to_ms(ts: str | None, fallback_ms: int) -> int:
         return fallback_ms
 
 
+def _source_title(cap: dict) -> str:
+    """仅读取同一个来源会话的名称。客户端未安装或数据库版本不匹配时回退到快照。"""
+    cv = _cv()
+    source = {
+        "codex": (Path(cv.CODEX_SESSIONS).parent / "state_5.sqlite", "SELECT title FROM threads WHERE id=?"),
+        "antigravity": (Path(cv.ANTIGRAVITY_CONV_DIR).parent / "conversation_summaries.db",
+                        "SELECT title FROM conversation_summaries WHERE conversation_id=?"),
+        "zcode": (Path(cv.ZCODE_TASKS_DB), "SELECT title FROM tasks WHERE task_id=?"),
+    }.get(cap.get("agent"))
+    if source and cap.get("session_ref") and source[0].is_file():
+        try:
+            with closing(sqlite3.connect(source[0].resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+                row = db.execute(source[1], (cap["session_ref"],)).fetchone()
+                if row and row[0]:
+                    return str(row[0])
+        except (OSError, sqlite3.Error):
+            pass
+    return ""
+
+
+def session_title(env: dict) -> str:
+    cap = env.get("capture") or {}
+
+    def clean(value):
+        text = str(value or "").strip()
+        text = re.split(r"(?im)^#\s*my request(?: for codex)?:\s*", text)[-1]
+        text = " ".join(text.split())
+        if text.lower() in {"codex desktop", "codex_cli_rs", "codex_vscode", "codex", "zcode",
+                             "antigravity", "claude", "claude-code", "dsh", "未命名", "untitled"}:
+            return ""
+        if text.startswith(("<environment_context>", "<permissions instructions>", "# AGENTS.md",
+                            "# Files mentioned", "Analyzed ", "<CONTEXT_SUMMARY>", "[context-vault")):
+            return ""
+        return text[:80]
+
+    title = clean(_source_title(cap)) or clean(cap.get("title")) or clean(cap.get("originator"))
+    if title:
+        return title
+    for block in env.get("conversation") or []:
+        if isinstance(block, dict) and block.get("role") == "user":
+            title = clean(block.get("content"))
+            if title:
+                return title
+    return f"{cap.get('agent') or '历史'} 会话 · {str(cap.get('session_ref') or env.get('created_at') or '')[:12]}"
+
+
+def write_title_cache(header: dict, events: list[dict]) -> None:
+    """DSH 未打开的会话只从投影缓存获取标题。只预填已折叠到最后一条事件的 title 行。"""
+    title = next(e["data"]["title"] for e in reversed(events) if e["type"] == "session/title")
+    identity = {"formatVersion": header["version"], "createdAt": header["createdAt"],
+                "cwd": header["cwd"], "isSeeded": False, "inheritedEventCount": 0}
+    row = {"ver": 1, "seq": events[-1]["seq"], "val": title}
+    cache = {"version": 7, "record": {"identity": identity, "rows": {"title": row}}}
+    path = dsh_projcache_dir() / (encode_segment(header["id"]) + ".json")
+    _cv().atomic_write_text(path, json.dumps(cache, ensure_ascii=False) + "\n")
+
+
 def blocks_to_dsh(
     env: dict,
     strip_thinking: bool = False,
@@ -348,7 +432,6 @@ def blocks_to_dsh(
     """将 Vault 快照转换为严格符合 DeepSeek Harness V4 校验契约的 (header, events, dropped, dsh_sid, cwd)。"""
     from cv_migrate import live_context
 
-    cv = _cv()
     cap = env.get("capture") or {}
     base_id = str(session_id or uuid.uuid4())
     dsh_sid = base_id if base_id.startswith("session-") else f"session-{base_id}"
@@ -506,7 +589,7 @@ def blocks_to_dsh(
         step_open = True
         saw_tool_result_in_step = False
 
-    fallback_title = cv._derive_summary_title(env)
+    fallback_title = session_title(env)
 
     for blk in items:
         if not isinstance(blk, dict):
@@ -540,10 +623,9 @@ def blocks_to_dsh(
                     surface_op="append",
                 )
                 if not title_emitted:
-                    title = (fallback_title or " ".join(txt.split()) or "Migrated session")[:80]
                     emit(
                         "session/title",
-                        {"title": title, "messageSeqs": [u_seq], "source": {"kind": "fallback"}},
+                        {"title": fallback_title, "messageSeqs": [u_seq], "source": {"kind": "fallback"}},
                         ts_hint=bts,
                     )
                     title_emitted = True
@@ -618,6 +700,8 @@ def blocks_to_dsh(
             saw_tool_result_in_step = True
 
     close_turn()
+    if not title_emitted:
+        emit("session/title", {"title": fallback_title, "messageSeqs": [], "source": {"kind": "fallback"}})
     return header, events, dropped, dsh_sid, canonical_cwd
 
 

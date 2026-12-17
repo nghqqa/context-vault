@@ -420,7 +420,13 @@ def test_blocks_to_dsh_and_do_import_apply_roundtrip(isolated, monkeypatch, tmp_
     frames, torn = cv_dsh.scan_zstd_frames(raw_z)
     assert len(frames) == 2 and torn is None
     assert (raw_z[frames[0][0] + 4] & 0x04) == 0x04
-    assert not stale_cache.exists()
+    cache = json.loads(stale_cache.read_text(encoding="utf-8"))
+    assert cache["version"] == 7
+    assert cache["record"]["identity"] == {
+        "formatVersion": 4, "createdAt": hdr["createdAt"], "cwd": canon_proj,
+        "isSeeded": False, "inheritedEventCount": 0,
+    }
+    assert cache["record"]["rows"]["title"] == {"ver": 1, "seq": evs[-1]["seq"], "val": "Old msg"}
     assert ws_file.with_suffix(".json.bak-cv").exists()
 
     ws_after = json.loads(ws_file.read_text(encoding="utf-8"))
@@ -450,6 +456,122 @@ def test_blocks_to_dsh_and_do_import_apply_roundtrip(isolated, monkeypatch, tmp_
 
 
 # ------------------------------------------------------------------ 5. Token 账本直采
+
+def _save_source(vault, agent, ref, cwd, message="hello"):
+    env = cv.build_envelope({
+        "capture": {"agent": agent, "source_format": "claude-transcript",
+                    "session_ref": ref, "cwd": str(cwd), "completeness": "full"},
+        "conversation": [{"type": "text", "role": "user", "content": message}],
+        "stats": cv.zero_stats(),
+    })
+    sid = cv.snapshot_id(env)
+    path = vault / "snapshots" / f"{sid}.json"
+    path.write_text(json.dumps(env), encoding="utf-8")
+    conn = cv.db(vault)
+    cv.register_snapshot(conn, env, sid, path)
+    conn.commit()
+    conn.close()
+    return sid
+
+
+def test_dsh_titles_and_historical_cache(isolated, monkeypatch):
+    import repair_dsh
+    import sqlite3
+    home, vault = isolated
+    sid = _save_source(vault, "codex", "title-test", home, "# AGENTS.md\n# My request:\n检查项目")
+    env = cv.load_snapshot(vault, sid)
+    env["capture"]["originator"] = "Codex Desktop"
+    assert cv_dsh.session_title(env) == "检查项目"
+    monkeypatch.setattr(cv_dsh, "detect_root_compression", lambda root: "none")
+    result = cv.do_import(vault, sid, "dsh", apply=True)
+    path = Path(result["dest"])
+    cache = cv_dsh.dsh_projcache_dir() / (result["new_sid"] + ".json")
+    cache.unlink()
+    original = path.read_bytes()
+    dbpath = home / ".codex" / "state_5.sqlite"
+    dbpath.parent.mkdir(exist_ok=True)
+    db = sqlite3.connect(dbpath)
+    db.execute("CREATE TABLE threads(id TEXT, title TEXT)")
+    db.execute("INSERT INTO threads VALUES('title-test','原始项目标题')")
+    db.commit()
+    db.close()
+    assert repair_dsh.repair_titles(vault)["improved"] == 1
+    assert not cache.exists() and path.read_bytes() == original
+    report = repair_dsh.repair_titles(vault, apply=True)
+    assert report["new_cache"] == 1
+    assert (Path(report["backup"]) / path.parent.name / path.name).read_bytes() == original
+    assert path.read_bytes().startswith(original)
+    assert json.loads(cache.read_text(encoding="utf-8"))["record"]["rows"]["title"]["val"] == "原始项目标题"
+    assert repair_dsh.repair_titles(vault)["existing"] == 1
+    env["conversation"] = []
+    assert cv_dsh.blocks_to_dsh(env)[1][-1]["data"]["title"] == "原始项目标题"
+
+
+def test_dsh_batch_project_roots_and_duplicates(isolated):
+    home, vault = isolated
+    repo = home / "repo"
+    (repo / ".git").mkdir(parents=True)
+    draft = home / ".zcode" / "workspace" / "draft-abc"
+    draft.mkdir(parents=True)
+    assert cv_dsh.project_cwd(str(home / "Documents/Codex/2026-12-17/example")) == ""
+    assert cv_dsh.project_cwd(str(home / "AppData/Local/Temp/cvtest")) == ""
+    assert cv_dsh.project_cwd(str(repo / "dist")) == str(repo)
+    _save_source(vault, "codex", "project", repo / "src")
+    _save_source(vault, "antigravity", "project", repo / "dist", "different")
+    _save_source(vault, "zcode", "copy", draft)
+    _save_source(vault, "claude-code", "copy", "")
+    plan = cv.plan_batch_migration(vault, target="dsh")
+    assert plan["counts"]["ready"] == 3
+    assert plan["counts"]["skip_duplicate"] == 1
+    assert {p["cwd"]: p["count"] for p in plan["projects"]} == {str(repo): 2, "__ungrouped__": 2}
+    assert cv.plan_batch_migration(vault, target="dsh", valid_projects_only=True)["counts"]["ready"] == 2
+    result = cv.run_batch_migration(vault, target="dsh")
+    assert result["counts"]["migrated"] == 3
+    assert result["counts"]["skipped_duplicate"] == 1
+    assert not (home / ".dsh").exists()
+
+
+def test_dsh_repair_preserves_original_and_skips_continued(isolated, monkeypatch):
+    import repair_dsh
+
+    home, vault = isolated
+    fallback = home / "default-workspace"
+    fallback.mkdir()
+    ws = cv_dsh.dsh_workspace_json()
+    ws.parent.mkdir(parents=True)
+    ws.write_text(json.dumps({
+        "global": {"workspaceIds": ["w"], "defaultWorkspaceId": "w", "archivedSessionIds": []},
+        "tables": {"workspaces": {"w": {"path": str(fallback), "title": "default",
+                                        "sessionIds": ["native"]}}},
+    }), encoding="utf-8")
+    draft = home / ".zcode" / "workspace" / "draft-1"
+    draft.mkdir(parents=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(cv_dsh, "project_cwd", lambda cwd: cwd)
+        patch.setattr(cv_dsh, "detect_root_compression", lambda root: "none")
+        def write(agent, ref, cwd):
+            return Path(cv.do_import(vault, _save_source(vault, agent, ref, cwd), "dsh", True)["dest"])
+        old = write("zcode", "first", draft)
+        kept = write("zcode", "second", draft)
+        write("zcode", "third", "")
+        write("claude-code", "third", "")
+    with kept.open("ab") as fh:
+        fh.write(b'{"type":"turn/start","data":{}}\n')
+    raw = old.read_bytes()
+    original = ws.read_bytes()
+    preview = repair_dsh.repair(vault)
+    assert preview["moved"] == preview["archived"] == 1
+    assert preview["skipped"] == [kept.parent.name]
+    assert ws.read_bytes() == original
+    report = repair_dsh.repair(vault, apply=True)
+    assert (Path(report["backup"]) / old.parent.name / old.name).read_bytes() == raw
+    assert kept.exists() and not old.exists()
+    target = cv_dsh.dsh_sessions_root() / cv_dsh.project_key(str(fallback)) / old.parent.name / old.name
+    assert target.read_bytes().split(b"\n", 1)[1] == raw.split(b"\n", 1)[1]
+    assert "native" in json.loads(ws.read_text())["tables"]["workspaces"]["w"]["sessionIds"]
+    assert repair_dsh.repair(vault)["moved"] == 0
+    assert repair_dsh.repair(vault)["archived"] == 0
+
 
 def test_ledger_collect_dsh_and_pricing(isolated):
     home, vault = isolated

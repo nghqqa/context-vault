@@ -1017,8 +1017,15 @@ def do_import(vault: Path, sid: str, target: str, apply: bool, strip_thinking=Fa
             )
         fname = "session.v4.jsonl.zstd" if comp == "zstd" else "session.v4.jsonl"
         dest = sessions_root / cv_dsh.project_key(canonical_cwd) / cv_dsh.encode_segment(dsh_sid) / fname
+        # 已有安装可能仍把同一个 ID 存在旧项目下，不能直接再写一个同 ID 文件。
+        if sessions_root.is_dir() and any(
+            (folder / dest.parent.name).is_dir() and folder != dest.parent.parent
+            for folder in sessions_root.iterdir()
+        ):
+            import cv_codex
+            raise cv_codex.MigrationConflict("该会话仍在其他工作区，已保留原文件。请先运行 tools/repair_dsh.py 预演整理。")
         cv_dsh.write_dsh_session(dest, header, events, compression=comp)
-        cv_dsh.invalidate_dsh_projcache(dsh_sid)
+        cv_dsh.write_title_cache(header, events)
         ws_reg = cv_dsh.register_dsh_workspace(dsh_sid, canonical_cwd)
         _record_migration(vault, dest, sid, baseline=None, target="dsh")
         return {"lines": 1 + len(events), "dropped": dropped, "dest": str(dest),
@@ -1169,6 +1176,39 @@ def _validate_mig_target(target: str) -> str:
     return tgt
 
 
+def _dsh_projects(items: list[dict]) -> list[dict]:
+    import cv_dsh
+
+    roots = {cwd: cv_dsh.project_cwd(cwd) for cwd in {it.get("cwd") or "" for it in items}}
+    return [{**it, "cwd": roots[it.get("cwd") or ""]} for it in items]
+
+
+def _dsh_deduplicate(vault: Path, items: list[dict], existing: list[dict]) -> int:
+    """只对同一来源 ID、相同目标项目和完整对话一致的副本去重。"""
+    refs = Counter(it.get("session_ref") for it in items if it.get("status") == "ready")
+    existing = [it for it in existing if it.get("session_ref") in refs]
+    refs.update(it.get("session_ref") for it in existing)
+    seen = {}
+    skipped = 0
+    for it in existing + items:
+        ref = it.get("session_ref")
+        if not ref or refs[ref] < 2 or it.get("status") not in (None, "ready"):
+            continue
+        try:
+            env = _cv().load_snapshot(vault, it["id"])
+        except (OSError, ValueError, _cv().SnapshotNotFound):
+            continue
+        if not env.get("conversation"):
+            continue
+        data = json.dumps(env["conversation"], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        key = (ref, os.path.normcase(it["cwd"]), hashlib.sha256(data.encode()).digest())
+        original = seen.setdefault(key, it["id"])
+        if original != it["id"] and it.get("status") == "ready":
+            it.update(status="skip_duplicate", duplicate_of=original)
+            skipped += 1
+    return skipped
+
+
 def plan_batch_migration(
     vault: Path,
     *,
@@ -1218,6 +1258,8 @@ def plan_batch_migration(
         it for it in all_top
         if want_sources is None or _canonical_harness(it.get("agent")) in want_sources
     ]
+    if tgt == "dsh":
+        src_items = _dsh_projects(src_items)
     if valid_projects_only:
         src_items = [it for it in src_items if cv_codex.is_valid_project_cwd(it.get("cwd"))]
 
@@ -1291,6 +1333,11 @@ def plan_batch_migration(
             "status": st,
         })
 
+    duplicates = 0
+    if tgt == "dsh":
+        existing = [it for it in all_top if skip_migrated and (it["id"], tgt) in migrated_set]
+        duplicates = _dsh_deduplicate(vault, annotated, _dsh_projects(existing))
+        c_ready -= duplicates
     shown = annotated[:ui_limit] if ui_limit and ui_limit > 0 else annotated
     return {
         "source": src_norm,
@@ -1306,6 +1353,7 @@ def plan_batch_migration(
             "ready": c_ready,
             "skip_migrated": c_mig,
             "skip_same_origin": c_same,
+            "skip_duplicate": duplicates,
             "projects": len(projects),
         },
         "items": shown,
@@ -1385,6 +1433,7 @@ def run_batch_migration(
                 raw_it = {
                     "id": sid,
                     "agent": cap.get("agent") or "",
+                    "session_ref": cap.get("session_ref") or "",
                     "cwd": cap.get("cwd") or "",
                     "title": cap.get("originator") or sid,
                     "created_at": env.get("created_at") or "",
@@ -1396,6 +1445,7 @@ def run_batch_migration(
             candidates.append({
                 "id": sid,
                 "agent": raw_it.get("agent") or "",
+                "session_ref": raw_it.get("session_ref") or "",
                 "canonical_agent": ca,
                 "cwd": raw_it.get("cwd") or "",
                 "title": raw_it.get("title") or "",
@@ -1404,6 +1454,17 @@ def run_batch_migration(
                 "migrated": migrated,
                 "status": st,
             })
+        if tgt == "dsh":
+            candidates = _dsh_projects(candidates)
+            if valid_projects_only:
+                candidates = [it for it in candidates if cv_codex.is_valid_project_cwd(it["cwd"])]
+            # 手选时只在选中的候选和已经落盘的副本间比较。
+            for it in candidates:
+                if it["status"] == "skip_duplicate" and it["duplicate_of"] not in seen_ids and (
+                    not skip_migrated or (it["duplicate_of"], tgt) not in migrated_set
+                ):
+                    it["status"] = "ready"
+            _dsh_deduplicate(vault, candidates, [])
     else:
         candidates = list(plan["items"])
 
@@ -1447,6 +1508,9 @@ def run_batch_migration(
             if st == "skip_migrated":
                 n_skip_mig += 1
                 results.append({**base_row, "action": "skipped_migrated", "reason": "已在 migrations.jsonl 登记"})
+                continue
+            if st == "skip_duplicate":
+                results.append({**base_row, "action": "skipped_duplicate", "reason": "与 " + it["duplicate_of"] + " 内容相同"})
                 continue
             try:
                 imp_kw = dict(
@@ -1518,6 +1582,7 @@ def run_batch_migration(
             "migrated": n_mig,
             "skipped_migrated": n_skip_mig,
             "skipped_same_origin": n_skip_same,
+            "skipped_duplicate": sum(it["action"] == "skipped_duplicate" for it in results),
             "failed": n_fail,
             "total_lines": total_lines,
         },
@@ -1579,7 +1644,7 @@ def cmd_import(args):
         r = _cv().do_import(vault, sid, args.target, args.apply, args.strip_thinking, **kw)
         _print_import_result(r, args.target)
         return
-    if project:
+    if project and args.target != "dsh":
         items = _cv()._resolve_project_items(
             vault,
             project,
@@ -1623,9 +1688,10 @@ def cmd_import(args):
             print("\n".join(conflicts))
             raise SystemExit(1)
         return
-    if req_agent or valid_proj or group_proj:
+    if req_agent or valid_proj or group_proj or project:
         res = run_batch_migration(
             vault,
+            project=project,
             source=req_agent or "all",
             target=args.target,
             include_archived=getattr(args, "include_archived", False),
@@ -1642,7 +1708,8 @@ def cmd_import(args):
         mode = "写入目标目录" if res["applied"] else "dry-run (vault/outbox/)"
         print(f"整端批量迁移 [{res['source']} -> {res['target']}] ({mode}): "
               f"成功 {c['migrated']} · 跳过已迁移 {c['skipped_migrated']} · "
-              f"同源跳过 {c['skipped_same_origin']} · 失败 {c['failed']} · 总行数 {c['total_lines']}")
+              f"同源跳过 {c['skipped_same_origin']} · 重复跳过 {c['skipped_duplicate']} · "
+              f"失败 {c['failed']} · 总行数 {c['total_lines']}")
         if res.get("codex_backup"):
             print(f"  Codex 状态备份: {res['codex_backup']}")
         if res.get("dropped_by_type"):

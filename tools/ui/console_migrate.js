@@ -329,7 +329,7 @@ function mbSelectBatch(mode){
     mbSelected.clear();
   }else if(mode==="visible"){
     mbSelectAllMatched=false;
-    mbSelected=new Set(items.filter(it=>!it.same_origin).map(it=>it.id));
+    mbSelected=new Set(items.filter(it=>it.status==="ready").map(it=>it.id));
   }else{
     mbSelectAllMatched=true;
     mbSelected=new Set(items.filter(it=>it.status==="ready").map(it=>it.id));
@@ -385,11 +385,12 @@ function mbRenderList(){
     return;
   }
   el.innerHTML=items.map(it=>{
-    const dis=(it.status==="skip_same_origin"||(it.status==="skip_migrated"&&$("#mb-skip-mig")&&$("#mb-skip-mig").checked));
+    const dis=it.status!=="ready";
     const chk=(!dis&&mbSelected.has(it.id));
     let pill='<span class="pill ok">待迁移</span>';
     if(it.status==="skip_same_origin")pill='<span class="pill muted">同源跳过</span>';
     else if(it.status==="skip_migrated")pill='<span class="pill warn">已迁入跳过</span>';
+    else if(it.status==="skip_duplicate")pill='<span class="pill muted">相同会话跳过</span>';
     const cwdShort=it.cwd?truncPath(it.cwd,26):"未关联工作区";
     return '<label class="sk-row">'+
       '<input type="checkbox"'+(chk?' checked':'')+(dis?' disabled':'')+' onchange="mbToggleItem(\''+esc(it.id)+'\',this.checked)">'+
@@ -425,6 +426,8 @@ function mbUpdateSummary(){
       '<div>目标：<b>'+esc(tgtLbl)+'</b> · 计划处理 <b style="color:var(--acc-strong)">'+num(n)+'</b> 条'+
       (c.skip_migrated?' · 自动跳过已迁移 '+num(c.skip_migrated)+' 条':'')+
       (c.skip_same_origin?' · 同源跳过 '+num(c.skip_same_origin)+' 条':'')+
+      (c.skip_duplicate?' · 重复跳过 '+num(c.skip_duplicate)+' 条':'')+
+      (mbTarget==="dsh"?'<br>按项目根目录合并各端会话。草稿、临时任务和无项目会话归入默认工作区。勾选「仅有效项目目录」可排除这些会话。':'')+
       (mbTarget==="zcode"?' · ZCode 写入前仅备份 1 次主库':'')+
       (mbTarget==="codex"?' · 写入 Codex / ChatGPT 桌面端前自动备份 1 次（请先关闭桌面端）':'')+'</div>';
   }
@@ -457,7 +460,7 @@ async function loadMigBatch(opts){
     const d=await mbSeq(()=>api("/migrate/batch?"+qs.join("&")));
     if(listEl)listEl.style.opacity="";
     mbData=d;
-    const validIds=new Set((d.items||[]).filter(it=>!it.same_origin).map(it=>it.id));
+    const validIds=new Set((d.items||[]).filter(it=>it.status==="ready").map(it=>it.id));
     if(mbSelectAllMatched){
       mbSelected=new Set((d.items||[]).filter(it=>it.status==="ready").map(it=>it.id));
     }else{
@@ -514,7 +517,7 @@ async function mbRun(apply){
       body:JSON.stringify(payload)});
     const c=r.counts||{};
     const sortedItems=[...(r.issues||[]),...(r.items||[]).filter(it=>!r.issues||!it.error)];
-    const actLbl={migrated:"已写入",outbox:"outbox",skipped_migrated:"已迁过跳过",skipped_same_origin:"同源跳过",failed:"失败",conflict:"冲突，已保留"};
+    const actLbl={migrated:"已写入",outbox:"outbox",skipped_migrated:"已迁过跳过",skipped_same_origin:"同源跳过",skipped_duplicate:"重复跳过",failed:"失败",conflict:"冲突，已保留"};
     const rowsHtml=sortedItems.slice(0,100).map(it=>{
       const cls=it.error?"err":((it.action==="migrated"||it.action==="outbox")?"ok":"muted");
       const info=it.error||(it.lines?(num(it.lines)+" 行"+(it.dropped?migLossReceipt(it):"")):"")||(it.reason||"");
@@ -529,7 +532,7 @@ async function mbRun(apply){
         '<div class="path-row"><span class="hint">输出位置:</span><span class="mono" style="word-break:break-all">'+esc(r.dest_dir||"")+'</span>'+
         '<button type="button" class="btn sm" data-v="'+esc(r.dest_dir||"")+'" onclick="copyData(this,\'已复制输出路径\')">复制路径</button></div>'+
         '<div class="hint">成功 '+num(c.migrated||0)+' · 跳过已迁 '+num(c.skipped_migrated||0)+
-        ' · 同源跳过 '+num(c.skipped_same_origin||0)+' · 失败 '+num(c.failed||0)+
+        ' · 同源跳过 '+num(c.skipped_same_origin||0)+(c.skipped_duplicate?' · 重复跳过 '+num(c.skipped_duplicate):'')+' · 失败 '+num(c.failed||0)+
         ' · 共 '+num(c.total_lines||0)+' 行 · 耗时 '+esc(String(r.elapsed||0))+'s'+
         (r.zcode_backup?' · 已备份 ZCode 主库 '+esc(r.zcode_backup):'')+
         (r.codex_backup?' · 已备份 Codex 状态 '+esc(r.codex_backup):'')+'</div>'+
