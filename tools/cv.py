@@ -56,6 +56,7 @@ from cv_core import (  # noqa: F401,E402 — re-exported as public engine API
     db,
     estimate_text_tokens,
     fmt_usd,
+    register_cv_module,
     rotate_log_if_needed,
     vault_dir,
 )
@@ -87,12 +88,13 @@ from cv_index import (  # noqa: F401 — re-exported as public engine API
 
 FORMAT_VERSION = "0.1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # noconsole 进程 spawn 控制台程序不弹窗   # context-snapshot 格式版本
-VERSION = "0.16.4"
+VERSION = "0.16.5"
 TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
 HOME = Path.home()
 HEADROOM_DIR = HOME / ".headroom"
 CODEX_SESSIONS = HOME / ".codex" / "sessions"
 CLAUDE_PROJECTS = HOME / ".claude" / "projects"
+register_cv_module(sys.modules[__name__])
 
 # ---------------------------------------------------------------- vault 基础
 

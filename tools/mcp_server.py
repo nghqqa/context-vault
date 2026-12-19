@@ -32,7 +32,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.16.4"
+SERVER_VERSION = "0.16.5"
 PROTO = "2025-06-18"
 SEARCH_CONTEXT_CHARS = 400  # vault_context 每个命中块返回的摘录长度
 MAX_TEXT_LEN = 2000
@@ -187,9 +187,10 @@ def t_search(args_vault, query: str, limit: int, budget_tokens: int | None = Non
     """冷回退搜索 — 三级路径: 常驻服务热索引 > 只读 search_index.db 直查 (毫秒级)
     > 全量文件扫描 ColdRanker。三级共用同一评分/折叠/衰减数学, 命中集一致
     (铁律: 常驻只是加速, 不是依赖)。"""
-    import cv as _cv
-    _cv.normalize_since(since)
-    if not _cv.tokenize(query):
+    from cv_core import cv_mod
+    from cv_index import ColdRanker, normalize_since, tokenize
+    normalize_since(since)
+    if not tokenize(query):
         return "查询词太短"
     limit = max(1, min(int(limit), 200))  # limit<=0 → 1: 0 曾把真实命中报成"未命中"而热路径报"命中 N" (修复4)
     idx = _readonly_index(args_vault)
@@ -202,7 +203,8 @@ def t_search(args_vault, query: str, limit: int, budget_tokens: int | None = Non
         via = " (via 本地索引)"
     else:
         snaps = load_all_snapshots(args_vault)
-        r = _cv.ColdRanker(snaps, query, decay=(not no_decay)).search(
+        ranker_cls = getattr(cv_mod(), "ColdRanker", ColdRanker)
+        r = ranker_cls(snaps, query, decay=(not no_decay)).search(
             limit, project=project, agent=agent, since=since, decay=(not no_decay),
         )
         via = ""
@@ -223,9 +225,10 @@ def t_context(args_vault, query: str, limit: int, budget_tokens: int | None = No
               since: str | None = None, no_decay: bool = False) -> str:
     """记忆检索: 跨快照找最相关的上下文摘录, 供当前会话引用。
     三级路径同 t_search (同分词/评分/折叠), 保证启停常驻服务不改变命中集合。"""
-    import cv as _cv
-    _cv.normalize_since(since)
-    if not _cv.tokenize(query):
+    from cv_core import cv_mod
+    from cv_index import ColdRanker, normalize_since, tokenize
+    normalize_since(since)
+    if not tokenize(query):
         return "查询词太短"
     limit = max(1, min(int(limit), 200))  # 同修复4: 0/负数钳 1, 冷热语义一致
     idx = _readonly_index(args_vault)
@@ -238,7 +241,8 @@ def t_context(args_vault, query: str, limit: int, budget_tokens: int | None = No
         via = " (via 本地索引)"
     else:
         snaps = load_all_snapshots(args_vault)
-        r = _cv.ColdRanker(snaps, query, decay=(not no_decay)).context(
+        ranker_cls = getattr(cv_mod(), "ColdRanker", ColdRanker)
+        r = ranker_cls(snaps, query, decay=(not no_decay)).context(
             limit, project=project, agent=agent, since=since, decay=(not no_decay),
         )
         via = ""
@@ -338,10 +342,10 @@ def _format_stats_text(s: dict, own: dict | None, usage: dict | None = None,
 
 def t_stats(args_vault) -> str:
     sys.path.insert(0, str(Path(__file__).parent))
-    import cv as _cv
     import cv_ledger as _cl
+    import cv_ledger_cli as _clc
     s = ledger_summary(args_vault)
-    own = _cv.owned_stats(args_vault)
+    own = _clc.owned_stats(args_vault)
     usage = _cl.usage_stats_summary(args_vault)
     if (not usage.get("events_total") and not own.get("snapshots")
             and not s.get("snapshots") and s.get("lifetime_tokens_saved") is None):
@@ -788,8 +792,8 @@ def _local_memory(vault: Path, query: str, limit: int, include_history: bool = F
                   project: str | None = None, since: str | None = None,
                   kind: str | None = None) -> list:
     sys.path.insert(0, str(Path(__file__).parent))
-    import cv as _cv
-    return _cv.memory_search_api(
+    import cv_memory
+    return cv_memory.memory_search_api(
         vault, query, limit, kind=kind, include_history=include_history,
         project=project, since=since,
     )
@@ -799,8 +803,8 @@ def t_memorize(args_vault: Path, content: str, kind: str = "decision",
                project: str = "manual", pinned: bool = False,
                supersedes: int | None = None) -> str:
     sys.path.insert(0, str(Path(__file__).parent))
-    import cv as _cv
-    res = _cv.memory_add_manual(
+    import cv_memory
+    res = cv_memory.memory_add_manual(
         args_vault,
         content,
         kind=kind,
@@ -815,16 +819,17 @@ def t_memorize(args_vault: Path, content: str, kind: str = "decision",
 def t_handoff(args_vault: Path, sid: str | None = None, project: str | None = None,
               budget_tokens: int = 4000, include_memories: bool = True) -> str:
     sys.path.insert(0, str(Path(__file__).parent))
-    import cv as _cv
+    from cv_core import SnapshotNotFound
+    from cv_migrate import build_handoff_api
     try:
-        res = _cv.build_handoff_api(
+        res = build_handoff_api(
             args_vault,
             sid=sid,
             project=project,
             budget_tokens=budget_tokens,
             include_memories=include_memories,
         )
-    except _cv.SnapshotNotFound as exc:
+    except SnapshotNotFound as exc:
         return f"未找到可用会话快照: {exc}"
     return _format_handoff_text(res, via_hot=False)
 

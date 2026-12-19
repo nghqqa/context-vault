@@ -10,6 +10,7 @@ fix4 他进程持锁时构造 VaultIndex 绝不销毁健康索引库文件。
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 import threading
@@ -17,6 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import cv_index  # noqa: E402
 from cv_index import ColdRanker, VaultIndex  # noqa: E402
 
 NOW = 1796000000.0  # 固定 now 消除时间衰减浮动 (created_at 2026-11, age 为正, 各代同衰减)
@@ -112,11 +114,11 @@ def test_transient_read_failure_auto_catchup(tmp_path, monkeypatch):
     calls = {"fail_left": 1}
     orig = VaultIndex._index_one
 
-    def flaky(self, f, staging, dedup=None):
+    def flaky(self, f, staging, dedup=None, parent=None):
         if f.stem == bad and calls["fail_left"] > 0:
             calls["fail_left"] -= 1
             return False  # 模拟单文件瞬时读失败 (部分失败不炸整体)
-        return orig(self, f, staging, dedup=dedup)
+        return orig(self, f, staging, dedup=dedup, parent=parent)
 
     monkeypatch.setattr(VaultIndex, "_index_one", flaky)
     idx = VaultIndex(tmp_path)
@@ -229,3 +231,106 @@ def test_locked_db_construction_preserves_file(tmp_path):
     idx3 = VaultIndex(tmp_path)  # 锁释放后新实例正常装载
     assert idx3.stats["cache_load"] == 1
     assert idx3.search("locksafe7", 5)["hits"]
+
+
+# ---------------- fix5: 同秒原地改写漏检 (mtime_ns, size) + INDEX_VER=6 迁移 ----------------
+
+def test_same_second_overwrite_detected(tmp_path):
+    """同秒原地改写 (等长仅变 mtime_ns, 以及锁死 mtime_ns 仅变 size) 必须被 rebuild 检出;
+    同时验证旧 v5 的 sid_mtimes(sid, mtime) 表可无损原地迁移到 v6(sid, mtime_ns, size)。"""
+    sid = "cv_samesec0000001"
+    _write(tmp_path, _env([{"type": "text", "role": "user", "content": "one"}]), sid)
+    p = tmp_path / "snapshots" / f"{sid}.json"
+    base_sec = 1796000100
+    os.utime(p, ns=(base_sec * 1_000_000_000 + 100, base_sec * 1_000_000_000 + 100))
+
+    idx = VaultIndex(tmp_path)
+    try:
+        assert idx.search("one", 5)["hits"]
+        assert not idx.search("two", 5)["hits"]
+
+        # 场景 A: 同一整数秒内等长原地改写 "one" -> "two" (仅 mtime_ns 改变, size 不变)
+        size_before = p.stat().st_size
+        _write(tmp_path, _env([{"type": "text", "role": "user", "content": "two"}]), sid)
+        assert p.stat().st_size == size_before
+        os.utime(p, ns=(base_sec * 1_000_000_000 + 200, base_sec * 1_000_000_000 + 200))
+        idx.rebuild()
+        assert idx.search("two", 5)["hits"], "同秒等长改写后必须能搜到 two"
+        assert not idx.search("one", 5)["hits"], "同秒等长改写后不得再搜到 one"
+
+        # 场景 B: 锁定完全相同的 mtime_ns, 仅改内容长度 ("two" -> "three_changed")
+        locked_ns = base_sec * 1_000_000_000 + 200
+        _write(tmp_path, _env([{"type": "text", "role": "user", "content": "three_changed"}]), sid)
+        os.utime(p, ns=(locked_ns, locked_ns))
+        idx.rebuild()
+        assert idx.search("three_changed", 5)["hits"], "同 mtime_ns 改长度后必须能搜到 three_changed"
+        assert not idx.search("two", 5)["hits"], "同 mtime_ns 改长度后不得再搜到 two"
+    finally:
+        idx._close()
+
+    # 场景 C: 模拟旧 v5 库表结构 (sid, mtime) → v6 原地全量重建升级
+    v5_dir = tmp_path / "v5_vault"
+    _write(v5_dir, _env([{"type": "text", "role": "user", "content": "migratedtok"}]), sid)
+    db_path = v5_dir / "search_index.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        "CREATE TABLE sids(ord INTEGER PRIMARY KEY, sid TEXT UNIQUE, created_at TEXT, parent TEXT);"
+        "CREATE TABLE sid_rows(sid TEXT PRIMARY KEY, row_json BLOB);"
+        "CREATE TABLE sid_mtimes(sid TEXT PRIMARY KEY, mtime INTEGER);"
+        "CREATE TABLE terms(term TEXT PRIMARY KEY, df INTEGER, docs BLOB, tfs BLOB);"
+        "CREATE TABLE blockhash(h INTEGER, sid_ord INTEGER, doc INTEGER);"
+        "CREATE TABLE meta(key TEXT PRIMARY KEY, value BLOB);"
+    )
+    conn.execute("INSERT INTO sid_mtimes VALUES(?, ?)", (sid, base_sec))
+    conn.execute("INSERT INTO meta VALUES('hdr', ?)",
+                 (json.dumps({"ver": 5, "fp": "legacy", "cfg": "legacy"}).encode("utf-8"),))
+    conn.commit()
+    conn.close()
+
+    migrated = VaultIndex(v5_dir)
+    try:
+        assert migrated.stats["full"] == 1
+        assert migrated.search("migratedtok", 5)["hits"]
+        with sqlite3.connect(db_path) as c:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(sid_mtimes)").fetchall()}
+            hdr = json.loads(bytes(c.execute("SELECT value FROM meta WHERE key='hdr'").fetchone()[0]).decode("utf-8"))
+        assert cols == {"sid", "mtime_ns", "size"}
+        assert hdr["ver"] == cv_index.INDEX_VER == 6
+    finally:
+        migrated._close()
+
+
+# ---------------- fix6: 全量/增量构建避免重复 _lineage_parent 尾读 ----------------
+
+def test_rebuild_full_calls_lineage_parent_once_per_snapshot(tmp_path, monkeypatch):
+    """全量构建 N 个快照时 _lineage_parent 仅调用 N 次 (非 2N); 增量新增 M 个快照仅调用 M 次。"""
+    n_init = 4
+    sids = [f"cv_lin{i:02d}0000000001" for i in range(n_init)]
+    for i, sid in enumerate(sids):
+        parent = sids[i - 1] if i > 0 else None
+        _write(tmp_path, _env([{"type": "text", "role": "user", "content": f"链快照 {i}"}], parent=parent), sid)
+
+    calls = {"n": 0}
+    orig = cv_index._lineage_parent
+
+    def counting(path):
+        calls["n"] += 1
+        return orig(path)
+
+    monkeypatch.setattr(cv_index, "_lineage_parent", counting)
+    idx = VaultIndex(tmp_path)
+    try:
+        assert idx.stats["full"] == 1
+        assert calls["n"] == n_init, f"全量构建 {n_init} 份快照应调用 _lineage_parent {n_init} 次, 实为 {calls['n']}"
+
+        calls["n"] = 0
+        extra = ["cv_lin040000000001", "cv_lin050000000001"]
+        prev = sids[-1]
+        for j, sid in enumerate(extra):
+            _write(tmp_path, _env([{"type": "text", "role": "user", "content": f"增量链 {j}"}], parent=prev), sid)
+            prev = sid
+        idx.rebuild()
+        assert idx.stats["incr"] == 1
+        assert calls["n"] == len(extra), f"增量构建 {len(extra)} 份快照应调用 _lineage_parent {len(extra)} 次, 实为 {calls['n']}"
+    finally:
+        idx._close()

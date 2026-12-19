@@ -1,0 +1,311 @@
+"""根页面/仪表盘/健康检查/审计/运维/MCP/备份/裁剪/自启/DSH 健康 HTTP 路由处理器。"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+from cv_core import cv_mod as _cv
+from cv_server_common import CONSOLE_HTML, _KeyStub, _ServerCtx, _db_stamp, _parse_int_arg
+from cv_ui import load_console_html as _load_console_html
+
+
+def _get_root(h, ctx: _ServerCtx, q: dict):
+    h._send(_load_console_html().encode("utf-8"), "text/html; charset=utf-8")
+
+
+def _get_dashboard(h, ctx: _ServerCtx, q: dict):
+    import cv_ops
+    h._send(cv_ops.render_dashboard_html(ctx.vault).encode("utf-8"), "text/html; charset=utf-8")
+
+
+def _get_healthz(h, ctx: _ServerCtx, q: dict):
+    ctx.idx.request_rebuild(60)
+    h._json({"service": "context-vault", "status": "ok", "vault_id": ctx.vault_id,
+             "snapshots": len(ctx.idx.meta), "terms": ctx.idx.term_count})
+
+
+def _get_audit(h, ctx: _ServerCtx, q: dict):
+    since = q.get("since", "")
+    kind = (q.get("kind") or "all").strip().lower() or "all"
+    try:
+        limit = max(1, min(int(q.get("limit") or 200), 500))
+    except (ValueError, TypeError):
+        limit = 200
+    sum_only = (q.get("summary_only") == "1")
+    akey = ("audit", _db_stamp(ctx.vault / "vault.db"), since, kind, limit, sum_only)
+    h._json(ctx.cache.get_or_compute(
+        akey,
+        lambda: _cv().audit_summary_and_timeline(
+            ctx.vault, since, kind, limit=limit, summary_only=sum_only),
+    ))
+
+
+def _get_ops_log(h, ctx: _ServerCtx, q: dict):
+    kind = (q.get("kind") or "all").strip().lower() or "all"
+    try:
+        limit = max(1, min(int(q.get("limit") or 80), 500))
+    except (ValueError, TypeError):
+        limit = 80
+    h._json(_cv().ops_log_summary_and_timeline(ctx.vault, kind=kind, limit=limit))
+
+
+def _get_ops_backups(h, ctx: _ServerCtx, q: dict):
+    h._json(_cv().list_backups_api(ctx.vault))
+
+
+def _get_ops_backup_verify(h, ctx: _ServerCtx, q: dict):
+    name = (q.get("name") or "").strip() or None
+    try:
+        res = _cv().verify_backup_api(ctx.vault, name)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+        return
+    except FileNotFoundError as e:
+        h._json({"error": str(e)}, 404)
+        return
+    h._json(res)
+
+
+def _get_ops_backup_download(h, ctx: _ServerCtx, q: dict):
+    name = (q.get("name") or "").strip() or None
+    try:
+        p = _cv().resolve_backup_file(ctx.vault, name)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+        return
+    except FileNotFoundError as e:
+        h._json({"error": str(e)}, 404)
+        return
+    safe_name = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in p.name)
+    h._send(
+        p.read_bytes(),
+        "application/zip",
+        extra_headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
+
+
+def _get_ops_mcp(h, ctx: _ServerCtx, q: dict):
+    h._json(_cv().mcp_status_api(ctx.vault))
+
+
+def _ops_autostart(h, enabled=None):
+    # 只有 Windows 托盘进程提供此操作，启动目标由托盘决定。
+    manage = getattr(h.server, "manage_autostart", None)
+    if manage is None:
+        return h._json({"available": False, "error": "请从 Windows 托盘版打开控制台。"},
+                       200 if enabled is None else 409)
+    try:
+        current = manage(enabled)
+    except OSError as exc:
+        return h._json({"available": False, "error": str(exc)}, 409)
+    h._json({"available": True, "enabled": current})
+
+
+def _get_ops_autostart(h, ctx: _ServerCtx, q: dict):
+    _ops_autostart(h)
+
+
+def _post_ops_autostart(h, ctx: _ServerCtx, body: dict):
+    if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
+        return h._json({"error": "仅接受布尔值 enabled"}, 400)
+    _ops_autostart(h, body["enabled"])
+
+
+def _get_dsh_health(h, ctx: _ServerCtx, q: dict):
+    from cv_dsh_import import audit_imports
+    with ctx._write_lock:
+        h._json(audit_imports(ctx.vault))
+
+
+def _get_ops_status(h, ctx: _ServerCtx, q: dict):
+    import cv_semantic as _sem
+    vdb = ctx.vault / "vault.db"
+    idb = ctx.vault / "search_index.db"
+    bdir = ctx.vault / "backups"
+    bfiles = sorted(bdir.glob("cv-backup-*.zip")) if bdir.is_dir() else []
+    latest_b = bfiles[-1] if bfiles else None
+    tok = ctx.cv_ledger.load_plan_token(ctx.vault) or ""
+    tok_hint = (tok[:4] + "…" + tok[-4:]) if len(tok) >= 10 else ("***" if tok else "")
+    accts = ctx.cv_ledger.load_accounts(ctx.vault)
+    h._json({
+        "version": _cv().VERSION,
+        "vault": str(ctx.vault.resolve()),
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "snapshots": len(ctx.idx.meta),
+        "terms": ctx.idx.term_count,
+        "db_mb": round(vdb.stat().st_size / 1048576, 2) if vdb.is_file() else 0.0,
+        "index_mb": round(idb.stat().st_size / 1048576, 2) if idb.is_file() else 0.0,
+        "backups_count": len(bfiles),
+        "latest_backup": {
+            "name": latest_b.name,
+            "size_mb": round(latest_b.stat().st_size / 1048576, 2),
+        } if latest_b and latest_b.is_file() else None,
+        "plan_token_set": bool(tok),
+        "plan_token_hint": tok_hint,
+        "accounts_configured": bool(accts.get("profiles")),
+        "semantic": _sem.semantic_status(ctx.vault, probe=(q.get("probe") == "1")),
+    })
+
+
+def _get_probe_events(h, ctx: _ServerCtx, q: dict):
+    conn = _cv().db(ctx.vault)
+    try:
+        try:
+            plim = _parse_int_arg(q.get("limit", 100), "limit")
+        except ValueError:
+            return h._json({"error": "invalid limit: 需要整数"}, 400)
+        try:
+            rows = conn.execute("SELECT ts,profile,status,http_code,latency_ms,models,missing_models"
+                                " FROM probe_events ORDER BY id DESC LIMIT ?", (plim,)).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+    finally:
+        conn.close()
+    h._json([dict(r) for r in rows])
+
+
+def _post_sync(h, ctx: _ServerCtx, body: dict):
+    with ctx._write_lock:
+        res = _cv().sync_vault(ctx.vault, debounce=bool(body.get("debounce")), quiet=True)
+        ctx.idx.rebuild()
+        ctx.cache.clear()
+        if body.get("extract_memory", True):
+            try:
+                mres = _cv().extract_memories_incremental(ctx.vault)
+                res["memories_added"] = mres["added"]
+                res["memories_total"] = mres["total"]
+            except Exception:
+                res["memories_added"] = 0
+    _cv().record_ops_event(
+        ctx.vault,
+        "sync",
+        "vault-sync",
+        f"新增 {res.get('new', 0)} · 更新 {res.get('updated', 0)} · 共 {res.get('total', 0)} 快照",
+    )
+    h._json(res)
+
+
+def _post_probe(h, ctx: _ServerCtx, body: dict):
+    baseline_p = ctx.vault / "probe_baseline.json"
+    baseline = json.loads(baseline_p.read_text(encoding="utf-8")) if baseline_p.exists() else {}
+    alerts = _cv().probe_once(ctx.vault, _cv().load_profiles(), _cv().resolve_key(_KeyStub()), baseline, verbose=False)
+    _cv().atomic_write_text(baseline_p, json.dumps(baseline, ensure_ascii=False, indent=1))
+    ctx.cache.clear()
+    h._json({"alerts": alerts})
+
+
+def _dispatch_ops_mcp_action(h, ctx: _ServerCtx, body: dict, api_fn, default_client: str | None = None):
+    try:
+        with ctx._write_lock:
+            if "clients" in body:
+                clients = body.get("clients")
+                if not isinstance(clients, list):
+                    raise ValueError("clients 必须为数组")
+                res = api_fn(ctx.vault, client=None, clients=clients)
+            else:
+                cid = str(body.get("client") or default_client or "").strip()
+                res = api_fn(ctx.vault, client=cid)
+        act_name = "mcp-install" if api_fn is _cv().mcp_install_api else "mcp-uninstall"
+        cls_txt = ", ".join(str(x.get("client") or "") for x in (res.get("results") or []) if x.get("client"))
+        _cv().record_ops_event(ctx.vault, "mcp", act_name, cls_txt or "none")
+        h._json(res)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_ops_mcp_install(h, ctx: _ServerCtx, body: dict):
+    _dispatch_ops_mcp_action(h, ctx, body, _cv().mcp_install_api, default_client="all")
+
+
+def _post_ops_mcp_uninstall(h, ctx: _ServerCtx, body: dict):
+    _dispatch_ops_mcp_action(h, ctx, body, _cv().mcp_uninstall_api, default_client=None)
+
+
+def _post_ops_backup(h, ctx: _ServerCtx, body: dict):
+    try:
+        keep_n = _parse_int_arg(body.get("keep") or 10, "keep")
+    except ValueError:
+        return h._json({"error": "invalid keep"}, 400)
+    try:
+        with ctx._write_lock:
+            res = _cv().backup_vault_api(ctx.vault, keep=keep_n)
+        h._json(res)
+    except (SystemExit, ValueError, FileNotFoundError) as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_ops_prune(h, ctx: _ServerCtx, body: dict):
+    apply_flag = bool(body.get("apply"))
+    with ctx._write_lock:
+        res = _cv().prune_snapshots_api(ctx.vault, apply=apply_flag)
+        if apply_flag:
+            ctx.idx.rebuild(force=True)
+            ctx.cache.clear()
+    h._json(res)
+
+
+def _post_ops_plan_token(h, ctx: _ServerCtx, body: dict):
+    p = ctx.vault / "plan_token.json"
+    if body.get("clear"):
+        if p.exists():
+            p.unlink()
+        ctx.cv_ledger._REMOTE_Q.update(at=0.0, data=None)
+        ctx.cache.clear()
+        return h._json({"ok": True, "plan_token_set": False, "message": "已清除智谱 Coding Plan Token"})
+    tok = str(body.get("token") or "").strip()
+    if not tok:
+        return h._json({"error": "token 不能为空 (如需清除请传 clear=true)"}, 400)
+    _cv().atomic_write_text(p, json.dumps({"token": tok, "set_at": _cv().now_iso()}, ensure_ascii=False))
+    ctx.cv_ledger._REMOTE_Q.update(at=0.0, data=None)
+    ctx.cache.clear()
+    probe = ctx.cv_ledger.remote_quota_cached(ctx.vault, ttl=0.0) if body.get("verify", True) else None
+    h._json({"ok": True, "plan_token_set": True,
+             "plan_token_hint": (tok[:4] + "…" + tok[-4:]) if len(tok) >= 10 else "***",
+             "probe": probe})
+
+
+def _post_ops_ledger_sync(h, ctx: _ServerCtx, body: dict):
+    try:
+        with ctx._write_lock:
+            res = ctx.cv_ledger.sync_usage_events(ctx.vault)
+            ctx.cache.clear()
+        _cv().record_ops_event(ctx.vault, "sync", "ledger-sync", str(res.get("message") or "")[:160])
+        h._json({"ok": True, "added": res["added"], "skipped": res["skipped"],
+                 "files_scanned": res["files_scanned"], "message": res["message"]})
+    except (FileNotFoundError, ValueError) as e:
+        h._json({"error": str(e)}, 400)
+
+
+GET_ROUTES = {
+    "/": _get_root,
+    "/dashboard": _get_dashboard,
+    "/healthz": _get_healthz,
+    "/audit": _get_audit,
+    "/ops/log": _get_ops_log,
+    "/ops/backups": _get_ops_backups,
+    "/ops/backup/verify": _get_ops_backup_verify,
+    "/ops/backup/download": _get_ops_backup_download,
+    "/ops/mcp": _get_ops_mcp,
+    "/ops/autostart": _get_ops_autostart,
+    "/ops/dsh-health": _get_dsh_health,
+    "/ops/status": _get_ops_status,
+    "/probe_events": _get_probe_events,
+}
+
+
+POST_ROUTES = {
+    "/ops/autostart": _post_ops_autostart,
+    "/sync": _post_sync,
+    "/probe": _post_probe,
+    "/ops/mcp/install": _post_ops_mcp_install,
+    "/ops/mcp/uninstall": _post_ops_mcp_uninstall,
+    "/ops/backup": _post_ops_backup,
+    "/ops/prune": _post_ops_prune,
+    "/ops/plan_token": _post_ops_plan_token,
+    "/ops/ledger_sync": _post_ops_ledger_sync,
+}

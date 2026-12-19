@@ -97,7 +97,7 @@ from cv_rank import (  # noqa: F401
 
 # ================================================================ SQLite 持久层
 
-INDEX_VER = 5  # 4→5: cfg 配置指纹 + tokenizer 贯穿 (旧索引一律重建)
+INDEX_VER = 6  # 5→6: sid_mtimes 升级为 (mtime_ns, size) 修复同秒改写漏检
 INDEX_NAME = "search_index.db"
 LEGACY_PKL = "index_cache.pkl"
 
@@ -105,7 +105,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sids(
   ord INTEGER PRIMARY KEY, sid TEXT UNIQUE, created_at TEXT, parent TEXT);
 CREATE TABLE IF NOT EXISTS sid_rows(sid TEXT PRIMARY KEY, row_json BLOB);
-CREATE TABLE IF NOT EXISTS sid_mtimes(sid TEXT PRIMARY KEY, mtime INTEGER);
+CREATE TABLE IF NOT EXISTS sid_mtimes(sid TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER);
 CREATE TABLE IF NOT EXISTS terms(term TEXT PRIMARY KEY, df INTEGER, docs BLOB, tfs BLOB);
 CREATE TABLE IF NOT EXISTS blockhash(h INTEGER, sid_ord INTEGER, doc INTEGER);
 CREATE INDEX IF NOT EXISTS idx_blockhash_h ON blockhash(h);
@@ -155,12 +155,12 @@ def fts5_available() -> bool:
 
 
 def _fp_from(mtimes: dict) -> str:
-    """成功索引文件集合 {sid: mtime} → 指纹 (与 _scan 同一公式)。
+    """成功索引文件集合 {sid: (mtime_ns, size)} → 指纹 (与 _scan 同一公式)。
     指纹语义 = 「已成功索引的文件集合」而非「盘上全部文件」: 单文件瞬时读失败
     不得计入, 否则此后任何 rebuild 都会因指纹相同而早退, 该文件从热索引消失
-    (冷路径却能查到), 直到其 mtime 变化才自愈。"""
+    (冷路径却能查到), 直到其 mtime_ns 或 size 变化才自愈。"""
     return hashlib.sha256(
-        "|".join(f"{sid}:{m}" for sid, m in sorted(mtimes.items())).encode()).hexdigest()
+        "|".join(f"{sid}:{m[0]}:{m[1]}" for sid, m in sorted(mtimes.items())).encode()).hexdigest()
 
 
 def _is_transient_db_error(exc: BaseException) -> bool:
@@ -211,7 +211,7 @@ class VaultIndex:
         except (TypeError, ValueError):
             self.config_fp = "custom"
         self.fingerprint = None
-        self._mtimes = {}       # 写侧账本: 成功索引文件 → mtime (读者不读)
+        self._mtimes = {}       # 写侧账本: 成功索引文件 → (mtime_ns, size) (读者不读)
         self._next_doc = 0      # 写侧游标 (读者不读)
         self._store_lock = threading.RLock()  # 多线程 serve 共用一条 sqlite 连接 (写临界区内可嵌套)
         self._env_lock = threading.Lock()     # 快照 LRU 缓存专用锁 (读者并发)
@@ -302,12 +302,13 @@ class VaultIndex:
         return env
 
     def _scan(self):
-        """(指纹, {stem: file}, {stem: mtime}) — 一次 glob 供指纹与差分共用。"""
+        """(指纹, {stem: file}, {stem: (mtime_ns, size)}) — 一次 glob 供指纹与差分共用。"""
         files = {f.stem: f for f in sorted((self.vault / "snapshots").glob("cv_*.json"))}
         mtimes = {}
         for sid, f in files.items():
             try:
-                mtimes[sid] = int(f.stat().st_mtime)
+                st = f.stat()
+                mtimes[sid] = (int(st.st_mtime_ns), int(st.st_size))
             except OSError:
                 continue
         return _fp_from(mtimes), files, mtimes
@@ -445,8 +446,8 @@ class VaultIndex:
             sids = [r[0] for r in conn.execute("SELECT sid FROM sids ORDER BY ord")]
             parents = {r[0]: r[1] for r in
                        conn.execute("SELECT sid, parent FROM sids WHERE parent IS NOT NULL")}
-            mtimes = {r[0]: r[1] for r in
-                      conn.execute("SELECT sid, mtime FROM sid_mtimes")}
+            mtimes = {r[0]: (int(r[1]), int(r[2])) for r in
+                      conn.execute("SELECT sid, mtime_ns, size FROM sid_mtimes")}
             if len(sids) != len(meta_rows) or len(mtimes) != len(sids):
                 conn.close()
                 return False
@@ -489,10 +490,12 @@ class VaultIndex:
                 "sids": {}, "sid_list": [], "sid_rows": {}, "parents": {}, "mtimes": {},
                 "next_doc": 0 if full else self._next_doc}
 
-    def _index_one(self, f: Path, staging: dict, dedup=None) -> bool:
+    def _index_one(self, f: Path, staging: dict, dedup=None, parent: str | None = None) -> bool:
         """解析并索引单个快照 → staging。dedup 为全局块指纹去重后端 (_DedupSet/_DedupSql),
         演进链累积副本不入索引 (冷路径同规则 → 冷热等价)。失败返回 False 且不留残迹。"""
         try:
+            st = f.stat()
+            stamp = (int(st.st_mtime_ns), int(st.st_size))
             env = json.loads(f.read_text(encoding="utf-8"))
             capture, conv, stats = env["capture"], env["conversation"], env["stats"]
             if not isinstance(capture, dict) or not isinstance(conv, list) or not isinstance(stats, dict):
@@ -510,7 +513,8 @@ class VaultIndex:
         except (ValueError, OSError, KeyError, TypeError, AttributeError):
             return False
         sid = f.stem
-        parent = _lineage_parent(f)
+        if parent is None:
+            parent = _lineage_parent(f)
         ord_ = staging["base_ord"] + len(staging["sid_list"])
         for i, b in enumerate(conv):
             if not isinstance(b, dict):
@@ -547,10 +551,7 @@ class VaultIndex:
         staging["sid_rows"][sid] = meta_row
         if parent:
             staging["parents"][sid] = parent
-        try:
-            staging["mtimes"][sid] = int(f.stat().st_mtime)
-        except OSError:
-            staging["mtimes"][sid] = 0
+        staging["mtimes"][sid] = stamp
         return True
 
     def _drop_stop_terms(self, conn, n_docs: int):
@@ -591,6 +592,10 @@ class VaultIndex:
         arrays 快照 blob + hdr 与内容同事务落盘 — 崩溃后 fp / 数组快照 / postings
         不会跨代错配 (旧实现 install 与 persist 分两段提交, 中间崩溃即错配)。"""
         conn.executescript(_SCHEMA)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(sid_mtimes)").fetchall()}
+        if cols != {"sid", "mtime_ns", "size"}:
+            conn.execute("DROP TABLE IF EXISTS sid_mtimes")
+            conn.execute("CREATE TABLE sid_mtimes(sid TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER)")
         if staging["full"]:
             conn.execute("DELETE FROM sids")
             conn.execute("DELETE FROM sid_rows")
@@ -610,8 +615,8 @@ class VaultIndex:
         conn.executemany("INSERT OR REPLACE INTO sid_rows(sid,row_json) VALUES(?,?)",
                          [(s, json.dumps(v, ensure_ascii=False).encode("utf-8"))
                           for s, v in staging["sid_rows"].items()])
-        conn.executemany("INSERT OR REPLACE INTO sid_mtimes(sid,mtime) VALUES(?,?)",
-                         list(staging["mtimes"].items()))
+        conn.executemany("INSERT OR REPLACE INTO sid_mtimes(sid,mtime_ns,size) VALUES(?,?,?)",
+                         [(s, int(v[0]), int(v[1])) for s, v in staging["mtimes"].items()])
         if hashes:
             conn.executemany("INSERT INTO blockhash(h,sid_ord,doc) VALUES(?,?,?)", hashes)
         hdr = json.dumps({"ver": INDEX_VER, "fp": fingerprint, "cfg": self.config_fp,
@@ -761,7 +766,7 @@ class VaultIndex:
         for sid in chain_walk_order(sorted(files), parents_all):
             if sid not in added_ids:
                 continue
-            self._index_one(files[sid], staging, dedup=dedup)
+            self._index_one(files[sid], staging, dedup=dedup, parent=parents_all.get(sid))
         ok_mtimes = dict(self._mtimes)
         ok_mtimes.update(staging["mtimes"])  # staging 只含成功索引的文件
         try:
@@ -781,7 +786,7 @@ class VaultIndex:
         parents_all = {s: _lineage_parent(f) for s, f in files.items()}
         dedup = _DedupSet()
         for sid in chain_walk_order(sorted(files), parents_all):
-            self._index_one(files[sid], staging, dedup=dedup)
+            self._index_one(files[sid], staging, dedup=dedup, parent=parents_all.get(sid))
         fp_ok = _fp_from(staging["mtimes"])
         hashes = dedup.rows
         if self._init_locked and not self._state[1]:

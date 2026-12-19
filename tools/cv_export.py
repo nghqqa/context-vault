@@ -9,7 +9,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from cv_core import SnapshotNotFound, cv_mod as _cv
+from cv_core import SnapshotNotFound, clip, cv_mod as _cv, now_iso, zero_stats
 
 SNAP_COLS = (
     "id,created_at,agent,source_format,provider,model,session_ref,originator,"
@@ -67,24 +67,7 @@ def first_jsonl(path: Path) -> dict:
     raise SystemExit(f"空文件: {path}")
 
 
-def clip(text: str) -> tuple:
-    lim = getattr(_cv(), "TOOL_RESULT_LIMIT", 256 * 1024)
-    if len(text) <= lim:
-        return text, False
-    keep = lim // 2
-    return text[:keep] + "\n…[cv: truncated]…\n" + text[-keep:], True
-
-
-def now_iso() -> str:
-    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def zero_stats() -> dict:
-    return {
-        "tokens_in": 0, "tokens_out": 0, "reasoning_tokens": 0, "cache_read": 0,
-        "cache_write": 0, "total_tokens": 0, "cost_usd": None, "usage_events": 0,
-        "blocks_total": 0, "blocks_dropped": 0,
-    }
+# clip / now_iso / zero_stats 已收敛至 cv_core (顶部导入并向后兼容重导出)
 
 
 def detect_format(first: dict, path: Path) -> str:

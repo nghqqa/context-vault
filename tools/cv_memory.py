@@ -22,7 +22,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from cv_core import atomic_write_text, estimate_text_tokens, truncate_to_tokens
+from cv_core import SCHEMA, atomic_write_text, db, estimate_text_tokens, now_iso, truncate_to_tokens
 from cv_index import ident_set, match_project_scope, normalize_since, project_match_rank, tokenize
 from cv_rank import _ts_ge
 
@@ -456,7 +456,6 @@ def extract_memories_incremental(
     """增量记忆提取核心函数 (CLI cmd_memory / HTTP POST /memory/extract / POST /sync 共用)。
     v2: 同 (kind, content) 的 active 记忆跨快照去重 — 改记 confidence (+0.1, 上限 5) 不重复
     入库 (消灭 v0 时代 5.5 万条重复刷屏); 提取完成后全量重放覆盖关系 (幂等)。"""
-    from cv import db, now_iso, SCHEMA
     eng_name = engine_name or os.environ.get("CV_MEMORY_ENGINE", "v2")
     engine = load_memory_engine(eng_name)
     conn = db(vault)
@@ -529,7 +528,6 @@ def memory_dedup(vault: Path) -> dict:
     去重删掉的恰是新 active)。去重后全量重放 recompute_supersession (幂等),
     修复被删行牵动的覆盖链。快照不可变, memory_items 是纯派生数据, 随时可
     --force 重建。(CLI memory dedup / 控制台"去重合并"/ POST /memory/dedup 共用。)"""
-    from cv import db, SCHEMA
     conn = db(vault)
     try:
         conn.executescript(SCHEMA)
@@ -550,7 +548,6 @@ def memory_dedup(vault: Path) -> dict:
 
 def memory_counts_api(vault: Path) -> dict:
     """统计各类型跨会话记忆数量 (无库时不建库)。unique = 去重后条数; active = 当前有效。"""
-    from cv import db
     if not (vault / "vault.db").exists():
         return {"total": 0, "unique": 0, "active": 0, "by_kind": {}, "by_status": {}}
     conn = db(vault)
@@ -576,7 +573,6 @@ def memory_search_api(vault: Path, query: str, limit: int = 8, kind: str | None 
     """serve /memory 与 MCP vault_remember 共用。默认只返回 status='active' 的当前有效
     记忆 (过期记忆不污染上下文); include_history=True 追溯决策演变链 (含 superseded,
     带指向新记忆的 superseded_by)。query 为空 = 返回最新 N 条 (去重速览)。"""
-    from cv import db, now_iso, SCHEMA
     since_iso = normalize_since(since)
     proj_filter = (project or "").strip()
     conn = db(vault)
@@ -667,7 +663,6 @@ VALID_MEMORY_KINDS = ("decision", "preference", "pitfall", "constraint", "summar
 
 def memory_projects_api(vault: Path) -> list:
     """只读统计当前有效记忆涉及的项目清单 (按条数降序), 供规则编译器自动补全。"""
-    from cv import db
     if not (vault / "vault.db").exists():
         return []
     conn = db(vault)
@@ -712,7 +707,6 @@ def memory_add_manual(
     source: str = "manual",
 ) -> dict:
     """手动/Agent 写入一条长期记忆 (高置信度, 支持置顶、显式推翻旧记忆与幂等去重)。"""
-    from cv import db, now_iso, SCHEMA
     txt = str(content or "").strip()
     if not txt:
         raise ValueError("记忆内容不能为空")
@@ -802,7 +796,6 @@ def memory_add_manual(
 
 def memory_delete(vault: Path, mem_id: int) -> dict:
     """按 id 删除单条记忆 (仅删派生索引表, 永不修改快照文件)。"""
-    from cv import db, SCHEMA
     if isinstance(mem_id, bool):
         raise ValueError("id 必须为正整数")
     mid = int(mem_id)
@@ -821,7 +814,6 @@ def memory_delete(vault: Path, mem_id: int) -> dict:
 
 def memory_set_pin(vault: Path, mem_id: int, pinned: bool = True) -> dict:
     """切换单条记忆的置顶状态。"""
-    from cv import db, SCHEMA
     if isinstance(mem_id, bool):
         raise ValueError("id 必须为正整数")
     mid = int(mem_id)
@@ -933,7 +925,6 @@ def compile_project_rules(
 ) -> dict:
     """将项目活跃记忆按优先级与 token 预算编译为受哨兵保护的 AGENTS.md / CLAUDE.md / .cursorrules。
     默认 dry-run (不触盘); apply=True 时保留哨兵外手写内容并在覆盖前生成 .bak-cv 备份。"""
-    from cv import db
 
     proj = str(project or "").strip()
     if not proj:

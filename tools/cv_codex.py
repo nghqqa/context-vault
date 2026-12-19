@@ -28,7 +28,7 @@ import time
 import uuid
 from pathlib import Path
 
-from cv_core import BadMigrateTarget, cv_mod as _cv, writer_lock
+from cv_core import BadMigrateTarget, cv_mod as _cv, live_context, writer_lock
 
 CLI_VERSION = "0.171.0-alpha.13.2"
 ORIGINATOR = "Codex Desktop"
@@ -225,10 +225,8 @@ def backup_codex_desktop(vault: Path, home: Path | None = None) -> str:
 
 def extract_turns(env: dict, default_ts: float) -> tuple[list[dict], dict, float, float]:
     """从快照提取干净的多轮 (user, assistants[]) 结构（过滤 developer 与外部工具块）。"""
-    import cv_migrate
-
     conv = env.get("conversation") or []
-    live, comp_summary = cv_migrate.live_context(conv)
+    live, comp_summary = live_context(conv)
     all_ts = [_parse_ts(b.get("ts"), default_ts) for b in conv if b.get("ts")]
     created_ts = min(all_ts) if all_ts else default_ts
     updated_ts = max(all_ts) if all_ts else default_ts

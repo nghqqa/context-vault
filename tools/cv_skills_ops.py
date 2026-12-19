@@ -6,15 +6,17 @@ import difflib
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 from cv_core import vault_dir as _vault_dir
+import cv_skills_core as _core
 
 
 def _sk():
-    """延迟解析 cv_skills 模块，避免循环导入并保留对测试 monkeypatch 的兼容。"""
-    import cv_skills
-    return cv_skills
+    """优先解析已加载的 cv_skills 门面 (兼容测试 monkeypatch), 否则回退 cv_skills_core。"""
+    mod = sys.modules.get("cv_skills")
+    return mod if mod is not None else _core
 
 
 def _copy_skill_dir(src: Path, dst: Path, *, normalize: bool, target_slug: str) -> list[str]:

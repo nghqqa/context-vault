@@ -8,14 +8,26 @@ from __future__ import annotations
 
 from http.server import ThreadingHTTPServer
 from contextlib import contextmanager
+import datetime as dt
 import hashlib
 import os
 import socketserver
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
 from pathlib import Path
+
+FORMAT_VERSION = "0.1"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
+HOME = Path.home()
+HEADROOM_DIR = HOME / ".headroom"
+CODEX_SESSIONS = HOME / ".codex" / "sessions"
+CLAUDE_PROJECTS = HOME / ".claude" / "projects"
+
+_CV_MODULE_REF = None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snapshots(
@@ -62,13 +74,23 @@ class BadMigrateTarget(ValueError):
     """迁移目标不合法 (HTTP 层映射 400; CLI 由 argparse choices 前置拦截)。"""
 
 
+def register_cv_module(mod) -> None:
+    """由顶层门面 cv.py 启动时注册自身引用，避免 cv_core 反向 import cv。"""
+    global _CV_MODULE_REF
+    _CV_MODULE_REF = mod
+
+
 def cv_mod():
-    """延迟取得主模块 cv, 兼容以 __main__ / tools.cv 运行及测试对 cv.HOME 等的 monkeypatch。"""
+    """纯运行时查表/注册解析主模块 cv (绝不 import cv):
+    1. 优先返回 sys.modules['cv'] (支持测试 monkeypatch cv.HOME 等属性);
+    2. 其次返回 cv.py 主动注册的引用;
+    3. 独立导入子模块而未加载 cv 时回退到 cv_core 自身默认值与核心原语。"""
     mod = sys.modules.get("cv")
     if mod is not None and hasattr(mod, "HOME"):
         return mod
-    import cv as _cv_m
-    return _cv_m
+    if _CV_MODULE_REF is not None and hasattr(_CV_MODULE_REF, "HOME"):
+        return _CV_MODULE_REF
+    return sys.modules[__name__]
 
 
 def reset_db_cache(vault: Path | None = None) -> None:
@@ -193,6 +215,35 @@ def atomic_write_text(path: Path, text: str, *, fsync: bool = False) -> None:
 
 def fmt_usd(x) -> str:
     return f"${x:,.2f}" if isinstance(x, (int, float)) else "-"
+
+
+def now_iso() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def zero_stats() -> dict:
+    return {
+        "tokens_in": 0, "tokens_out": 0, "reasoning_tokens": 0, "cache_read": 0,
+        "cache_write": 0, "total_tokens": 0, "cost_usd": None, "usage_events": 0,
+        "blocks_total": 0, "blocks_dropped": 0,
+    }
+
+
+def clip(text: str) -> tuple:
+    lim = getattr(cv_mod(), "TOOL_RESULT_LIMIT", TOOL_RESULT_LIMIT)
+    if len(text) <= lim:
+        return text, False
+    keep = lim // 2
+    return text[:keep] + "\n…[cv: truncated]…\n" + text[-keep:], True
+
+
+def live_context(blocks: list) -> tuple:
+    """stateless replay 语义: 最后一个 compaction 之后为活上下文, 摘要可注入。"""
+    last = -1
+    for i, b in enumerate(blocks):
+        if b["type"] == "compaction":
+            last = i
+    return (blocks[last + 1:], blocks[last]["summary"] if last >= 0 else None)
 
 
 def estimate_text_tokens(text: str) -> int:

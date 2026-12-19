@@ -58,8 +58,7 @@ from urllib.request import Request, urlopen
 
 # 同目录兄弟模块: HOME/CODEX_SESSIONS/db/SCHEMA/iter_jsonl/now_iso/vault_dir。
 # 全部路径取自 cv.HOME / cv.CODEX_SESSIONS 的运行时属性访问 — 测试 monkeypatch cv.HOME 即全隔离。
-import cv
-from cv_core import fmt_usd
+from cv_core import cv_mod as _cv, fmt_usd
 
 WINDOW_5H = 5 * 3600
 WINDOW_CHOICES = {"5h": 5 * 3600, "24h": 24 * 3600, "7d": 7 * 86400, "30d": 30 * 86400}
@@ -429,7 +428,7 @@ def remote_quota_cached(vault: Path, ttl: float = 60.0, now: float = None,
 
 def cmd_ledger_limit(args):
     """cv ledger limit — 额度池配置助手: --list 看套餐预设; --preset 写入 accounts.json 上限。"""
-    vault = cv.vault_dir(args)
+    vault = _cv().vault_dir(args)
     if getattr(args, "list", False) or not getattr(args, "preset", None):
         print(plan_presets_text())
         if not getattr(args, "preset", None):
@@ -460,7 +459,7 @@ def cmd_ledger_limit(args):
         prof["period"] = {"kind": "7d", "tokens": int(args.tokens_week)}
     profs[:] = [p for p in profs if not (isinstance(p, dict) and p.get("name") == name)]
     profs.append(prof)
-    cv.atomic_write_text(vault / "accounts.json", json.dumps(accounts, ensure_ascii=False, indent=2))
+    _cv().atomic_write_text(vault / "accounts.json", json.dumps(accounts, ensure_ascii=False, indent=2))
     print(f"额度池已写入 {vault / 'accounts.json'}: {name} (preset={args.preset})")
     print("生效: cv ledger sync --recompute 重算归因; cv ledger quota / 控制台查看占比与恢复 ETA")
 
@@ -483,7 +482,7 @@ def _powershell_out(script: str, timeout: float = 8.0) -> str:
         r = subprocess.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True, timeout=timeout,
-            creationflags=getattr(cv, "NO_WINDOW", 0) if os.name == "nt" else 0)
+            creationflags=getattr(_cv(), "NO_WINDOW", 0) if os.name == "nt" else 0)
         # 中文 Windows 输出是 GBK/系统码页: 只解析 ASCII 字段, 解码坏字节替换不致命
         return (r.stdout or b"").decode("utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
@@ -493,7 +492,7 @@ def _powershell_out(script: str, timeout: float = 8.0) -> str:
 def _netstat_out() -> str:
     try:
         r = subprocess.run(["netstat", "-ano"], capture_output=True, timeout=10,
-                           creationflags=getattr(cv, "NO_WINDOW", 0))
+                           creationflags=getattr(_cv(), "NO_WINDOW", 0))
         return (r.stdout or b"").decode("utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -649,7 +648,7 @@ def agv_hub_candidates():
     """LSP 自写发现文件 (~/.gemini/antigravity/daemon/hub_<httpPort>.json,
     形状 {pid, httpsPort, httpPort, lsVersion, csrfToken}) → 候选列表 (mtime 新→旧)。
     历史实例文件自然残留, 由调用方探活/试连定夺。"""
-    root = cv.HOME / ".gemini" / "antigravity" / "daemon"
+    root = _cv().HOME / ".gemini" / "antigravity" / "daemon"
     if not root.is_dir():
         return []
     files = list(root.glob("hub_*.json"))
@@ -867,7 +866,7 @@ def agv_quota_cached(ttl: float = 60.0, now: float = None,
 
 def cmd_ledger_plan_token(args):
     """cv ledger plan-token — 配置智谱 Coding Plan 用户 Token (厂商实时额度入口)。"""
-    vault = cv.vault_dir(args)
+    vault = _cv().vault_dir(args)
     p = vault / "plan_token.json"
     if getattr(args, "clear", False):
         if p.exists():
@@ -878,7 +877,7 @@ def cmd_ledger_plan_token(args):
         return
     tok = (getattr(args, "token", None) or "").strip()
     if tok:
-        cv.atomic_write_text(p, json.dumps({"token": tok, "set_at": cv.now_iso()},
+        _cv().atomic_write_text(p, json.dumps({"token": tok, "set_at": _cv().now_iso()},
                                            ensure_ascii=False))
         print(f"已写入 {p} (vault 目录不入 git)")
         r = fetch_remote_quota(tok)
@@ -1185,7 +1184,7 @@ def usage_payload(vault: Path, window: str = "5h", account: str = None, now: flo
                "runway": [], "sources": {}, "window_sources": {}}
     if not (Path(vault) / "vault.db").exists():
         return payload
-    conn = cv.db(vault)
+    conn = _cv().db(vault)
     try:
         try:
             src_rows = conn.execute(
@@ -1313,7 +1312,7 @@ def _fmt_eta(v):
 
 def cmd_ledger_quota(args):
     """cv ledger quota — 终端直印 5h 滚动窗口/恢复 ETA/窗口消耗/Top 模型与项目/跑道。"""
-    vault = cv.vault_dir(args)
+    vault = _cv().vault_dir(args)
     window = getattr(args, "window", None) or "5h"
     account = getattr(args, "account", None)
     p = usage_payload(vault, window=window, account=account)
@@ -1433,7 +1432,7 @@ def _report_rows_from_all(vault: Path, account: str | None = None) -> dict:
             "cache_save_est_usd": 0.0,
             "precision": {"exact_events": 0, "estimated_events": 0, "estimated_share": 0.0},
         }
-    conn = cv.db(vault)
+    conn = _cv().db(vault)
     try:
         ensure_schema(conn)
         cond, cargs = _account_filter_sql(account)
@@ -1536,7 +1535,7 @@ def export_ledger_report(
     by_model = list(payload.get("by_model") or [])
     by_project = list(payload.get("by_project") or [])
     by_account = list(payload.get("by_account") or [])
-    generated_at = cv.now_iso()
+    generated_at = _cv().now_iso()
 
     if fmt_norm == "csv":
         buf = io.StringIO(newline="")
@@ -1640,7 +1639,7 @@ def export_ledger_report(
 
 def cmd_ledger_export(args):
     """CLI 导出用量账本为 CSV 或 Markdown。"""
-    vault = cv.vault_dir(args)
+    vault = _cv().vault_dir(args)
     try:
         res = export_ledger_report(
             vault,
@@ -1654,7 +1653,7 @@ def cmd_ledger_export(args):
     if out:
         out_p = Path(out).expanduser()
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        cv.atomic_write_text(out_p, res["content"])
+        _cv().atomic_write_text(out_p, res["content"])
         print(f"已导出账本报表: {out_p} ({res['format']}, window={res['window']}, {res['events']} 条事件)")
     else:
         print(res["content"], end="" if res["content"].endswith("\n") else "\n")

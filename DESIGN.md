@@ -194,7 +194,7 @@ Context Vault spans four tightly unified surfaces sharing the exact same Swiss g
 1. **Local Web Console** (`tools/ui/console.html`, `tools/ui/console.css`, `tools/ui/console_*.js`, bundled by `tools/cv_ui.py`) at `http://127.0.0.1:8791`.
 2. **Token Economy Dashboard** (`tools/ui/dashboard.html`) at `http://127.0.0.1:8791/dashboard`.
 3. **Public Documentation & Release Portal** (`docs/site/index.html` at `https://vault.nghqqa.cn/`).
-4. **Windows High-DPI System Tray & Layered Popover** (`pro/tray_ui.py`, `pro/tray_app.py`, `pro/assets/icon.ico`).
+4. **Windows High-DPI System Tray & Layered Popover** (`desktop/tray_ui.py`, `desktop/tray_app.py`, `desktop/assets/icon.ico`).
 
 Surfaces reject blurred shadows and decorative gradients in favor of cool archival paper (`#f4f4f2`) or carbon slate (`#18191b`), crisp 1px architectural hairline divisions, tabular numerals (`tnum`), high-contrast carbon CTAs (`#141414` / `#ededeb`), and restrained **SBB Swiss Signal Red (`#e1251b`)** reserved for the brand lock bolt, active meter bars, and dangerous-write contrast.
 

@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from cv_core import atomic_write_text, user_agent
+from cv_core import SCHEMA, atomic_write_text, db, now_iso, user_agent
 from cv_index import rrf_fuse
 
 EMBED_URL_ENV = "CV_EMBEDDINGS_URL"       # 如 http://127.0.0.1:11434/v1/embeddings (Ollama)
@@ -438,7 +438,7 @@ def _extract_json_array(raw: str) -> list:
 
 def _compact_dialog_excerpt(env: dict, max_chars: int = 3600) -> str:
     """将快照对话压缩为适合本地小模型精炼的紧凑摘录 (跳过超长 tool_result)。"""
-    import cv
+    from cv_index import block_text
     lines = []
     used = 0
     for b in env.get("conversation") or []:
@@ -448,7 +448,7 @@ def _compact_dialog_excerpt(env: dict, max_chars: int = 3600) -> str:
         if bt in ("tool_call", "tool_result", "thinking"):
             continue
         role = b.get("role") or bt or "text"
-        txt = (cv.block_text(b) or "").strip()
+        txt = (block_text(b) or "").strip()
         if not txt:
             continue
         piece = f"[{role}] {txt[:420]}"
@@ -467,7 +467,6 @@ def refine_memories_with_llm(
     client: LocalLLMClient | None = None,
 ) -> dict:
     """使用本地/兼容 LLM 对快照做隐式决策/踩坑/偏好/红线精炼, 幂等写入 memory_items。"""
-    import cv
     import cv_memory
 
     llm = client or LocalLLMClient(vault=vault)
@@ -479,9 +478,9 @@ def refine_memories_with_llm(
             "added": 0,
         }
 
-    conn = cv.db(vault)
+    conn = db(vault)
     try:
-        conn.executescript(cv.SCHEMA)
+        conn.executescript(SCHEMA)
         cv_memory.ensure_memory_schema(conn)
         done = set()
         if not force and not snapshot_id:
@@ -548,12 +547,12 @@ def refine_memories_with_llm(
                 conn.execute(
                     "INSERT INTO memory_items(created_at,snapshot_id,kind,content,project,"
                     "event_ts,status,confidence) VALUES(?,?,?,?,?,?,'active',2.0)",
-                    (cv.now_iso(), sid, k, c, proj, ets),
+                    (now_iso(), sid, k, c, proj, ets),
                 )
                 added += 1
             conn.execute(
                 "INSERT OR REPLACE INTO memory_extracted(snapshot_id,engine,extracted_at) VALUES(?,?,?)",
-                (sid, "llm-refine", cv.now_iso()),
+                (sid, "llm-refine", now_iso()),
             )
             conn.commit()
         superseded = cv_memory.recompute_supersession(conn)
@@ -583,7 +582,7 @@ def is_low_info_title(title: str) -> bool:
 
 def heuristic_session_title(env: dict) -> str:
     """零依赖启发式标题提炼: 跳过寒暄/泛化首句, 优先提取含具体文件/模块/任务意图的一句话。"""
-    import cv
+    from cv_index import block_text
     candidates = []
     for b in env.get("conversation") or []:
         if not isinstance(b, dict):
@@ -591,7 +590,7 @@ def heuristic_session_title(env: dict) -> str:
         bt = b.get("type", "")
         if bt not in ("text", "agent_message", "compaction"):
             continue
-        txt = (cv.block_text(b) or "").strip()
+        txt = (block_text(b) or "").strip()
         if not txt:
             continue
         for line in txt.splitlines():
@@ -628,15 +627,14 @@ def generate_session_titles(
     client: LocalLLMClient | None = None,
 ) -> dict:
     """为低信息量标题的快照自动生成精准标题, 写回 snapshots.summary_title (永不改原快照 JSON)。"""
-    import cv
     llm = client or (LocalLLMClient(vault=vault) if use_llm else None)
     llm_ready = bool(llm and llm.available)
 
-    conn = cv.db(vault)
+    conn = db(vault)
     updated, llm_used, heuristic_used = 0, 0, 0
     samples = []
     try:
-        conn.executescript(cv.SCHEMA)
+        conn.executescript(SCHEMA)
         rows = conn.execute(
             "SELECT id, path, summary_title, originator FROM snapshots ORDER BY created_at DESC LIMIT ?",
             (max(1, int(limit)) * 4,),

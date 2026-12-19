@@ -15,8 +15,8 @@ console_check.js
 console_unit.js
 console_run.js
 
-# Pro 闭源层 (托盘程序源码与构建产物, open-core 商业边界)
-pro/
+# 桌面端构建产物 (PyInstaller 中间缓存、.spec 与发行包)
+desktop/build/
 dist/
 docs/HANDOFF.md
 

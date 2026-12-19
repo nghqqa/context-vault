@@ -27,10 +27,10 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import cv  # noqa: E402
+import cv_export  # noqa: E402
 import cv_memory  # noqa: E402
-from cv_core import LocalThreadingHTTPServer  # noqa: E402
-from cv_index import VaultIndex  # noqa: E402
+from cv_core import LocalThreadingHTTPServer, SCHEMA, db, estimate_text_tokens, now_iso  # noqa: E402
+from cv_index import VaultIndex, block_text  # noqa: E402
 
 MAX_HTTP_BODY_BYTES = 4 * 1024 * 1024  # 4 MiB 请求体上限
 
@@ -163,15 +163,15 @@ class AMLMemoryAdapter:
         self.vault = Path(vault)
         self._lock = threading.RLock()
         (self.vault / "snapshots").mkdir(parents=True, exist_ok=True)
-        conn = cv.db(self.vault)
+        conn = db(self.vault)
         try:
-            conn.executescript(cv.SCHEMA + AML_REQUEST_TABLE)
+            conn.executescript(SCHEMA + AML_REQUEST_TABLE)
             cv_memory.ensure_memory_schema(conn)
             conn.commit()
         finally:
             conn.close()
         self._owns_idx = idx is None
-        self._idx = idx if idx is not None else VaultIndex(self.vault, cv.block_text)
+        self._idx = idx if idx is not None else VaultIndex(self.vault, block_text)
 
     def close(self):
         with self._lock:
@@ -199,7 +199,7 @@ class AMLMemoryAdapter:
         if do_redact:
             for b in blocks:
                 if isinstance(b.get("content"), str):
-                    b["content"], n = cv.redact_secrets(b["content"])
+                    b["content"], n = cv_export.redact_secrets(b["content"])
                     redacted_n += n
         req_id = _normalize_request_id(request_id)
         eff_cwd = cwd or f"/aml/{project}"
@@ -229,7 +229,7 @@ class AMLMemoryAdapter:
 
         with self._lock:
             if req_id is not None:
-                conn = cv.db(self.vault)
+                conn = db(self.vault)
                 try:
                     row = conn.execute(
                         "SELECT payload_hash, response_json FROM aml_requests WHERE request_id=?",
@@ -247,7 +247,7 @@ class AMLMemoryAdapter:
                 env = json.loads(snap_path.read_text(encoding="utf-8"))
                 src_sid = (env.get("capture") or {}).get("source_session_id") or session_id or f"aml_{uuid.uuid4().hex[:12]}"
             else:
-                now = cv.now_iso()
+                now = now_iso()
                 src_sid = session_id or f"aml_{uuid.uuid4().hex[:12]}"
                 env = {
                     "spec": "context-snapshot/0.1",
@@ -282,9 +282,9 @@ class AMLMemoryAdapter:
                 }
                 _atomic_write_text(snap_path, json.dumps(env, ensure_ascii=False, indent=1))
 
-            conn = cv.db(self.vault)
+            conn = db(self.vault)
             try:
-                cv.register_snapshot(conn, env, sid, snap_path)
+                cv_export.register_snapshot(conn, env, sid, snap_path)
                 conn.commit()
             finally:
                 conn.close()
@@ -300,12 +300,12 @@ class AMLMemoryAdapter:
                 "idempotent_replay": False,
             }
             if req_id is not None:
-                conn = cv.db(self.vault)
+                conn = db(self.vault)
                 try:
                     conn.execute(
                         "INSERT INTO aml_requests(request_id, payload_hash, response_json, created_at) "
                         "VALUES(?,?,?,?)",
-                        (req_id, req_hash, json.dumps(res, ensure_ascii=False), cv.now_iso()),
+                        (req_id, req_hash, json.dumps(res, ensure_ascii=False), now_iso()),
                     )
                     conn.commit()
                 finally:
@@ -419,7 +419,7 @@ class AMLMemoryAdapter:
             kept: list[dict] = []
             used = 0
             for item in results:
-                cost = cv.estimate_text_tokens(item["content"])
+                cost = estimate_text_tokens(item["content"])
                 if kept and used + cost > budget:
                     trimmed = True
                     break

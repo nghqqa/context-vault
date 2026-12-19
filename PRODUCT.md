@@ -26,7 +26,7 @@ Unlike ephemeral one-shot session converters, Context Vault acts as a permanent,
 ## Operating Context
 
 - Self-contained UI templates under `tools/ui/` (`console.html`, `console.css`, `console_core.js`, `console_overview.js`, `console_snapshots.js`, `console_memory.js`, `console_migrate.js`, `console_skills.js`, `console_ops.js`, `dashboard.html`) assembled by `tools/cv_ui.py` with **zero third-party runtime dependencies** (no npm bundle, no external CDNs, works completely offline on loopback).
-- Standalone Windows tray UI in `pro/tray_ui.py` & `pro/tray_app.py` (Swiss high-DPI layered popover with `Tab`/`Up`/`Down`/`Space`/`Enter` keyboard navigation and `Vault Core` multi-DPI `.ico`).
+- Standalone Windows tray UI in `desktop/tray_ui.py` & `desktop/tray_app.py` (Swiss high-DPI layered popover with `Tab`/`Up`/`Down`/`Space`/`Enter` keyboard navigation and `Vault Core` multi-DPI `.ico`).
 - Public product & release portal at `docs/site/index.html` (`https://vault.nghqqa.cn/`), sharing the exact same Swiss design tokens.
 - Loopback security enforcement in HTTP server: Host/Origin must resolve to `127.0.0.1` / `localhost` / `::1`; `POST` requires `application/json`; optional `CV_SERVE_TOKEN` strips query token into an `HttpOnly` cookie on initial load.
 

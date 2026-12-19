@@ -18,7 +18,7 @@ import time
 import uuid
 from pathlib import Path
 
-from cv_core import cv_mod as _cv
+from cv_core import cv_mod as _cv, live_context
 from cv_dsh_codec import (  # noqa: F401
     ZSTD_MAGIC,
     _GEN_RE,
@@ -434,8 +434,6 @@ def blocks_to_dsh(
     session_id: str | None = None,
 ) -> tuple[dict, list[dict], int, str, str]:
     """将 Vault 快照转换为严格符合 DeepSeek Harness V4 校验契约的 (header, events, dropped, dsh_sid, cwd)。"""
-    from cv_migrate import live_context
-
     cap = env.get("capture") or {}
     base_id = str(session_id or uuid.uuid4())
     dsh_sid = base_id if base_id.startswith("session-") else f"session-{base_id}"
