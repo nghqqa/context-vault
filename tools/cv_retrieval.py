@@ -44,6 +44,7 @@ __all__ = [
     "message_text",
     "block_role",
     "message_candidates",
+    "materialize",
     "coverage_features",
     "estimate_tokens",
 ]
@@ -275,9 +276,12 @@ class QueryProfile:
 # ================================================================ 消息级候选
 
 def message_candidates(idx, query: str, *, pool: int = 300,
-                       profile: QueryProfile | None = None) -> tuple:
-    """块级打分 → 一条消息一条 Evidence (按分数降序)。不折叠演进链、不截摘录、不读全部快照正文
-    (只读命中的块, 走 VaultIndex 的快照 LRU 缓存)。返回 (候选列表, 统计)。"""
+                       profile: QueryProfile | None = None, load: bool = True) -> tuple:
+    """块级打分 → 一条消息一条 Evidence (按分数降序)。不折叠演进链、不截摘录、不读全部快照正文。
+
+    load=False 时只凭索引里的信息建候选 (ID / 分数 / 置信特征), 正文留空, 由上层按需逐条 materialize —
+    候选池常有几百条, 而一次检索最终只返回几条; 提前给整个候选池解析快照 JSON 是大租户上检索
+    延迟的大头 (第二阶段实测 3000 快照时 ~80 ms)。返回 (候选列表, 统计)。"""
     res = idx.block_hits(query, limit=pool)
     profile = profile or QueryProfile(query, idx.tokenizer, idx.code_aware)
     n_docs = int(res.get("n_docs") or 0)
@@ -285,35 +289,53 @@ def message_candidates(idx, query: str, *, pool: int = 300,
     idf_unit = bm25_idf(n_docs, 1) if n_docs else 1.0
     out: list = []
     for rank, h in enumerate(res["hits"]):
-        env = idx.load_env(h["sid"])
-        if not env:
-            continue
-        conv = env.get("conversation") or []
         b = h["block"]
-        blk = conv[b] if isinstance(b, int) and 0 <= b < len(conv) else None
-        if not isinstance(blk, dict):
-            continue
-        text = message_text(blk)
-        if not text.strip():
+        if not isinstance(b, int):
             continue
         matched = set(h.get("matched") or ())
         feat = profile.features(matched)
         feat["rel_idf"] = (round(sum(bm25_idf(n_docs, df[t]) for t in matched if t in df)
                                  / len(matched) / idf_unit, 4) if (matched and n_docs) else 0.0)
         feat["rank"] = rank
-        capture = env.get("capture") or {}
-        out.append(Evidence(
+        ev = Evidence(
             evidence_id=f"{h['sid']}:b{b}",
             snapshot_id=h["sid"],
-            session_id=str(capture.get("source_session_id") or ""),
+            session_id="",
             anchor=b,
-            role=block_role(blk),
-            content=text,
-            source_timestamp=str(blk.get("ts") or env.get("created_at") or ""),
+            role="",
+            content="",
+            source_timestamp="",
             score=float(h["score"]),
-            token_estimate=estimate_tokens(text),
             provenance={"blocks": [[b, b]], "truncated": False},
             features=feat,
-        ))
+        )
+        if load and not materialize(idx, ev):
+            continue
+        out.append(ev)
     return out, {"total_hits": int(res.get("total") or 0), "n_docs": n_docs,
                  "candidates": len(out), "units": profile.n_units}
+
+
+def materialize(idx, ev: Evidence, env: dict | None = None) -> bool:
+    """把一条候选填成完整证据: 读它所在的快照 (LRU 缓存), 填正文 / 角色 / 来源时间 / token 估算。
+    块不存在或没有正文 (快照损坏、被全局去重排除后块号失效) 返回 False。"""
+    if ev.content:
+        return True
+    env = env if env is not None else idx.load_env(ev.snapshot_id)
+    if not env:
+        return False
+    conv = env.get("conversation") or []
+    b = ev.anchor
+    blk = conv[b] if isinstance(b, int) and 0 <= b < len(conv) else None
+    if not isinstance(blk, dict):
+        return False
+    text = message_text(blk)
+    if not text.strip():
+        return False
+    ev.content = text
+    ev.role = block_role(blk)
+    ev.session_id = str((env.get("capture") or {}).get("source_session_id") or "")
+    ev.source_timestamp = str(blk.get("ts") or env.get("created_at") or "")
+    ev.token_estimate = estimate_tokens(text)
+    return True
+

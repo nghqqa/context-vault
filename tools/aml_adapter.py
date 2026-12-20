@@ -87,6 +87,10 @@ FULL_TEXT_TOOL_CHARS = 32768
 FULL_TEXT_TOOL_CALL_CHARS = 2048
 FULL_TEXT_CAPS = TextCaps(narr_words=2000, narr_cjk=1500, tool_cjk=400)
 FULL_TEXT_CONFIG_ID = "aml-full-text"
+# 周期性全目录对账的间隔 (秒)。常规 Add 只把新快照追加进索引 / 只抽取它的记忆; 快照目录被外部
+# 改动 (创建 / 删除 / 改名) 由目录修改时间即时发现并触发对账, 这里只是兜底: 原地改写文件内容
+# 不会改变目录修改时间, 只能靠扫描发现, 所以仍然保留一个低频的全量对账。
+RECONCILE_SECONDS = 30.0
 
 
 def _flatten_content(content) -> str:
@@ -284,8 +288,7 @@ class AMLMemoryAdapter:
         # 证据配置: 显式 dict / EvidenceConfig > 环境变量 (CV_AML_EVIDENCE_*) > 默认
         self.evidence_config = (config if isinstance(config, cv_evidence.EvidenceConfig)
                                 else cv_evidence.EvidenceConfig.resolve(config))
-        self.last_profile: dict = {}     # 最近一次 Add 的分阶段耗时 (profile=True 时记录)
-        self.profile = False
+        self._mem_reconciled = 0.0         # 上次全量记忆对账的时刻 (monotonic)
         (self.vault / "snapshots").mkdir(parents=True, exist_ok=True)
         conn = db(self.vault)
         try:
@@ -352,81 +355,111 @@ class AMLMemoryAdapter:
         snap_path = self.vault / "snapshots" / f"{sid}.json"
 
         with self._lock:
-            if req_id is not None:
-                cached = self._lookup_request(req_id, req_hash)
-                if cached is not None:
-                    return cached
-            if snap_path.exists():
-                env = json.loads(snap_path.read_text(encoding="utf-8"))
-                src_sid = (env.get("capture") or {}).get("source_session_id") or session_id or f"aml_{uuid.uuid4().hex[:12]}"
-            else:
-                now = now_iso()
-                src_sid = session_id or f"aml_{uuid.uuid4().hex[:12]}"
-                env = {
-                    "spec": "context-snapshot/0.1",
-                    "id": sid,
-                    "created_at": now,
-                    "capture": {
-                        "agent": agent,
-                        "source_format": "aml-api",
-                        "session_ref": src_sid,
-                        "source_session_id": src_sid,
-                        "cwd": eff_cwd,
-                        "project": project,
-                        "completeness": "full",
-                    },
-                    "stats": {
-                        "tokens_in": 0,
-                        "tokens_out": 0,
-                        "reasoning_tokens": 0,
-                        "cache_read": 0,
-                        "cache_write": 0,
-                        "total_tokens": 0,
-                        "cost_usd": 0.0,
-                        "usage_events": 0,
-                        "blocks_total": len(blocks),
-                        "blocks_dropped": 0,
-                    },
-                    "conversation": blocks,
-                    "lineage": {
-                        "parent_snapshot": parent_snapshot,
-                        "fork_of": None,
-                    },
-                }
-                _atomic_write_text(snap_path, json.dumps(env, ensure_ascii=False, indent=1))
-
             conn = db(self.vault)
             try:
-                cv_export.register_snapshot(conn, env, sid, snap_path)
-                conn.commit()
+                return self._add_locked(conn, blocks=blocks, session_id=session_id, req_id=req_id,
+                                        req_hash=req_hash, sid=sid, snap_path=snap_path, project=project,
+                                        eff_cwd=eff_cwd, agent=agent, parent_snapshot=parent_snapshot,
+                                        extract_memory=extract_memory)
             finally:
                 conn.close()
-            # 同步语义: 索引与记忆更新完成后才返回 (HTTP 200 = 立即可检索)
-            self._idx.rebuild()
-            mem_res = {}
-            if extract_memory:
-                mem_res = cv_memory.extract_memories_incremental(self.vault)
-            res = {
-                "snapshot_id": sid,
-                "source_session_id": src_sid,
-                "blocks": len(blocks),
-                "memories_extracted": mem_res.get("added", 0) if isinstance(mem_res, dict) else 0,
-                "idempotent_replay": False,
-            }
-            if req_id is not None:
-                res = self._record_request(req_id, req_hash, res)
-            return res
 
-    def _lookup_request(self, req_id: str, req_hash: str) -> dict | None:
+    def _add_locked(self, conn, *, blocks, session_id, req_id, req_hash, sid, snap_path, project,
+                    eff_cwd, agent, parent_snapshot, extract_memory) -> dict:
+        """一次 Add 的写入主体 (调用方持 self._lock 并提供 vault.db 连接)。
+
+        持久化次序: 快照文件独立 fsync 落盘 → 目录登记 + 记忆 + 幂等账本在**同一个事务**里一次提交,
+        倒排索引在另一个库里同步更新。此前每次 Add 有 3 个各自 fsync 的事务和 4 个短连接, 其中只有
+        幂等账本是不可重建的数据; 合并之后「返回 200 即已持久化且可检索」的保证不变而更强
+        (不会出现账本已落、记忆没落之类的中间态)。任何一步失败 → 关闭连接即回滚, 平台重试。"""
+        if req_id is not None:
+            cached = self._lookup_request(req_id, req_hash, conn=conn)
+            if cached is not None:
+                return cached
+        if snap_path.exists():
+            env = json.loads(snap_path.read_text(encoding="utf-8"))
+            src_sid = (env.get("capture") or {}).get("source_session_id") or session_id or f"aml_{uuid.uuid4().hex[:12]}"
+        else:
+            now = now_iso()
+            src_sid = session_id or f"aml_{uuid.uuid4().hex[:12]}"
+            env = {
+                "spec": "context-snapshot/0.1",
+                "id": sid,
+                "created_at": now,
+                "capture": {
+                    "agent": agent,
+                    "source_format": "aml-api",
+                    "session_ref": src_sid,
+                    "source_session_id": src_sid,
+                    "cwd": eff_cwd,
+                    "project": project,
+                    "completeness": "full",
+                },
+                "stats": {
+                    "tokens_in": 0,
+                    "tokens_out": 0,
+                    "reasoning_tokens": 0,
+                    "cache_read": 0,
+                    "cache_write": 0,
+                    "total_tokens": 0,
+                    "cost_usd": 0.0,
+                    "usage_events": 0,
+                    "blocks_total": len(blocks),
+                    "blocks_dropped": 0,
+                },
+                "conversation": blocks,
+                "lineage": {
+                    "parent_snapshot": parent_snapshot,
+                    "fork_of": None,
+                },
+            }
+            _atomic_write_text(snap_path, json.dumps(env, ensure_ascii=False, indent=1))
+
+        cv_export.register_snapshot(conn, env, sid, snap_path)      # 未提交: 与后面的一切一起提交
+        # 同步语义: 索引与记忆更新完成后才返回 (HTTP 200 = 立即可检索)。
+        # 增量快路径: 已知刚写下的这一个文件, 直接追加索引 / 只抽取它的记忆, 不扫描目录、
+        # 不重算全部覆盖关系 (第一阶段实测 1000 快照时这两项占 Add 的 80%)。
+        fast = self._idx.index_path(snap_path)
+        # 对账: 快路径没走通 → 立即全目录扫描; 走通了 → 目录被外部改动时立即扫描, 否则至多每
+        # RECONCILE_SECONDS 扫描一次 (兜住原地改写)
+        self._idx.rebuild(stale_after=RECONCILE_SECONDS if fast else 0.0)
+        if sid not in self._idx.meta:
+            # 索引没有真正更新 (例如派生库被他进程锁住): 不能报 200 — 返回 503 让平台重试,
+            # 幂等账本尚未落账, 重试会重新走完写入
+            raise sqlite3.OperationalError("search index was not updated")
+        mem_res = {}
+        if extract_memory:
+            whole = (not fast or self._idx.dir_changed()
+                     or time.monotonic() - self._mem_reconciled >= RECONCILE_SECONDS)
+            if whole:
+                self._mem_reconciled = time.monotonic()
+            mem_res = cv_memory.extract_memories_incremental(
+                self.vault, snapshot_id=None if whole else sid,
+                conn=conn, commit=False, with_counts=False, ensure_schema=False)
+        res = {
+            "snapshot_id": sid,
+            "source_session_id": src_sid,
+            "blocks": len(blocks),
+            "memories_extracted": mem_res.get("added", 0) if isinstance(mem_res, dict) else 0,
+            "idempotent_replay": False,
+        }
+        if req_id is not None:
+            res = self._record_request(req_id, req_hash, res, conn=conn)
+        conn.commit()                                                  # 本次 Add 唯一的持久化提交
+        return res
+
+    def _lookup_request(self, req_id: str, req_hash: str, conn=None) -> dict | None:
         """按 request_id 查幂等账本: 同 payload → 重放缓存响应; 不同 payload → 409 冲突。"""
-        conn = db(self.vault)
+        owns = conn is None
+        conn = conn if conn is not None else db(self.vault)
         try:
             row = conn.execute(
                 "SELECT payload_hash, response_json FROM aml_requests WHERE request_id=?",
                 (req_id,),
             ).fetchone()
         finally:
-            conn.close()
+            if owns:
+                conn.close()
         return self._replay_or_conflict(row, req_id, req_hash)
 
     @staticmethod
@@ -439,9 +472,11 @@ class AMLMemoryAdapter:
         cached["idempotent_replay"] = True
         return cached
 
-    def _record_request(self, req_id: str, req_hash: str, res: dict) -> dict:
-        """落幂等账本。并发同 request_id 撞主键时按既有行裁决 (同 payload 重放 / 异 payload 冲突)。"""
-        conn = db(self.vault)
+    def _record_request(self, req_id: str, req_hash: str, res: dict, conn=None) -> dict:
+        """落幂等账本 (并入调用方的事务; 自带连接时自己提交)。并发同 request_id 撞主键时按既有行裁决
+        (同 payload 重放 / 异 payload 冲突), 并放弃本次事务里尚未提交的全部写入。"""
+        owns = conn is None
+        conn = conn if conn is not None else db(self.vault)
         try:
             try:
                 conn.execute(
@@ -449,16 +484,18 @@ class AMLMemoryAdapter:
                     "VALUES(?,?,?,?)",
                     (req_id, req_hash, json.dumps(res, ensure_ascii=False), now_iso()),
                 )
-                conn.commit()
+                if owns:
+                    conn.commit()
             except sqlite3.IntegrityError:
+                conn.rollback()
                 row = conn.execute(
                     "SELECT payload_hash, response_json FROM aml_requests WHERE request_id=?",
                     (req_id,),
                 ).fetchone()
-                conn.commit()
                 return self._replay_or_conflict(row, req_id, req_hash) or res
         finally:
-            conn.close()
+            if owns:
+                conn.close()
         return res
 
     def search(
@@ -511,7 +548,7 @@ class AMLMemoryAdapter:
         with self._lock:
             if include_memories:
                 mems = cv_memory.memory_search_api(
-                    self.vault, query, limit=min(top_k, 50), include_history=include_history
+                    self.vault, query, limit=min(top_k, 50), include_history=include_history, track_hits=False
                 )
                 for m in mems:
                     rel = float(m.get("score") or 0.0)

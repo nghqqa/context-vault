@@ -599,12 +599,13 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
     profile = R.QueryProfile(query, idx.tokenizer, idx.code_aware)
     with adapter._lock:
         pool = top_k if strategy == "message" else max(cfg.pool, top_k)
-        cands, stats = R.message_candidates(idx, query, pool=pool, profile=profile)
+        cands, stats = R.message_candidates(idx, query, pool=pool, profile=profile, load=False)
         mems = []
         if include_memories and cfg.memory != "off":
             import cv_memory
+            # track_hits=False: hits/last_used 是控制台遥测, 不该让检索路径每次都产生一次持久化写入
             mems = cv_memory.memory_search_api(adapter.vault, query, limit=min(top_k, 50),
-                                               include_history=include_history)
+                                               include_history=include_history, track_hits=False)
     info = {"strategy": strategy, **stats, "memory_hits": len(mems)}
     if not cands and cfg.memory != "items":
         info["memory_outside_pool"] = len(mems)
@@ -639,6 +640,8 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
             env = idx.load_env(ev.snapshot_id)
             view = _SnapshotView(env or {})
             views[ev.snapshot_id] = view
+        if not R.materialize(idx, ev, env=None if view.conv is None else {"conversation": view.conv}):
+            continue
         if strategy == "message":
             blocks = [ev.anchor]
         elif cfg.merge and (ev.snapshot_id, ev.anchor) in covered:
