@@ -56,6 +56,7 @@ VARIANTS = {
     "cv-aml": "D Context Vault AML Add/Search 完整路径 (HTTP)",
     "cv-aml-dense": "E Context Vault 语义路径 (BM25 候选池上的稠密 RRF 重排)",
     "cv-context-fullblock": "诊断: C 的排序 + 返回整条消息",
+    "cv-block-bm25": "诊断: Context Vault 自己的块级打分器对所有块排序, 按消息粒度返回整条消息",
     "cv-aml-nomem": "诊断: D 关闭记忆融合 (include_memories=False)",
 }
 DEFAULT_VARIANTS = ("keyword", "bm25", "cv-default", "cv-aml")
@@ -178,11 +179,12 @@ class BM25System(KeywordSystem):
 class CvInProcessSystem:
     """C / 诊断: 直接调用 Context Vault 的 Python API (无 HTTP)。"""
 
-    def __init__(self, root, *, extract_memory, include_memories, full_block=False):
+    def __init__(self, root, *, extract_memory, include_memories, full_block=False, block_level=False):
         self.root = Path(root)
         self.extract_memory = extract_memory
         self.include_memories = include_memories
         self.full_block = full_block
+        self.block_level = block_level
 
     def open_unit(self, unit):
         import aml_adapter
@@ -194,6 +196,8 @@ class CvInProcessSystem:
                            extract_memory=self.extract_memory)
 
     def search(self, query, top_k):
+        if self.block_level:
+            return self._search_blocks(query, top_k)
         if not self.full_block:
             return self.ad.search(query, top_k=top_k, include_memories=self.include_memories)["results"]
         from cv_index import block_text
@@ -209,6 +213,28 @@ class CvInProcessSystem:
                         "score": (float(r["score"]) / smax) if smax else 0.0,
                         "created_at": r.get("ts") or meta.get("created_at") or "",
                         "source": "snapshot", "sid": r["sid"], "metadata": {"block": r["block"]}})
+        return out
+
+    def _search_blocks(self, query, top_k):
+        """诊断变体: 用 Context Vault 自己的块级打分器 (代码感知分词 + 角色加权 BM25) 直接对**所有块**排序,
+        按消息粒度返回整条消息 —— 隔离出"每个快照只出一条摘录 + 400 字符窗口"相对"消息级返回"的损失。"""
+        from cv_index import block_index_terms, block_text
+        from cv_rank import rank_blocks
+        idx = self.ad._idx
+        terms = block_index_terms(query, "text", idx.tokenizer, idx.code_aware)
+        st, postings = idx._lookup(terms)
+        if not postings:
+            return []
+        ranked = rank_blocks(postings, idx._corpus_stats(st), lambda d: st[3][d], st[5].__getitem__, st[6].__getitem__)
+        smax = float(ranked[0][0]) if ranked else 0.0
+        out = []
+        for sc, doc in ranked[:top_k]:
+            sid, b = idx.sids[st[3][doc]], st[4][doc]
+            env = idx.load_env(sid)
+            block = env["conversation"][b] if env else {}
+            out.append({"id": f"{sid}:b{b}", "content": block_text(block) if block else "",
+                        "score": (float(sc) / smax) if smax else 0.0, "created_at": block.get("ts") or "",
+                        "source": "snapshot", "sid": sid, "metadata": {"block": b}})
         return out
 
     def close_unit(self):
@@ -399,9 +425,10 @@ def run(args) -> dict:
                 rows, _agr, _m = run_units(KeywordSystem(), units_all, variant, args.top_k)
             elif variant == "bm25":
                 rows, _agr, _m = run_units(BM25System(), units_all, variant, args.top_k)
-            elif variant in ("cv-default", "cv-context-fullblock"):
+            elif variant in ("cv-default", "cv-context-fullblock", "cv-block-bm25"):
                 sysm = CvInProcessSystem(workdir / variant, extract_memory=False, include_memories=False,
-                                         full_block=(variant == "cv-context-fullblock"))
+                                         full_block=(variant == "cv-context-fullblock"),
+                                         block_level=(variant == "cv-block-bm25"))
                 rows, agr, _m = run_units(sysm, units_all, variant, args.top_k,
                                           disk_path_fn=lambda u, root=workdir / variant: root / u["unit_id"])
                 parity[variant] = agr
