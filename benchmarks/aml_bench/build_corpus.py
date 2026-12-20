@@ -270,6 +270,8 @@ def build(seed: int = 20261220, all_noise_levels: bool = False, holdout_repos: i
     for repo_dir in iter_repos(repos_dir):
         repo, tasks = load_repo(repo_dir)
         loaded.append((repo_dir, repo, tasks))
+    if not loaded:
+        raise SystemExit(f"在 {repos_dir} 下没有找到任何仓库 (需要 <repo>/repo.json); 拒绝构建空语料。")
     errors, _w, _s = validate_corpus(loaded)
     for _d, repo, tasks in loaded:
         e, _ww, _st = validate_repo(repo, tasks, min_tasks=1)

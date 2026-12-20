@@ -68,7 +68,13 @@ def iter_repos(root: Path) -> list[Path]:
     root = Path(root)
     if (root / "repo.json").is_file():
         return [root]
-    return sorted(p.parent for p in root.glob("*/repo.json") if not p.parent.name.startswith("_"))
+    # 兼容两种布局: <root>/<repo>/ 与 <root>/repos/<repo>/; 路径里任一段以下划线开头 (如 _examples) 不计入语料
+    found = set()
+    for pattern in ("*/repo.json", "*/*/repo.json"):
+        for p in root.glob(pattern):
+            if not any(part.startswith("_") for part in p.relative_to(root).parts[:-1]):
+                found.add(p.parent)
+    return sorted(found)
 
 
 def load_repo(repo_dir: Path) -> tuple[dict, list[tuple[Path, dict]]]:
