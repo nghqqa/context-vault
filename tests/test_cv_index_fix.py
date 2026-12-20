@@ -295,7 +295,7 @@ def test_same_second_overwrite_detected(tmp_path):
             cols = {r[1] for r in c.execute("PRAGMA table_info(sid_mtimes)").fetchall()}
             hdr = json.loads(bytes(c.execute("SELECT value FROM meta WHERE key='hdr'").fetchone()[0]).decode("utf-8"))
         assert cols == {"sid", "mtime_ns", "size"}
-        assert hdr["ver"] == cv_index.INDEX_VER == 6
+        assert hdr["ver"] == cv_index.INDEX_VER == 7   # 7: postings 主块 + 追加尾块 (见 test_ingestion_incremental)
     finally:
         migrated._close()
 

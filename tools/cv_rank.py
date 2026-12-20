@@ -169,11 +169,17 @@ class _DedupSet:
 class _DedupSql:
     """SQL 指纹查证 (增量): blockhash 表 = 当前已索引块的全局指纹账本。
     构造期一次性将已有指纹载入内存集合 (O(1) 判重, 避免无索引逐块全表扫 O(N*M) 卡死);
-    落库统一延迟到 _commit_staging 的同一事务 — 崩溃整批回滚, 账本与索引永不跨代分叉。"""
+    落库统一延迟到 _commit_staging 的同一事务 — 崩溃整批回滚, 账本与索引永不跨代分叉。
+
+    seen: 可选的常驻内存镜像 (VaultIndex 写侧持有并跨多次增量复用, 省掉每次增量都把整张表读一遍)。
+    镜像与表在同一事务里同步增长; 提交失败时持有方必须丢弃镜像 (见 VaultIndex._dedup_cache)。"""
     __slots__ = ("rows", "_seen")
 
-    def __init__(self, conn, lock):
+    def __init__(self, conn, lock, seen: set | None = None):
         self.rows = []
+        if seen is not None:
+            self._seen = seen
+            return
         with lock:
             try:
                 self._seen = {r[0] for r in conn.execute("SELECT h FROM blockhash")}
