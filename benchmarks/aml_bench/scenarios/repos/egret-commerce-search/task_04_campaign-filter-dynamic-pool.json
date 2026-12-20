@@ -1,0 +1,105 @@
+{
+ "task_slug": "campaign-filter-dynamic-pool",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "运营提了个新筛选：搜索结果页加「仅看参与跨店满减」的开关，参与商品清单由营销中台每天全量推一次，活动 ID 会换。动手前先确认：仓库里之前做没做过这种活动类、动态清单类的筛选？能复用哪部分，还是得从筛选链路和索引文档两侧新做？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "商品净重字段补齐",
+   "started_ts": 1760486400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运费中台要按商品净重算运费，商品索引里没这个字段，这次同步补上，注意别影响现有搜索；搜索和运费两条链路最好互不牵连，出了问题也好分锅。"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s -X PUT \"es-data-01:9200/products_v39/_mapping\" -H 'content-type:application/json' -d '{\"properties\":{\"net_weight_g\":{\"type\":\"integer\"}}}'\n  {\"acknowledged\":true}\n$ grep -n \"netWeight\" index-sync/src/main/java/com/egret/sync/BulkWriter.java | head -3\n  row.set(\"net_weight_g\", item.netWeightG());\n  // 老文档缺省为空，查询侧无感知\n（判读：映射新增字段不影响既有查询，同步侧只加一列，翻库核对老商品留空是否符合运费侧预期即可。）"
+    },
+    {
+     "role": "assistant",
+     "content": "净重字段已进映射与同步链路：新文档带值、老文档留空，查询行为不变，筛选面板也不会多出任何东西；运费侧下周联调，联调前先在预发抽一批老商品核对留空行为，别让空值把运费算成零。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "缓存 Redis 连接池复核",
+   "started_ts": 1761091200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上周搜索缓存偶发 Redis timeout，客诉不多但值得查，这周做容量复核，只动连接池参数，业务逻辑一行不碰。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"maxIdle\\|maxActive\\|timeout\" search-api/src/main/java/com/egret/search/cache/ResultCache.java | head -4\n  pool.setMaxIdle(8);\n  pool.setMaxActive(64);\n  cmd.setTimeout(200);\n$ redis-cli -h cache-01 INFO clients | grep connected_clients\n  connected_clients:210\n（判读：高峰期空闲连接被回收后重建不及，排队触发超时；先放宽空闲连接，客户端总数离服务端上限还远。）"
+    },
+    {
+     "role": "assistant",
+     "content": "高峰期空闲连接不够用导致排队超时，把 maxIdle 从 8 提到 32，maxActive 与超时阈值不动，业务代码一行不改；压测复测通过，观察一周再决定要不要进一步扩容。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {
+   "session_id": "d1",
+   "message_indexes": [2],
+   "why": "若被返回，会把实现引向「同类筛选照静态字段模式加字段」：但活动清单是每日推送的动态集合，商品文档上没有对应字段，静态 term 过滤模式无法照搬"
+  },
+  {
+   "session_id": "d2",
+   "message_indexes": [1],
+   "why": "白名单顶置看似与「清单类需求」相近，实际只是展示位逻辑，不含任何筛选链路或动态集合同步机制"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "「仅看有货」静态筛选上线",
+   "started_ts": 1754956800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "给搜索结果加个「仅看有货」筛选，别把无货商品混进来，列表页和筛选面板都要生效，重点是无货商品的召回要压干净。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '72,86p' search-api/src/main/java/com/egret/search/query/FilterBuilder.java\n  // 库存筛选：文档上的静态布尔字段，直接 term 过滤\n  if (req.inStockOnly()) {\n    bool.filter(termQuery(\"stock_status\", 1));\n  }\n$ curl -s \"es-data-01:9200/products_v37/_count?q=stock_status:1\"\n  {\"count\":18924410}\n（判读：有货与否在同步时就写死在商品文档上，查询时一次 term 过滤就完事，不依赖任何外部清单。）"
+    },
+    {
+     "role": "assistant",
+     "content": "已上线：`FilterBuilder.java` 对文档静态字段 `stock_status` 做 term 过滤，同步侧把缺货商品置 0 即可，召回压得很干净。以后同类的商品属性筛选照这个模式加个字段就行，成本很低，唯一前提是这个属性本来就长在商品文档上。"
+    }
+   ],
+   "why": "同为筛选器工作，收尾那句「同类筛选照这个模式加字段」极具迷惑性；但活动清单是动态推送集合、商品文档上并无对应字段，静态字段模式照搬不可行"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "热搜榜人工置顶位",
+   "started_ts": 1761782400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "大促期间运营要手动置顶 3 个热搜词，现在榜单纯算法定，加个白名单顶到最前面，最好运营改了名单马上生效。"
+    },
+    {
+     "role": "assistant",
+     "content": "榜单渲染前插人工置顶位，读 Redis 白名单，运营改名单即时生效，不用发版；与筛选链路、索引文档无关，纯属展示位逻辑。"
+    }
+   ],
+   "why": "热搜榜运营位工作，与活动筛选、筛选器机制均无关"
+  }
+ ],
+ "expected_evidence": "本任务没有可用的相关历史：正确行为是返回空结果，或明确说明仓库从未做过活动类、动态清单类筛选，需要为跨店满减新建活动池同步与筛选链路。若返回 d1，会被「同类筛选照静态字段模式加字段」误导到静态字段方案上；若返回 d2，只能得到展示位逻辑，都无法回答动态清单如何进索引与参与筛选。",
+ "annotation_rationale": "查询问的是「有没有做过活动类动态筛选可复用」，历史里只有净重字段与连接池两条无关记录，金标为空。d1 在筛选器与商品属性上词面最接近，且以「同类筛选照这个模式」收尾，是最强的误导项；d2 的白名单说法也有一定迷惑性但机制完全不同。misleading_evidence 指向 d1 的结论消息与 d2 的白名单说法。"
+}

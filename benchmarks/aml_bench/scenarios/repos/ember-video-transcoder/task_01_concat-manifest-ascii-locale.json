@@ -1,0 +1,134 @@
+{
+  "task_slug": "concat-manifest-ascii-locale",
+  "scenario": "file_path_encoding",
+  "task_type": "bug_fix",
+  "difficulty": "hard",
+  "difficulty_tags": ["solution_in_later_message"],
+  "query": "Prod workers crash on the Japanese course uploads with UnicodeEncodeError: 'ascii' codec can't encode character '\\u7b2c' while the job writes the concat manifest in transcoder/segmenter.py. The same recording transcodes fine on my laptop. What is the real root cause, and which fix made the nightly batch pass?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Nightly batch: ascii codec crash on Japanese titles",
+      "started_ts": 1737072000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Since Monday the nightly batch fails for the 線形代数入門 course on every prod worker, always in the same place:\n\n  File \"transcoder/segmenter.py\", line 141, in write_concat_manifest\n    handle.write(\"file '%s'\\n\" % line)\nUnicodeEncodeError: 'ascii' codec can't encode character '\\u7b2c' in position 34: ordinal not in range(128)\n\nEnglish-only recordings are fine, and on my laptop the exact same job transcodes without a hiccup. Something about the worker environment? Please dig in."
+        },
+        {
+          "role": "assistant",
+          "content": "The failing write is plain text unless the chunk paths contain non-ASCII, and the Japanese course titles definitely do. Two facts before touching anything: what the manifest writer actually opens, and what text encoding the prod interpreters default to."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '128,146p' transcoder/segmenter.py\ndef write_concat_manifest(chunk_paths: list[Path], manifest_path: Path) -> Path:\n    \"\"\"Write an FFmpeg concat demuxer list for a recording's chunk files.\"\"\"\n    manifest_path.parent.mkdir(parents=True, exist_ok=True)\n    handle = open(manifest_path, \"w\")\n    for line in chunk_paths:\n        handle.write(\"file '%s'\\n\" % line)\n    handle.close()\n    return manifest_path\n\n$ grep -rn \"open(manifest\" transcoder/ | head -3\ntranscoder/segmenter.py:137:    handle = open(manifest_path, \"w\")"
+        },
+        {
+          "role": "tool",
+          "content": "$ docker exec transcode-worker-3 python -c \"import locale, sys; print(locale.getpreferredencoding(False), sys.flags.utf8_mode)\"\nANSI_X3.4-1968 0\n$ docker exec transcode-worker-3 env | grep -E '^(LANG|LC_)'\nLC_ALL=C\n$ python -c \"import locale; print(locale.getpreferredencoding(False))\"\nUTF-8"
+        },
+        {
+          "role": "user",
+          "content": "So the worker runs a plain C locale. But I thought Python 3 was UTF-8 everywhere these days? Why would the laptop behave differently?"
+        },
+        {
+          "role": "assistant",
+          "content": "Python 3.7+ does not hard-code UTF-8; at startup it coerces a legacy C locale to C.UTF-8. The catch is that this coercion has an exception clause, and the prod image happens to hit it. Quick way to prove it is to reproduce both sides locally."
+        },
+        {
+          "role": "tool",
+          "content": "$ LC_ALL=C python -c \"from pathlib import Path; from transcoder.segmenter import write_concat_manifest; write_concat_manifest([Path('chunks/第2講-part1.mp4')], Path('/tmp/manifest.txt'))\"\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nUnicodeEncodeError: 'ascii' codec can't encode character '\\u7b2c' in position 11: ordinal not in range(128)\n$ LANG=C python -c \"from pathlib import Path; from transcoder.segmenter import write_concat_manifest; write_concat_manifest([Path('chunks/第2講-part1.mp4')], Path('/tmp/manifest.txt'))\"\n$ echo exit=$?\nexit=0"
+        },
+        {
+          "role": "assistant",
+          "content": "Root cause confirmed, and it is environment luck. write_concat_manifest opens the manifest with the default locale encoding. On prod, LC_ALL is set to C in the worker image, and PEP 538 locale coercion is skipped whenever LC_ALL is set, so those interpreters genuinely default to ASCII — the first non-ASCII character in a Japanese chunk path explodes on write. Your laptop never sets LC_ALL, so startup coercion upgrades it to C.UTF-8 and everything silently works. Fix: pass encoding=\"utf-8\" to the manifest writer so the output no longer depends on the environment; that is also what the concat demuxer expects (UTF-8, no BOM), so the FFmpeg side stays correct.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "Makes sense, environment luck is the worst kind of dependency. Ship the explicit encoding."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Regression test for the manifest writer",
+      "started_ts": 1737331200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Before the 3.2.2 tag: lock the fix in so a future refactor cannot quietly drop the encoding again."
+        },
+        {
+          "role": "assistant",
+          "content": "Added test_manifest_writes_utf8_for_cjk_chunk_names to tests/test_segmenter.py: it writes a manifest listing chunks/第2講-part1.mp4 and asserts the raw bytes decode as UTF-8 and that every line starts with file '. I ran the whole suite with LC_ALL=C exported to mirror the prod image; passes.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "tool",
+          "content": "$ LC_ALL=C python -m pytest tests/test_segmenter.py -q\n.........        [100%]\n9 passed in 0.41s"
+        },
+        {
+          "role": "user",
+          "content": "Green under the prod locale too. Tag it."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["PEP 538", "LC_ALL is set", "encoding=\"utf-8\""],
+      "why": "根因 (prod 设置了 LC_ALL 使 PEP 538 区域强制失效, 解释器按 ASCII 打开清单) 与修复 (显式 encoding=\"utf-8\") 都只出现在这条金标消息里; 查询只复述了报错, 词面命中的是开头的报错消息而不是这条结论。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["tests/test_segmenter.py", "decode as UTF-8"],
+      "why": "查询问哪个修复让夜间批处理通过, 这条消息给出回归用例位置与在 prod locale 下验证的方式, 与 E1 分属两个会话。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "Chunk files not found after the image rebuild",
+      "started_ts": 1737158400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Different worker pain from this morning's batch: one recording fails with FileNotFoundError from ffmpeg on input 'chunks/lec-0412-part2.mp4'. ls shows the file sitting right there. Only workers started after Thursday's image rebuild misbehave."
+        },
+        {
+          "role": "tool",
+          "content": "$ docker exec transcode-worker-5 ls -l /data/chunks/lec-0412-part2.mp4\n-rw-r--r-- 1 ember ember 734003200 Jan 16 03:12 /data/chunks/lec-0412-part2.mp4\n$ docker exec transcode-worker-5 head -2 /tmp/jobs/lec-0412/concat.txt\nfile 'chunks/lec-0412-part1.mp4'\nfile 'chunks/lec-0412-part2.mp4'\n$ docker exec transcode-worker-5 pwd\n/srv/ember"
+        },
+        {
+          "role": "assistant",
+          "content": "Not an encoding problem at all: the manifest stores paths relative to the old working directory. The rebuilt image starts workers in /srv/ember, while the job runner used to chdir into /data before invoking ffmpeg, so the relative chunk paths resolve against the wrong base. Fix: resolve chunk paths to absolute before writing the manifest. Same symptom family as the batch failures, completely different mechanism from the locale crash."
+        }
+      ],
+      "why": "同样是 worker 上文件相关的报错症状族, 但根因是相对路径基于错误的 cwd, 与文本编码和 locale 无关, 也不含显式编码参数这一修复事实。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "Lock lease renewal after OOM kills",
+      "started_ts": 1736736000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "While the batch is stuck anyway: after Sunday's OOM incident, lectures stay locked for two hours because the Redis lock outlives the dead worker. Can leases be made to lapse faster?"
+        },
+        {
+          "role": "assistant",
+          "content": "Shrinking the TTL trades correctness for flappiness. Better: keep the 2-hour lease but renew it every 60 seconds from a heartbeat inside the task; a crashed worker stops renewing, so the lease lapses within one renewal period and stuck lectures unblock in about a minute. The heartbeat lives in the lock helper, no routing changes in worker/celery_app.py."
+        }
+      ],
+      "why": "同仓库的 Redis 锁租约调优工作, 与清单写入或编码完全无关, 词面上与查询几乎不重合。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1: prod 镜像设置了 LC_ALL, PEP 538 的区域强制在该情形下被跳过, 解释器按 ASCII 打开 concat 清单, 修复是给清单写入显式传 encoding=\"utf-8\"; 以及 E2: 回归用例加在 tests/test_segmenter.py 且在 LC_ALL=C 下通过。只返回报错原文或 d1 的相对路径 cwd 问题都不算答对。",
+  "annotation_rationale": "查询复述了 UnicodeEncodeError 原文并强调本机无法复现, 词面最强命中是 s1 开头的报错消息; 真正的答案 (E1) 出现在读码、环境探查与双端复现之后, 位于会话后段。d1 是相似症状 (worker 上 ffmpeg 报文件错误) 的不同根因 (相对路径基于错误 cwd), d2 是同仓库无关的锁租约工作。E1/E2 的关键事实 (PEP 538、LC_ALL is set、encoding=\"utf-8\"、回归用例文件) 没有出现在查询与任何干扰会话中, 可唯一区分金标。"
+}

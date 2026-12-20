@@ -1,0 +1,85 @@
+{
+ "task_slug": "sdk-snapshot-offline-fallback",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "K8s 滚动升级那几分钟 config-server 不可达，新 Pod 里的业务进程因为 SDK 首次拉配置失败直接退出。要给 SDK 加本地兜底：快照什么时机写、启动时怎么用、怎么保证不读到写到一半的文件？先看下 SDK 现状再定方案。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "SDK 本地快照兜底方案定稿",
+   "started_ts": 1740105600000,
+   "messages": [
+    {"role": "user", "content": "滚动升级时 config-server 要重启一两分钟，这期间新 Pod 起不来，业务进程因为拿不到配置直接退出，昨天凌晨的发布硬是拖到凌晨四点才收尾。需求明确：SDK 加本地兜底。方案今天先对齐，按约定写进 RFC 再动代码。"},
+    {"role": "assistant", "content": "先看 SDK 初始化与首次拉取的顺序，确认快照读取插在哪一步最稳，别破坏 ready 的语义。"},
+    {"role": "tool", "content": "$ sed -n '60,76p' client-sdk/src/main/java/com/spruce/sdk/ConfigClient.java\n  public synchronized void start() {\n    requireNonNull(tenant, \"tenant\");\n    this.values = fetchAllWithRetry(3);\n    initWatch();\n    ready.countDown();\n  }"},
+    {"role": "tool", "content": "$ grep -n fetchAllWithRetry client-sdk/src/main/java/com/spruce/sdk/ConfigClient.java\n  62:    this.values = fetchAllWithRetry(3);\n  137:    throw new IllegalStateException(\"config-server unreachable\");\n启动路径强依赖首次拉取成功，拉不到就抛异常退出"},
+    {"role": "assistant", "content": "方案：SDK 每次成功拉取与每次收到变更推送后，把当前配置写成本地快照；启动时先读快照立即返回旧值并放行 ready，随后异步刷新真实值；快照写入走临时文件加原子 rename，避免读到半截文件，并加 MD5 校验，不匹配就丢弃重建；快照落在 data/spruce/snapshot/{tenant}/{dataId}。冷启动（无快照且服务端不可达）仍按失败处理，由业务方决定重试策略。写入频率跟变更对齐，每次变更落一次盘，不做定时轮写。", "evidence_id": "E1"},
+    {"role": "user", "content": "半截文件、磁盘写满这些脏情况都要考虑到，灰度环境已经吃过一次亏。"},
+    {"role": "assistant", "content": "rename 之前进程被杀，最坏留下旧快照；MD5 不一致或解析失败一律丢弃重建；磁盘水位超 80% 停写并打点告警。这些都会写进 RFC 的失效分支一节，评审时重点过一遍。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "断网降级实测",
+   "started_ts": 1740364800000,
+   "messages": [
+    {"role": "user", "content": "方案落了就实测，断网时长拉到比升级窗口更长，再故意造一个半截快照文件试试，验收标准按 RFC 来。"},
+    {"role": "tool", "content": "$ sed -n '30,42p' client-sdk/src/main/java/com/spruce/sdk/LocalSnapshotCache.java\n  void write(String tenant, String dataId, String content, String md5) {\n    Path tmp = dir.resolve(dataId + \".tmp\");\n    Files.write(tmp, payload, TRUNCATE_EXISTING);\n    Files.move(tmp, target, ATOMIC_MOVE, REPLACE_EXISTING);\n  }"},
+    {"role": "tool", "content": "$ mvn -q -pl client-sdk verify -Dgroups=offline-fallback\nwriteAtomic：临时文件加 rename 连跑 5000 次，0 个半截文件\ncorruptSnapshot：篡改快照字节后校验不匹配，丢弃重建，PASS\noffline90s：启动到首次可用 287ms，值为升级前旧值"},
+    {"role": "assistant", "content": "验证结论：断网 90 秒场景实测，SDK 启动 300ms 内用本地快照返回旧值、放行 ready，网络恢复后 2 秒内收敛到新值；写入侧 5000 次原子写零半截文件，篡改字节的 MD5 校验拦截生效。冷启动无快照仍快速失败，行为与方案一致。实测数据已经贴进 RFC 的验收小节。", "evidence_id": "E2"},
+    {"role": "user", "content": "好，这版随 2.3.0 一起发。"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "启动同步重试硬扛（已废弃）",
+   "started_ts": 1739260800000,
+   "messages": [
+    {"role": "user", "content": "升级窗口拿不到配置的问题，先做个简单版顶一下：启动时同步多试几次，扛不住再说，别搞复杂了。"},
+    {"role": "assistant", "content": "当时定的过渡方案：fetchAllWithRetry 次数从 3 提到 6、间隔 5 秒，约能覆盖 30 秒抖动。后经验证，超过 40 秒的分区照样启动失败，还白白拖慢正常启动 18 秒，已经废弃：重试参数回落到 3 次，兜底改走本地快照路线，这条路不再加码。"},
+    {"role": "user", "content": "知道就行，别再往这个方向加码。"}
+   ],
+   "why": "早期用加长重试硬扛的过渡方案已被推翻并回退，词面上同样围绕拉不到配置的兜底，但长分区场景无效，不能作为答案"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "DNS 缓存指向已下线实例",
+   "started_ts": 1739788800000,
+   "messages": [
+    {"role": "user", "content": "还有一起 Pod 起不来，报连接超时，可 config-server 明明早就恢复了，两个案例别搞混。"},
+    {"role": "tool", "content": "$ kubectl get pod -o wide | grep config-server\nconfig-server-0  10.2.8.11  Running\n$ grep -i resolved /var/log/app/spruce-sdk.log | tail -3\nconfig-server.corp -> 10.2.6.19 (cached ttl 300s)\nconnect timeout 30000ms"},
+    {"role": "assistant", "content": "根因是节点本地 DNS 缓存把域名解析到已缩容的旧 Pod IP，缓存 300 秒，连接超时又设了 30 秒，雪上加霜。修复：连接超时降到 3 秒，超时后强制重新解析再连。与本地快照无关，那是另一条线的工作。"},
+    {"role": "user", "content": "好，这个单独发版。"}
+   ],
+   "why": "症状同为启动拿不到配置，但根因是 DNS 缓存指向已下线实例，与快照写入、启动兜底无关，不含方案事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "配置搜索接口全表扫描",
+   "started_ts": 1740537600000,
+   "messages": [
+    {"role": "user", "content": "控制台搜配置项越来越慢，5 秒才出结果，DBA 说有全表扫描，先看看能不能救。"},
+    {"role": "tool", "content": "$ mysql> EXPLAIN SELECT id, data_id FROM config_item WHERE data_id LIKE %gateway%\n  type: ALL\n  rows: 2140000\n  key: NULL"},
+    {"role": "assistant", "content": "搜索条件前后都带通配，索引用不上，只能全表扫。改成前缀匹配加 data_id 前缀索引，模糊场景走独立的数据字典表并限制返回条数。"},
+    {"role": "user", "content": "可以，排进下个迭代。"}
+   ],
+   "why": "同仓库的无关工作，是管理端查询性能问题，与 SDK 快照、断网降级无关"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["先读快照立即返回", "临时文件加原子 rename", "MD5 校验"], "why": "快照写入时机、启动使用方式与防半截文件的手段只在这条方案消息里完整给出，是查询三问的直接答案"},
+  {"evidence_id": "E2", "key_facts": ["断网 90 秒场景实测", "启动 300ms 内用本地快照返回旧值"], "why": "查询要求先看现状再定方案，这条消息给出实测结果证明方案成立，与 E1 分属两个会话"}
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（方案：每次成功拉取与变更后写本地快照，启动先读快照立即返回并异步刷新，写入走临时文件加原子 rename 且 MD5 校验不匹配即重建）与 E2（实测：断网 90 秒场景启动 300ms 内返回旧值、恢复后 2 秒收敛，5000 次原子写零半截文件）。d1 的加长重试是已废弃路线，d2 的 DNS 缓存是另一个根因。",
+ "annotation_rationale": "查询同时问写入时机、启动用法与防半截文件，方案事实集中在设计消息里，实测证据在后续会话；d1 是被推翻的过渡方案且时间更早，d2 是同症状不同根因，d3 是无关的查询性能工作。"
+}

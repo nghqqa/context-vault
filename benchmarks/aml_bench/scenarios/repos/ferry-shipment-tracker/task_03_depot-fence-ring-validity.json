@@ -1,0 +1,148 @@
+{
+  "task_slug": "depot-fence-ring-validity",
+  "scenario": "falsified_solution",
+  "task_type": "bug_fix",
+  "difficulty": "medium",
+  "difficulty_tags": ["multiple_candidates_one_verified", "tool_log_buried"],
+  "query": "Since the fence import finished early this morning, every truck parked inside the main depot reports outside on the dwell board, and point-in-fence lookups return false for coordinates that are clearly in the yard. Which candidate explanation did we rule out, and what actually repaired the depot fence?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Depot fence says everyone is outside",
+      "started_ts": 1770076800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Alert flood since 06:10: the dwell board shows every truck in the main depot as outside, including three that are physically parked in the yard right now. The fence import ran at 05:40 and its log said finished clean. Point-in-fence checks return false for obviously-inside coordinates. Two theories already floating in the channel: the import swapped lat/lng again like the pickup-zone incident, or we broke SRID handling in the upgrade. Can you find the real one?"
+        },
+        {
+          "role": "assistant",
+          "content": "I'll reproduce the lookup against the live depot polygon first, then test each theory in turn."
+        },
+        {
+          "role": "tool",
+          "content": "$ psql merit_track -c \"select name, st_contains(geom, st_setsrid(st_makepoint(5.1214, 52.0907), 4326)) as inside, st_srid(geom) as srid, st_astext(st_centroid(geom)) as centroid from fences where name = 'depot-main'\"\n    name    | inside | srid |       centroid\n depot-main | f      | 4326 | POINT(5.1214 52.0907)\n\n$ psql merit_track -c \"select st_contains(geom, st_centroid(geom)) from fences where name='depot-main'\"\n st_contains\n f\n\n$ psql merit_track -c \"select st_contains(geom, st_setsrid(st_makepoint(5.1180, 52.0931), 4326)) as yard_ping_12 from fences where name='depot-main'\"\n yard_ping_12\n f"
+        },
+        {
+          "role": "assistant",
+          "content": "Candidate 1 falsified: SRID is 4326 on both sides, and the probe point equals the polygon centroid, yet `st_contains` is still false - a swapped lng/lat centroid would land somewhere else entirely, so axis order cannot explain a false answer against the centroid itself. On to the ring itself."
+        },
+        {
+          "role": "tool",
+          "content": "$ psql merit_track -c \"select st_isvalid(geom) as valid, st_isvalidreason(geom) as reason from fences where name='depot-main'\"\n valid |                    reason\n f     | Ring Self-intersection[0.588 0.662 0.632 0.698]\n\n$ psql merit_track -c \"select count(*) filter (where not st_isvalid(geom)) as invalid, count(*) as total from fences\"\n invalid | total\n       2 |   312\n\n$ npx vitest run test/geofence --reporter=basic\n  Test Files  1 failed (1)\n       Tests  1 failed | 5 passed\n  FAIL  test/geofence  point-in-fence treats the depot centroid as inside\n    AssertionError: expected true, received false"
+        },
+        {
+          "role": "assistant",
+          "content": "So the depot ring is geometrically invalid - see the validity reason above - and `st_contains` on an invalid polygon is allowed to reject interior points, which matches every symptom we have. Not axis order (centroid test above), not SRID (both 4326). The repair has to normalize the ring during import, not patch the queries."
+        },
+        {
+          "role": "tool",
+          "content": "$ docker logs fence-import-job --since 2026-02-03T05:30:00Z 2>&1 | tail -6\n05:40:02  reading customer export (312 features, epsg:4326)\n05:40:09  simplify: douglas-peucker tolerance 1e-5 applied to all rings\n05:40:14  simplify: depot-main 214 -> 96 vertices\n05:40:19  upsert complete: 312 fences, 0 errors\n05:40:21  dwell subscriptions refreshed\n\n$ docker logs fence-import-job 2>&1 | grep -ci 'invalid\\|error'\n0\n\n$ psql merit_track -c \"select name from fences where not st_isvalid(geom)\"\n      name\n depot-main\n rotterdam-yard-2"
+        },
+        {
+          "role": "assistant",
+          "content": "Confirmed end to end: the 05:40 import simplified depot-main into a bowtie - `st_isvalidreason` reports `Ring Self-intersection` - and `st_contains` returns false for interior points whenever the polygon is invalid; the second invalid row is a customer yard in Rotterdam with the same defect, so this is an import bug, not a depot one-off. Fix: run `ST_MakeValid` on every imported ring in `scripts/import-fences.ts` and re-import; I verified `st_contains` now returns true for all 14 yard pings and the new ring-validity regression case passes in test/geofence.",
+          "evidence_id": "E1"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Importer hardening shipped",
+      "started_ts": 1770249600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Is the nightly import safe now, or can a bad customer export re-break this next week?"
+        },
+        {
+          "role": "assistant",
+          "content": "Hardening is in the nightly path: the importer runs `ST_MakeValid` on every imported ring and then rejects any feature whose ring still fails `st_isvalid`, paging geo-oncall when that happens, so a bad export cannot silently re-break lookups. Last night's run repaired the Rotterdam yard too - two other customer fences had the same latent bowtie from older exports - and all 312 fences now import valid; the dwell board has been clean since the re-import.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Good. Add the validity check to the importer runbook as well."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["Ring Self-intersection", "ST_MakeValid on every imported ring", "verified `st_contains` now returns true"],
+      "why": "根因 (导入简化产生自相交环, 无效多边形使 contains 对内部点返回 false)、被采纳的修复 (导入时 ST_MakeValid) 与验证结果只在这条消息里闭环, 轴序候选在此前已被证伪"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["two other customer fences had the same latent bowtie", "rejects any feature whose ring still fails `st_isvalid`"],
+      "why": "查询问'什么真正修好了它', 这条消息给出导入管线的持久加固与其他受影响围栏, 与 E1 分属两个会话"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "Pickup zones flipped after the driver app update",
+      "started_ts": 1758153600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "After the September driver-app update, every pickup zone in the north district reports the opposite side - drivers standing in a zone show outside on the same dwell board. Identical symptom to this morning."
+        },
+        {
+          "role": "tool",
+          "content": "$ psql merit_track -c \"select st_contains(geom, st_setsrid(st_makepoint(-122.4021, 37.6233), 4326)) from fences where name='pickup-north-7'\"\n st_contains\n f\n\n$ grep -rn 'coords' src/ingest/ping-ingestor.ts | head -3\n  40  // driver app 4.9 posted [lng, lat] order for one release\n  41  const [a, b] = p.coords;"
+        },
+        {
+          "role": "assistant",
+          "content": "That one was never in the fences table: driver app 4.9 posted coordinates lng-first for one release while the ingest path assumed lat-first, so zone membership inverted for that week's pings while the polygons themselves were valid. Fixed by accepting both orders with a bbox sanity check in the ingestor. Do not reuse that conclusion here - in that incident the geometry was fine and the incoming points were swapped."
+        }
+      ],
+      "why": "同样是'全员 outside'的历史事故, 且恰好对应本任务里被证伪的轴序候选, 词面与查询高度重合; 但本次围栏几何无效才是根因, 坐标交换旧案是错误答案"
+    },
+    {
+      "hardness": "stale",
+      "kind": "failed_solution",
+      "session_id": "d2",
+      "title": "Boundary padding experiment (reverted)",
+      "started_ts": 1761014400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Complaints about trucks hugging the fence line flapping in and out on the board. Someone suggested shrinking the polygons so the board stops flapping."
+        },
+        {
+          "role": "assistant",
+          "content": "We tried wrapping every fence ring with `st_buffer(geom, -0.00005)` at query time to pull fences in by roughly 5 m. It masked the flapping for a day, then dock-adjacent loads stopped registering entirely and we reverted it; shrinking geometry hid real boundary cases instead of fixing detection, and it was reverted within 24 hours."
+        }
+      ],
+      "why": "围栏判定问题的旧补丁尝试, 已被回滚; 它描述的 buffer 收缩与本次的环自相交修复无关, 照它回答会给出已失败方案"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Trail payload slimming on the dispatch map",
+      "started_ts": 1770595200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The dispatch map websocket pushes ~400 KB per refresh for busy yards; can we slim the trail payload?"
+        },
+        {
+          "role": "assistant",
+          "content": "Applied Douglas-Peucker simplification with a 3 m tolerance to the points serialized into TrailOverlay.tsx props; median payload dropped to 120 KB with no visible kinks at dispatch zoom levels. Pure frontend change - ingest untouched."
+        },
+        {
+          "role": "user",
+          "content": "Nice, ship it."
+        }
+      ],
+      "why": "同仓库的无关工作 (轨迹载荷瘦身), 与围栏几何有效性、导入管线毫无交集"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因: 05:40 的围栏导入把 depot 主围栏简化成自相交环, st_isvalidreason 报 Ring Self-intersection, 对无效多边形 st_contains 对内部点返回 false; lat/lng 轴序与 SRID 两个候选已被质心测试证伪; 修复是在 scripts/import-fences.ts 对每个导入环运行 ST_MakeValid 并重导, 14 个场内 ping 实测 contains=true、回归用例通过）和 E2（加固: 导入管线对无效环告警并拒收, 鹿特丹客户围栏同类 bowtie 一并修复, 312 个围栏全部有效）。返回 d1 的坐标交换旧因会答错根因。",
+  "annotation_rationale": "查询点名了两个漂浮的候选假设 (轴序交换、SRID), 词面最强匹配的恰是被证伪的候选与 d1 的历史坐标交换事故; 金标藏在三段工具输出 (contains/centroid 探针、isvalid 原因、导入日志) 之后且只占该会话约两成篇幅, 满足 tool_log_buried。d1 是相似症状但根因为驱动端坐标顺序, d2 是已回滚的 buffer 收缩旧案 (stale), d3 是轨迹瘦身无关工作。金标独有事实 (Ring Self-intersection、ST_MakeValid、bowtie) 未出现在查询与任何干扰里。"
+}

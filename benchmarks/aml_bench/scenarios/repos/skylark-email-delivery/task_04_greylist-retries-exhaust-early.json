@@ -1,0 +1,132 @@
+{
+ "task_slug": "greylist-retries-exhaust-early",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Since Friday's greylisting wave at one provider, messages die as permanent bounces after only two or three transient 4xx replies even though we configured five attempts, and deliverability flags perfectly good mailboxes as unreachable way too early. Where does the attempt counting go wrong, and what did we change to pin the ladder?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Greylisted mail gives up on the third reply",
+   "started_ts": 1764633600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The postmaster at one provider greylisted us Friday and our bounce stats exploded with permanent failures he swears are bogus — those mailboxes are fine. Example trace: msg_9f31c took three 451 4.7.1 deferrals and then got marked permanent, although the retry policy is supposed to survive five attempts against exactly this behavior. Something in our counting is off — find it."
+    },
+    {
+     "role": "assistant",
+     "content": "A premature permanent mark means the budget decision itself is suspect. Let me read the transient path in delivery/retry.py and trace that message id end to end before changing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '78,96p' delivery/retry.py\n    78  MAX_ATTEMPTS = 5\n    80  @shared_task(bind=True, max_retries=4, retry_backoff=True)\n    81  def deliver_message(self, message_id: str) -> str:\n    82      msg = repo.load(message_id)\n    83      try:\n    84          return send_over_smtp(msg)\n    85      except TransientSMTPError as exc:\n    86          attempt = self.request.retries + 1\n    87          self.request.retries = attempt\n    88          if attempt >= MAX_ATTEMPTS:\n    89              mark_permanent(msg, exc)\n    90              return \"permanent\"\n    91          raise self.retry(exc=exc, countdown=jittered_backoff(attempt)) from exc\n\n$ psql skylark -c \"select attempt, reply, outcome from delivery_attempts where message_id='msg_9f31c' order by attempt;\"\n attempt |  reply   |  outcome\n   1     | 451 4.7.1| deferred\n   2     | 451 4.7.1| deferred\n   3     | 451 4.7.1| permanent"
+    },
+    {
+     "role": "assistant",
+     "content": "Found it: delivery/retry.py mutates Celery's own counter. Line 87 sets self.request.retries = attempt before self.retry() is called, and when the raised Retry is handled, Celery increments request.retries again for the next run — so the counter climbs two per failure. The guard at line 88 therefore sees attempt=5 on the third transient reply although the budget is five attempts, and mark_permanent fires on perfectly greylistable mail. Fix: delete the manual mutation and let self.retry() own request.retries; attempt stays a read-only self.request.retries + 1 used only for the backoff calculation, and mark_permanent now runs solely when Celery itself reports the budget exhausted.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So our belt-and-braces counter was the trap all along. Fix it and pin the behavior so nobody re-adds a manual counter."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Retry ladder regression coverage",
+   "started_ts": 1764720000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Change review wants proof the ladder really walks all five attempts now."
+    },
+    {
+     "role": "assistant",
+     "content": "Pinned in tests/test_delivery.py: test_survives_five_greylist_deferrals drives the eager task against a stub SMTP that answers 451 five times and succeeds on the sixth — the message must remain in the retrying state after every deferral, and only a sixth failure may produce a permanent mark. Before the fix the third deferral already killed it, and that exact sequence is asserted as a regression guard. Suite green, and the staging canary across the weekend's greylist burst shows deferrals now walking the full backoff ladder with the budget exhausted only at the end.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "That matches the postmaster's numbers exactly, shipping it."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["self.request.retries = attempt", "climbs two per failure", "delete the manual mutation"],
+   "why": "Only this message identifies the root cause (the manual write to request.retries double-counts each failure so the MAX_ATTEMPTS guard trips on the third transient reply) and the adopted fix of deleting the manual mutation so self.retry() owns the counter."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["test_survives_five_greylist_deferrals", "the third deferral already killed it"],
+   "why": "Gives the verification the query asks for: the eager-task regression test in tests/test_delivery.py walks five 451 deferrals before any permanent mark, while pre-fix behavior died on the third deferral."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Permanent-failure burst during the nightly reindex",
+   "started_ts": 1761523200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Two weeks back every message touched between 02:00 and 02:20 UTC went permanent with 'state update failed', and at first glance it looked like retry exhaustion then too."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql skylark -c \"select detail, count(*) from message_events where created_at::date = '2025-10-13' group by 1 order by 2 desc limit 3;\"\n       detail        | count\n deadlock_detected   |   412\n lock_not_available  |    39\n\n$ grep -n \"mark_permanent\" delivery/retry.py | head\n89:            mark_permanent(msg, exc)"
+    },
+    {
+     "role": "assistant",
+     "content": "That burst was a Postgres deadlock between the nightly reindex and the delivery task's state UPDATE — the update raised, the except path treated a database error as fatal and called mark_permanent. Root cause was lock ordering, not the retry budget: the reindex now runs with a statement timeout and retries on serialization failure, and mark_permanent fires only on SMTP-classified outcomes. A different failure class from the premature budget exhaustion you are chasing now."
+    }
+   ],
+   "why": "Same observable (bogus permanent marks) and even the same code path symbol, but the root cause was a database deadlock, so retrieving it would misdirect the investigation away from counter accounting."
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "2.x fixed-countdown retry ladder",
+   "started_ts": 1752451200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the on-call runbook refresh: what did the retry ladder look like before the 3.0 rework?"
+    },
+    {
+     "role": "assistant",
+     "content": "2.x retried transient replies three times on a fixed 60-second countdown with no jitter and treated a fourth failure as final. After the June recovery storm — every worker firing at the same 60-second marks and hammering recovering relays — it was replaced by exponential backoff plus jitter and the budget moved to five attempts. The fixed ladder is retired and none of its knobs exist in delivery/retry.py anymore."
+    }
+   ],
+   "why": "Keyword-rich description of the old policy that even confirms the five-attempt budget, but it documents the retired 2.x ladder and says nothing about the double-counting bug."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Webhook signature rotation",
+   "started_ts": 1764892800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Rotate the HMAC key used for open/click callbacks without downtime."
+    },
+    {
+     "role": "assistant",
+     "content": "Dual-accept window: publish the next key through the settings endpoint, accept both signatures for 48 hours, then retire the old one. Entirely outbound-webhook plumbing, no contact with the delivery or bounce path."
+    }
+   ],
+   "why": "Same-repo integration work with no overlap with retry accounting or bounce classification."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: the manual self.request.retries = attempt write makes Celery's counter climb two per failure, so the MAX_ATTEMPTS guard trips on the third transient 4xx and marks greylisted mail permanent, fixed by deleting the manual mutation so self.retry() owns the counter; and E2: test_survives_five_greylist_deferrals in tests/test_delivery.py proving the ladder walks five deferrals before any permanent mark. The deadlock incident and the retired fixed-countdown ladder do not explain the premature exhaustion.",
+ "annotation_rationale": "The query restates the symptom (permanent after two or three 4xx replies, five attempts configured), which lexically matches the user complaint and the stale 2.x ladder description first, while the decisive diagnosis sits after a code echo and a database trace. d1 is the closest hard negative because it shares the premature-permanent symptom and even the mark_permanent symbol, d2 echoes the five-attempt budget from the retired policy, and d3 is unrelated webhook work. All key facts exist only in gold messages, so gold separates cleanly from every distractor."
+}

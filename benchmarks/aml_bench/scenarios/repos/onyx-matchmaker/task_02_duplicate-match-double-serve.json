@@ -1,0 +1,140 @@
+{
+  "task_slug": "duplicate-match-double-serve",
+  "scenario": "falsified_solution",
+  "task_type": "bug_fix",
+  "difficulty": "hard",
+  "difficulty_tags": ["multiple_candidates_one_verified", "vocabulary_mismatch"],
+  "query": "Since Friday night, groups queued together keep getting pulled into back-to-back matches against each other — 'Match found' pops, they finish, and seconds later the exact same matchup again. We already cleared the skill scorer (unit tests green) and the notification bus (no double delivery). What actually caused the repeats, and which change finally put a stop to it?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Weekend rematch storm traced to the pool read path",
+      "started_ts": 1736467200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Weekend incident, need a verdict before Monday's review. All weekend, parties queued together keep meeting each other in consecutive games — 'Match found' pops, the game ends, and seconds later the identical matchup reappears. I had the team rule out two things on Saturday: the skill scorer (golden-file unit tests all pass) and the notification bus (traced every matchfound publish, each delivered exactly once). Neither helped. Find what actually causes the repeats and what stops them."
+        },
+        {
+          "role": "assistant",
+          "content": "Two clean falsifications narrow this a lot: if scoring is deterministic and delivery is exactly-once, the duplication must originate server-side between scoring and allocation. I will read the pool read path in internal/queue/pool.go and then try to reproduce a double serve with two scanners racing on the same zset."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '96,132p' internal/queue/pool.go\nfunc TakeCandidates(ctx context.Context, n int) ([]Ticket, error) {\n    members, err := r.ZRange(waitingKey, 0, int64(n-1)).Result()\n    if err != nil { return nil, err }\n    picked := decode(members)\n    go func() {\n        if err := alloc(ctx, picked); err != nil {\n            log.Warn(\"alloc failed; leaving candidates in place\", \"n\", len(picked))\n            return // ZREM deferred: entries stay for the next pass\n        }\n        for _, tk := range picked { r.ZRem(waitingKey, tk.Marshal()) }\n    }()\n    return picked, nil\n}\n\n$ grep -n \"TakeCandidates\" internal/queue/pool.go\n61:  got, err := TakeCandidates(ctx, batch)      // primary scan loop\n89:  got, err := TakeCandidates(ctx, batch)      // failover ticker, runs while primary re-elects"
+        },
+        {
+          "role": "tool",
+          "content": "$ go test -run TestDoubleServe ./internal/queue/ -count=1\n--- FAIL: TestDoubleServe (0.41s)\n    queue_test.go:88: two scanners served ticket tk_77aa in the same tick: match ids m_30041, m_30042\nFAIL\tmatchmaker/internal/queue\t0.8s"
+        },
+        {
+          "role": "assistant",
+          "content": "Both suspects stay falsified: the scorer is deterministic (golden-file comparison with last season's fixtures passes) and the NATS stream shows every matchfound event delivered exactly once in the consumer trace. The culprit is the pool read path: TakeCandidates in internal/queue/pool.go takes a window with ZRANGE and only ZREMs entries after rooms are allocated, and both call sites — the primary scan loop and the failover ticker — run concurrently, so they hand the same candidates into two concurrent allocations and a party gets served twice, meeting itself again immediately. Verified fix: the PopCandidates script in deploy/redis.lua now does an atomic pop-and-lease (the lease key expires after 5 seconds) so no second scanner can re-serve an entry that is already being matched.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "So the failover ticker was double-dealing. Wire the lease script in and show me it holds under race."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Soak and race verification for the lease script",
+      "started_ts": 1736640000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Status before the changelog freeze?"
+        },
+        {
+          "role": "assistant",
+          "content": "Soak verified the fix: 30 minutes at weekend-peak shape with four scanner goroutines produced zero duplicate match ids, and the race detector stays clean on go test -race ./... with the lease script wired in. The old ZRANGE path now fails the new regression test in tests/queue_test.go (two concurrent scans must never serve the same entry), so the re-serve is locked out permanently. Changelog entry drafted for 2.5.0.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Ship it in 2.5.0 then."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["PopCandidates", "atomic pop-and-lease"],
+      "why": "被证伪的两个候选 (评分器、通知总线) 与被验证的真根因 (TakeCandidates 用 ZRANGE 读取且延迟 ZREM, 主扫描与 failover ticker 并发双发) 都在这条消息里, 最终采用的修复是 deploy/redis.lua 的 PopCandidates 原子弹出加租约"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["zero duplicate match ids", "race detector"],
+      "why": "查询问'哪个改动最终止住了重复', 这条消息给出验证手段与结果 (30 分钟 soak 零重复、race detector 干净、回归测试锁死旧路径), 与 E1 分属两个会话"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "stale",
+      "kind": "failed_solution",
+      "session_id": "d1",
+      "title": "Notifier idempotency attempt for the rematch storm (reverted)",
+      "started_ts": 1735171200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "While the pool work is pending I shipped a server-side band-aid for the weekend repeats: idempotency keys on matchfound publishes so a client can never render the same offer twice. Green on staging, but the rematch storm still shows in production — parties keep meeting each other."
+        },
+        {
+          "role": "assistant",
+          "content": "That confirms the duplication is not in the notification leg: NATS redelivery was never the cause, the client was faithfully rendering genuinely duplicated matches. Revert the idempotency keys — they only mask the symptom — and keep this note so nobody retries that angle; the repeats must originate upstream of notify."
+        },
+        {
+          "role": "user",
+          "content": "Reverted and logging it as a dead end."
+        }
+      ],
+      "why": "看似对症的补丁 (通知幂等键) 已被证实无效并回滚, 与金标同样涉及重复比赛与 NATS, 但真实根因在池读取路径的并发双发; 返回它会误导排查方向"
+    },
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d2",
+      "title": "Duplicate offers traced to client retry without idempotency",
+      "started_ts": 1736121600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Another angle on the repeats: one player screenshot two live tickets for his trio at the same time. Could the client be submitting FindMatch twice on a flaky connection and creating two searches for one party?"
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -c 'FindMatch' /var/log/matchd/grpc_access.log\n28114\n$ awk '/FindMatch/ {print $5}' /var/log/matchd/grpc_access.log | sort | uniq -c | sort -rn | head -3\n  27101 200\n     13 409\n$ grep -n 'already searching' internal/api/server.go\nerrAlreadySearching = status.Error(codes.FailedPrecondition, \"party already searching\")"
+        },
+        {
+          "role": "assistant",
+          "content": "Yes — that is a separate real defect: retrying FindMatch without a search token created a second ticket for the same trio, and both tickets matched independently, which looks exactly like the weekend storm but only hit 13 requests. The server now rejects a second live search per party with errAlreadySearching and clients send a search token. This shrank the symptom noise but does not explain the storm: the repeated matchups persisted at full rate after this deploy, so the pool-side root cause stands."
+        }
+      ],
+      "why": "同一现象的另一个真实缺陷 (客户端重复建票), 修复后重复对阵依旧全速出现, 因此不是本次问题的根因; 与金标共享'重复比赛'词面, 容易被当成已验证答案"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Notifier retry storm when clients ack slowly",
+      "started_ts": 1734652800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Delivery dashboards show notifier goroutines piling up whenever a client batch acks slowly — the retry timer fires into a full worker pool and amplifies the backlog."
+        },
+        {
+          "role": "assistant",
+          "content": "internal/notify/notifier.go retries on a fixed 200ms timer with no cap; add exponential backoff with jitter and a max in-flight per subject so a slow client cannot starve the worker pool. Pure delivery hygiene, no matchmaking semantics touched."
+        }
+      ],
+      "why": "通知重试风暴的常规调优, 与重复对阵、池读取路径无关"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1 (评分器与通知总线被证伪, 真根因是 TakeCandidates 以 ZRANGE 读取且 ZREM 延迟到分配之后, 主扫描循环与 failover ticker 并发导致同一批候选被双发; 采用的修复是 deploy/redis.lua 的 PopCandidates 原子弹出加 5 秒租约) 和 E2 (验证: 30 分钟 soak 零重复比赛 id、race detector 干净、回归测试锁死旧路径)。返回 d1 的幂等键补丁或 d2 的客户端重试修复都不算答对。",
+  "annotation_rationale": "查询用业务语言描述周末重复对阵, 只提到已被排除的两个候选 (评分器、通知总线); 金标用实现术语回答 (ZRANGE/ZREM、PopCandidates、租约、race detector), 词面重合极低, 满足 vocabulary_mismatch。E1/E2 含验证性表述, 且 d1/d2 与金标共享重复比赛相关词面, 满足 multiple_candidates_one_verified。d1 是已回滚的失败方案 (stale), d2 是修复后症状依旧的相似缺陷 (hard), d3 是无关的通知调优 (soft)。关键事实 (PopCandidates、atomic pop-and-lease、zero duplicate match ids、race detector) 未出现在查询与任何干扰里。"
+}

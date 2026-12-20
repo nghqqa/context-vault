@@ -1,0 +1,142 @@
+{
+  "task_slug": "alert-board-stale-firing-cache",
+  "scenario": "cache_invalidation",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": [],
+  "query": "Prometheus 里早就 resolved 的告警，状态看板上还一直挂着 firing，只有重启服务才会消失。是看板读的数据有问题，还是后端有个缓存没清掉？帮我定位一下。",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "告警恢复后看板仍显示 firing 的定位",
+      "started_ts": 1760313600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "值班群里又炸了：好几个告警明明已经恢复，看板上还红着，得重启服务才变绿。生产环境不能天天重启，帮忙看看是数据源的问题还是哪里把旧状态缓存住了。"
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -n \"key\\|Set\\|Get\" internal/rule/statestore.go | head -8\n42:func (s *StateStore) Set(key alertKey, st AlertState)\n57:func (s *StateStore) Get(key alertKey) (AlertState, bool)\n88:// key = ruleName + \"|\" + labelHash；规则重命名后旧 key 无清理路径\n91:func (s *StateStore) all() map[alertKey]AlertState"
+        },
+        {
+          "role": "assistant",
+          "content": "根因：internal/rule/statestore.go 里缓存 key 是 ruleName 加 labelHash，规则重命名或表达式改动后标签哈希变化，恢复事件只写入新 key，旧 key 的 firing 状态没有任何清理路径，看板读到的永远是旧条目；重启只是碰巧清空了内存缓存。修复方案：给 StateStore 增加 PruneStaleEntries，规则集每次 reload 后按当前规则内容清理不匹配的旧条目，恢复事件即可正常落到新条目上。",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "那看板前端要不要一起改？"
+        },
+        {
+          "role": "assistant",
+          "content": "看板只管读接口返回什么就渲染什么，这次不用动前端；数据修对了它自然就对了。"
+        },
+        {
+          "role": "user",
+          "content": "会不会是 Prometheus 那边根本没把恢复事件推过来？"
+        },
+        {
+          "role": "assistant",
+          "content": "查过了，Prometheus 的接口里这些告警早就标记恢复，平台也收到了事件，日志里能看到恢复被写进了新生成的条目；卡点确实在状态缓存这一层，不是上游没推。"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "旧条目清理的实测验证",
+      "started_ts": 1760400000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "修完给我一个能验证的说法，值班同学不认口头结论。"
+        },
+        {
+          "role": "tool",
+          "content": "$ go test ./internal/rule/ -run TestPruneStaleEntries -count=1\nok  github.com/maidong/alert-platform/internal/rule  0.42s"
+        },
+        {
+          "role": "assistant",
+          "content": "已实测：本地把一条告警置成 resolved 再触发 reload，PruneStaleEntries 清理完旧条目后，看板接口立即返回恢复状态，不再需要重启；单测覆盖了规则重命名与改表达式两种场景，回归通过。",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "灰度怎么安排？直接全量我怕值班那边又有动静。"
+        },
+        {
+          "role": "assistant",
+          "content": "先在 staging 跑两天观察偏差数，指标就是看板显示与实际状态不一致的条数，目前保持为零；没问题再全量发布。"
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["缓存 key 是 ruleName 加 labelHash", "PruneStaleEntries", "规则集每次 reload 后按当前规则内容清理不匹配的旧条目"],
+      "why": "查询问恢复的告警为什么还挂着、是不是缓存没清，这条消息给出缓存 key 的构成、旧条目残留的根因与修复入口，是唯一直接依据。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["看板接口立即返回恢复状态", "不再需要重启"],
+      "why": "查询要求定位结论，这条消息提供修复后的实测验证，说明无需重启即可恢复，补全答案。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "看板要手动刷新才更新的老问题",
+      "started_ts": 1759881600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "顺便确认下：看板有时候要手动刷新才更新，跟这次是一回事吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "不是一回事。手动刷新才变是前端的展示延迟：轮询间隔设了 60 秒，页面又缓存了上一次响应，数据源本身是新的。之前前端同学想把轮询调到 15 秒被否了，说先压总线。与这次后端旧条目残留无关，别混在一起改。"
+        },
+        {
+          "role": "user",
+          "content": "那轮询这个要不要顺手一起改掉？"
+        },
+        {
+          "role": "assistant",
+          "content": "单独立项，别塞进同一个变更；两件事混在一起，出了问题都说不清是谁引入的。"
+        }
+      ],
+      "why": "同样是看板显示旧数据的现象，但根因在前端轮询与页面缓存，与后端缓存旧条目残留无关，容易把修复方向带偏。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "静默窗口时间校验缺陷",
+      "started_ts": 1760572800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "另有个小破事：静默窗口结束时间填得比开始时间早，居然也能创建成功。"
+        },
+        {
+          "role": "assistant",
+          "content": "静默创建接口缺了时间先后校验，end 早于 start 也放行，过期的静默还占着列表。补参数校验，非法区间直接返回 400，同时把已过期静默从列表里过滤掉。"
+        },
+        {
+          "role": "user",
+          "content": "已经建错的那些历史静默要不要清一下？"
+        },
+        {
+          "role": "assistant",
+          "content": "清，写个一次性脚本把 end 早于 start 的记录标成作废，保留审计记录但不再生效。"
+        }
+      ],
+      "why": "同仓库静默模块的小缺陷，与告警状态缓存、看板显示完全无关，词面上也不重叠。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因：缓存 key 是 ruleName 加 labelHash，规则变更后旧 key 无清理路径；修复为规则集 reload 后执行 PruneStaleEntries 清理不匹配旧条目）与 E2（实测验证：reload 后看板接口立即返回恢复状态，不再需要重启）。只返回 d1 的前端轮询解释属于误判。",
+  "annotation_rationale": "查询聚焦告警恢复后看板仍显示 firing、需重启才恢复的现象，E1 给出唯一根因与修复方案，E2 给出验证结论；d1 症状相似但根因在前端展示，d2 是无关的静默校验问题。"
+}

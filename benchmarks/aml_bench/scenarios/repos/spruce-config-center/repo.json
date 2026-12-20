@@ -1,0 +1,19 @@
+{
+ "repo_id": "spruce-config-center",
+ "language": "zh",
+ "domain": "微服务配置中心：配置发布、灰度放量、变更推送与客户端 SDK",
+ "stack": ["Java 17", "Spring Boot", "MySQL 8", "Nacos 协议"],
+ "layout": {
+  "config-server/src/main/java/com/spruce/config/publish/ConfigPublishService.java": "配置发布主流程：参数校验、落库、版本号与发布单生成",
+  "config-server/src/main/java/com/spruce/config/gray/GrayRuleEngine.java": "灰度分桶计算与放量比例判定",
+  "config-server/src/main/java/com/spruce/config/listener/ConfigChangeNotifier.java": "配置变更事件分发与推送编排",
+  "config-server/src/main/java/com/spruce/config/api/AdminConfigController.java": "管理端 REST 接口：发布、查询、回滚入口",
+  "config-server/src/main/java/com/spruce/config/api/LegacyConfigResponse.java": "旧版接口的兼容响应包装",
+  "client-sdk/src/main/java/com/spruce/sdk/ConfigClient.java": "客户端 SDK 入口：初始化、拉取与容错编排",
+  "client-sdk/src/main/java/com/spruce/sdk/LongPollingWatch.java": "客户端长轮询：注册、重连与变更回调分发",
+  "client-sdk/src/main/java/com/spruce/sdk/LocalSnapshotCache.java": "SDK 本地快照缓存与断网降级",
+  "tests/integration/GrayRolloutIntegrationTest.java": "灰度放量与名单稳定性的集成测试",
+  "docs/rfc/rfc-0007-config-approval.md": "配置变更审批流方案文档，承载对外行为变更先写 RFC 的约定"
+ },
+ "conventions": "对外行为变更一律先在 docs/rfc/ 下按 rfc-NNNN 编号写方案再动代码；灰度与推送相关改动必须在 tests/integration 跑真实 MySQL 的集成测试，不允许 mock 掉分桶与判定逻辑；SDK 行为变更要同步更新兼容性说明；发布说明由当次负责人撰写，中文为主，标识符与命令保留英文；分支按 feature/简称 命名，合并前由值班同学复核灰度影响面。"
+}

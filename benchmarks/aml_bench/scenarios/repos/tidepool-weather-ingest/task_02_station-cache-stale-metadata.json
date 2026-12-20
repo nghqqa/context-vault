@@ -1,0 +1,128 @@
+{
+ "task_slug": "station-cache-stale-metadata",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "Ops moved station MRB03 (Myrbø) to a new ridge site on Tuesday and updated its coordinates and elevation in the station registry, but ingest still applies the old elevation, so the pressure QC range checks keep failing for that station as if the edit never happened. Where does the stale metadata come from, and what change makes registry edits take effect on the next run?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "MRB03 still serving the old site metadata",
+   "started_ts": 1794305100000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Tuesday we relocated MRB03 (Myrbø). Ops updated elevation_m and the coordinates in tidepool.station_registry — the web UI shows 655 m at the new ridge site. Since then ingest logs 'pressure out of range' for MRB03 on nearly every 10-minute batch, and the reading rows still carry elevation_m=412, the old site. Looks like some cached copy of the station row is still being served. Find where the old metadata survives and why the edit does not take."
+    },
+    {
+     "role": "assistant",
+     "content": "Readings get their elevation from station metadata at ingest time, so I'll trace how stations.py loads that metadata and what sits between the registry table and the ingest run."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '10,52p' tidepool/ingest/stations.py\n    10 CACHE_PATH = Path('/var/cache/tidepool/station-meta.json')\n    11 STATION_META_MAX_AGE = timedelta(days=30)\n ...\n    28 def get_station_meta(station_id: str) -> StationMeta:\n    29     cache = _load_cache()\n    30     if cache and station_id in cache:\n    31         return StationMeta(**cache[station_id])\n    32     meta = _fetch_from_registry(station_id)\n    33     _write_cache_entry(station_id, asdict(meta))\n    34     return meta\n ...\n    44 def _load_cache():\n    45     if not CACHE_PATH.exists():\n    46         return None\n    47     if time.time() - CACHE_PATH.stat().st_mtime > STATION_META_MAX_AGE.total_seconds():\n    48         return None                     # file-level expiry only\n    49     return json.loads(CACHE_PATH.read_text())\n\n$ psql -d tidepool -c \"SELECT station_id, elevation_m, updated_at FROM tidepool.station_registry WHERE station_id='MRB03'\"\n station_id | elevation_m |       updated_at\n------------+-------------+-------------------------\n MRB03      |         655 | 2026-11-08 14:02:11+00\n\n$ ls -l /var/cache/tidepool/station-meta.json\n-rw-r----- 1 tidepool tidepool 41803 Oct 26 04:10 /var/cache/tidepool/station-meta.json\n\n$ python -c 'import json; d=json.load(open(\"/var/cache/tidepool/station-meta.json\")); print(d[\"MRB03\"])'\n{'elevation_m': 412, 'lat': 61.13, 'lon': 7.41, 'cached_at': '2026-10-26T04:10:03+00:00'}"
+    },
+    {
+     "role": "assistant",
+     "content": "Found it: the cache never invalidates against registry edits. get_station_meta serves any entry of /var/cache/tidepool/station-meta.json as long as the file's mtime is younger than STATION_META_MAX_AGE (30 days), and nothing compares a cached entry with the registry row's updated_at — MRB03's entry was written Oct 26, before Tuesday's edit. Fix we adopted: store registry_updated_at in each cache entry when it is written, and on every load compare it against a cheap SELECT of (station_id, updated_at), refetching only rows whose updated_at moved. That keeps runs fast and makes any registry edit visible on the next 15-minute run.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Second registry edit propagates live",
+   "started_ts": 1794472200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Good. Ops will nudge the elevation again once the mast survey lands, so make sure a second edit also propagates, and show me one live ingest run that proves it."
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m pytest tests/ -q -k 'station_cache or registry'\n.........\n9 passed in 0.61s\n\n$ tidepool-ingest --once 2>&1 | grep -i mrb03\n2026-11-12 08:31:02 INFO refreshed stale metadata for MRB03 (registry updated_at 2026-11-08 14:02:11+00 newer than cached 2026-10-26T04:10:03+00)\n2026-11-12 08:31:02 INFO MRB03: 6 observations written, qc flags: 0\n\n$ psql -d tidepool -c \"SELECT DISTINCT elevation_m FROM tidepool.readings WHERE station_id='MRB03' AND observed_at > now() - interval '1 hour'\"\n elevation_m\n-------------\n         655"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified end to end: the station cache regression suite passes, and a live ingest run logged 'refreshed stale metadata for MRB03', wrote rows with elevation 655, and the pressure flagging stopped. Because every load compares updated_at, a second edit propagates the same way — there is no manual cache clearing anywhere in the flow.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["STATION_META_MAX_AGE", "registry_updated_at"],
+   "why": "查询问旧元数据来自哪里以及如何让 registry 修改生效; 这条消息指出缓存只按文件 mtime 的 30 天上限过期、从不对照 registry 行, 并给出被采纳的 registry_updated_at 比对方案, 出现在读码之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["refreshed stale metadata for MRB03", "no manual cache clearing"],
+   "why": "查询关心修改何时生效; 这条消息给出一次真实 ingest 运行的验证日志与'无需手工清缓存'的结论, 与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "HAV07 flags everything with a NULL elevation",
+   "started_ts": 1791796800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "HAV07 started flagging every single reading with 'pressure out of range' since Friday. Is this the same stale-metadata thing as the registry cache, or something else?"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -d tidepool -c \"SELECT station_id, elevation_m FROM tidepool.station_registry WHERE station_id='HAV07'\"\n station_id | elevation_m\n------------+-------------\n HAV07      |      (null)\n\n$ grep -n 'elevation' tidepool/ingest/quality.py\nquality.py:41:    lo, hi = pressure_limits(row.elevation_m or 0.0)   # null falls back to sea level"
+    },
+    {
+     "role": "assistant",
+     "content": "Different cause: HAV07's registry row itself has a NULL elevation, so QC computes pressure limits for sea level and every mountain reading looks out of range. The cache serves that row faithfully; the fix is a data backfill of the registry row from the station dossier, not a cache change."
+    }
+   ],
+   "why": "同样表现为 QC 误报且涉及 registry 与 elevation, 但根因是空值数据而非缓存过期, 不含任何缓存失效修复事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Trim old raw payload blobs",
+   "started_ts": 1789482600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "tidepool.raw_payload is 210 GB and growing; can we trim rows older than 90 days on a weekly cron without disturbing the ingest?"
+    },
+    {
+     "role": "assistant",
+     "content": "A weekly batched DELETE of 10k rows per transaction on received_ts keeps the table flat and stays well below anything the 15-minute ingest would block on; run it Sunday 04:00 and note it in the on-call runbook first."
+    }
+   ],
+   "why": "存储保留策略的运维工作, 与站点元数据缓存无关。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d3",
+   "title": "Deploy-time cache clearing did not work",
+   "started_ts": 1793205900000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Last week's stopgap: the release script now deletes /var/cache/tidepool/station-meta.json on every deploy. MRB03 still shows the old elevation after yesterday's deploy, so that didn't work — reverted. Why is deploy-time clearing not enough?"
+    },
+    {
+     "role": "assistant",
+     "content": "Because the trigger and the edit are different events: registry edits come from the web CMS at any time, deploys run on their own schedule, so there are weeks where no deploy follows an edit. Clearing at deploy time cannot keep up; freshness has to be checked per station row when the cache is read. The deploy hook is gone again."
+    }
+   ],
+   "why": "同为缓存失效主题的失败尝试, 已回滚; 会误导成部署钩子方案而非按行校验更新时间。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: get_station_meta 只按缓存文件 mtime 的 STATION_META_MAX_AGE (30 天) 判断整文件过期, 从不与 registry 行比较, 修复是把 registry_updated_at 写入缓存条目并在每次加载时与 updated_at 比对、只重取变化的行; 以及 E2: 一次真实运行出现 'refreshed stale metadata for MRB03' 日志、elevation 变为 655、QC 停止误报, 且流程中无任何手工清缓存步骤。只返回 NULL elevation 数据问题或部署时清缓存的失败尝试都不算答对。",
+ "annotation_rationale": "查询描述了'改了 registry 却像没改一样'的现象, 词面上最接近 s1 的用户描述与 d1/d3 的同子系统话题; 真正的答案 E1 在读码工具输出之后才给出。d1 是相似症状的空值数据问题, d3 是已回滚的部署清缓存尝试, d2 是无关的保留策略。E1/E2 的关键事实 (STATION_META_MAX_AGE、registry_updated_at、refreshed stale metadata、无手工清缓存) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

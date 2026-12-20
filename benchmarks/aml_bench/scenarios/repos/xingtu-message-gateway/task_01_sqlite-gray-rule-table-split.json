@@ -1,0 +1,91 @@
+{
+ "task_slug": "sqlite-gray-rule-table-split",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "要把灰度规则从网关本地缓存库的路由表里拆出来单独存放，本地 SQLite 要走一版 schema 迁移；现在加载逻辑也跟这个字段耦合着。迁移脚本怎么组织、老数据怎么搬、加载怎么改，给个落地方案？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "灰度规则拆表迁移定稿",
+   "started_ts": 1757289600000,
+   "messages": [
+    {"role": "user", "content": "这个迭代要把灰度规则从路由缓存库拆出来。现在灰度比例长在 device_route 每一行上，路由数据越灌越大，调一次灰度还得去动路由行，读写都别扭。本地 SQLite 按咱们的版本脚本规矩走一版迁移，别像上次有人在启动代码里塞 ALTER 那样。加载逻辑跟着改，灰度模块以后读新表，搬完以后路由表的读写路径我再看一眼有没有能顺手优化的。"},
+    {"role": "assistant", "content": "我先看现有的表结构和 RouteConfigCache 的迁移入口。重点确认三件事：迁移执行机制现在长什么样、灰度行搬过去按什么键对齐、灰度模块读表的接口要不要跟着动，看清楚再动手写脚本。"},
+    {"role": "tool", "content": "$ sqlite3 /tmp/route-cache-sample.db '.schema device_route'\nCREATE TABLE device_route(\n  device_id       TEXT PRIMARY KEY,\n  topic           TEXT NOT NULL,\n  kafka_partition INTEGER NOT NULL,\n  gray_percent    INTEGER DEFAULT 0,\n  updated_at      INTEGER NOT NULL\n);"},
+    {"role": "assistant", "content": "迁移入口本来就走版本脚本，只需要加一个新脚本。方案：新增 V4__split_gray_rule.sql——建灰度规则新表，把 device_route 里 gray_percent>0 的行搬进去，然后 ALTER TABLE device_route DROP COLUMN gray_percent，脚本末尾把版本号推上去；RouteConfigCache 去掉对 gray_percent 的读写，GrayReleaseStore 改读新表，对外接口不动。"},
+    {"role": "tool", "content": "$ cat gateway-server/src/main/resources/db/migration/V4__split_gray_rule.sql\nCREATE TABLE gray_rule(\n  route_key TEXT PRIMARY KEY,\n  percent   INTEGER NOT NULL,\n  version   INTEGER NOT NULL\n);\nINSERT INTO gray_rule(route_key, percent, version)\nSELECT device_id, gray_percent, strftime('%s','now')\nFROM device_route WHERE gray_percent > 0;\nALTER TABLE device_route DROP COLUMN gray_percent;\nPRAGMA user_version = 4;"},
+    {"role": "user", "content": "搬数据这么一条 SELECT 搞定，量大了会不会撑爆事务？"},
+    {"role": "assistant", "content": "搬的是带灰度比例的行，现网也就三千多条，一个事务轻轻松松；就算以后量级再涨十倍，SQLite 单事务几万行也没压力，真到那个量我们再拆批，方案结构不用动。"},
+    {"role": "assistant", "evidence_id": "E1", "content": "迁移定稿：新增 V4__split_gray_rule.sql，先把现有灰度行搬进新表 gray_rule，再执行 ALTER TABLE device_route DROP COLUMN gray_percent，末尾把 PRAGMA user_version 推到 4。RouteConfigCache 的执行机制保持不变——启动时仍按 user_version 与脚本版本号比对，缺哪版补哪版，不引入新框架；GrayReleaseStore 换数据源，接口签名不动，路由表体积能降三成。灰度行按 device_id 对齐搬进 route_key，主键一一对应，不会错行。"},
+    {"role": "user", "content": "两个问题：一是不引入 Flyway 这类迁移框架，以后脚本多了会不会乱？二是万一搬数据搬一半进程挂了，库会不会卡在中间状态？"},
+    {"role": "assistant", "content": "框架先不引：本地库只有一个、脚本量个位数，版本号加按序执行已经够用，引入框架反而多一套依赖要维护。中途挂掉靠事务兜底——整版迁移跑在同一个事务里，SQLite 的 DDL 也支持回滚，搬数据失败就整体回退，版本号不推进，下次启动重跑，最坏是反复重试，不会出现半截数据。回滚预案也有：发布前把当前缓存库文件按日期备份一份，真出问题直接回文件，几分钟就能恢复。"},
+    {"role": "user", "content": "行，备份和回滚步骤补进发布手册。按这个来，现网已经跑过旧版本的库别弄坏。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "迁移在现网副本上的验证",
+   "started_ts": 1757462400000,
+   "messages": [
+    {"role": "user", "content": "上线前拿现网缓存库的副本验证过没有？别到时候实例直接起不来。值班最担心老库兼容性，验证过程记得截图留档。"},
+    {"role": "tool", "content": "$ cp /opt/xingtu/route-cache.db /tmp/route-cache-verify.db\n$ java -jar gateway-server/target/gateway-server.jar --migrate-only --db /tmp/route-cache-verify.db\n[INFO] pending scripts: V4__split_gray_rule.sql\n[INFO] user_version 3 -> 4\n[INFO] gray_rule rows copied: 3206\n[INFO] device_route rows before=812431 after=812431\n[INFO] second run: no pending scripts (idempotent)"},
+    {"role": "assistant", "evidence_id": "E2", "content": "验证过了：拿生产缓存库的副本先跑了一遍迁移，user_version 从 3 升到 4，gray_rule 搬出 3206 行，device_route 前后行数一致；同一个副本再跑第二次，确认迁移不会重复执行。单测和本地启动全部通过，随 2.10 发布。"},
+    {"role": "user", "content": "灰度模块那边确认过吗？读新表以后他们的调用方式有没有变化？"},
+    {"role": "assistant", "content": "确认完了：GrayReleaseStore 只换了 DAO 层的查询来源，percentOf 的语义和返回值没动，调用方零改动；灰度同学看过接口说明，不需要配合发版。"},
+    {"role": "user", "content": "好，把验证数据写进发布说明。验证时间别卡太久，明天封版。"},
+    {"role": "assistant", "content": "今晚就能跑完，副本验证半小时以内，结果直接贴到群里。"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "想在历史脚本里顺手改字段",
+   "started_ts": 1755648000000,
+   "messages": [
+    {"role": "user", "content": "灰度字段要挪走的话，我直接在原来建路由表的那个脚本里改掉行不行？少一个脚本省事。"},
+    {"role": "assistant", "content": "不行。那个脚本已经随 2.9 发布到现网，历史脚本属于既成事实，改了以后老库新库的版本判定就乱了。这个口子必须作废——已发布的脚本只读不改，动 schema 一律新增版本脚本，这个口径以后不再变。"}
+   ],
+   "why": "直接回答了迁移脚本怎么组织, 与查询高度相关; 但改历史脚本的做法早已被团队口径作废, 且不含 V4 方案的任何事实"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "升级后启动报 database is locked",
+   "started_ts": 1756339200000,
+   "messages": [
+    {"role": "user", "content": "有两台网关升级完起不来，日志里 SQLite 报 database is locked，是不是迁移脚本把库锁死了？"},
+    {"role": "tool", "content": "$ journalctl -u xingtu-gateway -b --no-pager | grep -i -E 'sqlite|locked' | tail -3\n... java.sql.SQLException: database is locked ...\n... at com.xingtu.gateway.route.RouteConfigCache.open(RouteConfigCache.java:96)\n$ systemctl list-units --no-pager | grep xingtu\nxingtu-gateway.service          active running\nxingtu-gateway-legacy.service   active running"},
+    {"role": "assistant", "content": "和迁移脚本无关：这两台机器新旧两套服务并存，旧实例还握着同一个缓存库文件，新实例 open 时被锁。处理是先把旧实例摘流量停掉再起新实例，连接参数补 journal_mode=WAL 和 busy_timeout=5000，避免以后再撞上。"},
+    {"role": "user", "content": "WAL 模式对旧脚本有影响吗？"},
+    {"role": "assistant", "content": "没有，WAL 只改日志模式，schema 与版本判定不受影响，迁移照常走。"}
+   ],
+   "why": "同为 SQLite 子系统的启动故障, 容易被当成迁移引入; 实际是实例并存导致的文件锁, 与拆表迁移无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "低功耗设备心跳阈值放宽",
+   "started_ts": 1757894400000,
+   "messages": [
+    {"role": "user", "content": "现网一批太阳能供电的设备心跳间隔长，老被当成死连接踢掉，接入层能不能放宽？"},
+    {"role": "assistant", "content": "把 NettyAccessServer 里 IdleStateHandler 的读空闲阈值从 300 秒放宽到 600 秒，只对低功耗设备分组生效，其余设备维持原阈值，避免连接表膨胀。"},
+    {"role": "user", "content": "这个阈值要不要做成可配置？"},
+    {"role": "assistant", "content": "先把阈值本身配置化，分组规则下迭代再抽出去，一次别改太多。"}
+   ],
+   "why": "同一仓库的无关工作 (接入层心跳参数), 与 schema 迁移和灰度拆表都不相干"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["V4__split_gray_rule.sql", "ALTER TABLE device_route DROP COLUMN gray_percent", "PRAGMA user_version"], "why": "查询要的迁移落地方案 (脚本名、搬数据、去列、版本推进) 只在这条消息里完整给出"},
+  {"evidence_id": "E2", "key_facts": ["user_version 从 3 升到 4", "gray_rule 搬出 3206 行", "迁移不会重复执行"], "why": "查询问老数据怎么搬与可靠性, 现网副本上的验证结果与幂等性只在这条消息里"}
+ ],
+ "expected_evidence": "正确检索必须返回 E1（迁移方案：新增 V4__split_gray_rule.sql 建表搬数据，用 ALTER TABLE device_route DROP COLUMN gray_percent 去列，PRAGMA user_version 推到 4，执行机制不变）与 E2（现网库副本验证：版本升到 4、灰度行搬出 3206 行、二次执行幂等）。只返回 d1 的改历史脚本口径或 d2 的文件锁事故都不算答对。",
+ "annotation_rationale": "查询同时问迁移脚本怎么组织与老数据怎么搬。E1 给出完整方案，E2 给出副本验证与幂等证据，二者互补。d1 是已被作废的旧口径（改历史脚本），词面上最像答案；d2 是同一 SQLite 子系统的另一种启动故障（实例并存文件锁）；d3 是无关工作。金标独有事实（V4 脚本名、去列语句、3206 行）未出现在查询与任何干扰会话中。"
+}

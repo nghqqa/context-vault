@@ -1,0 +1,147 @@
+{
+  "task_slug": "cross-device-search-resume",
+  "scenario": "no_relevant_history",
+  "task_type": "feature",
+  "difficulty": "hard",
+  "difficulty_tags": [],
+  "query": "Product greenlit 'resume your search': a player starts queueing on the desktop client, quits, and later opens the phone app and continues the same search without losing queue position. Is there anything in this codebase I can build on, or is this greenfield?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Adaptive scanner cadence under Redis CPU pressure",
+      "started_ts": 1736121600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Redis CPU pegs at 90% every time the pool scanner runs its 250ms tick against the merged EU+NA pool. Can we make the cadence adaptive instead of pinning a fixed tick?"
+        },
+        {
+          "role": "tool",
+          "content": "$ redis-cli --latency-history -i 15 (30s sample)\nlat: 41 ms\nlat: 88 ms\nlat: 122 ms\n$ go test ./internal/queue/ -run TestScanCadence -count=1\nok  \tmatchmaker/internal/queue\t1.9s"
+        },
+        {
+          "role": "assistant",
+          "content": "Back off on the latency signal: tick interval grows from 250ms toward 1s while Redis p95 stays above 60ms and snaps back the moment it recovers; pool freshness barely moves because the scanner idles between pops anyway, so the longest-waiting players are still served on every tick. Ship behind the queue.cadence flag and watch p95 for a day before rolling wider."
+        },
+        {
+          "role": "user",
+          "content": "Makes sense. Flag defaults to off in every region except EU until the canary week is clean."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Matchflow event schema version bump",
+      "started_ts": 1736294400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The replay service chokes on the new seeker_join event we added last sprint — old consumers assume the v2 envelope everywhere."
+        },
+        {
+          "role": "assistant",
+          "content": "Bump the matchflow envelope to v3 with the new event kind registered; replay readers pin the envelope version per file in internal/replay/recorder.go, so v2 archives stay readable and v3 events flow through. No pool or scoring change, and the notifier keeps emitting the old kinds untouched."
+        },
+        {
+          "role": "user",
+          "content": "Good — the viewer app team wants a heads-up before the bump lands."
+        },
+        {
+          "role": "tool",
+          "content": "$ go build ./... && go test ./internal/replay/ ./internal/notify/\nok  \tmatchmaker/internal/replay\t0.7s\nok  \tmatchmaker/internal/notify\t0.4s"
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d1",
+      "title": "Rejoin tokens for dropped matches",
+      "started_ts": 1733692800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Mobile players drop mid-match on subway hops and abandon teammates, and the reporting queue is full of 'my team lost 4v3' complaints. Can they rejoin the same room instead of taking the loss?"
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -n 'Rejoin' internal/api/server.go | head -4\nrpc Rejoin(RejoinRequest) returns (RejoinResponse);\n$ sed -n '210,236p' internal/rooms/allocator.go\ntoken := newRejoinToken(m.RoomID, p.ID)\nredis.SetEX(ctx, \"rejoin:\"+token, m.RoomID, 90*time.Second)\n// seat is held warm for the token's TTL, then released to the free list"
+        },
+        {
+          "role": "assistant",
+          "content": "Shipped rejoin tokens: a dropped player gets a 90-second token bound to the room, the allocator holds the seat warm, and the Rejoin RPC re-seats them. Scope note for whoever picks this up next: this covers rejoining a LIVE room only — search tickets are untouched, there is no notion of carrying a search across devices or sessions, and nothing here preserves queue position once the client process is gone."
+        },
+        {
+          "role": "user",
+          "content": "Good to know the boundaries. We'll tell support the reconnect flow never applies to the pre-game lobby search."
+        }
+      ],
+      "why": "重连令牌听起来像会话恢复基建, 但明确只覆盖进行中房间的重入, 不迁移搜索票、不保留排队位置; 若被当成续搜功能的基础会直接误导实现"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "Replay archive retention compaction",
+      "started_ts": 1734480000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The replay bucket bill doubled; nobody watches segments older than a month."
+        },
+        {
+          "role": "assistant",
+          "content": "Move 30-day-old segments to cold storage and compact indexes quarterly in internal/replay/recorder.go; reads go through the archive path transparently. Storage hygiene only — nothing downstream parses those files except the viewer."
+        },
+        {
+          "role": "user",
+          "content": "Go ahead, finance will love it."
+        }
+      ],
+      "why": "纯存储保留策略, 与跨端续搜、排队位置无关"
+    },
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d3",
+      "title": "Deliver match-found to every signed-in device",
+      "started_ts": 1735862400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Players sign in on desktop and phone at once and complain the match-found popup only lands on one device. Fan the notification out to all sessions."
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -n 'PublishMatchFound' internal/notify/notifier.go | head -3\nfunc (n *Notifier) PublishMatchFound(ctx context.Context, t Ticket) error {\n    targets := sessionsOf(ctx, t.PlayerID) // every signed-in device session\n    for _, dev := range targets { n.bus.Publish(subject(dev), payload) }"
+        },
+        {
+          "role": "assistant",
+          "content": "Done: match-found now publishes to every signed-in device session, first client to accept wins and the others get a quiet dismiss. Deliberately out of scope: this is delivery fanout for ONE ticket — it does not create, move or resume searches across devices, and ticket state still lives and dies with the originating client process. If a product feature ever needs a search to survive a client restart, that is a separate design with ticket handoff."
+        },
+        {
+          "role": "user",
+          "content": "Understood — one ticket, many bells. Filing the handoff idea separately if product ever asks."
+        }
+      ],
+      "why": "多端推送看似跨设备能力, 但只是同一条票的通知扇出, 明确不做搜索的创建/迁移/恢复, 不保留排队位置; 词面上覆盖 device/session, 是强误导"
+    }
+  ],
+  "misleading_evidence": [
+    {
+      "session_id": "d1",
+      "message_indexes": [2],
+      "why": "重连令牌机制若被检索返回, 智能体会误以为'恢复'基建已存在; 但它只处理进行中房间的重入, 消息本身明确写了不迁移搜索票、不保留队列位置"
+    },
+    {
+      "session_id": "d3",
+      "message_indexes": [2],
+      "why": "多设备通知扇出若被返回, 会被当成跨端能力的证据; 但它只对同一条已存在的票做投递扇出, 明确写了不创建、不迁移、不恢复搜索"
+    }
+  ],
+  "expected_evidence": "正确的检索应当返回空结果 (或明确说明仓库里没有可复用的续搜基础): d1 的重连令牌只处理进行中房间的重入, d3 的多端通知只是同一张票的投递扇出, 两者都不迁移搜索票、不保留排队位置; 历史里的扫描节拍调优与 replay schema 升级同样无关。跨端续搜需要全新设计 (票的跨设备移交与排队位置保留), 属于 greenfield, 不存在可复用实现。",
+  "annotation_rationale": "查询问'有没有可复用的跨设备续搜基础', 该仓库历史里没有任何相关会话, 因此金标为空、正确行为是不返回。d1 (掉线重连) 与 d3 (多端推送) 是最强误导: 词面覆盖 resume / device / session / position 等查询词汇, 却都在消息里明确划清了范围; d2 是存储保留的无关工作; 历史两个会话分别是扫描节拍与 replay schema 升级。若检索返回 d1/d3 并据此回答'已有基础', 会直接误导实现方案, 故列为 misleading_evidence。"
+}

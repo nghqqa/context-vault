@@ -1,0 +1,147 @@
+{
+ "task_slug": "duplicate-price-alerts",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "Meridian Suites subscribers get the same price-drop alert on every poll even though the rate has not moved, and price_points keeps filling with rows valued 1.24 for a room that costs 1,240.50. Something in the parsing looks like it is eating most of the number. What exactly breaks, and which fix was verified?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Same drop alert every poll, values collapsed to 1.24",
+   "started_ts": 1737072000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since Tuesday every Meridian Suites subscriber gets the same 'price dropped' email on each poll, roughly every 15 minutes. The room has held at 1,240.50 for two weeks, but price_points logged 1.24, 1.24, 1.24... The alert even reads 'dropped from 1240.50 to 1.24'. Something is chewing off most of the number before it reaches the database. Where do we look first?"
+    },
+    {
+     "role": "assistant",
+     "content": "Before touching dedup I want the exact strings Meridian is sending and what the current parser does with them."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -c \"select captured_at, raw_excerpt from price_points where provider='meridian' order by captured_at desc limit 4;\"\n     captured_at        |                     raw_excerpt\n 2025-01-17 03:15:02+00 | {\"rate\": \"1.240,50\", \"currency\": \"EUR\", \"room\": \"deluxe\"}\n 2025-01-17 03:00:01+00 | {\"rate\": \"1.240,50\", \"currency\": \"EUR\", \"room\": \"deluxe\"}\n 2025-01-17 02:45:03+00 | {\"rate\": \"187.40\", \"currency\": \"USD\", \"room\": \"standard\"}\n 2025-01-17 02:30:02+00 | {\"rate\": \"187.40\", \"currency\": \"USD\", \"room\": \"standard\"}\n\n$ python -c \"from poller.dedup import parse_price; print(parse_price('1.240,50'), parse_price('187.40'))\"\n1.24 187.4"
+    },
+    {
+     "role": "assistant",
+     "content": "parse_price('1.240,50') collapses to 1.24 — the EUR string loses everything after the dot-comma — while the USD string parses cleanly, so the corruption happens in the parser, not in change detection or the notifier. My first instinct was a comparison tolerance (round both sides to two places), but 1.24 versus 1240.50 is a real gap after the mangled parse, so tolerance cannot help. Quick matrix to be sure:"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -c \"\nfrom poller.dedup import parse_price\nfor raw in ['1.240,50', '1,240.50', '1 240,50', '187.40']:\n    print(repr(raw), '->', parse_price(raw))\n\"\n'1.240,50' -> 1.24\n'1,240.50' -> 1240.5\n'1 240,50' -> 1.24\n'187.40' -> 187.4"
+    },
+    {
+     "role": "assistant",
+     "content": "The matrix settles it: only US-formatted strings survive; both European forms collapse to 1.24. The tolerance idea is dropped for good — the parser itself has to understand the locale."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Locale-aware price parsing fix",
+   "started_ts": 1737158400000,
+   "messages": [
+    {
+     "role": "assistant",
+     "content": "Root cause: parse_price assumes US formatting — it deletes commas and parses whatever is left as a float. This week Meridian started emitting European number formatting for its EUR listings: dot as the group separator, comma as the decimal mark. '1.240,50' therefore collapses to '1.240' and parses as 1.24; every poll then sees 1.24 against the stored 1240.50, change detection records a bogus giant drop, and the notifier fires. The fix in poller/dedup.py: strip currency symbols and whitespace, treat the last comma or period as the decimal separator and everything before it as grouping characters, then store a quantized Decimal with two decimal places instead of a float. US strings keep parsing correctly because their last separator is the dot.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "That explains both the spam and the garbage rows. Go ahead."
+    }
+   ]
+  },
+  {
+   "session_id": "s3",
+   "title": "Proof before rolling the parser fix out",
+   "started_ts": 1737331200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ship it with the usual checks — what proves this fix before it hits every subscriber?"
+    },
+    {
+     "role": "assistant",
+     "content": "tests/test_dedup.py now covers '1.240,50', '1,240.50', '€ 1 240,50' and a bare integer, each asserting its expected Decimal. Beyond the suite I watched a canary subscription against Meridian for 24 hours: the rate stayed put, no alert fired, and stored values came out as 1240.50. Regression suite passes and the changelog line is in.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["European number formatting", "decimal separator", "quantized Decimal"],
+   "why": "根因 (Meridian 对 EUR 列表改用欧式数字格式, parse_price 只会删逗号, '1.240,50' 塌缩成 1.24) 与被采纳的修复 (以最后一个逗号/句点为小数分隔符、量化为两位小数的 Decimal 落库) 只在这条消息里完整给出, 且位于失败的容差尝试之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["tests/test_dedup.py", "canary subscription"],
+   "why": "查询问'哪个修复被验证', 这条消息给出回归用例位置与对 Meridian 的 24 小时金丝雀观察结果, 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Phantom drops after a cache flush (December)",
+   "started_ts": 1735171200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Different flavor of the same complaint from December: Beachfront Inn subscribers got 'price dropped' alerts for drops that never happened — the current rate equals the old one in their emails."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n 'prev' poller/dedup.py\n    # since the December fix the previous price is always read from Postgres\n    prev = self.points.last(sub.id)\n\n$ git log --oneline --grep='baseline' | head -2\n9c21ab4 read previous price from Postgres, never from the Redis baseline cache"
+    },
+    {
+     "role": "assistant",
+     "content": "That incident was the comparison baseline: change detection used to read the previous price from a Redis cache that a deploy flushed, so it fell back to a stale older snapshot and invented a drop. Stored price points were correct the whole time; only the baseline was wrong. The fix was to read the previous price from Postgres as the source of truth. Unrelated to the current mess — here the stored rows themselves are wrong (1.24), which points at parsing, not at the baseline."
+    }
+   ],
+   "why": "症状同是'凭空出现的降价告警', 容易与解析根因混淆; 但那次价格数据完全正确、问题在比对基线取自被清空的缓存, 与 locale 解析毫无关系, 也不含本次任何修复事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Route cache eviction policy tuning",
+   "started_ts": 1736280000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "During the morning spike our popular-route cache in Redis keeps the wrong entries: hot routes get evicted while long-tail ones linger."
+    },
+    {
+     "role": "assistant",
+     "content": "Switched that cache from allkeys-lru to volatile-lru with explicit TTLs on hot route keys and raised maxmemory from 2 GiB to 3 GiB after measuring the working set. Pure cache policy work, nothing to do with price values or alerts."
+    }
+   ],
+   "why": "Redis 逐出策略调优, 与价格解析 / 重复告警无关, 词面几乎不与查询重叠。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d3",
+   "title": "Emergency alert-suppression valve (autumn, reverted)",
+   "started_ts": 1730390400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Support keeps escalating duplicate alert complaints. Cheapest band-aid for now: remember the last alert per subscriber in Redis and swallow repeats within 10 minutes?"
+    },
+    {
+     "role": "assistant",
+     "content": "Shipped it as an emergency valve: a SETNX key per (subscriber, subscription) with a 600-second TTL suppresses repeat notifications regardless of cause. Logged caveat: it also masks two genuinely different drops inside the window. — follow-up, November: reverted after it hid real drops during a fare war; the actual duplicate source has to be fixed at the data layer instead."
+    }
+   ],
+   "why": "秋天的应急抑制阀已被回滚 (掩盖了真实降价), 属于被推翻的旧方案; '重复告警/去重'词面与查询高度重合, 返回它会指向 symptom 级补丁而非解析根因。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (根因: Meridian 对 EUR 列表改用欧式数字格式, parse_price 只会删逗号, '1.240,50' 塌缩成 1.24; 修复: 以最后一个逗号或句点为小数分隔符、量化为两位小数的 Decimal 落库) 和 E2 (tests/test_dedup.py 的多格式回归用例 + 对 Meridian 的 24 小时金丝雀订阅无告警)。只返回症状描述、d1 的基线缓存旧案或 d3 的 SETNX 抑制阀都不算答对。",
+ "annotation_rationale": "查询复述了重复告警与 1.24 的坏行, 词面最强的是 s1 开头的用户报告和 d3 的重复告警旧方案; 真正的根因消息 (E1) 出现在解析矩阵与被放弃的容差尝试之后。d1 是同症状 (凭空降价告警) 的另一根因 (缓存基线), d2 是无关的缓存调优, d3 是已回滚的应急阀。E1/E2 的关键事实 (欧式数字格式、小数分隔符、tests/test_dedup.py、金丝雀订阅) 未出现在查询与任何干扰里, 可唯一区分金标。"
+}

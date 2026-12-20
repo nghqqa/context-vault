@@ -1,0 +1,144 @@
+{
+  "task_slug": "probe-duration-hours-regression",
+  "scenario": "unit_test_regression",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": [],
+  "query": "CI on main is red: tests/test_probe.py::test_extract_duration_hour_long_lecture fails with assert 3672.5 == 72.5, right after yesterday's refactor of transcoder/probe.py. Which line dropped part of the duration math, and what is the minimal fix?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Red CI: hour-long duration parsing",
+      "started_ts": 1737686400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Morning! main went red overnight and it is just the one test. It was green before Yuki's fallback parser refactor landed yesterday afternoon. Failure output below — can you pin down what broke and patch it minimally? The release cut is Friday."
+        },
+        {
+          "role": "tool",
+          "content": "$ python -m pytest tests/test_probe.py -q\nF.......        [100%]\n================================== FAILURES ===================================\n___________________ test_extract_duration_hour_long_lecture ___________________\n    def test_extract_duration_hour_long_lecture():\n        probe_text = \"  Duration: 01:01:12.50, start: 0.000000, bitrate: 4592 kb/s\"\n>       assert extract_duration(probe_text) == 3672.5\nE       assert 3672.5 == 72.5\nE        +  where 72.5 = extract_duration('  Duration: 01:01:12.50, start: 0.000000, bitrate: 4592 kb/s')\n=========================== short test summary info ============================\nFAILED tests/test_probe.py::test_extract_duration_hour_long_lecture - assert 3672.5 == 72.5\n1 failed, 7 passed in 0.21s"
+        },
+        {
+          "role": "assistant",
+          "content": "The failure shape is telling: the value equals exactly minutes times sixty plus seconds, as if the leading field never contributed. Let me look at the refactored parser."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '41,60p' transcoder/probe.py\n_DURATION_LINE = re.compile(\n    r\"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)\"\n)\n\ndef extract_duration(ffprobe_text: str) -> float | None:\n    \"\"\"Parse the 'Duration:' line ffmpeg prints while probing.\"\"\"\n    match = _DURATION_LINE.search(ffprobe_text)\n    if not match:\n        return None\n    minutes, seconds = match.group(2), match.group(3)\n    return float(minutes) * 60 + float(seconds)"
+        },
+        {
+          "role": "assistant",
+          "content": "Found it. The regex still captures the hours field, but the rewrite renamed the locals and the return line discards it — the helper only sums minutes and seconds, so 01:01:12.50 collapses to 72.5. Minimal fix: put the leading term back, `return int(match.group(1)) * 3600 + float(minutes) * 60 + float(seconds)`. Nothing else in the refactor touched this path.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "tool",
+          "content": "$ git diff\n--- a/transcoder/probe.py\n+++ b/transcoder/probe.py\n@@ -52,7 +52,8 @@\n     if not match:\n         return None\n     minutes, seconds = match.group(2), match.group(3)\n-    return float(minutes) * 60 + float(seconds)\n+    hours = int(match.group(1))\n+    return hours * 3600 + float(minutes) * 60 + float(seconds)\n\n$ python -m pytest tests/test_probe.py -q\n........        [100%]\n8 passed in 0.19s"
+        },
+        {
+          "role": "user",
+          "content": "Classic rename-and-lose. Push it."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Why the corpus screen missed it",
+      "started_ts": 1737864000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Merged, CI green. One thing bugs me though — the sample corpus screen on Thursday did not catch this. Why not?"
+        },
+        {
+          "role": "assistant",
+          "content": "Two reasons. First, extract_duration is the fallback path that only runs where ffprobe JSON is unavailable — the prod image — so screens on full machines exercise the JSON path instead. Second, all 12 sample recordings are under an hour, and the bug only changes results for hour-plus inputs. Worth promoting one long recording into the sample corpus so the fallback gets exercised with hour-long inputs on every screen.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Agreed, I will ask ops for a 90-minute one."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["return line discards it", "int(match.group(1)) * 3600"],
+      "why": "根因 (正则仍捕获小时字段但返回行把它丢掉) 与最小修复 (把小时项加回求和) 都只在这条金标消息里; 查询只给出失败的断言与文件名, 词面命中的是测试输出而非结论。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["fallback path", "sample recordings are under an hour"],
+      "why": "解释了为什么抽样语料没拦住回归 (12 条样本全部不足一小时, 且 fallback 只在 prod 镜像触发), 对回答查询的完整上下文是必要的, 与 E1 分属两个会话。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "failed_solution",
+      "session_id": "d1",
+      "title": "Skip the failing test on CI to unblock the cut",
+      "started_ts": 1737772800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Release train leaves in an hour. Can we just skip that duration test on CI runners until Yuki is back from leave?"
+        },
+        {
+          "role": "tool",
+          "content": "$ git log --oneline -2\na41c9fe temp: skip duration test on CI runners\n8d0e2b1 refactor: simplify probe fallback parsing"
+        },
+        {
+          "role": "assistant",
+          "content": "Skipping works mechanically but it hides the regression: the fallback parser is the only duration source on prod, and a skip means the next parsing bug ships silently too. Reverted the skip commit; the real patch is a two-line change and the cut can wait for it."
+        }
+      ],
+      "why": "看似解套的失败尝试: 用 skip 掩盖失败测试的做法被回滚, 不是时长计算本身的修复, 也不含小时项丢弃与恢复的事实。"
+    },
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d2",
+      "title": "Codec helper returns attached cover art",
+      "started_ts": 1737600000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "While you are in transcoder/probe.py — primary_codec() sometimes reports mjpeg for normal lectures. The catalog shows mjpeg as the codec of lecture 0399."
+        },
+        {
+          "role": "tool",
+          "content": "$ ffprobe -v error -show_entries stream=index,codec_name,codec_type:stream_disposition=attached_pic -of compact sources/lec-0399.mp4\nstream|index=0|codec_name=mjpeg|codec_type=video|disposition:attached_pic=1\nstream|index=1|codec_name=h264|codec_type=video|disposition:attached_pic=0\nstream|index=2|codec_name=aac|codec_type=audio"
+        },
+        {
+          "role": "assistant",
+          "content": "Different problem: the recorder embeds a cover image as an attached_pic video stream, and primary_codec() takes the first video stream blindly. The fix is to skip streams whose attached_pic disposition is set. It shares the file with the duration parser but nothing else — no Duration line involved."
+        }
+      ],
+      "why": "同一 probe.py 模块里的另一类缺陷 (流选择被封面流干扰), 与 Duration 行解析无关, 词面上容易误命中同一文件。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Typing pass over ingest/naming.py",
+      "started_ts": 1737513600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Can you take the typing pass on ingest/naming.py this sprint? mypy flags half the signatures there."
+        },
+        {
+          "role": "assistant",
+          "content": "Sure — annotate build_media_key and slugify_course_title, switch the path joins to pathlib, no behavior changes, ruff and mypy green afterwards. Pure hygiene; nothing in the transcode path moves."
+        }
+      ],
+      "why": "同仓库的另一项纯清理工作, 与探针解析、回归测试或时长计算完全无关。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1: 重构后的 extract_duration 仍然捕获小时字段但返回行把它丢弃, 只累加分和秒, 最小修复是 `return int(match.group(1)) * 3600 + float(minutes) * 60 + float(seconds)`; 以及 E2: 该 fallback 只在 prod 镜像触发且 12 条样本录像均不足一小时, 所以语料筛选没拦住。只返回失败的断言输出或 d1 的 skip 方案都不算答对。",
+  "annotation_rationale": "查询复述了失败的断言值与文件名, 词面最强命中是 s1 开头的 pytest 输出; 真正的根因与修复 (E1) 在读码之后才出现。d1 是掩盖失败的 skip 尝试 (已回滚), d2 是同一模块的另一类流选择缺陷, d3 是无关的类型标注清理。E1/E2 的关键事实 (return line discards it、int(match.group(1)) * 3600、fallback path、sample recordings are under an hour) 没有出现在查询与任何干扰会话中, 可唯一区分金标。"
+}

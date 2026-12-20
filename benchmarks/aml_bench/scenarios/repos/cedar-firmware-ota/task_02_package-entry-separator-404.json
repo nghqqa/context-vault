@@ -1,0 +1,152 @@
+{
+ "task_slug": "package-entry-separator-404",
+ "scenario": "file_path_encoding",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["vocabulary_mismatch"],
+ "query": "Irrigation controller units keep landing on a not-found page when they pull the main payload image, but our artifact console clearly lists the object for 3.6.0. The packages were built on the team's Windows laptops. Where do the download addresses come from, and what should we change so devices reach the file?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "3.6.0 payload unreachable for the irrigation line",
+   "started_ts": 1769040000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since the 3.6.0 push, irrigation controller units get a not-found page when they pull the main payload. The artifact console lists it fine, and a manual fetch from the console works. These packages were built on the team's Windows laptops — earlier packages came off the Linux build host and never showed this. Something in how the download address is assembled?"
+    },
+    {
+     "role": "assistant",
+     "content": "Console fetches use a manual quoting path, while fleet clients request the URL that manifest.cpp bakes into the signed manifest. I'll compare the stored entry name for 3.6.0 with what a client actually asks for."
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s http://registry.int/v1/packages/irrig-line/3.6.0/manifest | python3 -m json.tool\n{\n  \"product\": \"irrig-line\",\n  \"version\": \"3.6.0\",\n  \"entries\": [\n    {\n      \"name\": \"fw\\\\irrig\\\\payload.bin\",\n      \"sha256\": \"c41e8b07d5a92f66\",\n      \"size\": 786432\n    }\n  ]\n}\n\n$ sqlite3 /var/lib/cedar/registry.db \"SELECT entry_name, blob_key FROM package_entries WHERE product_id='irrig-line' AND version='3.6.0'\"\nfw\\irrig\\payload.bin|art/irrig-line/3.6.0/fw\\irrig\\payload.bin"
+    },
+    {
+     "role": "assistant",
+     "content": "The stored blob key itself contains literal backslash characters — the object was written under a single key that embeds separators meant for a different platform. Next: what a fleet client requests and what the edge does with it in transit."
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s -o /dev/null -w '%{http_code} %{url_effective}\\n' \"https://ota.example/art/irrig-line/3.6.0/fw%5Cirrig%5Cpayload.bin\"\n404 https://ota.example/art/irrig-line/3.6.0/fw/irrig/payload.bin\n\n$ curl -s -o /dev/null -w '%{http_code}\\n' --path-as-is \"https://art-origin.int/irrig-line/3.6.0/fw%5Cirrig%5Cpayload.bin\"\n404"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"entry\\|artifact\" ota/delivery/manifest.cpp | head -12\n44:    for (const auto& entry : pkg.entries) {\n45:      entry_obj[\"name\"] = entry.name;   // verbatim from the package manifest\n48:      entry_obj[\"url\"] = artifact_base + \"/\" + pkg.product + \"/\" + pkg.version + \"/\" + entry.name;"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: packfw.py running on a Windows build host records entry names with backslash separators. Ingest in firmware_store.cpp stores that name verbatim as the blob key, and manifest.cpp appends the raw entry name to the artifact URL. The edge normalizes encoded backslashes to forward slashes in transit, so the requested key never matches the stored key and clients get 404. Fix: normalize every entry name at ingest with std::filesystem::path::generic_string() — backslashes become forward slashes, names are validated as UTF-8 — before the blob key and the manifest are computed, and reject entries whose normalized name escapes the package root.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So the console worked because its export tool quotes the stored key exactly, while fleet traffic crosses the normalizing edge. Ugly."
+    },
+    {
+     "role": "assistant",
+     "content": "Right — and archives built on the Linux host never hit it because their entry names already arrive with forward slashes."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Staging check with a deliberately nested rebuild",
+   "started_ts": 1769126400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Built a fresh 3.6.0 rebuild on a Windows laptop, deliberately with nested separators in the packfw config. Ingest it on staging and tell me what a client sees."
+    },
+    {
+     "role": "assistant",
+     "content": "Rebuilt and ingested on staging: the entry name is now stored as fw/irrig/payload.bin with forward slashes, the blob lands under the normalized key, and a rig GET of the client URL returns 200 with a matching sha256. I also re-ingested the original backslash-era archives, so already-deployed 3.6.0 fleets heal without a version bump.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ python3 tools/simulate_device.py --product irrig-line --scenario entry_separator_check\n[ingest ] entries=1 name=fw/irrig/payload.bin key=art/irrig-line/3.6.0/fw/irrig/payload.bin\n[fetch  ] GET /art/irrig-line/3.6.0/fw/irrig/payload.bin -> 200 (786432 bytes)\n[digest ] sha256 c41e8b07d5a92f66 == manifest sha256  ok\nrig verdict: PASS (1 fetch, 1 digest match, 0 misses)"
+    },
+    {
+     "role": "user",
+     "content": "Clean. Queue the re-ingest for prod tonight and note the ingest rule in the changelog."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["std::filesystem::path::generic_string()", "records entry names with backslash separators", "appends the raw entry name to the artifact URL"],
+   "why": "Root cause and adopted fix live only here: Windows-authored archives carry backslash entry names, ingest keeps them verbatim as the blob key, the manifest appends the raw name, and the normalizing edge makes the request miss; the fix is generic_string() normalization at ingest. The query is phrased in operator language (not-found page, console listing) and shares almost none of this wording."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["stored as fw/irrig/payload.bin", "returns 200 with a matching sha256"],
+   "why": "Verification that the normalization works end to end: a deliberately nested rebuild is stored with forward slashes and the client request succeeds with a digest match, plus re-ingest heals already-deployed fleets."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Not-found storm right after the 3.5.4 window",
+   "started_ts": 1765324800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Right after the 3.5.4 release window every group threw not-found errors for about six minutes, then it cleared on its own. The console showed the objects the whole time."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -E \"publish|upload\" /var/log/cedar/registry.log | grep 3.5.4 | head -6\n18:02:11 manifest 3.5.4 published (signature ok)\n18:02:14 blob upload started  irrig-line part 1/3\n18:05:47 blob upload part 2/3\n18:08:02 blob upload complete, digest verified"
+    },
+    {
+     "role": "assistant",
+     "content": "Publish ordering, not paths: the manifest went live while the blob was still uploading, so clients requested a key that did not exist yet for six minutes. Fix: gate manifest publication on the blob digest check. Nothing to do with how entry names are stored or encoded."
+    }
+   ],
+   "why": "Identical client-visible misses while the console works, but caused by publish versus upload ordering rather than entry-name separators; contains none of the normalization facts."
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Rebuild the backlog on the Linux host",
+   "started_ts": 1768867200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Stopgap while someone digs into the misses: rebuild every pending irrigation package on the Linux build host so entry names come out with forward slashes. I started the batch overnight."
+    },
+    {
+     "role": "assistant",
+     "content": "Half the backlog rebuilt, then we stopped: delta patches for the 3.5.x line are generated against base images pulled from the original archives, so a Linux rebuild breaks the delta chain for anything below 3.6.0 — bspatch refuses to apply and the base digest mismatches. The batch was reverted; a rebuild-per-release is a workaround, not a fix. Ingest-side handling of separators is still needed."
+    }
+   ],
+   "why": "Plausible workaround that was explicitly reverted because it breaks delta bases for older devices; keyword-adjacent to the query but not the adopted normalization at ingest."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Offline signing mode for the packaging tool",
+   "started_ts": 1769644800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Air-gapped customers cannot reach the signing service from their build farms. Can the packaging tool get an offline mode?"
+    },
+    {
+     "role": "assistant",
+     "content": "Added `packfw sign --offline`, which verifies against a pinned public-key bundle shipped with the toolkit; no server-side changes and no effect on stored entries."
+    }
+   ],
+   "why": "Packaging CLI convenience feature for air-gapped builds; unrelated to entry-name storage or client addressing."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return E1 (archives authored on Windows carry backslash entry names, ingest stores them verbatim as the blob key, manifest.cpp appends the raw name so the normalizing edge makes requests miss, and the fix is normalizing entry names at ingest with std::filesystem::path::generic_string()) and E2 (a deliberately nested rebuild is stored with forward slashes and the client request succeeds with a digest match; re-ingest heals deployed fleets). Returning the December publish-ordering incident or the reverted Linux-rebuild workaround does not answer the query.",
+ "annotation_rationale": "The query is deliberately phrased in operator language: not-found page, console listing, download addresses, Windows laptops. The gold speaks in implementation terms (generic_string(), blob keys, the normalizing edge), so the content-word overlap between query and gold stays near ten percent, which is what vocabulary_mismatch demands. d1 is the hard same-symptom distractor (publish ordering), d2 the reverted rebuild-everything attempt, d3 the unrelated offline-signing feature. The delta facts appear only in the gold messages."
+}

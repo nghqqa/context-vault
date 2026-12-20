@@ -1,0 +1,27 @@
+{
+ "repo_id": "switchyard-identity-broker",
+ "language": "en",
+ "domain": "SSO identity broker that federates internal apps to OIDC and SAML upstreams, keeps server-side sessions, and issues first-party tokens",
+ "stack": [
+  "Python 3.11",
+  "FastAPI",
+  "OIDC",
+  "SAML 2.0",
+  "PostgreSQL",
+  "SQLAlchemy",
+  "pytest"
+ ],
+ "layout": {
+  "switchyard/broker/routes.py": "FastAPI endpoints: /authorize, /callback, /token, /logout and the admin surface",
+  "switchyard/auth/upstream_oidc.py": "OIDC discovery fetch and authorization-code exchange against upstreams",
+  "switchyard/auth/metadata_store.py": "on-disk persistence for upstream metadata documents (dev mode and air-gapped installs)",
+  "switchyard/sessions/store.py": "server-side session store on PostgreSQL: create, read, refresh rotation, revoke",
+  "switchyard/tokens/issuer.py": "first-party access/refresh token minting, RS256 signing, TTL arithmetic",
+  "switchyard/cache/entry_cache.py": "in-process TTL cache for discovery documents and upstream signing material",
+  "switchyard/audit/local_store.py": "embedded SQLite audit-event buffer used in dev mode and for offline replay",
+  "tests/test_audit_buffer.py": "unit tests for the SQLite audit buffer bootstrap and schema",
+  "tests/test_session_store.py": "unit tests for session lifecycle and refresh rotation",
+  "tests/test_token_issuer.py": "unit tests for token minting, expiry windows and replay rejection"
+ },
+ "conventions": "Everything is typed and linted with ruff; PostgreSQL is the system of record and its schema only moves through versioned migration files, while the embedded SQLite audit buffer exists purely for dev mode and offline replay. Every bug fix lands with a regression test under tests/ plus a changelog line, and releases are tagged vX.Y.Z only after the full pytest suite and the staging federation matrix are green. Sessions are server-side (opaque cookie, state in PostgreSQL) and tokens are short-lived RS256 JWTs signed with the broker's own keys."
+}

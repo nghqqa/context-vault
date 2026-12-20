@@ -1,0 +1,19 @@
+{
+ "repo_id": "rivulet-data-quality",
+ "language": "en",
+ "domain": "data quality check framework for warehouses: YAML rule packs, SQL metric checks executed on DuckDB, scheduled nightly runs, local result storage, and alert routing",
+ "stack": ["Python 3.11", "SQL", "DuckDB", "YAML"],
+ "layout": {
+  "rivulet/rules/loader.py": "loads YAML rule packs into CheckSpec objects, one pack per warehouse schema",
+  "rivulet/rules/schema.py": "CheckSpec definition and per-field validation for rule packs",
+  "rivulet/checks/completeness.py": "column completeness checks (not_null gates and filled-ratio reporting)",
+  "rivulet/checks/anomaly.py": "baseline-deviation checks that compare a metric against recent runs",
+  "rivulet/engine/runner.py": "run orchestration: check-type registry, per-pack execution, finding collection",
+  "rivulet/engine/metrics.py": "metric SQL generation and execution against the DuckDB connection",
+  "rivulet/results/store.py": "persists run results and findings under .rivulet/ for later inspection",
+  "rivulet/cli.py": "argparse entry points: rivulet run / validate / report / schedule",
+  "tests/test_runner.py": "fixture-driven end-to-end tests for packs, checks, and reports",
+  "pyproject.toml": "dependency pins and tool configuration (pytest, ruff)"
+ },
+ "conventions": "Rule packs are per-schema YAML files owned by the warehouse teams; the framework never rewrites user-owned pack files. Checks are pure functions registered by type, deterministic, and must not touch anything outside the DuckDB connection they are handed. Every change lands with a fixture-based test in tests/test_runner.py plus a changelog line; releases are monthly on the 3.x line. CLI-visible behavior changes need a blurb in the `rivulet --help` text, and user-facing changes soak on the nightly for a week before release."
+}

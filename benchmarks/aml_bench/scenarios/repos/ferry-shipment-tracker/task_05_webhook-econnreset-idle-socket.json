@@ -1,0 +1,144 @@
+{
+  "task_slug": "webhook-econnreset-idle-socket",
+  "scenario": "similar_error_different_root_cause",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": [],
+  "query": "Webhook deliveries to the Meridian portal are failing a few times an hour with `TypeError: fetch failed` / `read ECONNRESET` from src/api/webhooks.ts, mostly on the bigger exit payloads. Meridian swears nothing changed on their edge this week - last quarter we blamed a similar storm on their TLS cert rotation. What is actually resetting these connections, and what did we change on our side?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "ECONNRESET storm on portal deliveries",
+      "started_ts": 1772496000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Our webhook monitor shows ~40 failed deliveries an hour to Meridian's portal since Tuesday, all `read ECONNRESET`, mostly the bigger geofence-exit payloads; retries fired from the console succeed immediately. Their NOC says nothing changed on their edge. Where do we start?"
+        },
+        {
+          "role": "assistant",
+          "content": "Immediate-success retries but in-flight failures smell like connection reuse rather than TLS. Let me look at the shared agent and the delivery loop."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '12,20p' src/api/http-client.ts\n  12  export const sharedAgent = new Agent({\n  13    keepAliveTimeout: 30_000, // tuned for the billing-api origin\n  14    keepAliveMaxTimeout: 60_000,\n  15    maxSockets: 64,\n  16  });\n\n$ sed -n '70,78p' src/api/webhooks.ts\n  70  export async function deliver(event: PortalEvent) {\n  71    const res = await request(endpoint, {\n  72      method: 'POST',\n  73      body: JSON.stringify(event),\n  74      dispatcher: sharedAgent,\n  75    });\n  76    if (res.statusCode >= 500) throw new DeliveryError(res.statusCode);\n\n$ kubectl logs deploy/webhook-relay --since=1h | grep -c ECONNRESET\n37"
+        },
+        {
+          "role": "assistant",
+          "content": "The TLS theory does not fit: handshakes succeed - the console retries work against the same host right away - and the resets cluster several seconds after the previous call on the same socket, one consistent pattern. Timing points at idle-socket reuse: if Meridian's edge closes idle connections faster than our agent keeps them alive, the first request on a stale socket dies with `read ECONNRESET` while a fresh connection succeeds, which also explains why the bigger payloads suffer more - they queue behind longer idle gaps."
+        },
+        {
+          "role": "assistant",
+          "content": "Root cause: the shared agent in `src/api/http-client.ts` sets `keepAliveTimeout` to 30 s while Meridian's edge closes idle sockets after 5 s, so relay workers keep grabbing half-closed sockets and POST into them - hence sporadic `read ECONNRESET`, worst after quiet periods, and unrelated to TLS. Fix shipped for the portal origin: keepAliveTimeout lowered to 4 s plus one immediate retry on ECONNRESET for these idempotent deliveries; the billing-api origin keeps its 30 s tuning via a per-origin override.",
+          "evidence_id": "E1"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Fix verified in staging replay",
+      "started_ts": 1772668800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Anything concrete before we tell Meridian it was on our side all along?"
+        },
+        {
+          "role": "tool",
+          "content": "$ docker compose -p staging up replay-harness 2>&1 | tail -4\nreplay-1  | delivered=400 mock_idle_close_ms=5000 agent=keepAliveTimeout:30000\nreplay-1  | result: ok=364 reset=36\nreplay-2  | delivered=400 mock_idle_close_ms=5000 agent=keepAliveTimeout:4000 retry=1\nreplay-2  | result: ok=400 reset=0"
+        },
+        {
+          "role": "assistant",
+          "content": "Staging replay against a mock portal that closes idle sockets at 5 s: with the old agent 36 of 400 deliveries reset; with `keepAliveTimeout` lowered to 4 s plus the single retry, zero resets and zero duplicate events at the portal. Two hours in production since the deploy show no ECONNRESET lines in the relay logs.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Perfect, send them the summary and close the incident."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["`keepAliveTimeout` to 30 s", "closes idle sockets after 5 s", "one immediate retry on ECONNRESET"],
+      "why": "根因 (keepAliveTimeout 30 s 与 Meridian 边缘 5 s 空闲关闭的错配导致复用半关闭 socket) 与修复 (降到 4 s + 幂等重试一次) 只在这条结论消息里给出"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["36 of 400 deliveries reset", "zero resets and zero duplicate events"],
+      "why": "查询问'改了什么之后怎样', 这条消息给出 staging 回放与生产的验证数字, 与 E1 分属两个会话"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "TLS cert rotation broke portal handshakes",
+      "started_ts": 1755264000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Every delivery to Meridian is failing right now, not intermittently - all TLS alerts on handshake. Started 14:20 UTC."
+        },
+        {
+          "role": "tool",
+          "content": "$ kubectl logs deploy/webhook-relay --since=10m | grep -iE 'tls|certificate' | tail -4\nUNABLE_TO_VERIFY_LEAF_SIGNATURE\nunable to verify the first certificate\nalert certificate unknown\n\n$ openssl s_client -connect portal.meridian.example:443 -servername portal.meridian.example </dev/null 2>/dev/null | grep 'verify return code'\nverify return code: 20 (unable to get local issuer certificate)"
+        },
+        {
+          "role": "assistant",
+          "content": "Meridian rotated their edge certificate and the new chain needed an intermediate our Node 20 bundle didn't trust; importing their intermediate CA into the relay trust store restored handshakes immediately. That incident was a hard failure at the TLS handshake layer - every request failed and no handshake ever succeeded. Keep it in mind when someone reports portal connection issues: handshake failures point at certificates, mid-stream resets do not."
+        }
+      ],
+      "why": "同一报错族 (连接失败/ECONNRESET 话题) 的历史事故, 且查询主动提到 TLS 轮换, 极易被检索命中; 但那是握手层证书链问题, 与本次空闲 socket 复用无关"
+    },
+    {
+      "hardness": "stale",
+      "kind": "failed_solution",
+      "session_id": "d2",
+      "title": "Exponential backoff tried and reverted",
+      "started_ts": 1772150400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "While you dig, I wired exponential backoff (5 attempts, 2s to 32s) around the portal delivery call - resets still showing on the monitor."
+        },
+        {
+          "role": "tool",
+          "content": "$ kubectl logs deploy/webhook-relay --since=30m | grep -c ECONNRESET\n41\n\n$ grep -n 'attempt' src/api/webhooks.ts | head -3\n  84  for (let attempt = 0; attempt < 5; attempt++) {\n  85    await sleep(2 ** attempt * 1000);"
+        },
+        {
+          "role": "assistant",
+          "content": "Backoff cannot help here: each retry lands on the same pooled stale socket seconds later, so the resets persist. We reverted the change to keep the failure surface clean - the pool itself is what needs changing, not the retry schedule."
+        }
+      ],
+      "why": "本次事故中先试后弃的重试方案 (stale), 词面含 retry/reset 等强关键词; 真正的修复是 keepAliveTimeout 与空闲窗对齐, 而非退避重试"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Battery tooltip on map markers",
+      "started_ts": 1773100800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Dispatch wants van battery percentages visible without clicking a van - a tiny tooltip on the map markers would do."
+        },
+        {
+          "role": "assistant",
+          "content": "Added a title-tooltip with the last reported battery level to the markers rendered by TrailOverlay.tsx; no extra requests, the value rides the existing position frame."
+        },
+        {
+          "role": "user",
+          "content": "Fine, low priority but ship it."
+        }
+      ],
+      "why": "同仓库的无关工作 (地图标记电量提示), 与 webhook 投递或连接层毫无交集"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因: src/api/http-client.ts 的共享 agent keepAliveTimeout 为 30 s, 而 Meridian 边缘 5 s 即关闭空闲连接, 中继不断取到半关闭 socket 再 POST, 偶发 read ECONNRESET, 与 TLS 无关; 修复: portal 源 keepAliveTimeout 降到 4 s, 并对幂等投递在 ECONNRESET 时立即重试一次）和 E2（验证: staging 回放 400 次投递从 36 次 reset 降到 0, 生产两小时无 reset）。返回 d1 的 TLS 证书轮换旧因会答错本次根因。",
+  "annotation_rationale": "查询引用同一报错 read ECONNRESET 并主动提到上季度 TLS 证书轮换, 词面与 d1 高度重合, 是典型的相似报错不同根因; 金标指出本次是空闲连接复用问题 (重置聚集在空闲窗之后、即时重试能成功), 并给出 keepAliveTimeout 30 s 对 5 s 空闲窗的错配事实。d2 是本次事故中已回退的退避重试方案 (stale), d3 是地图标记电量的无关工作。金标独有事实不出现在查询与任何干扰里。"
+}

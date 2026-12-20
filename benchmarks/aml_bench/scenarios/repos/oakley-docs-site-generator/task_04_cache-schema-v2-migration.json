@@ -1,0 +1,136 @@
+{
+ "task_slug": "cache-schema-v2-migration",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "A no-op oakdoc build re-parses all 214 pages after every branch switch because oakdoc/cache.py invalidates on mtime alone. We want content-hash invalidation in 2.0, but plenty of teammates still run 1.8 caches on disk — the upgrade has to migrate those in place instead of quietly discarding them. How should the cache schema migration be designed?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Cache invalidation design for 2.0",
+   "started_ts": 1737244800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Profile from yesterday: after a branch switch, a no-op oakdoc build re-parses the whole tree — 9.4s that should be near zero. Cause is clear: cache validity is pure mtime equality and a checkout touches every file. 2.0 should invalidate on content instead, but the upgrade path is the sensitive part: dev machines carry 1.8 caches (an entries table keyed by path with mtime and out_fingerprint columns) and they must migrate in place — no silent nuking. Design it."
+    },
+    {
+     "role": "assistant",
+     "content": "Schema bump plus explicit version stamping, then. I'll confirm the current schema init and open path first, and what a stock 1.8 cache looks like on disk."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '30,78p' oakdoc/cache.py\nSCHEMA = \"\"\"\nCREATE TABLE IF NOT EXISTS entries (\n    path TEXT PRIMARY KEY,\n    mtime REAL NOT NULL,\n    out_fingerprint TEXT NOT NULL\n);\n\"\"\"\n\ndef open_cache(db_path: Path) -> sqlite3.Connection:\n    conn = sqlite3.connect(db_path)\n    conn.executescript(SCHEMA)\n    return conn\n\ndef is_fresh(conn, path: str, mtime: float) -> bool:\n    row = conn.execute('SELECT mtime FROM entries WHERE path = ?', (path,)).fetchone()\n    return bool(row) and abs(row[0] - mtime) < 1e-6\n\ndef record(conn, path, mtime, out_fingerprint):\n    conn.execute('INSERT OR REPLACE INTO entries VALUES (?, ?, ?)', (path, mtime, out_fingerprint))\n    conn.commit()"
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nimport sqlite3\nconn = sqlite3.connect('.oakdoc/cache.sqlite')\nprint('user_version:', conn.execute('PRAGMA user_version').fetchone()[0])\nprint('tables:', [r[0] for r in conn.execute(\"SELECT name FROM sqlite_master WHERE type='table'\")])\nprint('rows:', conn.execute('SELECT COUNT(*) FROM entries').fetchone()[0])\nPY\nuser_version: 0\ntables: ['entries']\nrows: 214"
+    },
+    {
+     "role": "assistant",
+     "content": "Design: stamp the schema with PRAGMA user_version and migrate inside open_cache, since every caller already funnels through it. A stock 1.8 cache reads user_version 0 with the mtime-only entries table. The v2 migration runs in one transaction: ALTER TABLE entries ADD COLUMN content_hash TEXT (existing rows keep NULL in the new column and recompute lazily on their next build check, so the first 2.0 build costs one parse per content-changed page and later no-op builds are O(1)), then set user_version = 2. is_fresh becomes hash-first, falling back to the mtime columns only while the hash is still NULL. A cache stamped by a NEWER oakdoc (user_version above 2) is discarded and rebuilt with a loud warning — we never write into a schema we do not know. record() switches to explicit column names so the positional INSERT cannot resurface.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Upgrade-path verification",
+   "started_ts": 1737504000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before 2.0rc: show the migration on a real 1.8 cache, and what happens if someone points 1.8 code at a migrated file by accident."
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m pytest -q -k migration\n.......\n7 passed in 0.41s\n\n$ oakdoc build --strict\ncache: migrated schema 0 -> 2, 214 entries carried over\nbuild: 214 pages re-hashed on first pass\n$ oakdoc build --strict\ncache: 214 hits, 0 re-parsed, 0.2s total\n\n$ python - <<'PY'\nimport sqlite3\nconn = sqlite3.connect('scratch/cache.sqlite')\nconn.execute('INSERT OR REPLACE INTO entries VALUES (?, ?, ?)', ('a.md', 1.0, 'x'))\nPY\nsqlite3.OperationalError: table entries has 4 columns but 3 values were supplied"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified the upgrade matrix: a copied 1.8 cache migrates to user_version == 2 in one transaction with all 214 rows carried over; the first 2.0 build re-hashes every page and the second is a full cache-hit no-op; legacy-style positional inserts against a migrated file fail fast with an OperationalError instead of corrupting rows; and the v1-cache fixture suite passes 7/7. Changelog entry: '2.0 migrates 1.8 caches in place; caches from newer builds are rebuilt, not downgraded.'",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "That closes the upgrade-path review."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["PRAGMA user_version", "ALTER TABLE entries ADD COLUMN content_hash", "discarded and rebuilt"],
+   "why": "迁移设计只在这条消息里: open_cache 内用 PRAGMA user_version 标记版本, 单事务 ALTER TABLE entries ADD COLUMN content_hash, 哈希为 NULL 时回落 mtime, 更新版本的缓存被丢弃重建。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["user_version == 2", "v1-cache fixture"],
+   "why": "查询要求就地迁移旧缓存, 这条消息给出升级路径验证 (1.8 缓存迁到 user_version == 2、旧式写入快速失败、v1-cache fixture 套件通过), 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "CI builds never had a cache",
+   "started_ts": 1737331200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "If the cache is so effective, why do CI docs builds still take the full 40s? Is something in the cache layer broken there?"
+    },
+    {
+     "role": "tool",
+     "content": "$ env | grep OAKDOC\nOAKDOC_CACHE_DIR=/dev/shm/oakdoc-ci-cache\n$ df -h /dev/shm | tail -1\ntmpfs 32G 4.1G 28G 98%"
+    },
+    {
+     "role": "assistant",
+     "content": "Not a schema issue: CI runners get an ephemeral cache dir baked into the image, so every job starts cold by design. The 40s is full-build time, not invalidation churn. If we ever care, that is a remote-cache feature, separate ticket."
+    }
+   ],
+   "why": "同一缓存子系统的另一类现象 (CI 冷启动), 与 schema 迁移无关; 易与升级问题混淆但不含迁移设计事实。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "1.4 decision: hashing rejected as too slow",
+   "started_ts": 1730246400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For 1.4, should page validity key on a content digest instead of mtime? Branch switches keep burning build minutes."
+    },
+    {
+     "role": "assistant",
+     "content": "Measured on the corpus at the time: digesting every source page added about 40ms per page per build, so the idea was abandoned for 1.4 and we shipped mtime equality as good enough, with a note to revisit if checkout churn ever hurt. mtimes are also what the fingerprint pipeline already trusts."
+    }
+   ],
+   "why": "1.4 的旧决策记录, 明确当年放弃了内容校验; 词面覆盖 validity/content, 但它是被 2.0 迁移设计推翻的旧方案, 无任何版本化迁移内容。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Navtree grouping for the API reference",
+   "started_ts": 1737590400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The API reference section should group pages by module instead of listing them by release. Purely a navtree ordering change?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes: add a group_by key to section metadata and sort within groups; page weights still win inside a group. No cache implications since the nav output fingerprint already covers ordering."
+    }
+   ],
+   "why": "同仓库的导航树分组工作, 与缓存 schema 无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (open_cache 内用 PRAGMA user_version 做版本戳, 单事务执行 ALTER TABLE entries ADD COLUMN content_hash, 哈希为 NULL 时回落 mtime 列, 版本高于已知的缓存被 discarded and rebuilt) 和 E2 (验证: 1.8 缓存迁移到 user_version == 2、214 行全部保留、旧式位置参数写入快速失败、v1-cache fixture 套件 7/7 通过)。只返回 CI 冷启动现象或 d2 的旧 mtime 决策都不算答对。",
+ "annotation_rationale": "查询点名 mtime 失效与就地迁移诉求, 词面最强的是 d2 的旧哈希决策与 s1 开头的现象描述; 真正的迁移设计 (E1) 出现在读 schema 与检查存量缓存之后。d1 是同子系统的 CI 冷启动现象, d2 是被推翻的 1.4 决策, d3 是无关的导航分组工作。E1/E2 的关键事实 (PRAGMA user_version、content_hash 列、user_version == 2、v1-cache fixture) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

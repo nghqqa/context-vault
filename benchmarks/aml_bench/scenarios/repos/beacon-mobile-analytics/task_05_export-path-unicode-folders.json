@@ -1,0 +1,160 @@
+{
+ "task_slug": "export-path-unicode-folders",
+ "scenario": "file_path_encoding",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "Nightly exports for Café Finder and Zürich Transit are missing on the partner portal. exports/ holds two Café Finder folders that render identically in a terminal but du counts them separately, and one archive URL with %CC%81 in it 404s. Where does export/exporter.py decide folder names, and what did we change to stop the split?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Twin export folders and 404ing archive links",
+   "started_ts": 1737676800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Partner portal tickets: Café Finder and Zürich Transit nightly exports are missing. exports/ holds what looks like TWO Café Finder folders that render identically, du counts them separately, and one archive link 404s with a %CC%81 stuck in the middle of the path. Smells like a unicode mess in export/exporter.py — where do the folder names actually come from?"
+    },
+    {
+     "role": "assistant",
+     "content": "Let me dump the export tree with raw byte escapes first, then trace where folder names come from."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nimport os\nfor n in sorted(os.listdir(\"exports\")):\n    print(ascii(n), len(os.listdir(os.path.join(\"exports\", n))))\nPY\n'caf\\u00e9-finder' 31\n'cafe\\u0301-finder' 17\n'zu\\u0308rich-transit' 25\n'nordlys-weather' 22"
+    },
+    {
+     "role": "assistant",
+     "content": "Two café folders differ only by a combining character — one NFC, one NFD. Now the slug function and where each name enters the system."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -e \"def slug_for\" -e \"display_name\" export/exporter.py\n    37  def slug_for(app: dict) -> str:\n    38      name = app[\"display_name\"]\n    39      return \"-\".join(name.strip().casefold().split())\n    52      folder = os.path.join(\"exports\", slug_for(app))\n\n$ sqlite3 registry/app_registry.db \"SELECT app_id, display_name, source FROM apps WHERE app_id IN ('1af7c2','5b21aa')\"\n1af7c2|Café Finder|dashboard_ui\n5b21aa|Zürich Transit|dashboard_ui\n\n$ python - <<'PY'\nimport unicodedata, sqlite3\nrow = sqlite3.connect(\"registry/app_registry.db\").execute(\"SELECT display_name FROM apps WHERE app_id='1af7c2'\").fetchone()\nprint(ascii(row[0]), unicodedata.is_normalized(\"NFC\", row[0]))\nPY\n'Caf\\u00e9 Finder' True"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -E \"404\" /var/log/beacon/portal-access.log | tail -4\nGET /exports/cafe%CC%81-finder/20250124.csv.gz  404\nGET /exports/zu%CC%88rich-transit/20250124.csv.gz 404\nGET /exports/caf%C3%A9-finder/20250124.csv.gz   200\nGET /exports/z%C3%BCrich-transit/20250124.csv.gz  200\n\n$ du -sh exports/*finder*\n38M exports/café-finder\n21M exports/café-finder"
+    },
+    {
+     "role": "tool",
+     "content": "$ git log --oneline --until=2024-12-20 -3 -- export/exporter.py\ne4c1f9a exporter: read the app list from the registry instead of the partner feed (2.3.0)\n91ab7c0 exporter: nightly per-app archives\n\n$ git show e4c1f9a --stat | tail -3\n export/exporter.py | 14 +++++++-------\n 1 file changed, 7 insertions, 7 deletions"
+    },
+    {
+     "role": "assistant",
+     "content": "slug_for is normalization-blind: casefold keeps every combining character, so NFC and NFD spellings produce different folder names that render identically. The registry rows were typed in the dashboard UI (NFC), the pre-2.3.0 exporter pulled names from the partner feed (NFD — that is where the old café folder came from), and this morning's portal link builder reads the live feed too, hence NFD links 404ing against NFC-only folders."
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: exporter and portal both derive names from display_name, and their sources normalize differently — the dashboard UI stores NFC while the partner feed passes NFD (decomposed) through untouched, and slug_for keeps the combining characters. Café Finder ended up with two visually identical folders (feed-based runs wrote NFD, registry-based runs write NFC) with archives split across them, while portal links built from the feed spelling 404 against NFC folders. Fix: slug from the stable registry id — pure ascii, normalization-proof — for both folder and link names, NFC-normalize display names only at render time, and merge the split café folders in a one-time cleanup.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Unicode fixtures before the exporter build",
+   "started_ts": 1737849600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before the exporter 2.3.4 build ships, prove the unicode apps cannot split again."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -k export_unicode -q\n.....\n4 passed in 1.12s\n\n$ env -i PATH=/usr/bin:/bin python -m export.exporter --dry-run --apps 1af7c2,5b21aa\nwrote exports/1af7c2/20250126.csv.gz.dryrun\nwrote exports/5b21aa/20250126.csv.gz.dryrun"
+    },
+    {
+     "role": "assistant",
+     "content": "Unicode fixtures now cover NFC and NFD spellings of every partner name: both forms resolve to the same app_id folder and the same download link, and the suite passes on the export host with LC_ALL=C so no locale dependence is left.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Great, queue the build and the folder merge for tonight."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["NFD (decomposed)", "slug from the stable registry id", "two visually identical folders"],
+   "why": "查询问目录名从哪来、怎么修; 根因 (目录/链接都由 display_name 推导且来源归一化形态不同) 与被采用的修复 (改用稳定的 registry id 生成纯 ascii slug) 只在这条金标消息里, 藏在四段工具输出之后"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["same app_id folder", "LC_ALL=C"],
+   "why": "查询问'怎么阻止再次分裂'; 验证 (NFC/NFD 两种拼法落到同一目录, LC_ALL=C 下通过) 在第二个会话, 与 E1 分属不同会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Nordlys Weather export missing",
+   "started_ts": 1737504000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Nordlys Weather's export is missing from the portal too — same unicode bug?"
+    },
+    {
+     "role": "tool",
+     "content": "$ tail -3 /var/log/beacon/exporter.log\n2025-01-22 03:05:11 feed auth app=nordlys-weather status=401 token expired\n2025-01-22 03:05:12 wrote exports/nordlys-weather/manifest.json rows=0\n2025-01-22 03:05:12 archive skipped for nordlys-weather"
+    },
+    {
+     "role": "assistant",
+     "content": "Different cause: their feed token expired, so the exporter archived a zero-row manifest and skipped the CSV. Rotate the token and re-run tonight; nothing unicode-related here."
+    }
+   ],
+   "why": "症状同为'导出缺失', 但根因是 feed 令牌过期, 与路径编码和归一化完全无关"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "cp1252 transliteration attempt on the export host",
+   "started_ts": 1736035200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Last week's umlaut 404s — I set PYTHONUTF8=1 on the export host and ran a one-off script os.fsencode-ing folder names down to cp1252 and back. That should hold, right?"
+    },
+    {
+     "role": "assistant",
+     "content": "It held exactly one night: the transliteration folded accented letters into ascii lookalikes that no longer matched the portal links, and the twin folders kept growing. Reverted the script and the env var in exporter 2.3.2 — the folders were never a charset problem."
+    },
+    {
+     "role": "user",
+     "content": "OK, scratching that approach."
+    }
+   ],
+   "why": "同样针对乱码与 404 现象的尝试, 但字符集转写已被回滚并证伪, 未触及按 display_name 命名的根因"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "JDK 21 bump for the SDK CI image",
+   "started_ts": 1737936000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Infra chores: bump the SDK CI image from JDK 17 to 21 ahead of the 2.11 toolchain change?"
+    },
+    {
+     "role": "assistant",
+     "content": "Gradle wrapper 8.5 handles both; ktlint and detekt gates unchanged. Low risk, schedule it."
+    },
+    {
+     "role": "user",
+     "content": "Go ahead this week."
+    }
+   ],
+   "why": "同一仓库的无关工作 (构建环境), 与导出路径、编码、归一化无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（根因：导出目录与门户链接都由 display_name 推导，dashboard 存 NFC 而 partner feed 透传 NFD (decomposed)，slug_for 保留组合字符，导致两个视觉相同目录分裂、feed 拼法的链接对 NFC 目录 404；修复：slug from the stable registry id 生成纯 ascii 名字，渲染层才做 NFC 归一化，并一次性合并分裂目录）和 E2（验证：NFC/NFD 两种拼法都解析到 same app_id folder，且在 LC_ALL=C 下通过）。只返回 Nordlys 令牌过期或 cp1252 转写脚本都不算答对。",
+ "annotation_rationale": "查询引用了双目录与 %CC%81 的 404 现象，词面上最容易命中现象描述本身；首条金标位于四段工具输出之后且只占该会话约两成篇幅（tool_log_buried）。d1 是相似症状（导出缺失）的不同根因（令牌过期），d2 是已回滚的失败尝试，d3 是无关的构建环境工作；关键事实（NFD 透传、registry id slug、同一 app_id 目录）未出现在查询与任何干扰会话中。"
+}

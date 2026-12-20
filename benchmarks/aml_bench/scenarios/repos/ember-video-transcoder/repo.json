@@ -1,0 +1,19 @@
+{
+  "repo_id": "ember-video-transcoder",
+  "language": "en",
+  "domain": "video transcoding pipeline for a course platform: raw lecture recordings come in and leave as HLS renditions with posters and caption tracks",
+  "stack": ["Python 3.11", "FFmpeg 6", "Celery 5", "Redis 7", "pytest"],
+  "layout": {
+    "ingest/naming.py": "storage key building and safe filenames for uploaded recordings",
+    "transcoder/pipeline.py": "FFmpeg command assembly for the mezzanine-to-HLS transcode",
+    "transcoder/segmenter.py": "chunk concatenation, HLS segmentation and media playlist writing",
+    "transcoder/probe.py": "ffprobe invocation plus duration and stream parsing helpers",
+    "transcoder/thumbnails.py": "poster frame and preview sprite generation",
+    "subtitles/extract.py": "caption track extraction and SRT-to-VTT conversion",
+    "worker/celery_app.py": "Celery app setup, queue routing and retry policy",
+    "tests/test_probe.py": "unit tests for the duration and stream parsing helpers",
+    "tests/test_segmenter.py": "unit tests for the concat manifest writer",
+    "tests/test_thumbnails.py": "unit tests for poster grabbing"
+  },
+  "conventions": "All modules are typed and linted with ruff; every bug fix ships with a regression test under tests/ and a changelog line. Transcode changes are screened on a 12-recording sample corpus (three of them use Japanese and Korean course titles) before cutting a 3.2.x tag. Celery queues are split into transcode.hi for fresh uploads and transcode.lo for retranscodes, and the platform team keeps the prod worker image minimal so the ffprobe JSON path is not always available there."
+}

@@ -1,0 +1,136 @@
+{
+  "task_slug": "eta-chip-stale-memo",
+  "scenario": "same_name_different_module",
+  "task_type": "bug_fix",
+  "difficulty": "hard",
+  "difficulty_tags": ["same_name_different_module"],
+  "query": "The ETA chip on each shipment card freezes at whatever it showed when the dashboard loads - it never counts down, and once a van is past the stop it sticks at 0m for the rest of the shift. Server-side ETA math was already fixed months ago. What is freezing the chip on the dashboard side, and which formatEta is the card actually rendering?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "ETA chip frozen on RouteCard",
+      "started_ts": 1771286400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Dispatch says the ETA chip on the shipment cards is stuck - it shows the value from page load and never counts down; after the van passes the stop it pins at 0m until you reload the page. The websocket events are arriving, because the status pill updates live on the same card. We fixed the server ETA math last year, so I don't get why this is back."
+        },
+        {
+          "role": "assistant",
+          "content": "Status updating live but the chip frozen points at the render path for the chip itself. There are two things named `formatEta` in this repo - one in `src/tracker/eta.ts` on the server and a local helper inside `web/src/map/RouteCard.tsx` - so let me check which one the chip binds to and what it memoizes on."
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -rn \"formatEta\" src web --glob '!**/*.spec.*'\nsrc/tracker/eta.ts:31:export function formatEta(minutes: number): string {\nweb/src/map/RouteCard.tsx:58:function formatEta(mins: number): string {\nweb/src/map/RouteCard.tsx:77:  const etaLabel = useMemo(() => formatEta(etaMinutes), [shipment.id]);\n\n$ sed -n '54,63p' web/src/map/RouteCard.tsx\n  54  // local copy: the chip design differs from the server string format\n  58  function formatEta(mins: number): string {\n  59    if (!Number.isFinite(mins)) return '--';\n  60    const m = Math.max(0, Math.round(mins));\n  61    return m === 0 ? '0m' : m + 'm';\n  62  }"
+        },
+        {
+          "role": "assistant",
+          "content": "Found it: the chip renders the card's local `formatEta` in `RouteCard.tsx`, not the server helper, and the `useMemo` wrapping it lists `shipment.id` in the dependency array instead of `etaMinutes` - the formatted string is computed once per mounted card and reused on every websocket tick, so the countdown never re-renders. The `Math.max(0, ...)` clamp inside the local helper then keeps a late shipment pinned at 0m forever once the frozen value crosses zero. The old `eta.ts` fix (a unit mismatch) touched the server-side function only and never ran for the chip. Fix: memo on `etaMinutes` and keep the clamp, which is correct for display.",
+          "evidence_id": "E1"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Memo dependency fix verified",
+      "started_ts": 1771459200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Makes sense - ship it. Anything guarding us from another silent freeze like this?"
+        },
+        {
+          "role": "assistant",
+          "content": "Changed the dependency array to `[etaMinutes]` and added a vitest repro that mounts RouteCard.tsx with a ticking eta prop: with the dependency array fix the chip re-formats on every tick and the late-shipment case shows the clamped value instead of freezing, so the regression case passes. Also left a comment on the server `formatEta` warning that a same-named local helper exists on the card.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Good, that comment will save the next person."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["local `formatEta` in `RouteCard.tsx`", "lists `shipment.id` in the dependency array", "pinned at 0m forever"],
+      "why": "同名函数有两个实现, 金标明确卡片渲染的是 RouteCard.tsx 的本地副本, 且 useMemo 依赖数组误用 shipment.id 才是冻结根因; 去年 eta.ts 的修复与此无关"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["dependency array fix", "chip re-formats on every tick"],
+      "why": "查询问'什么在冻结 chip', 这条消息给出修复落点与回归验证, 与 E1 分属两个会话"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "same_api_other_module",
+      "session_id": "d1",
+      "title": "formatEta unit mismatch on the server",
+      "started_ts": 1763932800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Portal ETA strings look like '93312m' - obviously seconds formatted as minutes. This broke after the eta refactor last week."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '24,34p' src/tracker/eta.ts\n  24  // refactor regression: etaToStopMs now returns ms, was minutes\n  25  const rawMinutes = etaToStopMs(shipment);\n  28  export function formatEta(minutes: number): string {\n  29    return `${minutes}m`;\n  30  }\n\n$ grep -rn \"formatEta(\" src --glob '!**/*.spec.*'\nsrc/tracker/eta.ts:44:  return formatEta(rawMinutes);\nsrc/api/webhooks.ts:212:  statusLine = `ETA ${formatEta(etaMinutes)} at stop`;"
+        },
+        {
+          "role": "assistant",
+          "content": "The November refactor made etaToStopMs return milliseconds but the call site still fed the value straight into `formatEta` as minutes; dividing by 60000 at the call site in src/tracker/eta.ts fixed the portal strings. Note this helper is server-side only (webhook status lines and the digest) - the dashboard chip formats its own number client-side, so this fix cannot touch the card."
+        }
+      ],
+      "why": "与金标使用同名标识符 formatEta 但在另一个模块 (src/tracker/eta.ts); 它是真实发生过的服务端单位修复, 词面对查询极有迷惑性, 然而卡片渲染的是客户端本地副本, 修这里无效"
+    },
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d2",
+      "title": "Chips frozen fleet-wide after the deploy",
+      "started_ts": 1765411200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Around the 14:00 deploy every ETA chip on the board froze for roughly two minutes, then all snapped to correct values at once. Same frozen-chip smell as the ticket I just filed?"
+        },
+        {
+          "role": "tool",
+          "content": "$ kubectl logs deploy/dispatch-web --since=3h | grep -iE 'resubscribe|closed' | tail -5\nws closed code=1006\nresubscribe shipment-status ok\nresubscribe eta-stream FAILED topic-gone\nresubscribe eta-stream ok retry=2\nresubscribe shipment-status ok"
+        },
+        {
+          "role": "assistant",
+          "content": "Different layer: the eta-stream topic name is rebuilt per deploy, so the first resubscribe after the deploy hit a gone topic and every chip displayed the last cached value until the retry landed. The card component itself re-rendered fine the whole window - no per-card state involved. Fixed by subscribing from the server-pushed topic list instead of a hardcoded name."
+        }
+      ],
+      "why": "同样是'chip 冻结'的相似症状, 但那是部署后订阅 topic 失效的短暂整板冻结, 与单卡 memo 依赖错误无关"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Keyboard focus ring on card actions",
+      "started_ts": 1771891200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "A11y audit came back: the call-driver and open-POD buttons on RouteCard.tsx have no visible keyboard focus ring."
+        },
+        {
+          "role": "assistant",
+          "content": "Added the shared focus-visible ring token to those actions and kept tab order matching the visual order. Pure styling - no data flow or memo changes on the card."
+        },
+        {
+          "role": "user",
+          "content": "Ship it with Thursday's train."
+        }
+      ],
+      "why": "同仓库的无关工作 (无障碍焦点样式), 与 ETA 计算或渲染冻结毫无交集"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（chip 用的是 web/src/map/RouteCard.tsx 里的本地 formatEta, 而包裹它的 useMemo 依赖数组写的是 shipment.id 而不是 etaMinutes, 字符串只在挂载时算一次, 叠加本地 helper 的 Math.max(0,...) 截断导致迟到件永远钉在 0m; 去年 eta.ts 的修复是服务端单位错位, 与此无关）和 E2（验证: 依赖数组改为 [etaMinutes] 后 vitest 复现用例通过, chip 逐 tick 刷新）。返回 d1 的 formatEta 单位修复会修错层。",
+  "annotation_rationale": "查询同时点名 formatEta 与'服务端已修过', 因此词面最像答案的是 d1 - 同名函数在 src/tracker/eta.ts 的历史单位修复 (same_api_other_module); 但卡片渲染的是本地副本, 金标给出同名不同模块的分辨依据与真正的 memo 依赖根因。d2 是部署后订阅失效导致整板冻结的相似症状, d3 是无障碍焦点无关工作。关键事实 (依赖数组 shipment.id、本地 formatEta in RouteCard.tsx) 不出现在查询与任何干扰里。"
+}

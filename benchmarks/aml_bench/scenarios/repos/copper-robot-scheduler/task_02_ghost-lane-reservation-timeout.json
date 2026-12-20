@@ -1,0 +1,148 @@
+{
+ "task_slug": "ghost-lane-reservation-timeout",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "Twice a day dispatch wedges with `TimeoutError: lane reservation not granted within 5000 ms` thrown from scheduler/reservation.py, but when someone walks over, the lane is physically empty. A scheduler restart always clears it, and it survived last week's lease-renewal patch. What is actually leaving lanes stuck, and which fix passed the regression suite?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Traceback triage for the stuck lane leases",
+   "started_ts": 1763961600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "CU-301, and ops is escalating — two wedges today alone:\n\nTimeoutError: lane reservation not granted within 5000 ms\n  File \"scheduler/reservation.py\", line 132, in acquire_lanes\n    lease = await asyncio.wait_for(grant(res), timeout=5.0)\n\nBoth hits came right after the WMS re-sent an order update while the robot was mid-transit, so route recompute was in play. A human with a tablet confirms the lane was physically empty. A scheduler restart clears it every time. It also survived last week's lease-renewal patch, so please don't just blame that."
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the acquire and release paths plus what route recompute does to existing leases before forming a hypothesis."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '104,150p' scheduler/reservation.py\nasync def acquire_lanes(robot, lanes):\n    for lane in lanes:\n        res = _reservations[lane]\n        try:\n            lease = await asyncio.wait_for(grant(res), timeout=5.0)\n        except asyncio.TimeoutError:\n            raise TimeoutError('lane reservation not granted within 5000 ms') from None\n        _held.setdefault(robot.id, set()).add(lease.lease_id)\n\nasync def route_recompute(robot, new_route):\n    asyncio.create_task(release_route_lanes(robot))\n    for lane in new_route.lanes:\n        await acquire_lanes(robot, [lane])\n\nasync def release_route_lanes(robot):\n    for lease_id in _held.pop(robot.id, set()):\n        await revoke(lease_id)\n\n$ grep -n 'create_task' scheduler/*.py\nreservation.py:118:    asyncio.create_task(release_route_lanes(robot))"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql \"$SCHED_DSN\" -c \"select lane, lease_id, robot_id, granted_at from lane_leases where released_at is null order by granted_at desc limit 4;\"\n lane |      lease_id       | robot_id |         granted_at\n------+---------------------+----------+------------------------------\n B2   | 9f21c802            |          | 2025-11-24 09:41:03.112+00\n A1   | 77ab04d1            |          | 2025-11-24 09:41:02.874+00\n(2 rows)\n\n$ grep 'recompute robot=R-17' logs/dispatch.log | tail -2\n09:41:02.901 recompute robot=R-17 old=[A1,B2] new=[B2,C1]\n09:41:03.406 recompute robot=R-17 old=[A1,B2] new=[B2,C1]"
+    },
+    {
+     "role": "assistant",
+     "content": "The duplicate recompute half a second apart matches the WMS double-send. My first suspicion is the renewal patch racing the grant — let me check the current tests before touching anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_reservation.py -q\n............                                            [100%]\n12 passed in 0.38s"
+    },
+    {
+     "role": "assistant",
+     "content": "Renewal is exonerated: the suite covers renewal-versus-grant and is green. Reproducing the double-recompute path directly instead of guessing."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nimport asyncio\nfrom scheduler import reservation as r\n\nasync def main():\n    await r.route_recompute(robot('R-17'), route(['A1', 'B2']))\n    await asyncio.sleep(0)\n    await r.route_recompute(robot('R-17'), route(['B2', 'C1']))\n    await asyncio.sleep(0.2)\n    print('unreleased:', sorted(r.unreleased_leases()))\n\nasyncio.run(main())\nPY\nTask exception was never retrieved\nReservationNotFound: lease 77ab04d1 was already superseded\nunreleased: ['B2']"
+    },
+    {
+     "role": "assistant",
+     "content": "Renewal is exonerated — the failure is in how recompute lets go of lanes. route_recompute fires release_route_lanes as a fire-and-forget asyncio.create_task and never awaits it. With two WMS updates back to back, two release tasks race over the same robot: the loser calls revoke() on a lease that was already superseded, revoke raises ReservationNotFound, and because the task is unobserved the exception dies quietly — every lease after it in the loop is never revoked, so orphan lane leases sit open with no live holder until a restart sweeps them. That is exactly the B2 row we saw. Fix, no schema change: (1) release_route_lanes treats ReservationNotFound as success, since an already-superseded lease needs no revoke; (2) route_recompute awaits the release before acquiring the new lanes so release and acquire can no longer interleave; (3) a regression test locks in the double-update sequence.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Regression tests for the double-recompute fix",
+   "started_ts": 1764307200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ship it with a test that would have caught this. Ops will not accept another restart ritual."
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: tests/test_reservation.py gained test_double_recompute_releases_no_orphans — two recomputes 40 ms apart, asserts zero unreleased leases afterwards and both routes granted — and test_release_is_idempotent — revoking an already-superseded lease twice completes without raising. Both new tests fail on the old code and pass on the fix; the full module suite is green. The overnight dockyard soak ran with zero scheduler restarts, so 1.7.5 can ship.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_reservation.py -k 'double or idempotent' -v\ntest_double_recompute_releases_no_orphans PASSED           [ 50%]\ntest_release_is_idempotent PASSED                          [100%]\n2 passed in 0.14s\n\n$ pytest tests/test_reservation.py -q\n............                                            [100%]\n14 passed in 0.41s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["fire-and-forget", "ReservationNotFound", "treats ReservationNotFound as success"],
+   "why": "根因 (route_recompute 用 fire-and-forget create_task 释放且从不等待, 两个释放任务竞争时 revoke 抛 ReservationNotFound 被静默吞掉, 余下租约永不回收) 与被采纳的修复 (把 ReservationNotFound 当成功、先 await 释放再获取新 lane) 只在这条消息里。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["test_double_recompute_releases_no_orphans", "two recomputes 40 ms apart"],
+   "why": "查询问'哪个修复通过了回归', 这条消息给出两个回归用例名与触发序列 (40 ms 间隔的两次 recompute), 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "July stopgap: TTL sweeper force-releasing old leases",
+   "started_ts": 1753440000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Same signature as this morning: TimeoutError: lane reservation not granted within 5000 ms on lane A4, and the lane is empty when we walk there. While someone roots it properly, can we put in a sweeper that force-releases any lease older than 45 seconds? LANE_LEASE_TTL env, runs every minute."
+    },
+    {
+     "role": "assistant",
+     "content": "Shipped the TTL sweeper in 1.5.3 as a stopgap. Update: we reverted it two days later — it freed lanes under legitimately slow robots in the freezer aisle twice in one shift and nearly caused a head-on. Abandoned until the real release path is understood; the sweeper code is gone from main and the incident is written up."
+    }
+   ],
+   "why": "与查询同一报错文案、同一文件的旧应急方案 (TTL 强制释放), 已因误释放慢机器人被回滚废弃; 与真正的'未等待的释放任务竞争'根因无关。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Lane C1 held by an E-stopped robot",
+   "started_ts": 1763500800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Lane C1 shows 'occupied' but it is physically clear — third time this week. Before you say it is the same old lease bug: the board shows R-07 sitting mid-lane in that lane since 06:40."
+    },
+    {
+     "role": "tool",
+     "content": "$ ros2 topic echo /fleet/robot_state --once\nrobot: R-07  mode: ESTOP  last_heartbeat: 06:41:22  now: 09:12:07\n$ grep 'R-07' logs/scheduler.log | tail -3\n06:41:22 heartbeat timeout robot=R-07 (last msg 06:41:22)\n06:41:25 lease C1 retained owner=R-07 (no telemetry veto configured)\n09:12:07 lane C1 grant denied to R-12 (active lease)"
+    },
+    {
+     "role": "assistant",
+     "content": "Different failure: R-07 hit E-stop and stopped broadcasting, but nothing told the scheduler its leases were dead, so C1 stayed leased to a parked robot. Fix went into the bridge layer: a telemetry watchdog marks a robot offline after 10 s of silence and drains its leases into maintenance. The release path in reservation.py was never implicated here."
+    }
+   ],
+   "why": "相似表象 (lane 显示占用但物理为空), 根因是 E 停机器人失去心跳后租约未被桥接层回收, 属看门狗问题; 不涉及释放任务竞争或幂等化。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Wait-for graph snapshots for the ops review",
+   "started_ts": 1763587200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the ops review I want the wait-for graph as a picture: which robot is blocked on which lane holder, refreshed nightly."
+    },
+    {
+     "role": "assistant",
+     "content": "Added a nightly export in scheduler/deadlock.py: serializes the wait-for graph to graphviz, drops the PNG next to the metrics, and exposes deadlock_cycles_total so we can alert on non-zero cycles. Pure observability, no dispatch changes."
+    }
+   ],
+   "why": "同仓库的观测性工作 (死锁等待图导出), 与 lane 租约的释放路径无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 根因是 route_recompute 把 release_route_lanes 当 fire-and-forget create_task 从不等待, 两次 WMS 更新让两个释放任务竞争, 输家对已被取代的租约 revoke 抛 ReservationNotFound 且异常被静默吞掉, 余下 lane 租约成为无主孤儿直到重启; 修复是 treats ReservationNotFound as success (幂等释放) 并在获取新 lane 前 await 释放; 以及 E2: 回归验证在 tests/test_reservation.py (test_double_recompute_releases_no_orphans 用 40 ms 间隔的两次 recompute)。只返回报错原文、7 月的 TTL sweeper 旧方案或 E 停看门狗解释都不算答对。",
+ "annotation_rationale": "查询复述了报错原文并提到 lease-renewal patch 之后仍复现, 词面最强的是 s1 开头的报错与 d1 的 TTL 旧方案; 真正的答案 E1 出现在两次工具取证、一次错误假设 (续约竞争, 被测试排除) 和一次失败复现之后。d2 是相似表象 (lane 占用但物理为空) 的不同根因, d3 是无关的观测性工作。金标独有关键事实 (fire-and-forget、ReservationNotFound、幂等释放、test_double_recompute_releases_no_orphans、two recomputes 40 ms apart) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

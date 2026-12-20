@@ -1,0 +1,144 @@
+{
+  "task_slug": "tunnel-trail-out-of-order",
+  "scenario": "cross_session_experience",
+  "task_type": "bug_fix",
+  "difficulty": "hard",
+  "difficulty_tags": ["multi_session_evidence"],
+  "query": "After the two vans came back out of the dead zone by the harbor tunnel, their trail polylines on the dispatch map zigzag back and forth across the depot yard before settling a few minutes later. The raw ping rows all look sane. What made the drawn trail out of order, and what change finally stopped it?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Zigzag van trails after the harbor tunnel outage",
+      "started_ts": 1767916800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Ops flagged this this morning: van 7 and van 12 came out of the harbor tunnel dead zone around 08:52 and their trails on the dispatch map drew zigzag lines back and forth across the depot yard before settling. I pulled the ping rows for van 7 and the coordinates all sit on the road, nothing crazy. Dispatchers keep screenshotting it. Where do we even start?"
+        },
+        {
+          "role": "assistant",
+          "content": "The trail is rendered from stored rows, so let me check how the ingest path writes them and in what order the trail query returns them."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '28,40p' src/ingest/ping-ingestor.ts\n  28  export async function ingestBatch(pings: PingPayload[]) {\n  29    const rows = pings.map((p) => ({\n  30      deviceId: p.device_id,\n  31      recordedAt: new Date(p.ts),\n  32      ingestedAt: new Date(),\n  33      geom: sql`SRID=4326;POINT(${p.lon} ${p.lat})`,\n  34    }));\n  35    // chunked insert; conflict target keeps one row per device + arrival second\n  36    await db.insert(pingRows).values(rows).onConflictDoNothing();\n  37  }\n\n$ psql merit_track -c \"select recorded_at, ingested_at from pings where device_id='van-7' and ingested_at > '08:52:00' order by ingested_at limit 6\"\n recorded_at | ingested_at\n 08:52:03    | 08:52:03\n 08:49:30    | 08:52:09\n 08:44:19    | 08:52:10\n 08:47:55    | 08:52:10\n 08:41:02    | 08:52:11\n 08:46:08    | 08:52:11"
+        },
+        {
+          "role": "assistant",
+          "content": "That output looks telling: rows are written in arrival order, and during the outage the van keeps queueing locally, so when connectivity returns the stored GPS timestamps jump backwards while the arrival column climbs."
+        },
+        {
+          "role": "tool",
+          "content": "$ psql merit_track -c \"with r as (select recorded_at, lag(recorded_at) over (order by ingested_at) as prev from pings where device_id='van-7' and ingested_at > '08:52:00') select count(*) filter (where recorded_at < prev) as inversions, count(*) as total from r\"\n inversions | total\n        187 |   214\n\n$ psql merit_track -c \"select count(*) from pings where device_id='van-12' and ingested_at > '08:52:00'\"\n count\n   198"
+        },
+        {
+          "role": "assistant",
+          "content": "Root cause confirmed: `src/ingest/ping-ingestor.ts` persists pings in arrival order and the trail endpoint hands rows over in insertion order, so when a van replays its queued backlog after a connectivity blip the polyline gets drawn with GPS time running backwards - that is the zigzag. The payloads were never corrupt; ordering is the entire bug. Direction agreed with ops: reorder per device on GPS time before the PostGIS write instead of patching the frontend.",
+          "evidence_id": "E1"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Watermark reorder buffer ships",
+      "started_ts": 1768176000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Whatever we ship, live tracking can't lag more than a minute or two, and dispatchers want the trail to behave during a replay, not just after it settles."
+        },
+        {
+          "role": "assistant",
+          "content": "Landed `src/ingest/reorder-buffer.ts`: each device gets a small in-memory buffer that holds pings until a 90-second watermark passes, then flushes them sorted by `recorded_at` into the existing batch insert; stragglers that arrive after the watermark are appended individually, and the trail query now orders its window by GPS time as a belt-and-braces guard. Verified by replaying the tunnel capture through the real ingest endpoint: zero inverted segments in the rendered trail and the added delay at p95 is 1.8 s, well inside the freshness SLO.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Good. Note the replay numbers in the handoff doc and ship it with the weekly release."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["persists pings in arrival order", "replays its queued backlog", "GPS time running backwards"],
+      "why": "根因 (按到达顺序持久化 + 断网恢复后回放积压导致 GPS 时间倒退) 只在这条结论消息里给出完整因果链"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["90-second watermark", "flushes them sorted by `recorded_at`", "zero inverted segments"],
+      "why": "最终采用的修复 (每设备 90 秒水位缓冲、按 recorded_at 排序落库) 与回放验证数字 (零倒置段) 在另一个会话, 必须跨会话才能答全"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "Straight jump line after the contracts rename",
+      "started_ts": 1764806400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Since this morning's dispatch-web deploy, one van draws a single straight jump line from the depot all the way to a suburb 20 km away, then continues normally from there. Not a zigzag, just one jump. Anyone else seeing it?"
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '38,50p' web/src/map/TrailOverlay.tsx\n  38  type Props = { points: TrailPoint[] };\n  42  // TrailPoint renamed its fields in @ferry/contracts@3.2\n  43  const positions = points.map((p) => [p.lat, p.lon] as [number, number]);\n  47  <Polyline positions={positions} pathOptions={{ color: '#2563eb' }} />\n\n$ node -p \"require('@ferry/contracts/package.json').version\"\n3.2.1"
+        },
+        {
+          "role": "assistant",
+          "content": "Not an ordering problem: the contracts package renamed the coordinate fields, and this mapper still built positions positionally, so the first point after the rename carried swapped values and the polyline leapt to the suburb and back. Fixed by reading named `{ lat, lon }` fields instead of the tuple; the jump was gone in the next deploy. Row ordering was never involved."
+        }
+      ],
+      "why": "同样是轨迹在地图上画错的历史视觉症状, 但根因是前端坐标字段交换, 与 ping 写入顺序无关, 不含水水位缓冲等修复事实"
+    },
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d2",
+      "title": "Ingest 429 storm after the bypass outage",
+      "started_ts": 1766016000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Related but maybe separate: right after the bypass cell outage, ingest started rejecting whole batches and the devices kept re-sending them; p99 on the ingest route spiked."
+        },
+        {
+          "role": "tool",
+          "content": "$ kubectl logs deploy/ping-ingest --since=30m | grep -c ' 429 '\n18412\n\n$ grep -n 'MAX_BATCH\\|RATE_' src/ingest/ping-ingestor.ts\n  18  export const MAX_BATCH = 200;\n  19  export const RATE_LIMIT_PER_MIN = 30; // per device"
+        },
+        {
+          "role": "assistant",
+          "content": "The retrying devices fired one request per buffered window and tripped the per-device limit, so accepted throughput collapsed; raised RATE_LIMIT_PER_MIN with client-side jitter and MAX_BATCH to 500 and the rejections stopped. That was admission control - it says nothing about the order rows land in once accepted."
+        }
+      ],
+      "why": "同一摄入子系统的另一个问题 (断网后的 429 重试风暴与限流), 与轨迹乱序的根因和修复无关"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Smooth the ETA feed for the SMS digest",
+      "started_ts": 1768867200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The SMS digest ETA jumps around minute to minute and drivers complain. Can we calm it without touching the live endpoints?"
+        },
+        {
+          "role": "assistant",
+          "content": "Added `smoothEta` in src/tracker/eta.ts - an exponential moving average over the last three pings, alpha 0.4 - used only by the digest path; the live ETA stays raw. No ingest or storage changes."
+        },
+        {
+          "role": "user",
+          "content": "Good enough for the weekly digest."
+        }
+      ],
+      "why": "同仓库的无关工作 (摘要短信的 ETA 平滑), 与轨迹绘制、ping 顺序完全不相干"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因: ping-ingestor.ts 按到达顺序持久化 ping, 断网恢复后设备回放积压队列使 recorded_at 倒退, 轨迹按插入序绘制而锯齿, 数据本身没坏）和 E2（修复: 新增 src/ingest/reorder-buffer.ts, 每设备 90 秒水位缓冲后按 recorded_at 排序落库, 并用隧道捕获回放实测零倒置段、p95 延迟 1.8s）。只返回前端坐标交换旧案或 429 限流旧案都不算答对。",
+  "annotation_rationale": "查询只描述锯齿现象与隧道断网场景, 词面命中的是报障描述与两个相似旧干扰; 根因结论出现在 s1 的数据库倒置统计之后, 最终修复与验证数字只在 s2, 金标必须跨两个会话。d1 是上周前端坐标交换的相似视觉症状, d2 是同摄入子系统的 429 限流问题, d3 是 ETA 平滑的无关工作; 三者都不含水位/到达顺序这些金标独有事实。"
+}

@@ -1,0 +1,136 @@
+{
+ "task_slug": "audit-typed-columns-online-backfill",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": ["multi_session_evidence"],
+ "query": "Compliance needs audit lookups filtered by principal and action; today those queries run json_extract over audit_events.payload and scan the whole table - 40+ seconds on the prod database with ~38M rows. We need typed columns plus an index, but bastiond must stay live during the backfill, and if the migration dies halfway it must resume instead of restarting. The runner in internal/db/migrate.go keys everything off PRAGMA user_version. How should we structure this migration?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Typed audit columns with an online backfill",
+   "started_ts": 1757325600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The quarterly access review query took 52 minutes last night - it is three json_extract full scans over audit_events on a ~38M row database. Compliance wants principal, action and secret_path as real indexed columns. Two hard constraints from ops: bastiond keeps serving grants and renewals while the backfill runs, and the job must resume from where it stopped if the box dies mid-migration - we have been burned by that before. internal/db/migrate.go drives all schema changes today."
+    },
+    {
+     "role": "assistant",
+     "content": "A 38M-row backfill on a live broker is a batching and crash-consistency problem more than a DDL problem. Let me look at the runner's contract and the audit schema before designing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '18,60p' internal/db/migrate.go\ntype Migration struct {\n  Version  int\n  Name     string\n  Up       []string\n  Backfill func(ctx context.Context, db *sql.DB, log func(string)) error\n}\nvar registry = []Migration{\n  {Version: 6, Name: \"lease_renewal_tokens\", Up: []string{\n    \"ALTER TABLE leases ADD COLUMN renewal_token_hash TEXT NOT NULL DEFAULT ''\"}},\n  {Version: 7, Name: \"lease_history_split\", Up: []string{\n    \"CREATE TABLE lease_history AS SELECT id, path, revoked_at, reason FROM leases WHERE revoked_at IS NOT NULL\"}},\n  {Version: 8, Name: \"audit_payload_gzip\", Up: []string{\n    \"ALTER TABLE audit_events ADD COLUMN payload_gzip INTEGER NOT NULL DEFAULT 0\"}},\n}\nfunc Run(ctx context.Context, db *sql.DB) error {\n  var current int\n  if err := db.QueryRowContext(ctx, \"PRAGMA user_version\").Scan(&current); err != nil {\n    return err\n  }\n  for _, m := range registry {\n    if m.Version <= current { continue }\n    if err := applyOne(ctx, db, m); err != nil {\n      return fmt.Errorf(\"migration %d (%s): %w\", m.Version, m.Name, err)\n    }\n  }\n  return nil\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 /var/lib/bastion/state.db '.schema audit_events'\nCREATE TABLE audit_events (\n  id          INTEGER PRIMARY KEY,\n  occurred_at INTEGER NOT NULL,\n  payload     BLOB NOT NULL\n);\nCREATE INDEX idx_audit_occurred ON audit_events(occurred_at);\n$ sqlite3 /var/lib/bastion/state.db 'SELECT COUNT(*) FROM audit_events;'\n37912006\n$ time bastionctl audit query --principal svc/deploy-bot --action read --limit 50 > /dev/null\nreal    0m41.7s"
+    },
+    {
+     "role": "assistant",
+     "content": "Design for migration version 9 in three stages. Stage 1: ALTER TABLE adds nullable principal, action and secret_path columns - an instant metadata change, no table rewrite. Stage 2: a registered Backfill step walks audit_events by rowid in batches of 10,000 rows per transaction, fills the typed columns, and records the highest finished rowid in audit_backfill_progress; on restart the runner skips everything below the marker, so a crash mid-backfill resumes instead of restarting. Stage 3: create the (principal, action, secret_path) index, and bump user_version to 9 only after the final batch commits. Every transaction stays small, so bastiond serves grants and renewals throughout without long write locks.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Crash-resume proof for the backfill",
+   "started_ts": 1757415600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops wants proof before this touches prod: kill the backfill mid-flight and show it picks up where it stopped, and show grants stay fast while it runs."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./internal/db/ -run TestBackfillResume -count=1 -v\n=== RUN   TestBackfillResume\n    migrate_test.go:88: seeded 250,000 audit rows (typed columns null)\n    migrate_test.go:94: SIGKILL to the backfill worker after batch 14 of 25\n    migrate_test.go:101: restart: marker read, resumed at batch 15/25\n    migrate_test.go:108: coverage 250,000/250,000 rows backfilled, 0 double-writes\n--- PASS: TestBackfillResume (3.41s)\nPASS\nok      internal/db 3.52s\n$ go test ./internal/audit/ -run TestQueryUnderBackfill -count=1\nok      internal/audit 1.12s\n# load harness note: concurrent grant/renew against the 38M-row dry run\n# p99 grant 4.2 ms / renew 3.8 ms, zero SQLITE_BUSY surfaced to callers"
+    },
+    {
+     "role": "assistant",
+     "content": "Proof attached: the worker killed with SIGKILL after batch 14 restarted and resumed at batch 15 from the progress marker with zero double-writes and full row coverage afterwards, and under a concurrent grant/renew load p99 stayed at 4.2 ms with no busy errors surfaced to callers - the broker never felt the backfill. The final index build ran about three minutes with WAL readers unaffected. Cleared for Thursday's train.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good - schedule it for Thursday and note the resume proof in the changelog entry."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["batches of 10,000 rows per transaction", "audit_backfill_progress", "after the final batch commits", "user_version to 9"],
+   "why": "The adopted design (rowid-ordered batched backfill with a resumable marker, index last, version bump only at the end) appears only in this message, after the runner and schema reads."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["resumed at batch 15", "p99 stayed at 4.2 ms"],
+   "why": "The query demands crash-resume and liveness; this later session carries the kill-and-resume proof and the latency measurement."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "The 0003 one-shot rebuild outage",
+   "started_ts": 1739613600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before you design the audit change, read the postmortem for the old leases rebuild: migration 0003 did CREATE TABLE, INSERT SELECT and rename inside one transaction, and bastiond froze for nine minutes - grant RPCs piled up and three callers started retry storms against us."
+    },
+    {
+     "role": "assistant",
+     "content": "That incident is why the runner got its current shape: one transaction per statement, and anything heavy belongs outside Up. The one-shot rebuild pattern was abandoned and superseded by incremental migrations - whatever we do for audit_events has to be restartable from day one, not bolted on afterwards."
+    }
+   ],
+   "why": "The 0003 rebuild is the retired anti-pattern behind the runner's design; lexically close (migration, transaction) but it is the failure the new design must avoid."
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Slow export was a missing date index",
+   "started_ts": 1755680400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Same compliance team, related complaint: their monthly audit export filtered by date range took 20 minutes, and someone blamed the payload blob again. Is the blob the problem there too?"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 /var/lib/bastion/state.db \"EXPLAIN QUERY PLAN SELECT id, payload FROM audit_events WHERE occurred_at BETWEEN 1754006400 AND 1754092800;\"\nSCAN audit_events\n$ sqlite3 /var/lib/bastion/state.db \"CREATE INDEX idx_audit_occurred ON audit_events(occurred_at);\"\n$ time bastionctl audit export --since 2025-08-01 --until 2025-08-02 | wc -l\n412033\nreal    0m6.3s"
+    },
+    {
+     "role": "assistant",
+     "content": "Different query shape, different fix: that export filtered on occurred_at with no index, so a plain index dropped it from 20 minutes to 6 seconds - no schema change, no backfill. The principal/action scans are a different shape entirely and still need the typed-column work with the online backfill."
+    }
+   ],
+   "why": "A similar slow-audit symptom caused by a missing date index and fixed with one index; no typed columns or resumable backfill involved."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Audit JSONL spool disk pressure",
+   "started_ts": 1757926800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The audit JSONL spools on the brokers are eating disk - 14 GiB per pod per week. Can the shipper compress or trim locally?"
+    },
+    {
+     "role": "assistant",
+     "content": "Uploaded archives already gzip on the object store; the local spool is the hog. Cap the spool at 2 GiB with upload-then-truncate and drop the local retention window from 30 to 14 days once compliance signs off. Pure pipeline change - no schema work, no broker downtime."
+    }
+   ],
+   "why": "Storage retention tuning on the shipping pipeline, unrelated to table schema or migrations."
+  }
+ ],
+ "expected_evidence": "Retrieval must return E1 (version 9 adds nullable typed columns, backfills by rowid in batches of 10,000 rows per transaction, records progress in audit_backfill_progress so a crash resumes, creates the index and bumps user_version to 9 only after the final batch commits) and E2 (SIGKILL mid-backfill resumed at batch 15 with no double-writes, and p99 stayed at 4.2 ms under concurrent load). The 0003 one-shot rebuild or the date-index fix is not the answer.",
+ "annotation_rationale": "The query quotes the scan cost and the liveness and resume constraints, which matches the incident framing and, lexically, the old rebuild story; the design lands after two file reads, and its proof sits in a second session. The date-index distractor is the same compliance team's different slow query with a one-index fix, and the spool tuning is unrelated. The batch size, the marker table, the ordering of the version bump and the measured resume and latency numbers are delta facts exclusive to the gold messages."
+}

@@ -1,0 +1,122 @@
+{
+ "task_slug": "flaky-escalate-time-assert",
+ "scenario": "unit_test_regression",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "CI 上 tests/test_ticket_flow.py 的 test_auto_escalate_overdue 十次里挂两三次，本地从来没挂过，报的是 AssertionError: 3594 != 3600。是不是这条用例写得不稳定？帮我看下。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "超时升级用例在 CI 偶发失败",
+   "started_ts": 1796799600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "流水线又红了，还是那条超时升级的用例，本地怎么跑都是绿的。上周红过一次，当时以为是环境抖动重启了流水线，这周连续三次都是同一条断言，而且报的数值每次不太一样，3594、3591 都见过。先判断是用例不稳还是业务代码真有问题，别上来就改断言。"
+    },
+    {
+     "role": "tool",
+     "content": "__________________________ test_auto_escalate_overdue __________________________\ntests/test_ticket_flow.py:208: in test_auto_escalate_overdue\n    assert remaining == 3600\nE   AssertionError: assert 3594 == 3600\nE    +  where 3594 = sla_remaining(tkt)\nE    +    where sla_remaining(tkt) = <Ticket id=51001 status='open'>.sla_remaining()\n=== 1 failed, 96 passed, 2 skipped in 42.17s ==="
+    },
+    {
+     "role": "assistant",
+     "content": "业务代码没毛病，是用例依赖真实时钟：auto_escalate_overdue 的断言拿 datetime.now() 现算剩余秒数，只容 ±5 秒误差；CI 机器慢，跑到断言时已经过了 6 秒，3594 就出窗了，本地跑得快所以永远绿。这条用例测的是超时升级的剩余秒数换算，这段逻辑自上月评审后没动过，可以先排除业务回归。修法：用例加 @freeze_time('2026-12-09 10:00:00') 把时钟钉住，断言改成精确等值 3600，不再留浮动窗口。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "那为什么同一条用例时绿时红？"
+    },
+    {
+     "role": "assistant",
+     "content": "跑得快就在窗口内，慢一点就出窗，时过时不过正是典型的 flaky 形态。钉住时钟后这条用例连跑 20 次全绿，可以合并。这次顺手把同文件里另一个依赖真实时间的用例也排查了一遍，只有这一条有这个问题。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "钉时钟方案的合并范围确认",
+   "started_ts": 1796868000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "钉时钟的改动只挂这一条用例吧，改动范围控制住，别顺手重构别的。"
+    },
+    {
+     "role": "assistant",
+     "content": "装饰器只作用于 test_auto_escalate_overdue 函数体，不与其他用例共享时钟；合并后 CI 连续 8 次构建全绿。评审时也确认过，这个钉时钟的写法以后新增时间敏感用例可以直接照抄。之前提过的把整条流水线超时调大来绕的思路没有采纳。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["依赖真实时钟", "只容 ±5 秒误差", "@freeze_time('2026-12-09 10:00:00')"],
+   "why": "flaky 的根因（用例依赖真实时钟、容差过窄）与修法（freeze_time 钉住时钟并改精确断言）只在这条消息里给出"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "上月同文件的缺表失败",
+   "started_ts": 1796007600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上个月也有一条 CI 挂本地绿：test_assign_skill_group 报 ProgrammingError(1146, \"Table 'lighthouse.skill_group' doesn't exist\")，那次红得很干脆，每次都是同一张表不存在，跟这次时好时坏完全两码事吧？"
+    },
+    {
+     "role": "assistant",
+     "content": "对，那次是分支带了新模型的迁移但测试库没跑 migrate，缺表而已，补 python manage.py migrate 后即绿。判断标准可以看失败模式：稳定复现多半是环境或代码问题，偶发复现多半是用例自身，跟用例的稳定性无关。"
+    }
+   ],
+   "why": "同一个测试文件、同样是 CI 红本地绿，容易套用上次的结论；但那次是环境缺表，这次是时间敏感断言，根因完全不同"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "放宽容差压 flaky 的旧尝试",
+   "started_ts": 1796457600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "那条升级用例偶尔红，当时想着月底前先让流水线变绿、别挡着别人合入，就把断言容差从 ±5 秒放宽到 ±60 秒压住，回头再深究。"
+    },
+    {
+     "role": "assistant",
+     "content": "放宽后近一周构建全绿，先这么顶着，但没人说得清这几十秒误差到底来自哪里。"
+    },
+    {
+     "role": "user",
+     "content": "慢节点上又红了，60 秒都不够，这个方向治不了本，提交回滚，容差恢复原样，还是从根上解决。"
+    }
+   ],
+   "why": "与查询同一症状的早期尝试：放宽容差看似解决，一周后在更慢的节点复发并被回滚；时间早于钉时钟的修法，词面重合度高但不是有效答案"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "管理后台登录限流调整",
+   "started_ts": 1796086800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "管理后台登录连错几次密码直接 500，运维那边先加了一条临时放行规则，你看看限流。"
+    },
+    {
+     "role": "assistant",
+     "content": "登录视图的节流键把 IP 和用户名拼在一起，代理出口一变就漏计。把节流键拆成 IP、账号两层分别计数，改完在预发压了一轮连错场景，计数和锁定行为符合预期，纯安全配置调整。"
+    }
+   ],
+   "why": "同仓库的登录限流调整，与测试稳定性、超时升级逻辑完全无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：CI 偶红本地必绿的根因是用例依赖真实时钟、断言只容 ±5 秒误差，CI 机器慢导致出窗；修法是加 @freeze_time('2026-12-09 10:00:00') 钉住时钟并把断言改成精确等值。d1 是缺表的环境性失败，d2 是放宽容差后已回滚的旧尝试。",
+ "annotation_rationale": "查询问同一条用例 CI 偶挂本地不挂是否用例不稳定。E1 给出 flaky 根因与修法，是金标。d1 同文件同症状但根因是环境缺表；d2 是时间上更早、已被回滚的放宽容差尝试，词面上更像快速答案；d3 是无关的限流调整。依赖真实时钟与 freeze_time 这两条关键事实只存在于金标。"
+}

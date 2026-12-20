@@ -1,0 +1,152 @@
+{
+ "task_slug": "ingest-duplicate-key-idempotency",
+ "scenario": "similar_error_different_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "回收接口凌晨开始大面积报 django.db.utils.IntegrityError: duplicate key value violates unique constraint，Sentry 上几百条。我记得上个月发布接口也撞过一次一模一样的 duplicate key，当时修好了。这次是不是同一个原因又犯了？把这次真正的根因和修法找出来。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "回收入库重复键根因定位",
+   "started_ts": 1766019600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "回收接口凌晨开始大面积 500，Sentry 里全是 django.db.utils.IntegrityError: duplicate key value violates unique constraint，粗看像同一份答卷被写了两遍。客服那边补充了两点：一是报障集中在「朋友圈广告」渠道的回跳用户身上，二是出了问题的用户都强调自己只点过一次提交，客服已经挨个回访确认过。帮我查根因，顺便确认下跟上个月发布接口那次 duplicate key 是不是一回事，别把两件事混在一起。"
+    },
+    {
+     "role": "assistant",
+     "content": "先看入库的判重逻辑，再对照渠道回跳跳转链上的参数表现，两条线都过一遍再下结论。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '50,112p' responses/ingest.py\ndef _session_key(request):\n    # 判重依据：浏览器会话键，运营后台与回收页共用这一套\n    return request.COOKIES.get(\"sid\")\n\ndef create_answer_rows(request, survey, payload):\n    \"\"\"答卷入库：先判重，再建主记录，最后逐题写入。\n\n    渠道归因随主记录一起落库，供运营侧对账使用；\n    同一会话重复提交直接忽略，不写库不告警。\n    \"\"\"\n    sid = _session_key(request)\n    if Response.objects.filter(survey=survey, session_key=sid).exists():\n        raise DuplicateSubmission(\"重复提交，已忽略\")\n    resp = Response.objects.create(\n        survey=survey,\n        session_key=sid,\n        channel=request.GET.get(\"ch\", \"direct\"),  # 渠道归因取自回跳参数\n    )\n    Answer.objects.bulk_create(build_answers(resp, payload))\n    return resp"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql survey_prod -c \"SELECT id, session_key, submit_token, created_at FROM responses_response WHERE survey_id = 3821 ORDER BY id DESC LIMIT 6;\"\n 91241 | 0a73f2 | 8Kd2mQ | 2025-12-18 01:03:22.410+08\n 91239 | 55ce10 | 8Kd2mQ | 2025-12-18 01:03:21.904+08\n 91236 | c0941b | 8Kd2mQ | 2025-12-18 01:03:21.021+08\n 91230 | b7129e | 9Rk4pL | 2025-12-18 00:58:47.330+08\n(4 rows)\n-- 问卷「2025 秋季客户满意度调研」：同一个 submit_token 落了三份答卷，会话键却各不相同\n-- 三条记录间隔只有毫秒级，渠道都是朋友圈广告，时间正好卡在投放回跳的高峰"
+    },
+    {
+     "role": "assistant",
+     "content": "判重键取的是 cookie 会话键，但重复行的 submit_token 相同、session_key 全不同——说明请求侧的会话在变，而投放令牌没变，判重键选错了对象。先确认跳转链上的 token 是不是稳定不变的。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '12,40p' distribute/links.py\nLINK_TOKEN_PARAM = \"t\"\n\ndef build_link(survey, channel):\n    # 渠道回跳会经历两次 302，token 只生成一次并贯穿整条跳转链（含渠道网关回跳）\n    token = sign_payload({\"survey\": survey.pk, \"channel\": channel})\n    return f\"https://qSurvey.example.com/s/{survey.pk}?t={token}&ch={channel}\"\n\ndef verify_link(request):\n    # 签名校验失败要整单拒绝；token 不随重定向改变，是识别同一次投放的唯一依据\n    ..."
+    },
+    {
+     "role": "user",
+     "content": "那为什么只有这个渠道出问题？其它渠道的回收看起来是正常的。"
+    },
+    {
+     "role": "assistant",
+     "content": "其它渠道是站内直跳，没有二次重定向，也就没有重放窗口；只有朋友圈广告这条链路要经过渠道网关回跳两次，判重的漏洞才暴露出来。结论：跟上月发布接口那次不是同一个原因，那次是复制问卷时 slug 沿用触发的唯一约束，发生在发布链路；这次的根因在回收链路：入库判重用的是 cookie 会话键，而渠道网关每个请求都会换 cookie，重定向重放时同一 submit_token 被当成新用户，同一份答卷被插多行。修法：判重键改用链接签名里的 submit_token（重定向全程不变），模型加唯一索引，写入用 ON CONFLICT DO NOTHING 幂等落库，冲突时补一条渠道归因日志方便对账。改完先在预发用渠道回跳的录包回放验证一遍再上线，别直接碰生产。",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "幂等写入的回归验证",
+   "started_ts": 1766106000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "按这个方向改吧。另外上线前给我一个能守住的办法，别让重复键再溜进来；值班同学也想知道上线后怎么观察，给个简单的口径就行。"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_ingest.py -q\ntest_same_token_submits_once PASSED\ntest_conflict_writes_channel_log PASSED\ntest_normal_submit_ok PASSED\n3 passed in 0.42s\n$ tail -3 logs/ingest-smoke.log\n重复提交拦截：3 次，均命中幂等分支，未重复入库\n渠道归因日志：已写入 3 条冲突记录，对账可查"
+    },
+    {
+     "role": "assistant",
+     "content": "回归用例已加：同一 submit_token 连续提交三次、重复提交只落一条答卷；冲突路径走幂等分支并写归因日志，全部实测通过。上线当晚的观察口径：Sentry 该报错归零，渠道对账数字与回收量对得上，值班按无新增告警盯一晚即可。",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["跟上月发布接口那次不是同一个原因", "渠道网关每个请求都会换 cookie", "submit_token", "ON CONFLICT DO NOTHING"],
+   "why": "查询问这次是不是上月同一原因、真正根因是什么：该消息直接回答两者不同，并给出本次根因（cookie 判重被渠道网关击穿）与修法（submit_token 唯一约束加幂等写入），是唯一完整答案"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["重复提交只落一条答卷"],
+   "why": "查询要修法，这条消息给出修复后的验证方式与结果，补全答案的验证部分"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "上月发布接口的重复键冲突",
+   "started_ts": 1763568000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "发版后运营复制旧问卷建副本，保存时报 duplicate key value violates unique constraint，报错字样跟回收接口那个一模一样，运营担心是同一张表出了问题，把手头的活都停了，帮忙确认下。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '210,232p' surveys/views.py\ndef duplicate_survey(request, pk):\n    src = get_object_or_404(Survey, pk=pk)\n    copy = Survey.objects.create(\n        title=src.title + \"（副本）\",\n        slug=src.slug,          # 直接沿用原 slug，没有查重\n        status=DRAFT,\n    )"
+    },
+    {
+     "role": "assistant",
+     "content": "根因在发布链路：复制问卷时 slug 原样沿用，触发 surveys_survey.slug 的唯一约束，与回收入库的表无关，报错字样相同纯属巧合。修法：副本 slug 追加随机后缀并在保存前查重，已加回归用例守住，运营侧确认复制入口恢复正常。"
+    }
+   ],
+   "why": "与查询同字样的 duplicate key、同为唯一约束冲突，但发生在发布复制链路，根因是 slug 沿用，与回收判重无关，照它回答会把根因带偏"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "先查后插压重复率的失败尝试",
+   "started_ts": 1762284000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "回收重复率这两周有点高，老板在周会上点名了，先别动表结构，把入库改成先查一遍再插入，看看能不能压下去，别声张。"
+    },
+    {
+     "role": "assistant",
+     "content": "已把入库改成先 SELECT 判存、不存在再 INSERT 的写法，灰度两天观察重复率。"
+    },
+    {
+     "role": "user",
+     "content": "灰度结果重复率没降，还冒出并发下双双通过检查的竞态告警，这版已回滚，等根因分析出来再动。"
+    }
+   ],
+   "why": "同在回收入库上压重复率的失败尝试：先查后插被并发竞态击穿且已回滚，不含本次的幂等修法，时间早于根因定位"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "模板分享 JSON 导入 500",
+   "started_ts": 1765324800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "模板分享有人反馈：导入别人分享出来的问卷包直接 500，运营那边等着拿数据做汇报，麻烦先看下，别影响他们下午的会。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -c \"import json; json.load(open('/tmp/shared_3821.json'))\"\njson.decoder.JSONDecodeError: Expecting ',' delimiter: line 1 column 812 (char 811)"
+    },
+    {
+     "role": "assistant",
+     "content": "导出模板时 description 字段带了未转义换行，分享包不是合法 JSON；在导出侧补转义并加包体校验即可，先出一个临时包给运营救急，与回收链路无关。"
+    }
+   ],
+   "why": "同仓库另一子系统（模板分享）的 JSON 合法性问题，与回收判重、唯一约束、幂等写入毫无交集"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：本次 duplicate key 的根因是入库按 cookie 会话判重、而渠道网关每个请求都换 cookie，同一投放令牌重放被插多行，修法是改用链接签名里的 submit_token 加唯一索引并用 ON CONFLICT DO NOTHING 幂等写入，且明确与上月发布接口的 slug 问题不是同一原因；以及 E2 的回归验证结果。只返回上月 slug 那条或先查后插的失败尝试都不算答对。",
+ "annotation_rationale": "查询刻意把本次报错与上月发布接口的同字样报错并置，词面上 d1（上月 slug 冲突）最像答案，属于相似报错不同根因的硬负例；d2 是早期在入库侧压重复率的失败尝试且已回滚，时间早于根因定位；d3 是模板分享子系统的无关工作。金标事实（submit_token、ON CONFLICT DO NOTHING、渠道网关换 cookie）只存在于金标消息，可唯一区分。"
+}

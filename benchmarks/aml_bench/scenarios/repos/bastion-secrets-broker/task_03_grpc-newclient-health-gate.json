@@ -1,0 +1,140 @@
+{
+ "task_slug": "grpc-newclient-health-gate",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": ["multi_session_evidence"],
+ "query": "Security flagged our google.golang.org/grpc pin - go.mod needs v1.62.1 or newer for the patched release. When I bump it, staticcheck floods SA1019 on every grpc.Dial and grpc.WithInsecure call site, and in a smoke run with bastiond stopped, bastionctl sits for the whole RPC deadline instead of failing fast at boot like it used to with the blocking dial. What is the supported migration, and how do we keep a fail-fast gate when the broker is down?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "grpc bump: new client APIs and the boot gate",
+   "started_ts": 1748944800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Bumping google.golang.org/grpc in go.mod from v1.56.3 to v1.62.1 for the security backport. staticcheck now blocks CI with SA1019 on grpc.Dial, on grpc.DialContext with WithBlock, and on grpc.WithInsecure across cmd/bastionctl. Worse: with bastiond stopped, 'bastionctl lease get' hangs for the full 10-second RPC deadline - the old blocking dial used to die in under 300ms with connection refused, and the on-call runbook depends on that fail-fast. Give me the supported path."
+    },
+    {
+     "role": "assistant",
+     "content": "The renames are mechanical; the boot-gate semantics are the part that can silently regress, so I want the exact call sites and a repro of the hang before proposing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"grpc\\.Dial\\|WithInsecure\\|WithBlock\" --include='*.go' cmd/ internal/ | grep -v _test\ncmd/bastionctl/main.go:31:  conn, err := grpc.Dial(*addr, grpc.WithInsecure())\ncmd/bastionctl/main.go:38:  conn, err := grpc.DialContext(ctx, *addr, grpc.WithInsecure(), grpc.WithBlock())\n$ grep -n \"google.golang.org/grpc\" go.mod\ngoogle.golang.org/grpc v1.62.1\ngoogle.golang.org/grpc/cmd/protoc-gen-go-grpc v1.3.0"
+    },
+    {
+     "role": "tool",
+     "content": "$ timeout 12 ./bastionctl lease get prod/db/app-token --addr 127.0.0.1:7500; echo exit=$?\nbastionctl: rpc error: code = DeadlineExceeded, desc = context deadline exceeded after 10.0s\nexit=1\n# bastiond is stopped on this box; the v1.56 build failed here in <300ms with connection refused"
+    },
+    {
+     "role": "assistant",
+     "content": "Two supported moves. First the mechanical rename: every call site becomes grpc.NewClient with grpc.WithTransportCredentials(insecure.NewCredentials()) - NewClient connects lazily, so there is nothing to block on at startup and broker reachability stops being a dial-time property. Second, the fail-fast gate moves off dialing entirely: bastiond registers the standard grpc_health_v1 health service at boot, and bastionctl runs a health check with a 2-second budget before its first command; with the broker down it exits immediately with a broker unhealthy line instead of riding the RPC deadline. That restores the runbook behavior on non-deprecated APIs.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Upgrade verification matrix",
+   "started_ts": 1749049200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Change ticket wants receipts: fail-fast restored, suite clean, and no version drift left behind."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./... -count=1 -race | tail -5\nok      internal/broker 1.84s\nok      internal/lease 0.71s\nok      internal/audit 0.66s\nok      cmd/bastionctl 2.05s\n$ go run ./cmd/bastionctl health check --addr 127.0.0.1:7500; echo exit=$?\nbastionctl: broker unhealthy - health check failed after 2.0s (no broker listening)\nexit=1\n$ go run ./cmd/bastionctl health check --addr 127.0.0.1:7501; echo exit=$?\nbroker healthy: SERVING, 3 services registered\nexit=0\n$ staticcheck ./...\n(no output: clean)"
+    },
+    {
+     "role": "assistant",
+     "content": "Receipts: with bastiond stopped the health gate exits in 2.0 seconds with a broker unhealthy message and a non-zero exit, and against a live broker it reports SERVING and every command works. The full suite passes with -race, staticcheck is clean, and go.mod settles at grpc v1.62.1 with no replace directives. The security ticket can close with this attached.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Perfect, linking this in the ticket."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["grpc.NewClient", "insecure.NewCredentials()", "connects lazily", "grpc_health_v1 health service"],
+   "why": "The supported migration (new client API with non-blocking semantics, boot gate replaced by the standard health service) is stated only in this message, after the call-site grep and the hang repro."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["broker unhealthy", "passes with -race", "grpc v1.62.1"],
+   "why": "Verification of the restored fail-fast gate and the clean upgrade lives in this later session; the query's fail-fast requirement is answered by these measurements."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "Pin-back attempt",
+   "started_ts": 1748872800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Tried to dodge the migration this morning: left the old dialers in place and pinned grpc back to v1.56.3 through a replace directive so the scanner stops nagging. Build won't even resolve now."
+    },
+    {
+     "role": "tool",
+     "content": "$ go build ./...\ngo: github.com/hashicorp/vault/api@v1.12.2 requires google.golang.org/grpc@v1.61.0 or newer\ngo: google.golang.org/genproto@v0.0-20240227230810 requires google.golang.org/grpc@v1.60.0 or newer\ngo: downgrade to google.golang.org/grpc@v1.56.3 conflicts with the module graph; build cannot proceed"
+    },
+    {
+     "role": "assistant",
+     "content": "Dead end: the module graph forces grpc v1.61 or newer through the vault client and genproto regardless of what we pin, so the replace directive is reverted. The migration has to happen; the only open question is replacing the boot gate properly, not whether to upgrade."
+    }
+   ],
+   "why": "The pin-back attempt is killed by the module graph and reverted; it matches the version and dialer vocabulary but offers no viable path."
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Watch commands dropped after idle",
+   "started_ts": 1747731600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Adjacent but maybe the same library: long bastionctl watch sessions drop after about five idle minutes with 'connection closed before server preface'. Is that also the version we're on?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"keepalive\\|PermitWithoutStream\\|MinTime\" --include='*.go' cmd/ internal/ | grep -v _test\n(no matches: neither side configures keepalive at all)"
+    },
+    {
+     "role": "assistant",
+     "content": "That one is idle keepalive policy, not the library version: the server reaps idle transports and the client never sends pings because neither side configures them. The fix is client keepalive parameters (a Time below the server's minimum plus PermitWithoutStream), tracked as its own ticket - do not fold it into the security PR; it only looked correlated because both land in the same week."
+    }
+   ],
+   "why": "Same library neighborhood and a drop symptom, but a keepalive policy gap with its own remedy; blaming the upgrade would be wrong."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Changelog generator for release trains",
+   "started_ts": 1749546000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Every Thursday somebody hand-writes the train notes from merged PRs. Can we autogenerate that section per release?"
+    },
+    {
+     "role": "assistant",
+     "content": "Small script over git log since the last tag, grouped by area prefix (broker, lease, audit), with a human pass before tagging. Pure tooling, no runtime code involved."
+    }
+   ],
+   "why": "Release tooling unrelated to transport libraries or startup behavior."
+  }
+ ],
+ "expected_evidence": "Retrieval must return E1 (call sites migrate to grpc.NewClient with insecure.NewCredentials(), which connects lazily, and the boot gate becomes a grpc_health_v1 health check with a 2-second budget) and E2 (broker-down exits in 2.0s with a broker unhealthy message, the suite passes with -race, go.mod settles at grpc v1.62.1). The SA1019 call-site list or the reverted pin-back attempt is not the answer.",
+ "annotation_rationale": "The query names the deprecated APIs and the startup hang, which lexically matches the incident report and the failed pin-back; the supported migration appears after the greps and the repro, and its verification sits in a second session. The keepalive-drop distractor merely coincides with the upgrade window, and the changelog generator is unrelated tooling. The new client API, the health service and the measurements are delta facts absent from the query and every distractor."
+}

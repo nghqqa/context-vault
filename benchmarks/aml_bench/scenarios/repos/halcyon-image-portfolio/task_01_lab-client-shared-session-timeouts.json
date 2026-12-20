@@ -1,0 +1,168 @@
+{
+ "task_slug": "lab-client-shared-session-timeouts",
+ "scenario": "similar_error_different_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Print lab submission jobs are timing out again with Net::ReadTimeout raised in app/services/print_lab/client.rb. We chased this in November and the lab admitted their API was slow, so we added retries and moved on. But their status page has been green for two weeks and a curl from a worker pod posts an order in 300 ms. Why do jobs still die, and which fix actually held up?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "November: lab outage, retries and a persistent session",
+   "started_ts": 1730764800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Every print_lab_submission_job failed between 02:00 and 04:30 UTC last night with Net::ReadTimeout: Net::HTTP read timeout after 15 seconds on POST /api/v2/orders. The lab's own status page showed a degraded API for exactly that window, so this looks like their outage. What do we do on our side while they sort themselves out?"
+    },
+    {
+     "role": "assistant",
+     "content": "I'll look at how the client is wired before touching anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,26p' app/services/print_lab/client.rb\nclass PrintLab::Client\n  HOST = \"api.printlab.example\".freeze\n  READ_TIMEOUT = 15\n\n  def submit_order(order_payload)\n    http = Net::HTTP.new(HOST, 443)\n    http.use_ssl = true\n    http.read_timeout = READ_TIMEOUT\n    http.start do |session|\n      session.post(\"/api/v2/orders\", order_payload.to_json, HEADERS)\n    end\n  end\nend\n\n$ grep -c \"ReadTimeout\" log/sidekiq.log\n214"
+    },
+    {
+     "role": "assistant",
+     "content": "The lab was down for two and a half hours, but per-call setup also means a fresh TLS handshake on every single submission. Two changes: keep one persistent session in a class-level constant so handshakes stop repeating, and wrap the post in a retry with backoff so a transient blip never fails an order."
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff app/services/print_lab/client.rb\ndiff --git a/app/services/print_lab/client.rb b/app/services/print_lab/client.rb\n-    http = Net::HTTP.new(HOST, 443)\n-    http.use_ssl = true\n-    http.read_timeout = READ_TIMEOUT\n-    http.start { |session| session.post(\"/api/v2/orders\", order_payload.to_json, HEADERS) }\n+    SESSION = Net::HTTP.new(HOST, 443).tap do |h|\n+      h.use_ssl = true\n+      h.read_timeout = READ_TIMEOUT\n+    end\n+    def submit_order(order_payload)\n+      retry_on_timeout { SESSION.post(\"/api/v2/orders\", order_payload.to_json, HEADERS) }\n+    end"
+    },
+    {
+     "role": "user",
+     "content": "Fine for now — ship it and note the changelog."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "February: same timeout while the lab is healthy",
+   "started_ts": 1738713600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "print_lab_submission_job is timing out all morning with Net::ReadTimeout raised from app/services/print_lab/client.rb. The lab's status page has been green for two weeks and a curl from a worker pod posts an order in 300 ms. We 'fixed' this exact error in November. What is actually going on this time?"
+    },
+    {
+     "role": "assistant",
+     "content": "A healthy lab changes the picture completely. I'll pull the failure pattern out of the worker log first, then probe the client from a worker box the way the queue actually runs."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep \"ReadTimeout\" log/sidekiq.log | tail -8\n2025-02-05T09:14:02Z WARN print_lab_submission_job JID-8f2a1c: Net::ReadTimeout (read timeout after 15s on POST /api/v2/orders)\n2025-02-05T09:14:02Z WARN print_lab_submission_job JID-4b77e0: Net::ReadTimeout (read timeout after 15s on POST /api/v2/orders)\n2025-02-05T09:14:03Z WARN print_lab_submission_job JID-9c01dd: Net::ReadTimeout (read timeout after 15s on POST /api/v2/orders)\n2025-02-05T09:41:19Z WARN print_lab_submission_job JID-d20341: Net::ReadTimeout (read timeout after 15s on POST /api/v2/orders)\n2025-02-05T09:41:19Z WARN print_lab_submission_job JID-4b77e0: Net::ReadTimeout (read timeout after 15s on POST /api/v2/orders)\n2025-02-05T10:02:57Z WARN print_lab_submission_job JID-8f2a1c: Net::ReadTimeout (read timeout after 15s on POST /api/v2/orders)\n2025-02-05T10:02:58Z WARN print_lab_submission_job JID-77b04e: Net::ReadTimeout (read timeout after 15s on POST /api/v2/orders)\n\n$ grep -c \"ReadTimeout\" log/sidekiq.log\n46"
+    },
+    {
+     "role": "tool",
+     "content": "$ ruby -r./config/environment -e 'client = PrintLab::Client.new; t = Time.now; 20.times { |i| client.submit_order(lab_payload(i)) }; puts \"20 orders in #{(Time.now - t).round(1)}s, no retries\"'\n20 orders in 6.4s, no retries"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"concurrency\" config/sidekiq.yml\nconcurrency: 25\n\n$ grep -c \"print_lab_submission_job\" log/sidekiq.log\n1912"
+    },
+    {
+     "role": "assistant",
+     "content": "Sequential calls never miss, so the endpoint is fine. The failures arrive in bursts while the queue is busy, and Sidekiq runs 25 worker threads — while client.rb exposes one SESSION constant that every thread posts through. Net::HTTP is not thread-safe: two overlapping submissions on one socket can interleave responses, so a thread waits for a reply whose bytes another thread already consumed. Let me reproduce the overlap before calling it."
+    },
+    {
+     "role": "tool",
+     "content": "$ ruby -r./config/environment -e 'threads = 8.times.map { Thread.new { PrintLab::Client.new.submit_order(lab_payload(rand(100))) } }; threads.each(&:join); puts \"parallel batch done\"'\nparallel batch done in 121.4s — 3 of 8 threads raised Net::ReadTimeout"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed — that is the root cause: the November fix memoized one persistent Net::HTTP session at the class level, and all Sidekiq threads share that single socket. Overlapping submissions interleave responses; one thread consumes the other's reply bytes, the loser then waits for a reply that already left, and read_timeout fires even though the lab is healthy. The November outage was real but incidental — the persistent session turned an environmental blip into a structural one. Fix: build a fresh Net::HTTP connection per submit_order call; the extra TLS handshake is negligible next to a multi-second lab round trip, and the retry policy stays untouched.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Prove it before this ships — ops is twitchy about that job."
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: fired 50 concurrent print_lab_submission_job.perform_async calls at the staging lab stub — zero timeouts with the per-call connection, while the class-level session build times out within the first ten. Sequential throughput is unchanged (20 orders in 6.4s before and after). CHANGELOG entry written and a regression spec that runs a 25-thread batch goes into this release as v1.10.2.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["memoized one persistent Net::HTTP session", "Sidekiq threads share that single socket", "build a fresh Net::HTTP connection per submit_order call"],
+   "why": "Carries both the February root cause (the class-level session shared across worker threads) and the adopted fix (per-call connection); no earlier message states the conclusion."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["50 concurrent print_lab_submission_job", "zero timeouts"],
+   "why": "The verification the user explicitly demanded before shipping; the query asks which fix actually held up."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "December mitigation: bigger timeout, more retries",
+   "started_ts": 1734480000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "A handful of lab submissions timed out again this week, so I bought headroom: READ_TIMEOUT to 60 and the retry cap to 12 in app/services/print_lab/client.rb. That should hold us, right?"
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff app/services/print_lab/client.rb\ndiff --git a/app/services/print_lab/client.rb b/app/services/print_lab/client.rb\n-  READ_TIMEOUT = 15\n+  READ_TIMEOUT = 60\n\n$ tail -n 200 log/sidekiq.log | grep lab_queue | tail -3\nlab queue latency p50 21s p95 341s\nlab queue latency p50 24s p95 388s\nlab queue latency p50 19s p95 296s"
+    },
+    {
+     "role": "assistant",
+     "content": "Worse, not better. Threads now sit blocked for a full minute before the first retry, so lab queue latency tripled and everything behind it suffered. Reverted to 15s. The timeouts start and stop in bursts instead of tracking lab load, which points at coordination between our own jobs rather than a slow endpoint — parking this mitigation until we can see the pattern properly."
+    }
+   ],
+   "why": "Failed mitigation: raising the timeout and retry cap only lengthened thread blocking and was reverted; it never identified or fixed the cause."
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Staging: Net::OpenTimeout from DNS lookups",
+   "started_ts": 1733270400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Staging submissions now fail instantly with Net::OpenTimeout: execution expired — not the read timeouts production sees. Is the lab client broken too?"
+    },
+    {
+     "role": "tool",
+     "content": "$ kubectl exec deploy/worker-staging -- ruby -e 't = Time.now; Resolv.getaddress(\"api.printlab.example\"); puts \"lookup #{(Time.now - t).round(1)}s\"'\nlookup 4.9s\n\n$ kubectl exec deploy/worker-staging -- cat /etc/resolv.conf\nsearch staging.svc.cluster.local svc.cluster.local cluster.local\noptions ndots:5"
+    },
+    {
+     "role": "assistant",
+     "content": "Connection setup, not data flow: ndots:5 makes every bare-host lookup try the cluster search suffixes first, and the staging resolver is slow. Added api.printlab.example to the workers' hostAliases and lookups dropped to 2 ms. This one never got past opening the socket — it shares almost nothing with the production read timeouts beyond the word timeout."
+    }
+   ],
+   "why": "A different timeout class with a different mechanism (DNS resolution during connection setup); fixing it does not touch the read timeouts."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Gallery grid placeholder flicker on Safari",
+   "started_ts": 1739923200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "On Safari the gallery grid placeholders flicker whenever a heavy image finishes loading — the whole row jumps and it looks broken."
+    },
+    {
+     "role": "assistant",
+     "content": "The grid cards have no reserved height until an image paints. Gave every card an aspect-ratio box plus contain: layout paint, so late paints can no longer reflow the row. Checked on the staging iPad and the flicker is gone."
+    }
+   ],
+   "why": "Front-end CSS work on the public gallery grid with no overlap with the lab client or background jobs."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1 (root cause: the November fix memoized one persistent class-level Net::HTTP session that all Sidekiq threads share, so overlapping submissions interleave responses; fix: build a fresh Net::HTTP connection per submit_order call, retries untouched) and E2 (verification: 50 concurrent submissions against the staging stub with zero timeouts). Returning the November outage story or the reverted timeout bump does not answer the query.",
+ "annotation_rationale": "The query quotes the same Net::ReadTimeout that the November session (kept as relevant history) already 'fixed', so the old outage fix and the failed timeout bump are the strongest keyword matches while the real answer arrives only after log, sequential and parallel probes. Distractors cover the failed mitigation, a different timeout class with a different mechanism, and unrelated front-end work; none contains the session-sharing facts."
+}

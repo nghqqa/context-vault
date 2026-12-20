@@ -1,0 +1,142 @@
+{
+ "task_slug": "mailer-utc-timestamps",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "Two customers wrote in overnight: their order confirmation emails show a stamp near midnight even though they ordered mid-afternoon our time. The orders themselves are fine — it is purely the stamp in the email body, rendered from order_mailer.rb and its template. Find the root cause.",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Confirmation emails show the middle of the night",
+   "started_ts": 1739923200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Two customers wrote in overnight: their order confirmation emails read 'Placed at Feb 14, 2025 23:47 UTC' when they actually ordered mid-afternoon our time. The orders went through fine — it is purely the timestamp in the email body. The text is rendered from order_mailer.rb and its template. Find why customers see the wrong clock."
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the mailer and the confirmation template first; then I'll render a preview for a real order and compare the stored timestamp against the printed one."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"strftime\\|created_at\" app/mailers/order_mailer.rb app/views/order_mailer/\napp/mailers/order_mailer.rb:9:      @order = order\napp/mailers/order_mailer.rb:14:    mail(to: @order.email, subject: \"Halcyon Studio — order ##{@order.number} confirmed\")\napp/views/order_mailer/order_confirmation.html.erb:12:  <p>Hi <%= @order.client_first_name %>, thanks for ordering with the studio.</p>\napp/views/order_mailer/order_confirmation.html.erb:18:  <p>Placed at <%= @order.created_at.utc.strftime(\"%b %-d, %Y %H:%M\") %> UTC</p>\napp/views/order_mailer/order_confirmation.html.erb:24:  <p>We'll email tracking details the day the lab ships.</p>\napp/views/order_mailer/order_confirmation.html.erb:31:  <p>Questions? Just reply to this email, or call the studio during gallery hours.</p>"
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rails runner 'o = PrintOrder.find(8841); puts Time.zone.name; puts o.created_at.class; puts o.created_at.strftime(\"%b %-d, %Y %H:%M\"); puts o.created_at.utc.strftime(\"%b %-d, %Y %H:%M\")'\nPacific Time (US & Canada)\nActiveSupport::TimeWithZone\nFeb 14, 2025 15:47\nFeb 14, 2025 23:47"
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rails runner 'puts OrderMailer.with(order: PrintOrder.find(8841)).order_confirmation.html_part.body.to_s[0, 340]'\n<!DOCTYPE html>\n<html>\n  <body>\n    <p>Hi Mara, thanks for ordering two 16x20 prints of Tide Pools — they head to the lab once payment settles.</p>\n    <p>Placed at Feb 14, 2025 23:47 UTC</p>\n    <p>Questions? Just reply to this email, or call the studio during gallery hours.</p>\n  </body>\n</html>"
+    },
+    {
+     "role": "tool",
+     "content": "$ tail -n 4 log/mailers.log\n[2025-02-15T07:47:12Z] order_confirmation order=8841 rendered in 41.8ms sent to mara@example.com\n[2025-02-15T18:03:55Z] order_confirmation order=8844 rendered in 39.2ms sent to devlin@example.com\n[2025-02-16T01:22:40Z] order_confirmation order=8847 rendered in 40.6ms sent to jon@example.com\n[2025-02-16T23:59:02Z] order_confirmation order=8851 rendered in 44.0ms sent to priya@example.com"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause found: the confirmation template hardcodes UTC. order_confirmation.html.erb renders @order.created_at.utc.strftime(\"%b %-d, %Y %H:%M\") — the explicit .utc call overrides the app-wide Pacific zone (the runner shows Time.zone is already \"Pacific Time (US & Canada)\"), so every confirmation prints UTC clock time. Fix: render @order.created_at.in_time_zone(\"Pacific Time (US & Canada)\") and drop the hardcoded UTC suffix, matching our conventions that customer-facing stamps are Pacific. I'll add a spec that renders the mailer for a frozen instant and asserts the printed hour.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Ship it with the changelog entry."
+    },
+    {
+     "role": "assistant",
+     "content": "Failing spec first per conventions, then the template change; both green, CHANGELOG line added, cut as v1.10.3."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Sweep for other mistyped stamps",
+   "started_ts": 1740528000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before the release note goes out — is anything else in the app rendering stamps the wrong way?"
+    },
+    {
+     "role": "assistant",
+     "content": "Swept the templates for explicit zone conversions: only the confirmation template forced UTC; the shipping notice already prints the stored zone-aware value. Suite is green and nothing else needs changing."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["created_at.utc.strftime(\"%b %-d, %Y %H:%M\")", "in_time_zone(\"Pacific Time (US & Canada)\")"],
+   "why": "The root cause (the template force-converts to UTC) and the adopted fix (render in the studio zone) exist only in this message; the query states the symptom only."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Newsletter queue page showed UTC after the Rails bump",
+   "started_ts": 1732060800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After last week's dependency bump the newsletter scheduler page lists send times in UTC again — eight hours off. Fix it before the next campaign goes out at the wrong hour."
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rails runner 'puts Time.zone.name'\nUTC\n\n$ grep -rn \"time_zone\" config | head -3\n(no matches — the bump regenerated the app config and dropped the default zone)"
+    },
+    {
+     "role": "assistant",
+     "content": "The bump wiped the app-wide default zone, so every Active Support helper fell back to UTC. Restored config.time_zone = \"Pacific Time (US & Canada)\" in the app config and the scheduler lists Pacific times again. Worth re-checking anything that displays stamps after a config regeneration."
+    },
+    {
+     "role": "user",
+     "content": "Checked the campaign preview — right again. Noted."
+    }
+   ],
+   "why": "That incident was a missing app-wide default zone; the default is correct today, so restoring config cannot explain a template that force-converts its stamp explicitly."
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "localtime attempt made no difference",
+   "started_ts": 1739318400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Tried the obvious before opening a ticket: render @order.created_at.localtime in the template. The preview still prints 23:47 for the 15:47 order."
+    },
+    {
+     "role": "assistant",
+     "content": "Right — localtime converts to the host zone, and the worker containers run with a UTC clock, so localtime is UTC by another name. Reverted the attempt. The stamp has to be pinned to the studio zone explicitly rather than trusting the host."
+    }
+   ],
+   "why": "A failed attempt that was reverted: with UTC host clocks, localtime cannot move the needle, and adopting it as the fix would leave the bug in place."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "About page bio refresh",
+   "started_ts": 1736294400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "New studio assistant starts Monday — refresh the About page bio and swap in the group portrait."
+    },
+    {
+     "role": "assistant",
+     "content": "Copy updated, portrait swapped, alt text rewritten; content-only change, no code paths touched. Staged and published."
+    }
+   ],
+   "why": "Pure copywriting and an asset swap with no connection to timestamps, mailers or configuration."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: the confirmation template renders created_at.utc.strftime, overriding the app-wide Pacific zone, and the fix is to render the stamp with in_time_zone(\"Pacific Time (US & Canada)\"). The newsletter config incident and the reverted localtime attempt must not be returned as the answer.",
+ "annotation_rationale": "The query describes only the symptom. The gold message sits behind four sizable tool outputs (grep, runner, preview render, mailer log), so the evidence is buried in tool noise and stays under a quarter of the session. The config-session distractor fixes a different missing-default problem and the localtime attempt was reverted; both sound plausible but cannot explain an explicit UTC conversion in the template."
+}

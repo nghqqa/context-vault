@@ -1,0 +1,78 @@
+{
+ "task_slug": "dump-path-encoding",
+ "scenario": "file_path_encoding",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "换了一批新部署机之后，解码失败帧的落盘老出问题：dump 目录里冒出 %E6%98%9F%E5%9B%BE 这种怪名字的目录，回放任务又一直报 No such file or directory，一条帧都拿不到。老机器从来没这样。帮我查一下落盘这块哪里没对上？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "落盘怪目录与回放断档",
+   "started_ts": 1762128000000,
+   "messages": [
+    {"role": "user", "content": "新部署机上线第三天，dump 落盘开始抽风：目录里出现 %E6%98%9F%E5%9B%BE 开头的一串怪目录，回放任务报 No such file or directory 一条帧都拿不到，问题帧回放这几天全断了。帮我把落盘链路查清楚，先看是不是新机器环境哪里没配对。"},
+    {"role": "assistant", "content": "先排除磁盘与权限，再分别看 FrameDumpWriter 和回放脚本各自怎么拿路径。"},
+    {"role": "tool", "content": "$ df -h /data | tail -1\n/dev/sdb1       3.5T  1.1T  2.4T  31% /data\n$ ls /data | cat\n%E6%98%9F%E5%9B%BE  lost+found  xingtu-dump-old\n$ crontab -l | grep replay\n15 * * * * /opt/xingtu/bin/replay-sync.sh /data/星图网关/dump\n$ journalctl -t replay-sync --since '07:00' --no-pager | tail -3\n2025-11-03 07:15:02 ERR sync failed: /data/星图网关/dump: No such file or directory\n2025-11-03 08:15:03 ERR sync failed: /data/星图网关/dump: No such file or directory"},
+    {"role": "tool", "content": "$ sed -n '48,66p' gateway-server/src/main/java/com/xingtu/gateway/codec/FrameDumpWriter.java\n  Path dayDir(String day) throws IOException {\n    // 8 月为『兼容特殊字符』加的编码；当时部署机路径全是 ASCII，等于没生效\n    String encoded = URLEncoder.encode(config.dumpRoot(), StandardCharsets.UTF_8);\n    Path dir = Paths.get(encoded, day);\n    Files.createDirectories(dir);\n    return dir;\n  }"},
+    {"role": "assistant", "evidence_id": "E1", "content": "根因：FrameDumpWriter 把落盘根路径做了 URLEncoder.encode——百分号编码是给 URL 用的，不该套在文件系统路径上。新部署机的数据盘挂载点带中文，一编码就变成 %E6%98%9F%E5%9B%BE 字面目录，网关把帧全写进了怪目录；而回放脚本仍按原始中文路径找，自然 No such file or directory。老机器路径全是 ASCII，编码是恒等变换，所以这颗雷一直没响。修复：去掉 URLEncoder.encode，路径统一交给 Paths.get 处理；把已写歪的 %XX 目录里的帧搬回原始路径；顺手加一条『路径含中文或空格』的本地验证。"},
+    {"role": "user", "content": "也就是说不是新机器环境的问题，是雷早就埋了，换了中文挂载点才炸？"},
+    {"role": "assistant", "content": "对。编码那行 8 月就进来了，只是老路径喂不出差异；新挂载点一上中文它就现形。回放脚本拿的路径本身没问题，问题只在网关侧的落盘路径。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "搬迁与复测",
+   "started_ts": 1762300800000,
+   "messages": [
+    {"role": "user", "content": "复测做了吗？写歪的目录怎么处理也说一下。"},
+    {"role": "assistant", "evidence_id": "E2", "content": "复测完成：在挂载点带中文的测试机上，改造前帧必落进 %XX 目录、回放必失败；去掉编码后，建目录、写入、按天滚动全部落回原始路径，回放同步连跑一晚零失败。已写歪目录里的帧按日期搬迁回原路径并校验数量，%E6 开头的目录随后下线。部署检查单补了『落盘路径含中文或空格』一项。"},
+    {"role": "user", "content": "好，检查单同步给运维。"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "临时改纯 ASCII 根目录",
+   "started_ts": 1760745600000,
+   "messages": [
+    {"role": "user", "content": "落盘目录的中文兼容这期先不做了吧，实在不行就绕。"},
+    {"role": "assistant", "content": "过渡方案：dump 根目录固定为纯 ASCII 的 /data/xingtu-dump，中文挂载点暂不支持。这个绕法上周作废——新环境规范要求落盘挂独立的中文名数据盘，绕不开，正解是把路径处理本身修对。"}
+   ],
+   "why": "与查询的落盘路径问题直接相关, 但只是已作废的临时绕过, 不含编码根因与正式修复"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "inode 打满导致写失败",
+   "started_ts": 1761523200000,
+   "messages": [
+    {"role": "user", "content": "上个月 dump 也断过几天，那次跟这次是一回事吗？"},
+    {"role": "assistant", "content": "不是。那次是文件系统 inode 耗尽：海量小帧文件把 inode 打满，新建文件全失败。清理并把小文件按小时聚合后才恢复。跟路径编码无关，症状都是『落盘不可用』，根因不同。"}
+   ],
+   "why": "同为落盘故障的历史事件, 但根因是 inode 耗尽, 容易与路径编码混淆"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "在线连接指标补齐",
+   "started_ts": 1762473600000,
+   "messages": [
+    {"role": "user", "content": "容量评估要用会话数曲线，把在线连接数指标补上。"},
+    {"role": "assistant", "content": "在 NettyAccessServer 注册 channel_active 与 channel_active_peak 两个 gauge，10 秒窗口聚合，已在测试环境上线。"}
+   ],
+   "why": "同一仓库的无关工作 (可观测性指标), 与落盘和路径编码无关"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["URLEncoder.encode", "Paths.get"], "why": "根因 (URL 编码被套在文件系统路径上) 与修复 (去编码、统一交给 Paths.get) 只在这条消息完整给出"},
+  {"evidence_id": "E2", "key_facts": ["回放同步连跑一晚零失败", "部署检查单补了『落盘路径含中文或空格』一项"], "why": "查询隐含『怎么确认修好』, 复测结果与防再犯措施在这条消息"}
+ ],
+ "expected_evidence": "正确检索必须返回 E1（根因：FrameDumpWriter 对落盘根路径做了 URLEncoder.encode，中文挂载点被编码成 %E6%98%9F%E5%9B%BE 字面目录，回放脚本按原始路径找不到帧；修复：去掉编码、统一用 Paths.get 处理并搬迁已写歪的目录）和 E2（复测：改造前必复现、改造后回放同步连跑一晚零失败，部署检查单补了路径含中文一项）。只返回 d1 的 ASCII 根目录绕过或 d2 的 inode 事件都不算答对。",
+ "annotation_rationale": "查询复述了两个最显眼的症状（怪目录名、No such file or directory），词面命中的是症状与 d1 的旧绕过方案；真正的根因藏在代码摘录之后，E1 在两次工具输出之后才给出结论，解决方案晚于现象描述。d1 是已作废的临时绕过，d2 是同为落盘故障但根因是 inode 耗尽的旧案，d3 是无关工作。金标独有事实（URLEncoder.encode、Paths.get）未出现在查询与干扰中。"
+}

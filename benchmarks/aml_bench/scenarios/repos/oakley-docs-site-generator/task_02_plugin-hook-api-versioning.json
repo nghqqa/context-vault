@@ -1,0 +1,144 @@
+{
+ "task_slug": "plugin-hook-api-versioning",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "The 2.0 refactor changed plugin hooks to receive a PageContext object instead of the old dict payload, and now the two most-installed community plugins die at first dispatch with TypeError: on_page() takes 1 positional argument but 2 were given. The dispatch lives in oakdoc/plugins.py. How do we move the hook contract to PageContext without stranding plugins written against the dict payload?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Hook contract break on the 2.0 branch",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Release blocker for 2.0: hooks used to hand handlers the parsed page as a plain dict; PR #412 passes a PageContext object instead. On the release branch the TOC sidebar and version-switcher plugins — our two most-installed community plugins — crash at first dispatch:\n\nTypeError: TOCPlugin.on_page() takes 1 positional argument but 2 were given\n\nThe internal plugin index lists 30+ plugins still on the dict contract, and our own docs site uses version-switcher, so it must keep producing identical output. Design the compatibility story; a big-bang migration is off the table."
+    },
+    {
+     "role": "assistant",
+     "content": "I'll read the dispatch and manifest loading path first, then look at what the old dict contract actually exposed, so the adapter preserves exactly that."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '84,118p' oakdoc/plugins.py\nHOOKS = ('on_page_parsed', 'on_page_built', 'on_site_finished')\n\n@dataclass\nclass HookBinding:\n    handler: Callable\n    plugin: str\n\n_registry: dict[str, list[HookBinding]] = defaultdict(list)\n\ndef dispatch(hook: str, payload: object) -> None:\n    for binding in _registry.get(hook, ()):\n        binding.handler(payload)\n\ndef load_plugins(search_paths: list[Path]) -> None:\n    for root in search_paths:\n        manifest = read_manifest(root / 'plugin.yaml')\n        module = import_from(root, manifest['entry'])\n        for hook in HOOKS:\n            fn = getattr(module, hook, None)\n            if fn is not None:\n                _registry[hook].append(HookBinding(fn, manifest['name']))"
+    },
+    {
+     "role": "tool",
+     "content": "$ unzip -p /tmp/wheels/oakdoc_toc-0.9.2-py3-none-any.whl oakdoc_toc/plugin.py | sed -n '1,12p'\nclass TOCPlugin:\n    def on_page_built(self, page):\n        entries = [(a['level'], a['text'], a['slug']) for a in page['anchors']]\n        return render_toc(entries)\n\n    def on_site_finished(self, site):\n        write_fragment_cache(site['meta']['version'], self._entries)\n\n$ python -c \"from oakdoc.render import PageContext; import inspect; print([f for f in PageContext.__dataclass_fields__])\"\n['source_path', 'output_path', 'title', 'front_matter', 'anchors', 'html', 'meta']"
+    },
+    {
+     "role": "user",
+     "content": "One more constraint from our conventions: removal needs a deprecation window of one minor release with a warning at load time. And the manifest schema is the natural place to express intent — plugin.yaml already carries name, entry and version fields."
+    },
+    {
+     "role": "assistant",
+     "content": "Plan: version the hook contract per plugin. plugin.yaml gains an optional api_version field; load_plugins reads it onto the HookBinding, treating a missing field as v1 so existing plugins need no edit at all. v2 handlers receive the PageContext directly. For v1 handlers, dispatch calls a shim that wraps the PageContext back into the legacy dict (every PageContext field key preserved, same shapes as the old payload), so their output is unchanged. A missing field also emits a one-time DeprecationWarning naming the plugin at load, which starts the conventions-required window; setting api_version: 2 opts into PageContext and silences it. HOOKS names and dispatch order stay as they are, so first-party plugins are unaffected.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Conformance matrix for both plugin generations",
+   "started_ts": 1736380800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Release review wants proof both generations work before we tag 2.0rc1. Show it."
+    },
+    {
+     "role": "assistant",
+     "content": "Ran the hook suite plus the archived plugins from the index snapshot — TOC 0.9.2 and version-switcher 1.4 — under default mode, then flipped TOC to v2 and re-ran its own tests."
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m pytest -q -k hook\n...........\n11 passed in 0.48s\n\n$ oakdoc build --strict\nplugin version-switcher 1.4: legacy hook contract (v1 shim)\nsite: 214 pages, 0 warnings\n\n$ oakdoc-pluginreplay --plugin oakdoc-toc==0.9.2 --baseline 1.9\ntoc.html: diffs came back empty against its 1.9 baseline\nversion-switcher banner: diffs came back empty against its 1.9 baseline\n31 of 31 archived dict-contract plugins loaded and dispatched clean"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: with the two archived dict plugins loaded, the build completes and the one-time warning fires exactly once per plugin; TOC's rendered fragment diffs came back empty against its 1.9 baseline, and so did version-switcher's banner output; the compatibility corpus — all 31 dict-contract plugins from the index snapshot — imports and dispatches clean, with 11 hook tests green. Bumping TOC's manifest to api_version: 2 switches it to PageContext and its suite still passes.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good — that unblocks the rc tag."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["api_version", "wraps the PageContext back into the legacy dict", "one-time DeprecationWarning"],
+   "why": "被采纳的兼容方案只在这条消息里完整给出: manifest 声明 api_version、缺省视为 v1、dispatch 经 shim 把 PageContext 包回旧 dict、缺省时发一次性弃用警告开启窗口。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["compatibility corpus", "diffs came back empty against its 1.9 baseline"],
+   "why": "查询要求不放弃旧插件, 这条消息给出两代插件同时通过验证的矩阵 (31 个旧契约插件 + 与 1.9 基线比对为空 diff), 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "Dispatch try/except TypeError fallback",
+   "started_ts": 1736208000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While CI was red I tried a quick patch in dispatch: call the handler with PageContext, catch TypeError, and on failure call it again with the old dict payload. Community plugins pass in my sandbox... but two first-party tests now hang?"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m pytest -q -k first_party\n..F.\nFAILED: audit plugin records two entries per page (dispatch retried after the handler raised its own TypeError)\n\n$ grep -n \"except TypeError\" oakdoc/plugins.py\nplugins.py:97:        except TypeError:\nplugins.py:98:            binding.handler(_legacy_shim_from(payload))"
+    },
+    {
+     "role": "assistant",
+     "content": "This fallback cannot ship: a handler that raises its own TypeError internally gets called twice, so audit logging double-counts, and handlers taking keyword-only legacy arguments still break. It also masks genuine signature bugs as compatibility shims. Reverting; the contract has to be declared up front, not sniffed at call time."
+    }
+   ],
+   "why": "失败的运行时探测方案: 双调用污染审计日志、掩盖真实签名错误, 已被推翻; 词面与查询高度重合但不含版本字段或 shim 设计。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "1.7 decision record: dict contract frozen",
+   "started_ts": 1734384000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "1.7 planning note: should hooks move to typed context objects now that the renderer has an internal context class?"
+    },
+    {
+     "role": "assistant",
+     "content": "Decision recorded for 1.7: no. The dict contract is the public interface; typing it was abandoned to avoid breaking plugin authors mid-cycle, and dispatch keeps passing the page dict unchanged. Revisit only when a release can carry a proper deprecation window."
+    }
+   ],
+   "why": "1.7 的旧决策记录, 明确当年放弃了类型化改造; 词面覆盖 hooks/dispatch/contract, 但它是被 2.0 方案推翻的旧共识, 不含任何迁移机制。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Linkcheck allowlist for the retired mirror",
+   "started_ts": 1736640000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "linkcheck flags the two glossary cross-references that still point at the retired docs mirror as broken. They are intentional until the mirror DNS dies."
+    },
+    {
+     "role": "assistant",
+     "content": "Add a per-host allowlist to linkcheck.py: listed hosts report as 'skipped (mirror)' instead of failed, and the strict build stops counting them. No change to internal-anchor validation."
+    }
+   ],
+   "why": "同仓库的链接检查配置工作, 与插件钩子契约毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (plugin.yaml 增加 api_version 字段, 缺省视为 v1, dispatch 通过 shim 把 PageContext 包回旧 dict, 缺省时发 one-time DeprecationWarning 开启弃用窗口, api_version: 2 直接拿 PageContext) 和 E2 (验证: compatibility corpus 中 31 个 dict 契约插件全部加载并 dispatch 干净, TOC 与 version-switcher 输出与 1.9 基线比对 diffs came back empty against its 1.9 baseline)。只返回报错原文或 d1 的 try/except 方案都不算答对。",
+ "annotation_rationale": "查询复述了 TypeError 原文并点名 plugins.py, 词面最强的是 s1 开头的破坏描述与 d1 的失败尝试; 真正的方案 (E1) 出现在读码与插件源码检查之后。d2 是 1.7 时代被推翻的冻结决策, d3 是无关的 linkcheck 工作。E1/E2 的关键事实 (api_version、shim 包装、31 插件矩阵、空 diff 基线) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

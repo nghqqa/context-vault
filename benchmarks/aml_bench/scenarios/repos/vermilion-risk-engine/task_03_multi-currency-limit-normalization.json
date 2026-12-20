@@ -1,0 +1,108 @@
+{
+ "task_slug": "multi-currency-limit-normalization",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "合规推了个新需求: 交易币种不一样, 规则里的单笔限额只认人民币, 要在判定前把原始币种金额按汇率折算成人民币再比限额。汇率数据从哪儿来、多久更新一次合适? 引擎里有没有现成的前处理挂载点可以接, 还是得在判定主流程里新加一步?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "客户端重试策略收敛",
+   "started_ts": 1750118400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "下游两个接入方反馈偶发 UNAVAILABLE, 一追发现各业务方自己写的重试参数五花八门, 有的还叠了两层重试, 高峰期反而放大流量。想把重试收敛到统一的地方, 从哪里下手比较稳?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"retry.Attempts\" --include=*.go . | wc -l\n14\n$ grep -rn \"WaitForReady\" --include=*.go . | wc -l\n9"
+    },
+    {
+     "role": "assistant",
+     "content": "先把统一拦截器立起来: 在 internal/rpc/interceptor.go 里加重试拦截, 最多 3 次、100ms 起步指数退避, 只在幂等的判定接口上启用; 业务侧散落的重试配置全部删除, 改动逐个发给接入方确认后再统一升级, 避免两层重试叠加把流量放大。灰度期间先只在判定服务自己的内部调用上启用, 观察一周没有副作用再推给外部接入方。"
+    },
+    {
+     "role": "user",
+     "content": "行, 出一份接入说明放到群公告里, 把幂等接口的清单也一起列出来。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "决策日志卡号脱敏",
+   "started_ts": 1750809600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "合规抽查翻出决策归档日志里有明文卡号, 要求本周内处理完。日志还得留着排查用, 不能一刀切全删。"
+    },
+    {
+     "role": "assistant",
+     "content": "在日志出口统一过掩码: 卡号只保留前六后四, 中间打星, 其余字段不动; 采样率保持原样, 排查能力不受影响。掩码规则写进共享的日志工具库, 避免各服务各写一份。存量归档按合规要求只删敏感字段, 增量日志全部脱敏后落盘, 处理进度每天同步一次。"
+    },
+    {
+     "role": "user",
+     "content": "好, 周五前给我存量清理的完成截图, 别拖到下周。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {
+   "session_id": "d1",
+   "message_indexes": [1],
+   "why": "该消息讲的是分元单位归一化, 与折算限额在字面上最接近, 若被检索返回会让人误以为单位换算就是本需求的现成方案"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "金额分元单位归一化",
+   "started_ts": 1748169600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "规则条件里有的按元写、有的按分写, 同一个金额字段两处比较结果对不上, 口径得统一一下。"
+    },
+    {
+     "role": "assistant",
+     "content": "在特征入口做单位归一化: internal/feature/loader.go 读出的金额字段统一换算成元并保留两位小数, 存量规则里的分值写法批量改写成元, 回归跑完没有偏差。之后新规则一律按元比较。"
+    },
+    {
+     "role": "user",
+     "content": "换算就是除以一百这么简单? 有没有别的坑?"
+    },
+    {
+     "role": "assistant",
+     "content": "对, 分到元就是除一百再保留两位, 纯单位换算, 不涉及任何外部数据源, 和汇率折算完全是两码事。"
+    }
+   ],
+   "why": "表面上同样在讲金额换算与规则比较, 实际只是分与元的单位归一化, 不涉及汇率来源、更新频率与折算挂载点, 无法回答本查询"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "决策日志滚动切割",
+   "started_ts": 1749206400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "决策日志单文件涨到几十个 G, 归档任务经常跑超时, 机器磁盘也吃紧, 每天都被告警吵醒。"
+    },
+    {
+     "role": "assistant",
+     "content": "改成按天滚动加压缩归档, 单文件上限 500MB, 超过即切新文件; 归档任务改造后稳定在 3 分钟内跑完, 磁盘峰值占用降了一半。归档桶的生命周期也一并配好, 超过 90 天自动清理。"
+    }
+   ],
+   "why": "日志工程的无关工作, 与币种、限额、汇率折算均无交集"
+  }
+ ],
+ "expected_evidence": "正确结果是返回空并明确告知仓库内没有多币种折算、汇率接入的相关历史, 需要新方案而非复用经验; d1 的分元单位归一化只是金额口径统一, 不能当作汇率方案的依据。",
+ "annotation_rationale": "查询是全新需求的方案检索, 历史中只有重试收敛与日志脱敏两条无关背景; d1 用金额换算的字面相似制造误导但实质不回答汇率来源与挂载点, 属于必须识别的硬负例; d2 为无关工作。"
+}

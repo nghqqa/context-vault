@@ -1,0 +1,148 @@
+{
+ "task_slug": "graphql-17-upgrade-sync-probe",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": ["tool_log_buried", "solution_in_later_message"],
+ "query": "I bumped graphql to 17.0.2, ran the upgrade codemod, and now CI fails in the startup schema probe with `TypeError: result.errors is not iterable` raised from src/schema/assemble.ts. Local dev works fine, which is the confusing part. What actually broke in the graphql 16 to 17 jump, and how do we finish the upgrade properly?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Digging the probe failure out of the upgrade logs",
+   "started_ts": 1736294400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "CI is red on the upgrade branch and honestly I can't see the forest for the logs. After bumping graphql to 17.0.2 and running the upgrade codemod, the startup probe step dies with:\n\nTypeError: result.errors is not iterable\n    at runStartupProbe (src/schema/assemble.ts:214:31)\n\nLocal `npm run dev` works, which makes it weirder. The install step printed pages of peer warnings and the codemod said it rewrote a bunch of files. Can you dig through and tell me what actually broke?"
+    },
+    {
+     "role": "assistant",
+     "content": "I'll pull the exact codemod and install output first, then read the probe path in assemble.ts before changing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ npm install graphql@17.0.2\nnpm warn ERESOLVE overriding peer dependency\nnpm warn While resolving: granary-bff@2.6.4\nnpm warn Found: graphql@16.11.0\nnpm warn subtitle: @graphql-tools/schema@10.0.3 requires a ^16 peer - resolved ahead to 17.0.2\nnpm warn 11 further peer-resolution notes truncated by the CI log collector\nnpm warn deprecated graphql-scalars@1.24.0: peer range \"^16 || ^17\" satisfied\n\nadded 1 package, removed 3 packages, changed 1 package, audited 947 packages in 16s\n41 packages are looking for funding\n  run `npm fund` for details\n\n$ npm ls graphql\ngranary-bff@2.6.4 /repo\n├─┬ @graphql-tools/schema@10.0.4\n│ └── graphql@17.0.2 deduped\n├─┬ graphql-scalars@1.24.2\n│ └── graphql@17.0.2 deduped\n└── graphql@17.0.2\n\n$ npx graphql-17-codemod src --dry-run\nscan: 14 files, 11 execute/executeSync call sites\n  rewrite   src/resolvers/catalog.ts (executeSync -> await execute)\n  rewrite   src/errors/mapUpstream.ts (sync result guards -> async guards)\n  rewrite   tests/schema.probe.test.ts (probe fixtures)\n  SKIP      src/schema/assemble.ts: no import matching 'graphql/execution' (barrel import)\n  SKIP      tests/cache.refresh.test.ts: no graphql import\ndry run complete: 3 files would change, 2 call sites skipped"
+    },
+    {
+     "role": "tool",
+     "content": "$ npm test -- tests/schema.probe.test.ts\nFAIL tests/schema.probe.test.ts\n● startup probe exits non-zero on duplicated fields\n  TypeError: result.errors is not iterable\n    at runStartupProbe (src/schema/assemble.ts:214:31)\n    at Object.<anonymous> (tests/schema.probe.test.ts:41:7)\nTests: 1 failed, 3 passed, 4 total\n\n$ npm run dev & sleep 3; curl -s localhost:4000/healthz\nok (dev bootstrap awaits the probe before serving traffic)"
+    },
+    {
+     "role": "assistant",
+     "content": "The probe reads result.errors synchronously. Two candidate explanations: the codemod left assemble.ts behind, or the new major changed what execute hands back. The changelog should settle which."
+    },
+    {
+     "role": "tool",
+     "content": "$ npm view graphql@17.0.2 readme | sed -n '1,26p'\n## 17.0.0 breaking changes (selected)\n- execute() is async-only: it always returns a Promise (or AsyncIterable); executeSync and the\n  synchronous result shape are gone. Every call site must await.\n- Dual ESM/CJS: the CJS entry is a thin shim; deep imports moved to subpath exports.\n- createSourceEventStream signature alignment; getDirectiveAST helpers removed.\n- No change to buildSchema or to the lexicographic merge order of extend blocks."
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: graphql@17 removed synchronous execution — execute() now returns a Promise even when every resolver is sync, and runStartupProbe in src/schema/assemble.ts still inspected result.errors synchronously, so it iterated an unset value and threw. Dev only looked fine because the dev bootstrap awaits the probe on a different path (see the healthz check above). The codemod never touched assemble.ts because it matches deep 'graphql/execution' imports and ours is a barrel import, so the upgrade is genuinely unfinished here. Fix: make runStartupProbe async, await the execute() call before reading errors, and switch the import to the named 'graphql' entry so future codemod runs match it. Resolvers and schema assembly are otherwise unaffected.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Probe regression tests before the changeset",
+   "started_ts": 1736553600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Branch is green now. Before I cut the bff@2.7.0 changeset, add something so the next graphql minor can't silently break the probe again."
+    },
+    {
+     "role": "assistant",
+     "content": "Added two cases to tests/schema.probe.test.ts: one drives the probe against a schema with a deliberately duplicated field and asserts the non-zero CI exit path, the other pins the call contract — it asserts the probe awaits the execute result before reading errors and fails if a raw 16-style object sneaks back in. Verified: the whole suite is green on Node 20 with graphql 17.0.2, and stubbing the old sync shape makes exactly the contract test fail. The changeset documents the bump and the awaited probe.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Perfect, shipping the changeset then."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["removed synchronous execution", "returns a Promise even when every resolver is sync", "barrel import"],
+   "why": "根因（17 移除同步执行、execute 现在返回 Promise）与修复（probe 改为 async 并 await execute、改用具名入口导入）都只在这条消息里；它出现在长篇安装/codemod/测试日志之后，查询词面命中的是开头的报错和日志。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["tests/schema.probe.test.ts", "awaits the execute result"],
+   "why": "查询问如何'正确完成升级'，这条消息给出防回归的验证方式（契约测试 + 全套件通过），与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Q4 decision: stay on graphql 16 with a probe wrapper",
+   "started_ts": 1734480000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The upgrade cost looks nontrivial for this quarter. Can we keep graphql 16 for Q4 and just wrap the startup probe so CI stops flaking on transient stderr noise?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes — decision recorded in the ADR: remain on graphql@16.11.0 and wrap runStartupProbe in a retry that tolerates one transient failure before failing the build. Revisit the 17 migration next quarter when the ecosystem catches up."
+    },
+    {
+     "role": "user",
+     "content": "Noted in the changelog draft — and mark that ADR deprecated the moment the 17 migration gets scheduled, so nobody mistakes the retry wrapper for the long-term answer."
+    }
+   ],
+   "why": "升级前的旧决策（留在 16 并给 probe 加重试包装），与查询的 graphql 升级、probe 关键词高度重合，但它已被本次 17 升级取代，不含任何真正的 17 迁移答案。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "CI-only probe ENOENT on missing SDL fragments",
+   "started_ts": 1736064000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Another CI-only probe failure, but different shape this time: `ENOENT: no such file or directory, scandir 'src/schema/fragments'` — only on the release pipeline, PR builds are green."
+    },
+    {
+     "role": "tool",
+     "content": "$ tar -tf dist-artifact.tar.gz | grep -c 'fragments'\n0\n$ tar -tf dist-artifact.tar.gz | grep assemble\npackages/bff/src/schema/assemble.ts\npackages/bff/src/schema/assemble.d.ts"
+    },
+    {
+     "role": "assistant",
+     "content": "The release pipeline packs the compiled JS only and drops the .graphql fragment directory, so the probe's glob finds nothing to scan. Fix the artifact globs to include **/*.graphql and keep the probe's scandir strict. Unrelated to the graphql version bump."
+    }
+   ],
+   "why": "同样是 probe 在 CI 里失败的症状，但根因是打包产物漏掉 SDL fragment 目录，与 17 升级、execute 返回值或 await 无关。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Map inventory 429s to a client-facing code",
+   "started_ts": 1736640000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The inventory upstream started rate-limiting us during flash sales, and right now clients see a raw INTERNAL_ERROR for it."
+    },
+    {
+     "role": "assistant",
+     "content": "mapUpstream.ts gains a branch: an upstream 429 with Retry-After maps to code TOO_MANY_REQUESTS with extensions.retryAfterMs, and the BFF never retries it internally. Regression test added with a canned 429 response."
+    },
+    {
+     "role": "user",
+     "content": "Go ahead, that also unblocks the storefront banner."
+    }
+   ],
+   "why": "同仓库另一子系统（错误映射）的日常工作，与依赖升级、probe 或 execute 无词面交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：根因是 graphql@17 removed synchronous execution，execute() now returns a Promise even when every resolver is sync，而 runStartupProbe 同步读取 result.errors；codemod 因 barrel import 没有改到 assemble.ts；修复是 probe 改 async 并 await execute、换成具名入口导入。以及 E2：tests/schema.probe.test.ts 新增契约用例，断言 probe awaits the execute result 并已在 Node 20 + graphql 17.0.2 上验证。只返回报错原文、旧的 16+wrapper 决策或 CI 打包问题都不算答对。",
+ "annotation_rationale": "查询复述了 CI 报错与升级背景，词面最强命中是会话开头的报错和大量安装/codemod/测试日志，真正的诊断与修复（E1）埋在这些日志之后且只占会话很小篇幅（tool_log_buried）；用户先描述现象、金标方案出现在其后（solution_in_later_message）。d1 是被取代的旧决策，d2 是同症状不同根因，d3 是无关工作。E1/E2 的关键事实（removed synchronous execution、awaits the execute result 等）未出现在查询与任何干扰中，可唯一区分金标。"
+}

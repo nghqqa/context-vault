@@ -1,0 +1,19 @@
+{
+ "repo_id": "halcyon-image-portfolio",
+ "language": "en",
+ "domain": "Photographer portfolio and print ordering web app: client galleries, image derivative processing, print orders with limited editions, print lab submission and other background jobs",
+ "stack": ["Ruby 3.2", "Rails 7", "PostgreSQL", "Sidekiq"],
+ "layout": {
+  "app/models/print_order.rb": "order lifecycle state machine, totals and lab submission state",
+  "app/models/print_edition.rb": "limited-edition run size and per-print slot accounting",
+  "app/models/gallery.rb": "client galleries: slugs, visibility and access rules",
+  "app/services/print_lab/client.rb": "HTTP client for the print lab fulfillment API",
+  "app/jobs/print_lab_submission_job.rb": "Sidekiq job that pushes paid orders to the lab",
+  "app/jobs/image_variant_job.rb": "Sidekiq job that builds gallery image derivatives",
+  "app/services/images/variant_builder.rb": "derivative generation and image format detection",
+  "app/mailers/order_mailer.rb": "order confirmation and shipping notification emails",
+  "app/views/order_mailer/order_confirmation.html.erb": "confirmation email body template",
+  "config/sidekiq.yml": "queue weights, worker concurrency and retry defaults"
+ },
+ "conventions": "All work is test-first with RSpec under spec/; a bug fix merges only together with a failing spec that reproduces it. Background jobs run on Sidekiq queues named default, mailers and lab. The studio operates on Pacific time and every customer-facing timestamp renders in that zone. Each fix gets a one-line CHANGELOG entry, and releases are tagged in the v1.10.x style."
+}

@@ -1,0 +1,114 @@
+{
+ "task_slug": "duplicate-cron-double-ingest",
+ "scenario": "cross_session_experience",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["multi_session_evidence", "tool_log_buried"],
+ "query": "Since Monday, station SKL02 writes two rows per 10-minute slot in tidepool.readings, about 35 seconds apart, while the station's portal shows exactly one upload per slot. The ingest looks correctly scheduled at first glance. We had a duplicate-rows scare last spring that turned out to be the station firmware — what did we conclude this time, and which fix was verified?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "SKL02 double rows, two schedulers?",
+   "started_ts": 1797326100000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Alert from the QC dashboard: SKL02 (Skaulen) has two rows for every 10-minute slot since Monday, same observed_at, inserted roughly 35 seconds apart. The station's own portal shows one upload per slot and the owner swears the logger is fine. Our ingest 'looks right' in the dashboard. Last spring we had a similar double-row incident that ended up being the firmware retransmitting — I assume it is that again, but prove what it actually is this time."
+    },
+    {
+     "role": "assistant",
+     "content": "Before blaming the firmware I want the insert pattern from the database and the exact scheduler state — two writes seconds apart usually means two processes, not two packets."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -d tidepool -c \"SELECT observed_at, inserted_at, ctid FROM tidepool.readings WHERE station_id='SKL02' AND observed_at >= '2026-12-14 06:00+00' ORDER BY observed_at, inserted_at LIMIT 4\"\n     observed_at      |        inserted_at         |   ctid\n----------------------+----------------------------+-----------\n 2026-12-14 06:00:00+00 | 2026-12-14 06:00:41.117+00 | (8831,12)\n 2026-12-14 06:00:00+00 | 2026-12-14 06:01:16.903+00 | (8831,13)\n 2026-12-14 06:10:00+00 | 2026-12-14 06:10:40.552+00 | (8834,7)\n 2026-12-14 06:10:00+00 | 2026-12-14 06:11:15.208+00 | (8834,8)\n(4 rows)\n\n$ grep -rn 'tidepool' /etc/cron.d/ 2>/dev/null\n/etc/cron.d/tidepool-ingest:*/10 * * * * root /usr/local/bin/tidepool-ingest --once >> /var/log/tidepool/ingest.log 2>&1\n\n$ crontab -l 2>/dev/null | grep -n 'tidepool'\n7:*/10 * * * * /usr/local/bin/tidepool-ingest --once >> /var/log/tidepool/ingest-cron.log 2>&1"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep 'ingest run started' /var/log/tidepool/ingest.log | tail -4\n2026-12-15 08:50:03 INFO ingest run started window=2026-12-15 08:40..08:50\n2026-12-15 09:00:03 INFO ingest run started window=2026-12-15 08:50..09:00\n2026-12-15 09:10:03 INFO ingest run started window=2026-12-15 09:00..09:10\n2026-12-15 09:20:03 INFO ingest run started window=2026-12-15 09:10..09:20\n\n$ grep 'ingest run started' /var/log/tidepool/ingest-cron.log | tail -4\n2026-12-15 08:50:38 INFO ingest run started window=2026-12-15 08:40..08:50\n2026-12-15 09:00:38 INFO ingest run started window=2026-12-15 08:50..09:00\n2026-12-15 09:10:38 INFO ingest run started window=2026-12-15 09:00..09:10\n2026-12-15 09:20:38 INFO ingest run started window=2026-12-15 09:10..09:20\n\n$ grep -c 'rows written' /var/log/tidepool/ingest-cron.log\n142\n\n$ ls -l /var/log/tidepool/\n-rw-r----- 1 root root 184102 Dec 15 09:20 ingest.log\n-rw-r----- 1 root root  98237 Dec 15 09:20 ingest-cron.log"
+    },
+    {
+     "role": "assistant",
+     "content": "Concluded: not the firmware this time. Two schedulers fire the same wrapper every ten minutes — the /etc/cron.d/tidepool-ingest entry installed by the March migration, and a legacy line in root's crontab that was supposed to be removed during that migration but survived (it predates our /etc/cron.d-only convention, which is why nobody thought to look there). The legacy run starts about 35 s later, writes to a second log file so the doubling went unnoticed, re-ingests the same landing files, and write_readings does a plain INSERT with no conflict target — so the second copy lands as a second row. The station portal is right: the logger sends once, we ingest it twice.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Two quiet days after the crontab cleanup",
+   "started_ts": 1797586200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Clean it up on prod and show me two quiet days before I close the alert."
+    },
+    {
+     "role": "tool",
+     "content": "$ crontab -l 2>/dev/null | grep -c tidepool\n0\n\n$ grep -rn 'tidepool' /etc/cron.d/\n/etc/cron.d/tidepool-ingest:*/10 * * * * root /usr/local/bin/tidepool-ingest --once >> /var/log/tidepool/ingest.log 2>&1\n\n$ psql -d tidepool -c \"SELECT observed_at, count(*) FROM tidepool.readings WHERE station_id='SKL02' AND observed_at >= now() - interval '2 days' GROUP BY 1 HAVING count(*) > 1\"\n observed_at | count\n-------------+-------\n(0 rows)\n\n$ tail -1 /var/log/tidepool/ingest-cron.log\n2026-12-16 09:10:38 INFO ingest run started window=2026-12-16 09:00..09:10"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: root's crontab has no tidepool entry left, /etc/cron.d/tidepool-ingest is the one scheduled entry, the legacy log file has stayed silent since the removal, and the duplicate check across the last two days returns 0 rows — the alert can close. Follow-up filed separately: give tidepool.readings a UNIQUE (station_id, observed_at) constraint so a scheduler regression can never write doubles again.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["legacy line in root's crontab", "plain INSERT with no conflict target"],
+   "why": "查询问这次的结论是什么; 这条消息给出根因 (三月迁移后 root crontab 里残留的旧行与 /etc/cron.d 条目每 10 分钟各触发一次) 与第二行为何落库 (write_readings 是无冲突目标的普通 INSERT), 藏在两段数据库 / cron / 日志工具输出之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["one scheduled entry", "legacy log file has stayed silent"],
+   "why": "查询问哪个修复被验证; 这条消息给出清理后的验证 (root crontab 清空、单一调度入口、旧日志沉默、两天无重复行), 与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "AVD09 retransmit incident from last spring",
+   "started_ts": 1778748000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "AVD09 wrote the same 10-minute payload twice last night — double rows again. The station is on LTE and the link times out mid-upload; the firmware docs say it retransmits when the ack is missing."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -E 'timeout|accepted' /var/log/tidepool/receive-avd09.log | tail -3\n2026-05-13 21:40:19 WARN gateway ack timeout, station will retry\n2026-05-13 21:40:19 INFO payload sha256=9f31c4... accepted\n2026-05-13 21:40:52 INFO payload sha256=9f31c4... accepted (identical bytes)\n\n$ grep -n 'sha256\\|seen' tidepool/ingest/receive.py\nreceive.py:57:    digest = hashlib.sha256(raw).hexdigest()\nreceive.py:58:    if digest in seen_today:\nreceive.py:59:        continue    # added after the AVD09 retransmit incident"
+    },
+    {
+     "role": "assistant",
+     "content": "Last spring's cause was the station retransmitting on gateway timeout, so identical bytes arrived twice inside one slot and both were ingested; the receiver-side payload hash guard closed it. That guard cannot explain SKL02's current doubles: those rows carry separate inserted_at values from two separate runs, not one payload delivered twice."
+    }
+   ],
+   "why": "查询里点名的历史事故; 症状同为重复行, 但根因是固件重传, 其哈希去重修复无法解释按两次调度间隔落库的重复, 极易被误当作答案。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Snow-depth channel in the partner CSV export",
+   "started_ts": 1795612800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The met institute asked for the nightly CSV export to include the new snow-depth channel. Where does that export actually run?"
+    },
+    {
+     "role": "assistant",
+     "content": "The partner export reads from the read replica and drops a CSV into their bucket each night; adding snow_depth is a one-line SELECT change plus a header-version bump, no ingest or scheduler involvement at all."
+    }
+   ],
+   "why": "合作方导出作业, 与摄入调度和重复行问题无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须同时返回 E1 与 E2: E1 的结论是三月迁移把调度移到 /etc/cron.d/tidepool-ingest 时 root's crontab 里残留了一条每 10 分钟的旧行, 两次运行相差约 35 秒且各自重处理同一批落地文件, 而 write_readings 是 plain INSERT with no conflict target 因此第二份落为第二行; E2 的验证是 root crontab 已清空、/etc/cron.d/tidepool-ingest 成为 one scheduled entry、旧日志文件保持沉默、两天内重复检查 0 行。只返回去年固件重传事故或合作方导出会话都不算答对。",
+ "annotation_rationale": "查询复述了'每槽两行、相隔约 35 秒、调度看起来正常'并点名了去年的固件事故, 所以词面上最强的是 s1 的用户描述与 d1 的旧事故; 真正的结论 E1 被埋在两段很长的 psql / cron / 日志回显之后, 且只占该会话约两成篇幅 (tool_log_buried)。d1 是相似症状不同根因的历史事故, d2 是无关工作。E1/E2 的关键事实 (root crontab 残留行、无冲突目标的 INSERT、one scheduled entry、旧日志沉默) 未出现在查询与任何干扰中, 且金标分布在两个会话 (multi_session_evidence), 可唯一区分金标。"
+}

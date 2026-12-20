@@ -1,0 +1,140 @@
+{
+ "task_slug": "run-history-sqlite-store",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": ["vocabulary_mismatch"],
+ "query": "Right now every finished run drops another JSON blob into .rivulet/history, and answering something simple like 'how did the orders fill rate move since October' means opening dozens of files by hand before the monthly ops review. Leadership keeps asking for trend charts of the numbers we already collect. Can the run history get a real queryable home, and can we bring everything already on disk along when we switch?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "A queryable home for run history",
+   "started_ts": 1796688000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prep for the monthly ops review took me two hours today. The history of our runs is a pile of JSON blobs under .rivulet/history, and comparing the orders fill rate since October meant opening dozens of files in an editor one by one. The leadership deck now wants those trend charts every single week. Can we give the run history a real queryable home - and whatever we pick, the old artifacts can't be lost in the switch?"
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed the per-run documents don't scale for questions like that. Let me look at what the store writes today, then propose a replacement that can also import the existing artifacts."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '18,58p' rivulet/results/store.py\nHISTORY_DIR = Path(\".rivulet/history\")\n\ndef persist_run(result: RunResult) -> Path:\n    HISTORY_DIR.mkdir(parents=True, exist_ok=True)\n    path = HISTORY_DIR / f\"run-{result.finished_ts:.0f}.json\"\n    path.write_text(json.dumps(result.asdict(), default=str))\n    return path\n\ndef load_run(path: Path) -> RunResult:\n    return RunResult(**json.loads(path.read_text()))\n\n$ ls .rivulet/history | head -3\nrun-1764643200.json  run-1764729600.json  run-1764816000.json\n\n$ ls .rivulet/history | wc -l\n96"
+    },
+    {
+     "role": "assistant",
+     "content": "Storage redesign for 3.2: replace the per-run documents with one SQLite database, .rivulet/history.db, written through the standard-library sqlite3 - no new dependency. Schema: runs and findings tables, runs(run_id, started_ts, finished_ts, pack, status) and findings(run_id, check, column, severity, passed, measured), findings referencing runs by run_id. Enable journal_mode=WAL so the nightly writer and a reader rendering reports never block each other. Migration: a --backfill-history flag on `rivulet report` imports everything the legacy writer left behind in a single transaction and records per-file failures instead of aborting. The old writer stays reachable behind --emit-legacy for one release, then is removed.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "No new dependency is the selling point. Does anything keep reading the old artifacts after the switch?"
+    },
+    {
+     "role": "assistant",
+     "content": "Only the backfill path reads them; after one release the legacy writer and its reader go away entirely."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Backfill and query checks on real artifacts",
+   "started_ts": 1797292800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Run the import over the real artifacts - I don't want surprises at the review."
+    },
+    {
+     "role": "assistant",
+     "content": "Ran the backfill against the live directory, then spot-checked the queries a reviewer would actually run."
+    },
+    {
+     "role": "tool",
+     "content": "$ rivulet report --backfill-history\nimported 96 legacy dumps (0 failures) in 1.8s\n\n$ sqlite3 .rivulet/history.db \"SELECT count(*) FROM runs; SELECT count(*) FROM findings;\"\n96\n1247"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified end to end: --backfill-history imported 96 legacy dumps with zero parse failures; counts in the new store match the artifacts one-to-one (96 runs, 1247 findings); a reviewer's sqlite3 CLI one-liner returns the November numbers in a single query; the runbook chart snippet now reads from the store instead of walking the old dumps. Suite green.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["history.db", "journal_mode=WAL", "--backfill-history", "runs and findings tables"],
+   "why": "The adopted implementation only appears here: one SQLite database .rivulet/history.db via the standard-library sqlite3, runs and findings tables, journal_mode=WAL so writer and readers don't block, a --backfill-history import in one transaction, and a one-release --emit-legacy escape hatch."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["imported 96 legacy dumps", "sqlite3 CLI"],
+   "why": "The migration proof: all 96 artifacts imported with zero failures and counts matching one-to-one, verified through the sqlite3 CLI, in a separate session from the design."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "Weekly Parquet snapshots for trends",
+   "started_ts": 1794873600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before we pick a store: what about one Parquet snapshot per week in the warehouse bucket, queried with DuckDB? We already ship DuckDB, so no new engine, and trends become plain SQL over the snapshots."
+    },
+    {
+     "role": "tool",
+     "content": "$ duckdb -c \"SELECT max(run_ts) FROM 's3://rivulet-metrics/week-*.parquet'\"\nIO Error: No files found that match the pattern \"s3://rivulet-metrics/week-*.parquet\"\n\n$ rivulet run --pack orders 2>&1 | tail -2\nwrote snapshot week-2026-47.parquet (partial: nightly appends pending)"
+    },
+    {
+     "role": "assistant",
+     "content": "Two blockers surfaced: the nightly appends in small batches all week, so weekly snapshots are stale by construction and would need a compaction job; and readers race the writer mid-append because Parquet is not append-safe. Parked - the relational store accepts appends and concurrent reads without either problem."
+    }
+   ],
+   "why": "A plausible alternative answer using vocabulary near the query (snapshots, trends, querying), but it was parked for append-safety reasons and never became the implementation."
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "Gzip-and-email stopgap",
+   "started_ts": 1788220800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops asked for last quarter's numbers again. Current stopgap: a cron that gzips the day's artifacts and emails a CSV to whoever asks. Should we formalize that into a weekly digest?"
+    },
+    {
+     "role": "assistant",
+     "content": "That stopgap is why the request queue exists - the emailed CSVs went stale in days and nobody could re-slice them. It was marked no longer supported last quarter; whatever replaces the per-run artifacts should also retire the ask-a-human flow, not formalize it."
+    }
+   ],
+   "why": "A superseded stopgap from before the redesign; it looks historical and relevant to old artifacts but was explicitly dropped and answers nothing about a queryable store."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Report header shows UTC only",
+   "started_ts": 1795478400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The report header prints 04:00 and the Singapore ops team reads it as afternoon - everything is UTC. Print the zone in the header and accept --tz on `rivulet report`."
+    },
+    {
+     "role": "assistant",
+     "content": "cli.py header now prints the zone explicitly and honors --tz; cron output stays UTC by default. Storage untouched."
+    }
+   ],
+   "why": "Cosmetic CLI change in the same repo; unrelated to where run artifacts live."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: run history moves into one SQLite database .rivulet/history.db with runs and findings tables, journal_mode=WAL for concurrent write/read, a --backfill-history import of everything the legacy writer left behind, and a one-release --emit-legacy escape hatch; plus E2, the proof that --backfill-history imported 96 legacy dumps with zero failures, counts matching one-to-one, and sqlite3 CLI queries answering the trend ask. Returning the parked Parquet-snapshot idea or the retired email stopgap does not answer the query.",
+ "annotation_rationale": "The query is phrased entirely in business terms (blobs, trend charts, queryable home, monthly review) so its overlap with the implementation wording in the gold is intentionally tiny, while the distractors reuse surface words like snapshots, trends, numbers, and artifacts. The Parquet session shares the intent but was parked as append-unsafe; the gzip-and-email stopgap was dropped long ago. The key facts (history.db, journal_mode=WAL, --backfill-history, runs and findings tables, imported 96 legacy dumps, sqlite3 CLI) appear nowhere in the query or any distractor, so gold is uniquely separable."
+}

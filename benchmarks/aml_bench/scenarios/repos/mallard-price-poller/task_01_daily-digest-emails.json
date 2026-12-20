@@ -1,0 +1,135 @@
+{
+ "task_slug": "daily-digest-emails",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Product wants a daily digest option: subscribers who opt in get one consolidated email each morning covering the last 24 hours of price drops, instead of one email per drop. I looked around the service and found nothing like batched delivery. Did any earlier work here get close to this, and where would it naturally hook in?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Provider buckets refill after Redis failover",
+   "started_ts": 1736208000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After this morning's Redis failover every provider bucket refilled at once and we burned through Skyjet's whole quota in ten minutes — wall of 429s on the dashboard. My guess is poller/ratelimit.py treats a missing bucket key as a full bucket. Can you check?"
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the lazy-init path and what failover does to the keys before touching anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -A7 'def take' poller/ratelimit.py\ndef take(self, provider: str, n: int = 1) -> bool:\n    key = f\"bucket:{provider}\"\n    state = self.redis.hgetall(key)\n    if not state:\n        self.redis.hset(key, mapping={\"tokens\": self.capacity, \"ts\": time.time()})\n        return True  # fresh bucket starts full\n    ...refill by elapsed time, then decrement...\n\n$ redis-cli -h cache-primary KEYS 'bucket:*' | wc -l\n0"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed: after failover the bucket keys are gone and every worker initializes a full bucket in the same second, so the whole fleet polls at once and trips the provider quota. Fix: seed a fresh bucket at half capacity and jitter the first refill by up to 30 seconds; regression added in tests/test_ratelimit.py asserting that a cold cluster cannot hand out more than half the budget in the first window."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Coral Bay redesign zeroed room counts",
+   "started_ts": 1736553600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since 02:00 we record zero rooms for every Coral Bay Resorts subscription. Other hotels are fine, so it smells like another overnight redesign on their side."
+    },
+    {
+     "role": "assistant",
+     "content": "Fetching one Coral Bay route and checking which selectors still match."
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s https://rates.coralbay.example/mle-cdg | head -c 300\n<div class=\"rate-card\"><div class=\"room-row\" data-room=\"deluxe\"><span class=\"amount\">412.80</span>...</div></div>\n\n$ grep -n 'room-row\\|rate-card' poller/scraper.py\n        rooms = soup.select(\".room-row\")\n        for row in rooms:\n            ...parse price and currency..."
+    },
+    {
+     "role": "assistant",
+     "content": "Their redesign nested room rows under a new .rate-card wrapper, and the top-level .room-row selector matches nothing from the page root. Pinned the parser to .rate-card .room-row, added a captured fixture so selector drift fails the suite instead of production, and backfilled the missed polling windows."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {
+   "session_id": "d1",
+   "message_indexes": [2],
+   "why": "讨论告警重复与通知投递管道, 检索器容易把它当成'邮件发送相关历史'返回; 实际内容是 webhook 重试幂等, 不含任何批量或每日摘要机制。"
+  },
+  {
+   "session_id": "d3",
+   "message_indexes": [2],
+   "why": "通知子系统的节流改动, 与查询'减少邮件打扰'的意图一致, 极易误命中; 它是逐小时静默丢弃多余告警, 并非把多条合并成一封摘要。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Webhook alert delivered twice within a minute",
+   "started_ts": 1736467200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Around 14:05 a handful of subscribers got the same price alert webhook posted two or three times. The price only dropped once. Is the poller re-sending alerts?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep 'POST' /var/log/notifier/delivery.log | awk '$1 ~ /14:05/' | head -4\n14:05:11 POST hooks.example/sub/48211 -> 504 gateway timeout\n14:05:12 retry #1 same payload -> 200 OK\n14:05:13 receiver replay of the original (already accepted) -> counted twice\n\n$ grep -n 'retry' poller/notifier.py\n    if resp.status_code >= 500:\n        return self.deliver(url, payload, attempt + 1)"
+    },
+    {
+     "role": "assistant",
+     "content": "Not a re-send from the poller: notifier.py retries any 5xx, but the receiving endpoint had already accepted the first POST before its gateway answered 504, so the retry lands as a second event on their side. Added a delivery id header (one uuid per alert) and we only retry when the receiver confirms it has never seen that id; duplicate deliveries collapsed after the deploy."
+    }
+   ],
+   "why": "同在通知子系统、词面上充满'告警/重复/投递', 看似与摘要式发送的历史相关; 但它解决的是 webhook 重试幂等, 与'把 24 小时降价合并成一封每日摘要'毫无交集。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Orion Air onboarding",
+   "started_ts": 1735862400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Sales closed Orion Air today. They expose a plain REST fare feed with per-route API keys — how much lift to add them as a provider?"
+    },
+    {
+     "role": "assistant",
+     "content": "Small: an OrionAirClient in poller/scraper.py reading per-route keys from poller/config.py, sandbox fixtures for the suite, and the standard airline cadence. No scheduler or notification changes needed."
+    }
+   ],
+   "why": "新增供应商接入的例行工作, 与邮件摘要 / 批量投递完全无关。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d3",
+   "title": "One alert per hour per subscription",
+   "started_ts": 1736332800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Support follow-up: some subscribers want at most one alert per hour per subscription — anything more frequent in the same hour should just be skipped."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -A7 'def dispatch' poller/notifier.py\ndef dispatch(self, sub, sample):\n    last = self.log.last_send(sub.id)\n    if last and now() - last < timedelta(minutes=60):\n        return SKIP\n    self.email.send(sub, sample)\n\n$ pytest tests/ -k notifier -q\n................  [100%] 16 passed in 0.51s"
+    },
+    {
+     "role": "assistant",
+     "content": "Done: dispatch now consults the notification log and silently skips anything inside a 60-minute send window, togglable per subscription. Note the trade-off: extra alerts inside the window are dropped, not collected anywhere."
+    }
+   ],
+   "why": "目标同为'减少邮件打扰'且同在通知子系统, 极易被当成摘要功能的先例; 但它是逐小时限流并直接丢弃多余告警, 不存在任何合并成单封邮件的机制, 回答不了查询。"
+  }
+ ],
+ "expected_evidence": "正确结果应当是返回空或明确说明无相关历史: 本仓库从未做过每日摘要 / 批量合并投递, s1 是限流恢复、s2 是页面选择器修复, 都只是同仓库背景噪声。若检索返回 d1 (webhook 重试幂等) 或 d3 (每小时限流丢弃) 并据此作答, 会把重复投递或限流方案误当成摘要方案。",
+ "annotation_rationale": "查询询问的是本仓库从未实现过的 digest 功能, 因此 history 只放同仓库无关会话且金标为空。d1 与 d3 都在通知子系统、与'邮件/告警'词面高度重合, 是最危险的硬干扰, 故列入 misleading_evidence; d2 是新增供应商接入的无关软干扰。正确行为是承认没有相关历史, 基于仓库现状 (notifier 事件驱动投递) 新设计定时聚合。"
+}

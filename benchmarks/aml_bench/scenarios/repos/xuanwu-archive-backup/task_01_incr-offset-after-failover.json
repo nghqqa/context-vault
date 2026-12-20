@@ -1,0 +1,122 @@
+{
+ "task_slug": "incr-offset-after-failover",
+ "scenario": "cross_session_experience",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["multi_session_evidence"],
+ "query": "恢复演练回放增量备份时中间空了两个小时，上周主库刚做过一次主从切换。增量备份的 binlog 位点存在哪里、续传是怎么接上的？切换之后位点要不要特殊处理？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "增量回放缺两小时的根因定位",
+   "started_ts": 1780473600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "周三早上恢复演练回放增量备份，orders 表中间凭空少了两个小时的行。全量是周日夜里做的，上周主库刚做过一次主从切换（旧主 db-a 换到新主 db-b）。帮忙查一下增量备份的 binlog 位点是怎么存的、续传从哪接的，我怀疑跟切换有关。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -nE 'STATE|offset|SHOW BINARY' xwbk/incr_backup.py | head -20\n18:STATE_PATH = STATE_DIR / 'state/binlog_state.json'\n42:def _load_offset():\n43:    return json.loads(STATE_PATH.read_text())\n58:def fetch_incremental(conn):\n59:    offset = _load_offset()\n60:    cur.execute('SHOW BINARY LOGS')\n61:    newer = [n for n in logs if n > offset['file']]  # 字符串比较"
+    },
+    {
+     "role": "user",
+     "content": "位点就存了一个文件名加一个位置？感觉太薄了。"
+    },
+    {
+     "role": "tool",
+     "content": "$ cat /var/lib/xwbk/state/binlog_state.json\n{'file': 'mysql-bin-a.000214', 'pos': 4471, 'updated_at': '2026-06-01T22:05:11Z'}\n$ mysql -h db-b -e 'SHOW BINARY LOGS' | tail -4\nmysql-bin-b.000041  1212\nmysql-bin-b.000042  1073\nmysql-bin-b.000043  119"
+    },
+    {
+     "role": "assistant",
+     "content": "根因定位：增量位点只存在 state/binlog_state.json 这一个文件里，而且只记 file 和 pos 两个数。主从切换后 binlog 文件名从 mysql-bin-a 系列换成了 mysql-bin-b 系列，代码按文件名字典序和旧位点比较，判定没有更新的 binlog，位点一直停在旧主库的最后位置，新主库开头一段 binlog 全部漏采，增量集才会空出两个小时，时间线和切换完全吻合。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "那切换之后位点文件要怎么处理？修完我在演练环境再回放一轮确认。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "位点重置修复与演练验证",
+   "started_ts": 1780646400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "位点修复合进主干了吗？我要一个能在演练环境复现的验证结果，别只丢给我一个提交链接。"
+    },
+    {
+     "role": "assistant",
+     "content": "修复与验证都完成了：state/binlog_state.json 增加 server_uuid 字段，每次拉增量前先执行 SELECT @@server_uuid 比对，发现不一致就判定发生过切换，把位点重置到新主库当前 binlog 序列的起点再续传，增量清单里也补记 uuid 便于以后排查。演练环境做完一次切换演练后回放，按小时分段行数比对无缺口，少的那两个小时数据完整找回。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "好，写进值班故障手册，切换演练脚本里也加一个位点重置的断言。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["state/binlog_state.json", "只记 file 和 pos 两个数", "文件名字典序"],
+   "why": "位点存放在哪个文件、位点结构缺陷与切换后漏采的根因只在这条消息里完整给出，直接回答查询问的位点存哪里、为什么缺数据"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["server_uuid 字段", "重置到新主库当前 binlog 序列的起点", "行数比对无缺口"],
+   "why": "切换之后位点该怎么处理以及修复后的演练验证结论在另一条消息里，与 E1 分属两个会话，缺一个答不全"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "四月底演练少数据的旧结论",
+   "started_ts": 1778554800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "四月底那次演练恢复完，报表里也少了几行，当时结论我记得是备份没问题、演练库自己的配置问题？帮忙确认一下，别让组里再翻一遍。"
+    },
+    {
+     "role": "assistant",
+     "content": "那次备份集是完整的：少数据是恢复目标实例的 replicate-ignore-table 过滤规则把 report_summary 和 audit_log 两张表排除了，回放后这两张表自然是空的；当天就改掉了演练库配置，与备份链路无关。"
+    },
+    {
+     "role": "user",
+     "content": "行，这次少数据别先入为主怪演练库，备份链路也要查。"
+    }
+   ],
+   "why": "同样是恢复后少数据的症状，容易被当成答案复用，但那次根因是演练库过滤规则，与本次 binlog 位点漏采完全无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "备份日报邮件时区问题",
+   "started_ts": 1781078400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "备份日报邮件里的时间全是 UTC，业务方看着以为任务延迟了一天，改成北京时间吧。"
+    },
+    {
+     "role": "assistant",
+     "content": "报告模板用的是 datetime.utcnow()，渲染时转成带 +08:00 的本地时间就行，只动模板渲染，不碰备份与校验逻辑。"
+    },
+    {
+     "role": "user",
+     "content": "顺手把邮件标题里的日期格式也统一掉。"
+    }
+   ],
+   "why": "同仓库的无关工作，只涉及报告模板渲染，与增量位点、主从切换没有任何词面或语义关联"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1 与 E2：E1 给出位点存储位置 state/binlog_state.json、位点只记 file/pos、切换后按文件名字典序比较导致新主库 binlog 漏采的根因；E2 给出修复方案（增加 server_uuid 字段、切换后把位点重置到新主库序列起点）与验证结论（切换演练回放后行数比对无缺口）。两个证据分属两个会话，缺一则查询的两问答不全。",
+ "annotation_rationale": "查询同时问位点存在哪里与切换后怎么处理，答案分散在 s1（根因）与 s2（修复与验证）两个会话，构成跨会话经验，金标必须跨会话取全。d1 是症状相似但根因不同的旧事件（演练库过滤规则），d2 是无关的邮件模板工作，均不含位点相关事实，不会污染 delta 事实。"
+}

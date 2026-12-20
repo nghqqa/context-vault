@@ -1,0 +1,160 @@
+{
+  "task_slug": "parse-ts-wrong-module-import",
+  "scenario": "same_name_different_module",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": ["same_name_different_module"],
+  "query": "The vendor refresh dry run dies instantly on the new January partitions: ValueError: invalid literal for int() with base 10: '2026-01-12T09:15:00Z'. Older partitions process fine. Is the event-time column being read with the wrong helper, and which one should backfill use?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Dry run crashes on the new vendor partitions",
+      "started_ts": 1770681600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The vendor refresh dry run dies instantly on the new January partitions:\n\nValueError: invalid literal for int() with base 10: '2026-01-12T09:15:00Z'\n\nOlder partitions process fine. Feels like the event-time column is being read with the wrong helper — can you pin it down? The vendor says nothing changed on their side except the export format."
+        },
+        {
+          "role": "assistant",
+          "content": "Grabbing the traceback and both timestamp helpers before touching anything."
+        },
+        {
+          "role": "tool",
+          "content": "$ python -c \"from offline.backfill import run_dry; run_dry('vendor_clicks', 'dt=2026-01-12')\"\nTraceback (most recent call last):\n  File \"offline/backfill.py\", line 88, in parse_event\n    ts = parse_ts(row[\"event_ts\"])\n  File \"offline/parquet_io.py\", line 88, in parse_ts\n    return int(value) * 1_000_000\nValueError: invalid literal for int() with base 10: '2026-01-12T09:15:00Z'\n$ grep -rn \"def parse_ts\" common offline\ncommon/ts.py\n42:def parse_ts(value: str) -> int:\n43:    \"\"\"ISO-8601 with offset -> UTC epoch micros.\"\"\"\noffline/parquet_io.py\n88:def parse_ts(value: str) -> int:\n89:    \"\"\"Legacy vendor stamps: bare epoch seconds -> micros.\"\"\"\n90:    return int(value) * 1_000_000\n$ grep -n \"^from\\|^import\" offline/backfill.py\nfrom offline.parquet_io import parse_ts\nfrom offline.parquet_io import iter_batches\nfrom common.config import settings"
+        },
+        {
+          "role": "tool",
+          "content": "$ python - <<'PY'\nfrom common.ts import parse_ts as iso_parse\nfrom offline.parquet_io import parse_ts as stamp_parse\nprint(iso_parse(\"2026-01-12T09:15:00Z\"))\nprint(stamp_parse(\"1768209300\"))\nPY\n1768209300000000\n1768209300000000"
+        },
+        {
+          "role": "assistant",
+          "content": "Root cause: offline/backfill.py imports parse_ts from offline/parquet_io.py — that variant expects the legacy bare epoch-seconds stamps the vendor shipped before November and just multiplies by one million. The new partitions carry ISO-8601 strings, so int() explodes on them. The ISO parser of the same name lives in common/ts.py (offset-aware, returns UTC micros). Fix: import parse_ts from common.ts in backfill.py and keep parquet_io's stamp parser for the legacy folders only.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "Makes sense — switch the import and guard it so this cannot regress."
+        },
+        {
+          "role": "tool",
+          "content": "$ git diff\ndiff --git a/offline/backfill.py b/offline/backfill.py\n@@ -14,1 +14,1 @@\n-from offline.parquet_io import parse_ts\n+from common.ts import parse_ts\n$ pytest tests/test_backfill.py -q\n..............                                                    [100%]\n14 passed in 0.83s"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Mixed-format regression case passes",
+      "started_ts": 1770768000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Did the mixed-format case make it in? I need the confirmation line for the changelog — and whether the legacy folders still go through the stamp parser."
+        },
+        {
+          "role": "assistant",
+          "content": "Verified: the dry run completes on the new partitions, and the new mixed-format case in tests/test_backfill.py (ISO rows plus legacy stamp rows) passes — 14 passed. Same name, two modules: parse_ts in offline/parquet_io.py is only for the legacy vendor stamp folders; everything ISO-8601 goes through common/ts.py.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Perfect, that is the changelog line."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["imports parse_ts from offline/parquet_io.py", "bare epoch-seconds stamps", "ISO parser of the same name lives in common/ts.py"],
+      "why": "根因（backfill 从 offline/parquet_io.py 导入了同名但语义为 legacy 裸 epoch 秒戳的 parse_ts）与正确归属（ISO-8601 应使用 common/ts.py 的同名解析器）只在这条消息里。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["mixed-format case in tests/test_backfill.py", "only for the legacy vendor stamp folders"],
+      "why": "这条消息给出验证结论（混合格式用例通过）与两个同名解析器的分工边界（parquet_io 的 parse_ts 只用于 legacy vendor stamp folders），是查询'哪个 helper 用在哪'的完整答案。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "same_api_other_module",
+      "session_id": "d1",
+      "title": "DST offset fix in common/ts.py (same helper, other module)",
+      "started_ts": 1765756800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "EU partitions scored an hour off after the clock change — event times from the ISO helper in common/ts.py came out wrong for '+02:00' stamps."
+        },
+        {
+          "role": "tool",
+          "content": "$ python - <<'PY'\nfrom common.ts import parse_ts\nprint(parse_ts(\"2025-10-26T03:30:00+02:00\"))\nprint(parse_ts(\"2025-10-26T03:30:00+01:00\"))\nPY\n1769458200000000\n1769461800000000"
+        },
+        {
+          "role": "assistant",
+          "content": "common/ts.py's parse_ts dropped the explicit offset and normalized everything as if it were UTC; fixed by honoring the offset before converting to micros. That helper is the ISO-8601 one for row event time — the stamp parser in the offline folder is a different beast entirely."
+        }
+      ],
+      "why": "同名 parse_ts 的另一处修复（common/ts.py 的 DST 偏移），与金标共享标识符 parse_ts 但谈论不同文件；它不含错误导入的事实，照它回答会指向错误的模块。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "Alert routing moved channels",
+      "started_ts": 1770336000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "On-call moved the offline job alerts to the new incident channel — update the routing doc?"
+        },
+        {
+          "role": "assistant",
+          "content": "Done; routing for the nightly job alerts points at the new channel now. No code impact."
+        },
+        {
+          "role": "user",
+          "content": "Also drop the old pager rotation from that doc while you are in there."
+        },
+        {
+          "role": "assistant",
+          "content": "Stripped it out; the routing doc now lists exactly one channel per severity."
+        }
+      ],
+      "why": "同仓库的无关工作（告警路由文档调整），与 dry run、时间戳解析、导入归属都无关。"
+    },
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d3",
+      "title": "Old regex stamp parsing (retired)",
+      "started_ts": 1760486400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "History question: how did backfill handle the vendor stamps before the shared helpers existed?"
+        },
+        {
+          "role": "assistant",
+          "content": "It used a hand-rolled regex extractor inside offline/backfill.py that guessed between formats; that approach was replaced by the shared timestamp helpers once the vendor format settled. Treat any regex-based stamp parsing notes as obsolete."
+        },
+        {
+          "role": "user",
+          "content": "And the regex one never handled offsets, right?"
+        },
+        {
+          "role": "assistant",
+          "content": "Right — it guessed formats by shape only, so offsets were exactly why we moved to the shared helpers."
+        },
+        {
+          "role": "user",
+          "content": "Good context, archiving the old notes."
+        }
+      ],
+      "why": "被共享 helper 取代的旧正则解析做法，与'哪个 helper'主题相关但描述的是已废弃方案，不含错误导入与正确模块归属的事实。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因：offline/backfill.py imports parse_ts from offline/parquet_io.py 是错误导入；parquet_io.parse_ts 只处理 legacy 裸 epoch 秒戳，ISO-8601 应使用 common/ts.py 里同名的 offset-aware 解析器）和 E2（混合格式回归用例加入 tests/test_backfill.py 并通过；parquet_io 的 parse_ts 仅用于 legacy vendor stamp folders）。",
+  "annotation_rationale": "金标与 d1 共享同名标识符 parse_ts 但谈论不同文件（offline/parquet_io.py vs common/ts.py），正是 same_name_different_module 的结构特征。d1 是同名 API 在另一模块的历史修复（hard），容易让检索把 DST 修复当成答案；d2 是告警路由的无关工作（soft）；d3 是已被共享 helper 取代的旧正则做法（stale）。关键事实（imports parse_ts from offline/parquet_io.py、bare epoch-seconds stamps、mixed-format case）未出现在查询与任何干扰会话中，可唯一区分金标。"
+}

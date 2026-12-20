@@ -1,0 +1,164 @@
+{
+ "task_slug": "restore-dryrun-keyerror-checksum",
+ "scenario": "same_name_different_module",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["same_name_different_module", "tool_log_buried"],
+ "query": "恢复演练在读清单那步抛 KeyError: 'checksum'，演练任务整个退出了。可清单 JSON 的 files 数组里每个条目都有这个字段，不缺。是不是仓库里有不止一处读清单的函数、行为不一样？帮我确认恢复流程应该用哪个，以及为什么会有两处同名的定义。值班群等着结论，越快越好。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "演练 KeyError 的同名函数排查",
+   "started_ts": 1791883800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "恢复演练跑到读清单这步直接抛 KeyError: 'checksum'，演练任务整个失败退出，今天的演练窗口白占了。我把清单 JSON 打开看了，files 数组里每个条目都有 checksum 字段，不缺，文件也没有被截断。是不是仓库里有不止一处读清单的函数、行为不一样？帮我确认该用哪个，另外看看两处定义为什么签名一模一样，是复制粘贴还是有意为之。值班群已经在催了，演练窗口每天就一个，错过要等明天。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn 'def load_manifest' xwbk/\nxwbk/manifest.py:88: def load_manifest(path: Path) -> Manifest:\nxwbk/restore.py:31: def load_manifest(path: Path) -> RestorePlan:\n$ grep -rn 'load_manifest(' xwbk/restore.py\nrestore.py:31: def load_manifest(path: Path) -> RestorePlan:\nrestore.py:58: plan = load_manifest(manifest_path)  # 演练入口 run_dry_run 走这里\nrestore.py:121: assert plan['files'][i]['checksum'] == row['checksum']\n$ grep -rn 'load_manifest(' xwbk/verify.py\nverify.py:140: m = load_manifest(p)  # 校验侧引用的是 manifest 模块\n$ grep -c 'load_manifest' xwbk/manifest.py xwbk/restore.py\nxwbk/manifest.py:9\nxwbk/restore.py:6\n$ wc -l xwbk/manifest.py xwbk/restore.py\n212 187"
+    },
+    {
+     "role": "user",
+     "content": "果然有两处同名定义。把两边的实现都摊开看看，别只看签名下结论，我怀疑是哪次重构留下的坑，当时说好两边各管各的。这坑要是重构埋的，得把当时的变更单翻出来看看。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n 31,44p xwbk/restore.py\ndef load_manifest(path: Path) -> RestorePlan:\n    # 恢复计划: 从清单抽取还原所需的最小字段(对象路径与回放顺序)\n    raw = json.loads(path.read_text())\n    return {\n        'backup_id': raw['backup_id'],\n        'base_object': raw['base_object'],\n        'files': [{'object': f['object'], 'seq': f['seq']} for f in raw['files']],\n    }\n\n$ sed -n 88,99p xwbk/manifest.py\ndef load_manifest(path: Path) -> Manifest:\n    # 完整备份清单: 含 files[] 明细, 每个条目带 checksum\n    data = json.loads(path.read_text())\n    m = Manifest(**{k: data[k] for k in MANIFEST_FIELDS})\n    m.files = [FileEntry(**e) for e in data['files']]\n    return m"
+    },
+    {
+     "role": "user",
+     "content": "先把报错在本地复现一遍，确认走的确实是 restore 这份定义，别到时候改错地方白忙一场。复现完把环境恢复干净，别把演练库弄脏。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m xwbk.restore --dry-run --backup-id full-20261011-0300\nTraceback (most recent call last):\n  File 'xwbk/restore.py', line 121, in run_dry_run\n    assert plan['files'][i]['checksum'] == row['checksum']\nKeyError: 'checksum'\n[exit code 1] dry-run aborted at manifest check stage"
+    },
+    {
+     "role": "user",
+     "content": "复现的调用栈指向 restore.py 第 121 行，跟上面 grep 看到的断言行正好对上。"
+    },
+    {
+     "role": "assistant",
+     "content": "结论确认：仓库里有两个同名 load_manifest，语义不同——xwbk/manifest.py 的 load_manifest 返回完整清单对象，checksum 就在 files 数组的每个条目里；而 xwbk/restore.py 的 load_manifest 只挑恢复要用的字段，构造 files 时把 checksum 丢掉了。上周新加的演练一致性断言拿到的是被裁剪过的结构，才报 KeyError: 'checksum'。修复方向：演练入口改用 manifest.py 的 load_manifest，restore.py 的原函数改名 load_restore_plan。以前没撞出问题，是因为两边各自独立使用、互不越界，这次演练一致性断言跨过了边界才暴露出来。两份定义分属不同模块、服务不同场景，这笔账要在规范里记清楚。",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "改名与演练回归",
+   "started_ts": 1791963000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "改完了？跑几轮演练给我看结果，别只说改好了，顺便把新旧两条路径的耗时对一下，确认没有引入额外开销。回归结果记得归档到演练记录里。"
+    },
+    {
+     "role": "assistant",
+     "content": "已验证：演练入口换成 manifest.py 的 load_manifest 后，断言能读到每个文件的 checksum；三轮演练回归全部通过，KeyError 不再出现；restore.py 的原函数已改名 load_restore_plan，全仓搜索确认没有误用残留。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "改名之后有没有别处还在引用旧名字？Python 又没有编译期检查，怎么保证没人漏改？"
+    },
+    {
+     "role": "assistant",
+     "content": "全仓搜索过没有残留引用；靠 grep 加一轮演练回归兜底，CI 里还加了旧名字扫描，出现即失败，这样以后没人能悄悄引回去。扫描规则已提交，老的引用名一出现流水线就红。"
+    },
+    {
+     "role": "user",
+     "content": "好，把同名函数要先看返回结构这条写进演练手册的注意事项，新人最容易在这里栽跟头。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["两个同名 load_manifest", "restore.py 的 load_manifest 只挑恢复要用的字段", "checksum 就在 files 数组的每个条目里", "演练入口改用 manifest.py 的 load_manifest"],
+   "why": "同名函数分布、两边语义差异与应当采用哪一份，只有这条消息完整给出，直接回答查询的两个问题"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["三轮演练回归全部通过", "改名 load_restore_plan"],
+   "why": "修复落地与回归结果在后续会话里，确认采用方案有效并消除了撞名隐患"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d1",
+   "title": "manifest.py 旧版清单解析覆盖字段",
+   "started_ts": 1789725600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "对账脚本说有些备份查不到 parts 信息，可清单文件里明明写着 parts，我肉眼核对过没被截断，帮我看看是哪里读丢了。对账是 nightly 跑的，今晚还要用，麻烦抓紧。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'EOF'\nfrom pathlib import Path\nfrom xwbk.manifest import load_manifest\nm = load_manifest(Path('archive/manifests/full-20260910-0300.json'))\nprint(m.parts, m.version)\nEOF\nNone 1"
+    },
+    {
+     "role": "assistant",
+     "content": "原因在 xwbk/manifest.py 的 load_manifest：解析 version 1 的旧清单时，可选字段被默认值整体覆盖，文件里已有的 parts 被覆盖成 None，看起来像清单缺字段，其实是读取时被覆盖的。已加版本分支，v1 清单不再注入默认值。注意这个 bug 只在 manifest.py 内部，别把它和别的清单问题混在一起谈。"
+    },
+    {
+     "role": "user",
+     "content": "好，对账脚本重跑一遍确认，顺手把 v1 清单批量升级掉。"
+    }
+   ],
+   "why": "与金标共用同名标识符 load_manifest，乍看像同一类问题，但它谈的是 manifest.py 内部旧版清单解析 bug，与 restore.py 那份裁剪字段的同名函数语义分工是两回事，检索到它会误判根因所在文件"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "演练报清单对象不存在",
+   "started_ts": 1792486800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "演练又跑不了了，这回不是 KeyError，报的是清单对象不存在，跟上次那个字段报错不是一路货。"
+    },
+    {
+     "role": "assistant",
+     "content": "这次是清单上传前缀改了（archive/manifests/ 迁到 archive/manifests/v2/），演练参数还在用旧前缀，属于参数没跟着改，跟清单解析函数无关，把演练配置里的清单路径批量替换一下就好。这次改动谁做的也要记下来，前缀迁移要同步改演练配置，别只改上传侧。"
+    },
+    {
+     "role": "user",
+     "content": "改下参数就好，虚惊一场，吓我一跳。"
+    }
+   ],
+   "why": "同为演练启动失败，容易被顺藤摸瓜当成清单函数问题，实际是存储前缀参数没更新，与 KeyError 无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "bucket 标签数量超限",
+   "started_ts": 1793095200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "给 bucket 打标签的作业连着报错，说标签数量超上限，备份分类标签都快打不上了。"
+    },
+    {
+     "role": "assistant",
+     "content": "MinIO 对单个 bucket 的标签数有限制，历史备份的标签又积得多，先把下线备份的标签摘掉，多余信息改走对象元数据；这与备份校验、恢复流程无关，别混在一起改。超限的标签先摘，别为了打标把备份上传卡住。"
+    },
+    {
+     "role": "user",
+     "content": "先摘标签，方案下周再议，摘之前把要动的对象列个清单。"
+    }
+   ],
+   "why": "同仓库的无关工作（对象存储标签配额），与读清单、演练、KeyError 词面几乎不重合"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1 与 E2：E1 指出仓库里有两个同名 load_manifest 且语义不同——manifest.py 的版本返回完整清单（checksum 在 files 数组每个条目里），restore.py 的版本只挑恢复要用的字段、把 checksum 裁掉了，演练入口应改用 manifest.py 的版本；E2 给出修复验证（三轮演练回归全部通过）与防复发措施（原函数改名 load_restore_plan）。",
+ "annotation_rationale": "金标与 d1 共用同名标识符 load_manifest 但谈论不同文件：金标谈 restore.py 与 manifest.py 两份定义的语义分工，d1 只谈 manifest.py 内部的旧版解析 bug，只检索到 d1 会把根因错放到错误文件。含金标的 s1 被大量 grep、源码摘录与 traceback 回显包裹，金标在该会话中占比很低。d2 是演练参数前缀问题，d3 是 bucket 标签配额，均与 KeyError 无关。"
+}

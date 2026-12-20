@@ -1,0 +1,19 @@
+{
+ "repo_id": "aqueduct-ci-runner",
+ "language": "en",
+ "domain": "self-hosted CI job runner: pulls jobs from a queue, runs them in Docker containers, streams logs to the control plane, and caches build workspaces",
+ "stack": ["Go 1.22", "Docker API (moby SDK)", "gRPC", "SQLite (WAL mode)"],
+ "layout": {
+  "proto/aqueduct.proto": "gRPC contract shared with the CLI, the dashboard, and attached agents",
+  "api/grpcserver.go": "gRPC service implementation: job watch, control, and status endpoints",
+  "scheduler/queue.go": "claims pending jobs from SQLite and drives the dispatch loop",
+  "scheduler/queue_test.go": "table-driven dispatch tests including the claim race regression",
+  "executor/docker.go": "creates, starts, and reaps job containers through the Docker SDK",
+  "executor/logsink.go": "tails container output, chunks it, and uploads log segments",
+  "store/db.go": "SQLite handle, WAL setup, and the numbered migration runner",
+  "store/migrations/0007_runner_groups.sql": "migration adding runner_groups and the jobs.group_id column with backfill",
+  "artcache/key.go": "computes the content key for each workspace artifact cache entry",
+  "go.mod": "module dependencies; docker sdk and grpc versions are pinned here"
+ },
+ "conventions": "Everything is Go 1.22 with table-driven go test ./... suites; every bug fix lands with a regression test named Test<Behavior>. Schema changes are numbered .sql files under store/migrations applied in order by a version-counter runner in store/db.go, one transaction per file. The gRPC contract in proto/aqueduct.proto never renames or renumbers an existing field; new fields go at the end and clients negotiate capabilities through explicit version fields. Releases are tagged v0.x.y with a changelog line per fix, and executor changes must pass against both a Docker 24 and a Docker 27 daemon fixture in CI."
+}

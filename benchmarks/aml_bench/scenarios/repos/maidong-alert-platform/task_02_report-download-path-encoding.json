@@ -1,0 +1,142 @@
+{
+  "task_slug": "report-download-path-encoding",
+  "scenario": "file_path_encoding",
+  "task_type": "bug_fix",
+  "difficulty": "medium",
+  "difficulty_tags": [],
+  "query": "值班周报导出后点下载就 404，文件名带中文或者空格的必挂，纯英文文件名能正常下。帮忙看下是下载链接的问题还是文件没写出来。",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "周报下载 404 的定位",
+      "started_ts": 1760918400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "运营反馈导出的周报下载全是 404，试了一下，中文文件名必挂，英文的能下。先查查是链接构造的问题还是文件根本没落盘。"
+        },
+        {
+          "role": "tool",
+          "content": "$ curl -sI 'http://localhost:8080/api/v1/reports/download?name=weekly-1020.csv' | head -1\nHTTP/1.1 200 OK\n$ curl -sI 'http://localhost:8080/api/v1/reports/download?name=值班周报-1020.csv' | head -1\nHTTP/1.1 404 Not Found\n$ ls /data/reports | head -3\nweekly-1020.csv  值班周报-1020.csv"
+        },
+        {
+          "role": "assistant",
+          "content": "文件都在，问题出在链接：web/src/pages/ReportsPage.tsx 里下载 href 是字符串拼接 name，没有做 URL 编码，中文与空格把 query 破坏掉，服务端按残缺的名字找文件自然 404；internal/report/exporter.go 落盘本身没问题。修复：构造 href 时对 name 统一 encodeURIComponent，服务端 Query().Get 会自动解码，两端对齐；纯英文名编码前后不变，所以碰巧能下。",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "为什么空格也会挂？"
+        },
+        {
+          "role": "assistant",
+          "content": "空格会把 query 截断成两段，服务端只拿到前半截名字；同样是没编码的后果，不是独立问题。"
+        },
+        {
+          "role": "user",
+          "content": "文件会不会是写到一半的？大小正常吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "落盘是完整的，字节数与数据库记录一致，抽查了三个文件的哈希也对得上；排除导出中断，问题只在链接这一头。"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "编码修复后的下载回归",
+      "started_ts": 1761004800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "改完验证下，别让运营当第一个发现的。"
+        },
+        {
+          "role": "tool",
+          "content": "$ curl -sI 'http://localhost:8080/api/v1/reports/download?name=%E5%80%BC%E7%8F%AD%E5%91%A8%E6%8A%A5-1020.csv' | head -1\nHTTP/1.1 200 OK\n$ curl -sI 'http://localhost:8080/api/v1/reports/download?name=weekly%201020.csv' | head -1\nHTTP/1.1 200 OK"
+        },
+        {
+          "role": "assistant",
+          "content": "已验证：前端统一走 encodeURIComponent 后，中文与带空格的文件名都能正常下载，服务端日志里的名字恢复为可读中文，导出与下载全链路回归通过。",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "以后新导出的报表也都走这个链接吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "对，下载地址统一由同一个函数生成，所有报表一起受益；带括号、井号这类特殊字符的场景也顺手验过了。"
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["字符串拼接 name，没有做 URL 编码", "统一 encodeURIComponent"],
+      "why": "查询问下载 404 是链接问题还是文件问题，这条消息排除落盘因素并给出根因（href 未编码）与修复方式。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["中文与带空格的文件名都能正常下载"],
+      "why": "修复后的实测结果在这条消息里，中文与空格文件名均返回 200，补全验证结论。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "Excel 打开 CSV 中文乱码",
+      "started_ts": 1760659200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "还有人说下载下来的 CSV 用 Excel 打开中文全是乱码，是不是同一个编码问题？"
+        },
+        {
+          "role": "assistant",
+          "content": "那个是文件内容的问题：CSV 没写 UTF-8 BOM，Windows 的 Excel 按 GBK 猜，中文就花了。在导出流最前面写入 BOM 头即可，下载链接一直是好的，两件事别混。"
+        },
+        {
+          "role": "user",
+          "content": "BOM 这个事谁跟进？"
+        },
+        {
+          "role": "assistant",
+          "content": "导出侧下个迭代一起带上，改动就几行，先在工单里挂上。"
+        }
+      ],
+      "why": "症状都落在中文与编码上，但一个是下载链接未编码导致 404，一个是文件内容缺 BOM 导致打开乱码，修复点完全不同。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "登录后被踢回登录页",
+      "started_ts": 1761091200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "插一个别的：有同事登录平台后被踢回登录页，时好时坏。"
+        },
+        {
+          "role": "assistant",
+          "content": "网关上周把会话 Cookie 的 SameSite 改成了 Strict，回调跳转跨站点时带不上凭据，偶发登出；改回 Lax 并保留回调域白名单后稳定。与报表链路无关。"
+        },
+        {
+          "role": "user",
+          "content": "这个改动要不要写进变更记录？"
+        },
+        {
+          "role": "assistant",
+          "content": "要，写进网关的变更说明，免得下次又有人顺手改回 Strict。"
+        }
+      ],
+      "why": "同仓库但属于登录会话问题，与报表下载、路径编码无交集。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因：ReportsPage 拼接下载 href 时没有做 URL 编码，中文与空格破坏 query 导致 404，修复是对 name 统一 encodeURIComponent）和 E2（验证：编码后中文与带空格文件名均 200，全链路回归通过）。d1 的 Excel 乱码是文件内容缺 BOM，与下载 404 无关。",
+  "annotation_rationale": "查询描述的是中文文件名下载 404 的现象，金标给出链接未编码的根因与修复；d1 同样涉及中文与编码但属于文件内容编码问题，迷惑性强；d2 为无关的登录会话问题。"
+}

@@ -1,0 +1,127 @@
+{
+ "task_slug": "question-multilanguage-copy",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "大客户提了个需求：同一份问卷，不同语言的填答者看到的题目和选项文案要不一样，投放链接上带个语言参数决定展示哪种语言。动手前先确认下，仓库里之前有没有做过题目文案相关或链接参数相关的机制，能直接复用，还是要从模型层新做？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Django 升级风险评估",
+   "started_ts": 1762896000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "下季度想把 Django 从 4.2 升到 5.0，本周先摸一下风险面，不动代码；重点看依赖兼容和设置文件，把结论整理出来给排期会用。升级窗口打算放在月底，避开大促投放期。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m pip list | grep -iE \"django|celery\"\nDjango           4.2.9\ncelery           5.3.6\n$ python manage.py makemigrations --check --dry-run\nNo changes detected\n$ celery -A wusurvey inspect registered | head -6\n-> wusurvey-worker01: OK\n  * tasks.statistics.rebuild_survey_stats\n  * tasks.statistics.refresh_channel_daily\n  * distribute.scheduler.dispatch_scheduled"
+    },
+    {
+     "role": "assistant",
+     "content": "升级面干净：模型与 migrations 一致，没有引用被移除的老接口；主要工作量在 settings 拆分与 Celery app 注册方式，预计两周。风险点已整理：后台管理站点的模板覆盖要同步换，定时任务注册方式要改写，结论可以直接进排期会。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "回收列表深翻页变慢排查",
+   "started_ts": 1764537600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营后台的回收列表翻到几十页之后就变得很慢，客服已经收到两条反馈了。先只做只读排查，别急着改，等下周容量评审一起看。"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql survey_prod -c \"EXPLAIN ANALYZE SELECT id, created_at FROM responses_response WHERE survey_id = 3821 ORDER BY created_at DESC LIMIT 20 OFFSET 80000;\"\nLimit  (actual time=812.40..812.43 rows=20 loops=1)\n  ->  Sort  Sort Method: external merge  Disk: 9208kB\nExecution Time: 831.66 ms\n-- 深偏移触发外排；问卷维度上没有覆盖索引，翻得越深排序越多"
+    },
+    {
+     "role": "assistant",
+     "content": "深 OFFSET 触发外排是慢的主因，建议后续补问卷加时间的复合索引并改成游标分页，改动不大但要走变更窗口。本周只记录结论，不动线上，等容量评审一起定。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {
+   "session_id": "d1",
+   "why": "若被返回，会把实现引向保存时的敏感词拦截方向，完全无法回答题目文案按语言存储与切换的需求",
+   "message_indexes": [2]
+  },
+  {
+   "session_id": "d2",
+   "why": "链接参数会话看似支撑语言参数方案，但只讲渠道参数白名单与签名，不含任何按参数值切换展示的机制",
+   "message_indexes": [2]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "问卷标题与题目文案的敏感词拦截",
+   "started_ts": 1765152000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "合规那边提了新要求：问卷标题和题目文案在保存时要过一遍敏感词库，命中就整单拦截，运营保存时能立刻看到命中了哪些词。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '88,118p' surveys/views.py\ndef save_survey_draft(request, pk):\n    ...\n    # 合规：文案入库前过敏感词库，命中任一则整单拦截\n    hits = sensitive_words.scan(payload_text)\n    if hits:\n        return HttpResponse(json.dumps({\"blocked\": hits}), status=422)\n    draft.apply_payload(payload_text)"
+    },
+    {
+     "role": "assistant",
+     "content": "已在保存入口接敏感词扫描，命中返回 422 并回显命中词，运营改完词再保存即可；词库走配置中心热更，不需要发版。这个机制只拦不翻译，不改变文案的存储结构。"
+    }
+   ],
+   "why": "同样围绕题目文案做处理，词面与查询高度重合，但讲的是敏感词拦截，不涉及按语言存储与切换文案的任何机制"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d2",
+   "title": "投放链接的渠道参数白名单",
+   "started_ts": 1765238400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "投放同学想统计朋友圈广告位的转化效果，投放链接上能不能挂自定义参数，别影响现有渠道统计。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '18,42p' distribute/links.py\nALLOWED_CHANNEL_PARAMS = {\"ch\", \"placement\", \"utm_source\"}\n\ndef attach_channel_params(link, extra):\n    # 渠道参数白名单：参与签名校验，仅用于归因统计\n    clean = {k: v for k, v in extra.items() if k in ALLOWED_CHANNEL_PARAMS}\n    return append_query(link, clean)"
+    },
+    {
+     "role": "assistant",
+     "content": "渠道参数已有白名单与签名校验，改参数会破坏签名、整链接作废，机制上只服务于归因统计；参数值是单值字符串，没有按取值切换展示内容的机制。"
+    }
+   ],
+   "why": "与查询里的链接参数字面重合，看似能支撑按参数切换语言，实际只覆盖渠道参数与签名校验，不含多语言能力"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "默认主题色换成新 VI",
+   "started_ts": 1765929600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "品牌部想把默认主题换成新 VI 的那套蓝，顺便把按钮圆角统一成一套规格，月底前上线。"
+    },
+    {
+     "role": "assistant",
+     "content": "主题样式集中在 THEME_TOKENS 配置里，换默认蓝与圆角变量即可，预览页已经验收过；纯属展示样式调整，不碰数据模型。"
+    }
+   ],
+   "why": "纯视觉样式调整，与题目文案机制、多语言、链接参数均无关"
+  }
+ ],
+ "expected_evidence": "本任务没有可用的相关历史：正确结果是检索返回空，或明确说明历史中不存在题目文案按语言存储与切换的机制。若返回 d1（保存时的敏感词拦截）或 d2（投放链接渠道参数白名单与签名），会给出看似相关实则无关的方向——两者都不含题目多语言能力，也无法回答语言参数怎么设计。",
+ "annotation_rationale": "查询问题目文案按语言切换与链接语言参数能否复用既有机制，历史里只有 Django 升级评估与回收列表分页两条无关记录，金标为空。d1、d2 分别在「题目文案」「链接参数」两个词面上与查询最接近，是典型硬负例；d3 为同仓库无关的样式调整。misleading_evidence 指向 d1、d2 的结论消息。"
+}

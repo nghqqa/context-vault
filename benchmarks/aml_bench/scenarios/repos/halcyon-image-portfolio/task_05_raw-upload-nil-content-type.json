@@ -1,0 +1,156 @@
+{
+ "task_slug": "raw-upload-nil-content-type",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "Sidekiq keeps killing image variant jobs with:\n\nNoMethodError: undefined method 'downcase' for nil:NilClass\n  app/services/images/variant_builder.rb:47:in 'derive_format'\n  app/jobs/image_variant_job.rb:21:in 'perform'\n\nIt only happens on shots straight off my Fuji GFX (.RAF files); web JPEGs process fine. Where is the nil coming from, and what is the durable fix?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Variant jobs dying on GFX RAW files",
+   "started_ts": 1737504000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Sidekiq keeps killing image variant jobs with:\n\nNoMethodError: undefined method 'downcase' for nil:NilClass\n  app/services/images/variant_builder.rb:47:in 'derive_format'\n  app/jobs/image_variant_job.rb:21:in 'perform'\n\nIt only happens on shots straight off my Fuji GFX (.RAF files); web JPEGs process fine. Where is the nil coming from?"
+    },
+    {
+     "role": "assistant",
+     "content": "The trace says derive_format calls downcase on something nil. Let me read that method and inspect what one of the failing uploads actually stores."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '40,58p' app/services/images/variant_builder.rb\n    def derive_format(blob)\n      source = blob.content_type.downcase      # line 47\n      if source.include?(\"jpeg\") || source.include?(\"jpg\")\n        :jpeg\n      elsif source.include?(\"png\")\n        :png\n      else\n        :raw_preview\n      end\n    end"
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rails runner 'b = ActiveStorage::Blob.find_by(filename: \"DSCF4121.RAF\"); puts b.filename; puts b.content_type.inspect; puts b.byte_size'\nDSCF4121.RAF\nnil\n48912384"
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rails runner 'ActiveStorage::Blob.order(:id).last(8).pluck(:filename, :content_type).each { |f, ct| puts \"#{f} -> #{ct.inspect}\" }'\nDSCF4121.RAF -> nil\nDSCF4130.RAF -> nil\nIMG_2277.CR3 -> nil\nIMG_2281.CR3 -> application/octet-stream\nharbor-mist.jpg -> image/jpeg\nportrait-wrap.png -> image/png\nlobby-render.tiff -> image/tiff"
+    },
+    {
+     "role": "user",
+     "content": "So the browser sent nothing at all for the RAW ones? These all go through direct upload."
+    },
+    {
+     "role": "assistant",
+     "content": "Yes — the nil is blob.content_type. Direct uploads store whatever content-type header the browser supplies, and for camera RAW extensions like .RAF and .CR3 browsers send either nothing or a bare application/octet-stream, so derive_format calls downcase on nil. Patching the upload to force a header is not durable, because the header is client-controlled and varies per browser. The durable fix: derive_format should look the type up from the filename extension via an explicit extension fallback map (raf/cr3/orf and friends map to :raw_preview, jpeg/png/tiff to their own types) and raise ImageFormatUnknown for anything outside the map, so neither a nil nor a lying header can crash the job.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "And the octet-stream ones today fall into :raw_preview anyway?"
+    },
+    {
+     "role": "assistant",
+     "content": "Right — octet-stream misses both include? checks and lands in the else branch, which happens to be correct for RAW. Only the nil path crashes; the map just makes both paths explicit."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Regression specs for the extension map",
+   "started_ts": 1738713600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Lock this down before the next camera body lands — I don't want the queue dying again."
+    },
+    {
+     "role": "assistant",
+     "content": "Added specs for the three header shapes plus an unknown extension; fixtures are one-byte fakes, no real RAW needed."
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rspec spec/services/images -e extension_map\nRun options include {:full_description=>/extension map/}\n...........\n\nFinished in 0.4 seconds\n11 examples, 0 failures"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: the variant builder spec now covers a blob whose content_type is nil (a .RAF fixture), an application/octet-stream header, a normal JPEG control, and an unknown .XYZ extension that must raise ImageFormatUnknown instead of crashing. All 11 examples pass, and the job no longer needs a rescue for this failure class. Queued for v1.10.4 with the CHANGELOG entry.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["the nil is blob.content_type", "look the type up from the filename extension", "extension fallback map", "raise ImageFormatUnknown"],
+   "why": "Carries the traced root cause (client-controlled header missing on direct uploads) and the adopted durable fix (extension-based lookup with an explicit map and a loud failure); earlier messages only report and inspect."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["content_type is nil", "All 11 examples pass"],
+   "why": "The regression coverage the user asked for; the query asks for a durable fix, which includes proof it is locked down."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "to_s coercion band-aid (reverted)",
+   "started_ts": 1732060800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While you were out I pushed a band-aid: source = blob.content_type.to_s.downcase, so nil becomes an empty string and everything falls through to :raw_preview."
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff app/services/images/variant_builder.rb\ndiff --git a/app/services/images/variant_builder.rb b/app/services/images/variant_builder.rb\n-      source = blob.content_type.downcase\n+      source = blob.content_type.to_s.downcase"
+    },
+    {
+     "role": "assistant",
+     "content": "That patch is reverted as of this morning. Two problems: the empty string silently routes files we cannot decode into the RAW preview path, and two broken previews already shipped into a client gallery before anyone noticed. A silent default hides unreadable uploads instead of failing loudly; we agreed the builder must know the format explicitly or refuse."
+    }
+   ],
+   "why": "The to_s coercion was reverted after it masked unreadable uploads and shipped broken previews; treating silence as RAW is a superseded non-answer."
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Nil width crash in the EXIF reader",
+   "started_ts": 1733270400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Another nil crash in the same job family: undefined method 'width' for nil, deep in the EXIF reader, on a batch of drone shots. Same bug as the downcase one?"
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rails runner 'b = ActiveStorage::Blob.find_by(filename: \"DJI_0412.JPG\"); puts b.content_type.inspect; puts b.metadata.inspect'\nimage/jpeg\n{}\n\n$ identify -verbose sample.jpg | grep -c exif\n0"
+    },
+    {
+     "role": "assistant",
+     "content": "Different cause: those JPEGs had their EXIF stripped in-camera, so the metadata reader returns nil dimensions; content_type was fine on every one of them. Fixed the dimension fallback to use MiniMagick identify when EXIF is absent. The downcase crash is a different field at a different layer — don't conflate them."
+    }
+   ],
+   "why": "Same-shaped NoMethodError-on-nil in nearby code, but the nil is missing EXIF dimensions rather than a missing content type; the fixes are unrelated."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Newsletter double opt-in",
+   "started_ts": 1739923200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The email provider now requires confirmed double opt-in for the studio newsletter or they throttle us."
+    },
+    {
+     "role": "assistant",
+     "content": "Added a confirmation token to subscribers plus a confirmation mailer; sends now only go to confirmed addresses. Marketing flow, no code shared with the image pipeline."
+    }
+   ],
+   "why": "Marketing email work with no connection to uploads, blobs or variant generation."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1 (the nil is blob.content_type on direct uploads of camera RAW files; derive_format must look the type up from the filename extension via an explicit extension fallback map and raise ImageFormatUnknown for unknown extensions) and E2 (regression specs covering nil, octet-stream and unknown extensions all pass). The reverted to_s coercion and the missing-EXIF nil crash must not be returned as the answer.",
+ "annotation_rationale": "The query quotes the stack trace, which also appears verbatim in the opening user message, so keyword matches flood the early messages; the durable fix only lands in the later assistant messages, which is exactly the solution_in_later_message shape. The stale to_s session predates the gold and was reverted for shipping broken previews; the EXIF session is a same-shaped nil error with a different root cause; the newsletter session is unrelated same-repo work."
+}

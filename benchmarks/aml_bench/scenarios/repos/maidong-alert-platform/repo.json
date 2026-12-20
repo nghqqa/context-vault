@@ -1,0 +1,19 @@
+{
+  "repo_id": "maidong-alert-platform",
+  "language": "zh",
+  "domain": "监控告警与值班平台：告警规则评估、抑制与静默、通知路由、值班表与告警状态看板",
+  "stack": ["Go 1.22", "Prometheus", "Alertmanager", "React"],
+  "layout": {
+    "internal/rule/engine.go": "告警规则评估引擎：对接 Prometheus API，周期评估 pending/firing 状态",
+    "internal/rule/statestore.go": "告警状态缓存与看板读取接口",
+    "internal/notify/router.go": "通知路由：按组标签把告警分发到不同接收渠道",
+    "internal/notify/inhibit.go": "抑制规则匹配：命中抑制条件的告警不再外发",
+    "internal/notify/inhibit_test.go": "抑制匹配的单元测试",
+    "internal/oncall/schedule.go": "值班表解析与当班人计算",
+    "internal/oncall/rotation_test.go": "值班表轮换的单元测试",
+    "internal/report/exporter.go": "值班周报导出：CSV 落盘与下载链接生成",
+    "web/src/pages/ReportsPage.tsx": "报表列表与下载页",
+    "internal/grouping/cluster.go": "告警聚合：去重、聚类与外发合并"
+  },
+  "conventions": "团队约定：通知与抑制相关的改动必须先在 staging 验证，避免打扰真实值班同学；合入前 go test ./... 必须全绿；分支命名用 fix/ 前缀加简短英文描述；发布说明用中文书写，标识符、命令与配置保留英文；每次值班复盘的结论要沉淀成会话记录，方便下次直接引用。"
+}

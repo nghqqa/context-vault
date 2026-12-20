@@ -1,0 +1,124 @@
+{
+ "task_slug": "asyncpg-driver-migration",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": ["vocabulary_mismatch"],
+ "query": "Platform review failed our control plane: the component that reads and writes the robot state store is pinned to a client library line that went end-of-life back in 2021, and each of those round-trips stalls the whole asyncio loop, so the floor dashboard stutters whenever a large wave of orders lands. Which replacement did we standardize on, and what had to change while the cutover was in flight?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Choosing the successor for the PostgreSQL client",
+   "started_ts": 1769827200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "CU-344 came back red from the platform review. Two findings: our PostgreSQL access still runs on psycopg2-binary, a pin nobody has touched since 2021 that upstream no longer ships, and every lease round-trip detours through run_in_executor so the loop stalls for the duration — the wall board freezes for whole seconds when a big wave hits. Pick the successor and plan the move. One constraint: the nightly reporting script is plain sync code, the analyst owns it, and it must keep working untouched."
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the access layer and the exact pin before proposing the port."
+    },
+    {
+     "role": "tool",
+     "content": "$ pip list | grep -i -e psycopg -e asyncpg\npsycopg2-binary    2.8.6\n\n$ grep -n 'run_in_executor\\|psycopg2' scheduler/persistence.py\npersistence.py:41:    _conn = await loop.run_in_executor(None, psycopg2.connect, settings.dsn)\npersistence.py:63:    rows = await loop.run_in_executor(None, _cur.fetchall)\npersistence.py:88:    await loop.run_in_executor(None, _cur.execute, stmt, args)"
+    },
+    {
+     "role": "assistant",
+     "content": "Decision: port persistence.py from psycopg2 2.8.6 to asyncpg 0.29 in one release. Concretely: a single asyncpg pool (min_size 4, max_size 16) created at startup and handed to Persistence; all call sites drop run_in_executor and await the pool directly; statements move to $1 numbered placeholders; timestamptz columns come back from asyncpg as timezone-aware datetimes, so the lease-expiry comparisons need no conversion; the nightly reporting script keeps a read-only psycopg2 connection built from the same DSN, untouched, until the analyst signs off. Rollout behind the PERSISTENCE_DRIVER=asyncpg flag: 1.8.0 ships with the legacy default, the default flips in 1.8.1 once the dockyard soak is clean, and the old path stays one release as rollback.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Soak results and rollout lessons",
+   "started_ts": 1770259200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Soak finished this morning. Numbers, and what did the port actually cost us along the way?"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified after the six-hour dockyard soak with 200 simulated robots: p99 persistence wait fell from 38 ms to 4 ms, dispatch throughput held at 1.4k jobs per hour, and the sync reporting script ran unaffected on its read-only path. 57 passed across the rewritten persistence suite. 1.8.1 flips PERSISTENCE_DRIVER=asyncpg on by default; the legacy path stays exactly one release for rollback, as planned.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m bench.fleet_load --robots 200 --minutes 360\nsoak complete: 200 robots, 6h01m, dispatch p99 wait 4 ms (was 38 ms), 0 lease anomalies\n\n$ pytest tests/ -q\n.......................................................................   [100%]\n71 passed in 1.24s\n\n$ grep -c 'psycopg2' scheduler/persistence.py\n0"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["psycopg2 2.8.6", "asyncpg 0.29", "$1 numbered placeholders"],
+   "why": "被采纳的决策只在这条消息里: 从 psycopg2 2.8.6 迁移到 asyncpg 0.29, 启动时建 asyncpg pool, 语句改为 $1 numbered placeholders, 夜间报表脚本保留只读旧连接, PERSISTENCE_DRIVER 旗标分两个版本切换。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["38 ms to 4 ms", "200 simulated robots", "PERSISTENCE_DRIVER=asyncpg"],
+   "why": "查询问'落地过程中改了什么', 这条消息给出 soak 验证 (200 simulated robots 六小时, p99 从 38 ms 到 4 ms) 与默认值翻转节奏, 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "ExecutorBridge thread-pool containment stopgap",
+   "started_ts": 1758067200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While we wait on the storage decision, can we at least hide the stalls? Idea for the 1.7 window: a dedicated ThreadPoolExecutor(8) wrapping the sync calls, with queue-depth gauges, so the loop at least stays responsive during bursts."
+    },
+    {
+     "role": "assistant",
+     "content": "Built it as ExecutorBridge and measured: tail latency barely moved under burst load because the eight threads queue behind one connection and the GIL, and the executor saturated exactly when the bursts hit. Abandoned without cutting a release; the branch is archived and persistence.py carries a comment warning against thread-pool containment. We kept the gauges though — executor_queue_depth still feeds the dispatch panel, and that panel is what made the stall pattern visible in the first place."
+    }
+   ],
+   "why": "旧的被放弃方案 (线程池包装同步调用) 只治标且已被证实无效; 返回它会误导成线程池容纳而不是真正的驱动迁移。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Regex placeholder port lit the suite red",
+   "started_ts": 1770000000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "First mechanical port attempt tonight: regex-replaced every %s with $1 across persistence.py and ran the suite — four places lit up red?"
+    },
+    {
+     "role": "assistant",
+     "content": "Expected failure mode. Two classes: IN filters built by string-joining placeholders ('IN (%s,%s)') do not translate and were rewritten with = ANY($1); and ILIKE '%B4%' patterns collided with placeholder parsing until the literal percent signs were escaped. Lesson recorded in the migration notes: the port is per-statement work, not a sed. The regex pass is discarded."
+    }
+   ],
+   "why": "迁移中途的机械替换失败尝试 (正则换占位符导致 IN 与 LIKE 炸掉), 已被推翻; 返回它会误导成'占位符可以批量正则替换'的错误结论。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Battery topic packets lost between access points",
+   "started_ts": 1770086400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Battery telemetry from the upper floor drops packets whenever the robots cross between access points — gaps of ten seconds or more, on both floors since Tuesday's access-point swap."
+    },
+    {
+     "role": "assistant",
+     "content": "The /battery_state subscription on the bridge ran best-effort with depth 1. Switched to reliable QoS with depth 20 in scheduler/ros_bridge.py; packet loss gone. Scheduler logic untouched."
+    }
+   ],
+   "why": "同仓库的另一项工作 (ROS 话题 QoS 调整), 与数据库客户端迁移毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 决策是把 persistence.py 从 psycopg2 2.8.6 迁到 asyncpg 0.29 (启动时建 min 4/max 16 的 asyncpg pool、语句改为 $1 numbered placeholders、timestamptz 直接返回 aware datetime), 夜间报表脚本保留只读 psycopg2 连接, 通过 PERSISTENCE_DRIVER=asyncpg 旗标在 1.8.0/1.8.1 两个版本切换; 以及 E2: 200 simulated robots 六小时 soak 验证 p99 从 38 ms 到 4 ms、71 项测试绿、默认值翻转。只返回 d1 的线程池旧方案或 d2 的正则替换失败尝试都不算答对。",
+ "annotation_rationale": "查询刻意用业务语言 (state store、client library、dashboard、cutover) 描述驱动过时与阻塞症状, 几乎不含任何实现词; 金标 E1/E2 全部用实现术语回答 (asyncpg 0.29、psycopg2 2.8.6、$1 numbered placeholders、PERSISTENCE_DRIVER=asyncpg、38 ms to 4 ms), 内容词重合度极低, 满足 vocabulary_mismatch 的 ≤20% 结构条件。词面上最容易命中的是 d1 (ExecutorBridge 止痛方案, 已废弃) 与 d2 (正则换占位符失败尝试); d3 是无关的 ROS QoS 工作。金标独有关键事实未出现在查询与任何干扰会话中。"
+}

@@ -1,0 +1,152 @@
+{
+ "task_slug": "clickhouse-connect-columnar-insert",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": ["multi_session_evidence"],
+ "query": "I bumped clickhouse-connect from 0.6.8 to 0.7.3 in requirements.txt and ingest now dies on the first flush with a TypeError about insert expecting columnar data. How do we adapt the batch insert in ingest/consumer.py, and anything to do about inserts getting slower after the upgrade?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Ingest crashes after the clickhouse-connect 0.7.3 bump",
+   "started_ts": 1735689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Upgraded clickhouse-connect to 0.7.3 in requirements.txt and redeployed ingest to staging. Every batch now dies with:\n\nTypeError: insert() expected columnar data, got rows of type dict\n  File \"ingest/consumer.py\", line 141, in flush_batch\n    client.insert(\"beacon_events\", rows)\n\nSame code ran fine on 0.6.8. Kafka is piling up behind us, so I need the ingest path fixed today. What changed in the client and how do we adapt?"
+    },
+    {
+     "role": "assistant",
+     "content": "Let me look at the flush path, the pinned versions, and what 0.7.0 actually changed."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"clickhouse\" requirements.txt\nrequirements.txt:14:clickhouse-connect>=0.6.8,<0.8\n\n$ python -c \"import clickhouse_connect; print(clickhouse_connect.__version__)\"\n0.7.3\n\n$ sed -n '128,145p' ingest/consumer.py\n   128    def flush_batch(self, batch: list[dict]) -> None:\n   129        if not batch:\n   130            return\n   135        rows = [self.normalize(evt) for evt in batch]\n   141        client.insert(\"beacon_events\", rows)\n   142        self.commit_offsets(batch)"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -k flush -q\n..F\nFAILED tests/test_consumer.py::test_flush_inserts_ten_rows - TypeError: insert() expected columnar data, got rows of type dict\n1 failed, 2 passed in 1.94s\n\n$ python -m pip download clickhouse-connect==0.7.0 --no-deps -d /tmp/chc >/dev/null && unzip -p /tmp/chc/*.whl '*CHANGELOG*' | head -10\n## 0.7.0 (breaking)\n- client.insert() no longer accepts row-wise payloads (a list of dicts).\n- Callers must pass columnar data: one list per column plus explicit column_names.\n- The row-based convenience wrapper was removed; transpose on the caller side or use insert_df."
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: clickhouse-connect 0.7.0 removed row-wise inserts, and flush_batch still hands client.insert a list of dicts. Adapt ingest/consumer.py by transposing each batch into column lists (one list per field) and passing explicit column_names from ingest/schema.py's FIELD_ORDER, so every event type keeps a single insert path — the Kafka payload and the ClickHouse table stay untouched.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "That unblocks the crash. Separately, staging inserts feel 3x slower since the upgrade — same hardware, same batch sizes. Anything else in 0.7.x we're missing?"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Why the columnar client made staging flushes slower",
+   "started_ts": 1735862400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Follow-up on the slower staging inserts: a flush that took 300ms per batch now takes ~900ms after the 0.7.3 upgrade. Same hardware, same batch sizes. Is the new client really that much slower, or are we doing something dumb?"
+    },
+    {
+     "role": "assistant",
+     "content": "The columnar send itself should not be slower. Let me profile the flush loop and see where the wall time goes."
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m profiling.flush_bench --batches 200 --target staging\nbuild insert context    2.71s\nsend columnar payload   0.34s\ntotal                   3.05s\np50 batch wall time     14.9ms pre-upgrade vs 44.1ms now\n\n$ grep -n -e \"client.insert\" -e \"create_insert_context\" ingest/consumer.py\n   141        client.insert(\"beacon_events\", cols, column_names=FIELD_ORDER)"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed with the bench: 0.7.x builds a fresh insert context on every call and that build dominates the batch time, not the network send. Fix: create the context once at consumer start with client.create_insert_context(\"beacon_events\", column_names=FIELD_ORDER) and pass context= on each insert; p95 batch wall time is back to 318ms in staging, and the reused context also skips the redundant schema negotiation.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Nice — land it with the bench numbers in the PR description."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["0.7.0 removed row-wise inserts", "transposing each batch into column lists", "explicit column_names"],
+   "why": "查询问'如何改造批量插入'; 根因 (0.7.0 移除 row-wise 插入) 与被采用的修复 (转置列式 + 显式列名) 只在这条消息里给出, 位于报错与 CHANGELOG 工具输出之后"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["create_insert_context(\"beacon_events\", column_names=FIELD_ORDER)", "p95 batch wall time is back to 318ms"],
+   "why": "查询问'升级后变慢怎么办'; 慢的根因 (每次调用新建 insert context) 与复用方案及实测数字在第二个会话里, 与 E1 分属不同会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Holiday freeze: pin 0.6.8 until January",
+   "started_ts": 1733011200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The 0.7 line of clickhouse-connect is out, but the holiday code freeze starts Friday. Can we just pin clickhouse-connect==0.6.8 through January and look at the real upgrade next quarter?"
+    },
+    {
+     "role": "assistant",
+     "content": "Fine for the freeze window: add a constraints.txt pinning clickhouse-connect==0.6.8 so CI and staging keep the working client. Treat the pin as a stopgap only — it will be superseded by the actual 0.7 migration in January, and 0.6.8 misses the insert fixes we want."
+    },
+    {
+     "role": "user",
+     "content": "Agreed, temporary pin, changelog note says revisit in January."
+    }
+   ],
+   "why": "与查询词面高度重合 (clickhouse-connect / 升级 / requirements), 但它描述的是后来被 1 月真实升级取代的临时锁版方案; 照它回答无法解释 insert 崩溃"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Offsets committed before the insert completes after a rebalance",
+   "started_ts": 1735430400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dashboards show slightly inflated event counts since yesterday and I see the consumer committing offsets before the ClickHouse insert completes. Could the client upgrade have broken ordering?"
+    },
+    {
+     "role": "tool",
+     "content": "$ kubectl logs deploy/ingest --since=2h | grep -e rebalance -e revoked | tail -5\n2024-12-29 08:12:03 partition 7 revoked mid-batch, 4096 rows in flight\n2024-12-29 08:12:03 partition 7 reassigned to this member\n2024-12-29 08:14:41 max.poll.interval exceeded on member ingest-3, triggering rebalance"
+    },
+    {
+     "role": "assistant",
+     "content": "Different problem: the group rebalanced mid-batch and the consumer kept its pre-revoke assignment, so one batch was inserted twice while offsets were already committed. Fix: commit offsets only after a successful insert and drop in-flight work on rebalance. Nothing to do with the clickhouse-connect version."
+    }
+   ],
+   "why": "同样发生在 ingest 消费者与 insert 路径上, 容易被当成升级引入; 真正根因是 rebalance 与 offset 提交时序, 与 0.7 的 columnar 改造无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "SessionTracker wakeups flagged by Play vitals",
+   "started_ts": 1736035200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Play vitals flags SessionTracker for excessive wakeups — the repeating alarm fires every 60s even when the event buffer is empty."
+    },
+    {
+     "role": "assistant",
+     "content": "Replace the repeating AlarmManager alarm with a WorkManager periodic job (15 min flex) and skip scheduling entirely when the buffer is empty; wakeup count should drop to the batching cadence."
+    },
+    {
+     "role": "user",
+     "content": "Ship it with the next SDK build."
+    }
+   ],
+   "why": "同一仓库的无关工作 (SDK 电量与调度), 与依赖升级、insert 崩溃完全无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（根因：clickhouse-connect 0.7.0 移除了 row-wise 插入，修复是把每批转置成列式列表并显式传 column_names，取自 ingest/schema.py 的 FIELD_ORDER）和 E2（变慢的根因是每次调用都新建 insert context，修复是启动时用 create_insert_context 复用，实测 p95 回到 318ms）。只返回锁版 0.6.8 的旧方案或 Kafka rebalance 重复插入都不算答对。",
+ "annotation_rationale": "查询复述了升级后的 TypeError 现象，词面上最容易命中 s1 开头的报错与 d1 的锁版讨论；真正的修复结论出现在两段工具输出之后，且完整答案分跨两个会话（崩溃修复与变慢优化）。d2 是同一子系统的另一个问题（rebalance 导致重复），d3 是无关的 SDK 工作；关键事实（row-wise 移除、转置列式、create_insert_context 复用、318ms）未出现在查询与任何干扰会话中，可唯一区分金标。"
+}

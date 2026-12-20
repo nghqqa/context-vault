@@ -1,0 +1,160 @@
+{
+ "task_slug": "auto-close-naive-datetime",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "问卷到期自动关闭的定时任务从周四部署之后就不对了：不少问卷过了截止时间还在收卷，要好几个小时才被关掉。帮我把自动关闭这条链路的根因查出来，别停在表面现象。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "自动关闭整点晚关八小时排查",
+   "started_ts": 1766020800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "客服连着收到投诉：「人才盘点 360 调研」写了今晚 23:00 截止，现在 23:35 了还在收卷；「门店服务暗访问卷」下午 15:30 截止，拖到晚上 23:30 才被关，中间多收了八个多小时的卷，回收量对不上账，运营已经在群里问了。这两份都是周四部署之后上线的。值班把 beat 和 worker 的日志拉下来了，你顺着自动关闭这条链路把根因找出来，别停在表面现象。"
+    },
+    {
+     "role": "assistant",
+     "content": "先看自动关闭任务的判定代码，再对涉事问卷在库里的截止时间数据，最后核对周四那次部署改了什么，三条线一起看，谁的嫌疑都不能先入为主，结论要落在证据上。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '25,112p' distribute/scheduler.py\nclass SurveyStatus:\n    OPEN = 1\n    CLOSED = 2\n\n@shared_task\ndef auto_close_surveys():\n    \"\"\"到期自动关闭：每分钟扫一遍待关闭问卷。\n\n    时间口径：运营在后台按北京时间填写截止时间，close_at 直接落库；\n    扫描时拿当前时间与 close_at 比较，到点即关闭并向各渠道广播；\n    关闭后渠道侧会收到通知并停止继续投放。\n    \"\"\"\n    now = timezone.now()\n    due = Survey.objects.filter(\n        status=SurveyStatus.OPEN,\n        close_at__isnull=False,\n        close_at__lte=now,\n    )\n    for s in due.iterator():\n        s.close(reason=\"auto\")\n        log.info(\"问卷已自动关闭 survey=%s 标题=%s 渠道=%s\", s.pk, s.title, s.channel)\n\n\ndef close(survey, reason):\n    survey.status = SurveyStatus.CLOSED\n    survey.closed_reason = reason\n    survey.save(update_fields=[\"status\", \"closed_reason\"])\n    notify_channels.delay(survey.pk)  # 通知各渠道停止投放"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql survey_prod -c \"SELECT id, title, status, close_at FROM surveys_survey WHERE id IN (3821, 3819);\"\n  id  |       title       | status |         close_at\n 3821 | 人才盘点 360 调研  | open   | 2025-12-18 23:00:00+00\n 3819 | 门店服务暗访问卷  | closed | 2025-12-18 15:30:00+00\n(2 rows)\n$ psql survey_prod -c \"\\d surveys_survey\" | grep close_at\n close_at   | timestamp with time zone |\n-- close_at 被标成 UTC，但值就是运营填的北京时间墙钟值，一秒没换算"
+    },
+    {
+     "role": "user",
+     "content": "等下，这个值和运营填的对不上吧？运营明明填的下午三点半截止，怎么库里躺着个 15:30+00？这差得也太离谱了。"
+    },
+    {
+     "role": "assistant",
+     "content": "对不上正是关键：15:30+00 被当成 UTC 的 15:30，换算回北京时间是 23:30，恰好差 8 小时——晚关的量级完全吻合，方向也对得上。先确认这个口径是谁改的，顺着部署变更查。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -E \"自动关闭|未到点|close_at\" logs/worker-2025-12-18.log | head -12\n[2025-12-18 07:30:01 UTC] (0.004) SELECT ... FROM surveys_survey WHERE close_at <= '2025-12-18 07:30:01+00'\n[2025-12-18 07:30:01 UTC] 问卷已自动关闭 survey=3834 标题=供应商入围登记 渠道=站内直投\n[2025-12-18 11:00:01 UTC] 未到点跳过 count=17\n[2025-12-18 15:30:01 UTC] 问卷已自动关闭 survey=3819 标题=门店服务暗访问卷 渠道=朋友圈广告\n[2025-12-18 15:31:01 UTC] 未到点跳过 count=16\n[2025-12-18 15:35:01 UTC] 未到点跳过 count=16\n（同构记录当日 200 余条，略）\n-- 3819 在 UTC 15:30 才被关闭，而运营填的截止就是北京时间 15:30"
+    },
+    {
+     "role": "tool",
+     "content": "$ git log -p -1 -- config/settings/prod.py | grep -E \"^[+-].*(TIME_ZONE|USE_TZ)\"\n-USE_TZ = False\n-TIME_ZONE = \"Asia/Shanghai\"\n+USE_TZ = True\n+TIME_ZONE = \"UTC\"\n$ git log --oneline -3\na91f02c 周四容器化改造：对齐标准镜像配置\nd30b81e 运营后台导出弹窗文案调整\n5c02e7a 批量导入模板补充说明"
+    },
+    {
+     "role": "user",
+     "content": "周四的改动就这一处吗？任务代码本身看着没动过，怎么时间口径就变了？"
+    },
+    {
+     "role": "assistant",
+     "content": "对，任务代码没人动过，判定逻辑一直是老样子，出问题的是解释口径。根因：周四容器化改造把 USE_TZ 从 False 打开成 True，TIME_ZONE 也改成 UTC，而库里 close_at 的存量值都是 naive 的北京时间（迁移时按 UTC 会话转换，墙钟值原样保留）。USE_TZ=True 后 Django 把库里的值当 UTC 读，判定基准也换成 aware UTC，等效整体推迟 8 小时——所以到点不关、普遍晚关。修法：存量 close_at 按 Asia/Shanghai 解释、归一为真正的 aware UTC（管理命令批量转换），写入侧统一 timezone.make_aware，判定保持 timezone.now() 不动；TIME_ZONE 只留给展示层换算。改完先在预发跑一晚影子扫描再上生产。",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "归一迁移与边界回归",
+   "started_ts": 1766109600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "按这个修。改完怎么证明线上这条链路真的稳了？值班那边也要一个观察口径，客服那边等我们回话。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python manage.py normalize_close_at --dry-run\n将按 Asia/Shanghai 解释并归一 214 条 close_at\n$ python manage.py normalize_close_at --no-input\n已完成 214 条，0 条跳过"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_scheduler.py -q\n....                                                                  [100%]\n4 passed in 0.61s"
+    },
+    {
+     "role": "assistant",
+     "content": "验证：214 条存量已归一，单测覆盖到点关闭与未到点不关两个边界全部通过；当晚 beat 实跑，3821 在北京时间 23:00 准点关闭，第二天起没有再收到晚关投诉，值班按「到点未关超过 5 分钟即告警」的口径观察三天，无新增，这事才算翻篇。",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["把库里的值当 UTC 读", "归一为真正的 aware UTC", "timezone.make_aware"],
+   "why": "该会话被大量代码、psql、worker 日志与 git diff 输出包裹，根因（USE_TZ 打开后按 UTC 解释存量北京时间）与修法（存量归一加 make_aware）只在这条结论消息里给出"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["3821 在北京时间 23:00 准点关闭"],
+   "why": "查询要求查清根因并确认链路恢复，这条消息给出迁移执行量与线上验证结果，是答案的验证部分"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "每日全量扫描的旧关闭方案",
+   "started_ts": 1765756800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "自动关闭老漏，运营已经在反馈了，先改成每天 23:55 全量触发一次，SQL 里直接拿 LOCALTIMESTAMP 比 close_at，先顶两周，别扯出别的改动。"
+    },
+    {
+     "role": "assistant",
+     "content": "已切换：关闭逻辑改为每日一次全量扫描，比较用数据库本地时间 LOCALTIMESTAMP，观察期两周，期间每天出一份漏关清单给大家看。"
+    },
+    {
+     "role": "user",
+     "content": "观察期内又漏关了三份晚间截止的问卷，问卷量上来后每天一次不够用，该方案已废弃，恢复每分钟扫描。"
+    }
+   ],
+   "why": "自动关闭链路上的旧触发方案：每日全量扫描加数据库本地时间比较，因漏关已废弃，不含时间解释错位的事实，时间早于本次根因定位"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "beat 调度消息被 Redis 驱逐",
+   "started_ts": 1765843200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "周二凌晨有一批问卷既没开也没关，beat 像是压根没跑，客服问是不是又出故障了，一早上都在催，帮忙查一下。"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli -h queue-prod info memory | grep -E \"maxmemory|evicted\"\nmaxmemory_human:4.00G\nmaxmemory_policy:allkeys-lru\nevicted_keys:104231\n-- beat 的排队消息被 LRU 驱逐，任务压根没进 worker"
+    },
+    {
+     "role": "assistant",
+     "content": "根因是 Redis 达到 maxmemory 后按 allkeys-lru 驱逐了 beat 的调度消息，任务没进队列；调大内存并把 beat 队列改成不放逐策略即可。这是触发侧的问题，与关闭判定逻辑本身无关，判定代码一行没动。"
+    }
+   ],
+   "why": "同在自动关闭链路上的另一种故障：任务根本没被触发（消息被驱逐），而本次是任务触发了但判定时间错位，不含量化解释错位的任何事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "预览页被搜索引擎收录",
+   "started_ts": 1766016000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "市场部发现几份内部问卷的预览页被搜索引擎收录了，截图都发到大群里了，公关那边也在问，得处理一下。"
+    },
+    {
+     "role": "assistant",
+     "content": "预览接口补了登录校验并在响应头加 noindex，已生效，后续再加个收录监控；这是访问控制问题，与投放、回收链路无关。"
+    }
+   ],
+   "why": "同仓库的无关工作：预览页收录问题，与自动关闭、时间判定毫无交集"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：根因是周四部署把 USE_TZ 打开并把 TIME_ZONE 改成 UTC，而 close_at 存量是 naive 的北京时间，开启后 Django 把库里的值当 UTC 读、整体推迟 8 小时；修法是存量按 Asia/Shanghai 归一为真正的 aware UTC、写入侧 timezone.make_aware。以及 E2 的验证（214 条归一、单测边界、3821 准点关闭）。只返回 beat 消息被驱逐或每日全量扫描的旧方案都不算答对。",
+ "annotation_rationale": "查询描述的是部署后才出现的晚关现象，词面只会命中现象描述与调度相关会话；真正的答案藏在多段工具输出与两轮用户追问之后的结论消息里，金标字符占该会话比例很低，符合 tool_log_buried。d2 是同一链路上『任务没触发』的另一种故障，容易被当作答案；d1 是已废弃的旧关闭方案；d3 是同仓库无关工作。"
+}

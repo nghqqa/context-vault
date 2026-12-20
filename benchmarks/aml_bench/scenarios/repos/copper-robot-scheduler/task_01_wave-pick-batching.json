@@ -1,0 +1,136 @@
+{
+ "task_slug": "wave-pick-batching",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Ops is on me about aisle-hopping: when a WMS wave dumps forty pick jobs for the same aisle within seconds, we send them out to different robots one by one and everyone shuttles past each other at the chute. I want a single robot to take a whole aisle burst in one trip when it can carry it. Where would grouping hook into the dispatch path, and what stops a robot from grabbing more than its rated lift?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Grouping same-aisle picks into one dispatch",
+   "started_ts": 1767225600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Floor lead calls it conveyor-belt syndrome: the 14:00 wave from the WMS dropped 43 pick jobs, all destination aisle B4, inside eight seconds, and we put four robots onto the same aisle. They kept overtaking each other at the chute. Can the scheduler hand a whole aisle burst to one robot? Keep it inside the dispatch path please — don't touch the ROS side. Tracked as CU-289."
+    },
+    {
+     "role": "assistant",
+     "content": "I'll read how the dispatch loop drains the queue and what a queued job knows about its destination before proposing where grouping belongs."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '40,92p' scheduler/queue.py\nasync def dispatch_once() -> None:\n    while True:\n        nxt = await pending.pop_highest()\n        if nxt is None:\n            return\n        robot = await fleet.pick_idle_robot(nxt)\n        if robot is None:\n            await pending.requeue(nxt)\n            return\n        await ros_bridge.send_dispatch(robot, nxt)\n        metrics.dispatched.inc()\n\n$ grep -n 'destination\\|payload' scheduler/queue.py\nqueue.py:18:        destination: str          # aisle code, e.g. 'B4'\nqueue.py:22:        payload_kg: float\nqueue.py:55:    # jobs with equal priority drain FIFO"
+    },
+    {
+     "role": "assistant",
+     "content": "Proposal, all inside scheduler/queue.py: stage incoming pick jobs in a per-destination-aisle buffer owned by a new coalesce_pick_tasks() helper. A staged job waits up to BATCH_WINDOW_SECONDS = 20; the buffer flushes early when the combined payload_kg of staged jobs reaches the robot's rated capacity pulled from the fleet registry. On flush, pop_highest() returns one bundle and the existing dispatch_once() loop sends it as a single trip — no ROS changes. Guardrails: priority-9 jobs bypass staging entirely and dispatch immediately, restock and charge jobs never batch, and a bundle that outgrows one robot splits at the cap with the remainder requeued as singles keeping their original priority and age.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "What does the second robot see if the burst outgrows the first one mid-window?"
+    },
+    {
+     "role": "assistant",
+     "content": "Nothing changes for it — the split happens at flush time, so the tail jobs go back into pending as ordinary singles and the next dispatch_once() pass picks them up with normal ordering. No job is ever dropped, only regrouped."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Batching regression tests for the dockyard soak",
+   "started_ts": 1767484800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before this goes into the Rotterdam soak I want proof it actually bundles and doesn't strand jobs. What did you test?"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified in tests/test_queue.py with four new cases: five same-aisle picks staged inside one window coalesce into a single bundle; a bundle that reaches the payload cap splits and the remainder is requeued; a window that expires with a partial buffer still flushes; and a priority-9 job bypasses staging and dispatches immediately. Full module suite is green, so the soak gets the real behaviour.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_queue.py -q\n..............................                              [100%]\n30 passed in 0.41s\n$ pytest tests/test_queue.py -k bundle -v\ntest_bundle_same_aisle_within_window PASSED                 [ 25%]\ntest_bundle_splits_at_capacity_cap PASSED                   [ 50%]\ntest_bundle_window_flush_emits_partial PASSED               [ 75%]\ntest_priority_bypasses_staging PASSED                       [100%]\n4 passed in 0.18s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["coalesce_pick_tasks", "BATCH_WINDOW_SECONDS", "payload_kg"],
+   "why": "被采纳的成组方案只在这条消息里完整给出: 在 scheduler/queue.py 内按 destination aisle 用 coalesce_pick_tasks 暂存, BATCH_WINDOW_SECONDS=20 窗口, combined payload_kg 达到额定载重提前 flush 成单个 bundle, priority-9 旁路。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["tests/test_queue.py", "priority-9 job bypasses staging"],
+   "why": "查询问'分组挂在调度路径哪里、如何防止超载', 这条消息给出验证位置 (tests/test_queue.py 的四个用例) 与越界保护行为, 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Q3 attempt: sort the whole queue by aisle",
+   "started_ts": 1755475200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Aisle-hopping keeps coming up in ops reviews. Cheap idea for the 1.6 cut: every dispatch cycle, re-sort the entire pending queue by destination aisle so same-aisle jobs drain together. Any objection before I ship it?"
+    },
+    {
+     "role": "assistant",
+     "content": "Shipped it in 1.6.0 as promised — and reverted within a week. Sorting the whole queue by aisle starved long-waiting low-priority jobs whenever one aisle ran hot, and it silently broke the priority tiebreak the WMS relies on. Abandoned; the changelog notes that per-aisle grouping needs a different mechanism than a global sort, not just reordering."
+    }
+   ],
+   "why": "同一症状 (aisle-hopping) 的旧方案: 全队列按 aisle 排序, 已在一周内回滚并废弃; 返回它会误导成全局排序而不是暂存成组, 且不含窗口或载重控制的任何事实。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Robots leaving mid-wave for the charge dock",
+   "started_ts": 1766006400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Wave coverage looked broken yesterday: three robots peeled off the same aisle mid-wave and we assumed the scheduler was double-assigning. Nothing in the dispatch logs though — help me look somewhere else."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -c 'dispatch' logs/scheduler.log.1; grep -c 'charge_interlock' logs/scheduler.log.1\n1240\n38\n$ python - <<'PY'\nfrom scheduler.charging import policy_for\nprint(policy_for('R-31'))\nPY\nPolicy(reserve_pct=18, dock='D-2', hold_until_release=True)"
+    },
+    {
+     "role": "assistant",
+     "content": "Not a dispatch bug: the charge interlock in scheduler/charging.py pulls battery_pct under the 18% reserve straight to the dock, even mid-wave. The trips looked like aisle-hopping but each robot was legitimately leaving to charge. Separate fix landed for that: stagger the reserve handoff to wave boundaries so robots finish the wave first."
+    }
+   ],
+   "why": "同样是'同一 aisle 反复出现多台机器人'的表象, 根因是电量联锁提前离场, 与成组派发无关; 会话里没有窗口、缓冲或载重成组的任何事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Prometheus scraping holes after scale-out",
+   "started_ts": 1766524800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prometheus stopped scraping half the scheduler pods after Tuesday's scale-out — the fleet dashboards have holes since then."
+    },
+    {
+     "role": "assistant",
+     "content": "The service monitor's label selector still matched the old replica labels, so the new pods were never discovered. Updated the selector in the deploy chart; scrape targets back to full count. Scheduler code untouched, purely a deployment fix."
+    }
+   ],
+   "why": "同仓库的另一项工作 (监控抓取配置), 与派发路径、成组或载重完全无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 在 scheduler/queue.py 里按 destination aisle 用 coalesce_pick_tasks 暂存, BATCH_WINDOW_SECONDS=20 窗口, combined payload_kg 达到额定载重时提前 flush 成单个 bundle 由 dispatch_once 一次派出, priority-9 旁路暂存; 以及 E2: 验证位于 tests/test_queue.py (同 aisle 成组、超载拆分回队、窗口 flush、优先级旁路四个用例全绿)。只返回已回滚的'全局按 aisle 排序'旧方案 (d1) 或电量联锁解释 (d2) 都不算答对。",
+ "annotation_rationale": "查询复述了 ops 对'同一 aisle 被多台机器人分头跑'的抱怨并问挂载点与防超载, 词面最强的是 s1 开头的用户描述与 d1 的旧排序方案; 真正的方案 E1 出现在读码之后, 且查询没有出现 coalesce/窗口/载重字段等实现词。d1 是已回滚的全局排序旧方案, d2 是相似表象 (同一 aisle 多机器人) 的不同根因, d3 是无关的监控抓取修复。关键事实 (coalesce_pick_tasks、BATCH_WINDOW_SECONDS、payload_kg、tests/test_queue.py、priority-9 job bypasses staging) 均不出现在查询与任何干扰会话中, 可唯一区分金标。"
+}

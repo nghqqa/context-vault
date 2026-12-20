@@ -1,0 +1,156 @@
+{
+  "task_slug": "chunk-concat-audio-drift",
+  "scenario": "superseded_plan",
+  "task_type": "bug_fix",
+  "difficulty": "hard",
+  "difficulty_tags": ["stale_stronger_keyword_match", "tool_log_buried"],
+  "query": "Ever since the recorder firmware update, hour-long lectures come out of the nightly batch with audio drifting ahead of the video by more than a second at the end. We already tried forcing a constant 30 fps frame rate (-vsync cfr) on the transcode and it did nothing. Where does the drift actually come from, and what did we change in transcoder/pipeline.py?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Concat drift deep dive",
+      "started_ts": 1739577600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Firmware 2.4 makes the recorder split every capture into 10-minute chunk files, and transcoder/pipeline.py glues them with the concat demuxer before segmentation. Since that landed, hour-long recordings drift badly — by the final slide the lecturer's voice is more than a second early. The December experiment already ruled out frame pacing, so please look somewhere else."
+        },
+        {
+          "role": "assistant",
+          "content": "If pacing is ruled out, suspicion moves to timestamps at the chunk boundaries. I will probe the first two chunks stream by stream and compare the start offsets before touching anything in the pipeline."
+        },
+        {
+          "role": "tool",
+          "content": "$ ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,start_time,r_frame_rate,duration -of json sources/circuits301/cam-1/chunk_001.mp4\n{\n    \"streams\": [\n        {\n            \"codec_name\": \"h264\",\n            \"start_time\": \"0.000000\",\n            \"r_frame_rate\": \"30/1\",\n            \"duration\": \"600.523000\"\n        }\n    ]\n}\n$ ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,start_time,duration -of json sources/circuits301/cam-1/chunk_002.mp4\n{\n    \"streams\": [\n        {\n            \"codec_name\": \"h264\",\n            \"start_time\": \"0.000000\",\n            \"duration\": \"600.481000\"\n        }\n    ]\n}"
+        },
+        {
+          "role": "tool",
+          "content": "$ ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,start_time,duration -of json sources/circuits301/cam-1/chunk_001.mp4\n{\n    \"streams\": [\n        {\n            \"codec_name\": \"aac\",\n            \"start_time\": \"0.203000\",\n            \"duration\": \"600.318000\"\n        }\n    ]\n}\n$ ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,start_time,duration -of json sources/circuits301/cam-1/chunk_002.mp4\n{\n    \"streams\": [\n        {\n            \"codec_name\": \"aac\",\n            \"start_time\": \"0.203000\",\n            \"duration\": \"600.318000\"\n        }\n    ]\n}\n$ ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 sources/circuits301/cam-1/chunk_002.mp4\n600.523000"
+        },
+        {
+          "role": "assistant",
+          "content": "Every chunk carries the same 203 ms audio-only offset — that is the firmware's AAC priming written as an edit list inside the MP4. The concat demuxer aligns each input file by its earliest timestamp, so the per-stream offset gets discarded and every chunk contributes its audio 203 ms early. Six chunks in an hour adds up to roughly 1.2 seconds, which matches what the editors see. Pacing was never involved, which is why the December experiment changed nothing."
+        },
+        {
+          "role": "user",
+          "content": "So every chunk imports its audio 203 ms early. The fix has to rewrite the chunks before concat, right? What did you land?"
+        },
+        {
+          "role": "assistant",
+          "content": "Adopted fix: normalize every chunk before concatenation. transcoder/pipeline.py now runs a copy-remux per chunk with -ignore_editlist 1 (drops the firmware's audio edit list so both streams start at 0.000000) plus -avoid_negative_ts make_zero, and the concat step consumes the normalized files instead of the raw ones. Per-stream start offsets can no longer be silently dropped, because there are none left. This replaces the abandoned pacing idea entirely — frame timing was orthogonal to the problem.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "tool",
+          "content": "$ python -m transcoder.pipeline --normalize-only sources/circuits301/cam-1 --out /tmp/norm\nnormalized 6 chunks in 0.9s\n$ ffmpeg -y -v error -ignore_editlist 1 -i sources/circuits301/cam-1/chunk_001.mp4 -c copy -avoid_negative_ts make_zero -muxdelay 0 -muxpreload 0 /tmp/norm/chunk_001.mp4\n$ ffprobe -v error -select_streams a:0 -show_entries stream=start_time -of default=nw=1:nk=1 /tmp/norm/chunk_001.mp4\n0.000000\n$ ffprobe -v error -select_streams v:0 -show_entries stream=start_time -of default=nw=1:nk=1 /tmp/norm/chunk_001.mp4\n0.000000"
+        },
+        {
+          "role": "user",
+          "content": "Both streams at zero now. Run the long recording through the full pipeline and have ops screen it."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Drift screening after normalization",
+      "started_ts": 1739836800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Ops re-ran the Circuits 301 batch overnight with the normalization pass in place. Did the drift actually disappear?"
+        },
+        {
+          "role": "tool",
+          "content": "$ python -m transcoder.pipeline --measure-drift /srv/hls/circuits301/lec-01/master.m3u8 --interval 600\nsegment 00:10:00 audio-video delta +0.012 s\nsegment 00:20:00 audio-video delta +0.031 s\nsegment 00:30:00 audio-video delta +0.027 s\nsegment 00:40:00 audio-video delta +0.029 s\nsegment 00:50:00 audio-video delta +0.033 s"
+        },
+        {
+          "role": "assistant",
+          "content": "Verified on the longest recording in the corpus screen: the audio-to-video delta stays within 40 ms across all 58 minutes — the same recording measured 1.2 s before the normalization pass. Screening now measures drift per segment automatically. Cleared for the 3.2.3 tag.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Excellent — closing the firmware regression ticket."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["-ignore_editlist 1", "audio edit list", "-avoid_negative_ts make_zero"],
+      "why": "根因 (固件把 AAC priming 写成每块 203 ms 的音频 edit list, concat 丢失 per-stream 偏移) 与被采纳的修复 (转码前用 -ignore_editlist 1 加 -avoid_negative_ts make_zero 逐块归一化) 都只在这条金标消息里; 查询的词面大量命中 12 月的恒定帧率旧方案而不是它。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["within 40 ms", "normalization pass"],
+      "why": "查询问漂移来自哪里以及改了什么, 这条消息给出修复后的验证结果 (58 分钟全程偏差 within 40 ms), 与 E1 分属两个会话。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d1",
+      "title": "CFR pilot for the drifting audio",
+      "started_ts": 1733568000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Before the firmware mess we already saw small drift on VFR screen captures. My plan for the December release: force a constant 30 fps frame rate in transcoder/pipeline.py (-vsync cfr) so variable pacing cannot accumulate into drifting audio. Pilot it on two lectures?"
+        },
+        {
+          "role": "assistant",
+          "content": "Pilot done: forced CFR at 30 fps on circuits-214 and circuits-215 and screened both end to end. The audio still drifts ahead exactly as before — frame by frame the drift is identical, so pacing was never the source. Marking the CFR plan as abandoned; the actual cause has to sit in the container timestamps, not the frame rate."
+        },
+        {
+          "role": "user",
+          "content": "Agreed, dropping it from the release notes. Keep it documented so nobody retries fps forcing."
+        }
+      ],
+      "why": "被推翻的旧方案: 强制恒定帧率的试验被明确放弃, 与查询共享大量词面 (drift/fps/frame rate/vsync), 但它不是答案; 真正根因在容器时间戳与 edit list。"
+    },
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d2",
+      "title": "Constant 400 ms delay on web-recorder guest talks",
+      "started_ts": 1738886400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Guest talks recorded through the browser recorder have audio late by exactly 400 ms — constant, not growing. Is this the same chunk bug?"
+        },
+        {
+          "role": "tool",
+          "content": "$ ffprobe -v error -show_entries stream=codec_name,start_time -of compact sources/guest/2025-02-05-talk.mp4\nstream|codec_name=h264|start_time=0.000000\nstream|codec_name=aac|start_time=0.000000"
+        },
+        {
+          "role": "assistant",
+          "content": "Different mechanism: single file, no chunks, and both streams start at zero — nothing for concat to lose. The 400 ms matches AAC encoder priming that this player build fails to skip, so it is fixed by trimming priming at ingestion for web-recorder sources only. A constant offset that never grows cannot be the per-chunk timestamp issue."
+        }
+      ],
+      "why": "同样是音画不同步症状, 但偏移恒定、不随时间增长, 与分块拼接无关, 根因是播放端未跳过 AAC priming。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Route retranscodes to transcode.lo",
+      "started_ts": 1739404800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The nightly retranscode backfill is starving fresh uploads. Split them in worker/celery_app.py?"
+        },
+        {
+          "role": "assistant",
+          "content": "Done: backfill tasks now route to transcode.lo with prefetch 1, fresh uploads stay on transcode.hi. Priority ordering in worker/celery_app.py is otherwise unchanged."
+        }
+      ],
+      "why": "队列路由调整的日常运维工作, 与音画同步或时间戳完全无关。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1 (固件把 AAC priming 写成每块 203 ms 的 audio edit list, concat demuxer 丢弃 per-stream 偏移导致每块音频提前 203 ms, 累计约 1.2 秒; 修复是 transcoder/pipeline.py 在 concat 前对每个 chunk 用 -ignore_editlist 1 与 -avoid_negative_ts make_zero 做拷贝重封装归一化) 和 E2 (修复后 58 分钟全程偏差 within 40 ms)。返回 12 月的恒定帧率旧方案 (d1) 或 d2 的 AAC priming 恒定偏移都不算答对。",
+  "annotation_rationale": "查询大量复述现象词 (drift/fps/frame rate/vsync/nightly), 词面最强命中是 d1 的恒定帧率旧方案 — 这正是 stale_stronger_keyword_match 想考的陷阱; 真正的答案 E1 在 s1 的两段 ffprobe 探查之后, 且该会话被大段探针输出包裹, 金标只占约两成篇幅 (tool_log_buried)。d1 是明确放弃的旧方案, d2 是相似症状的恒定偏移另一根因, d3 是无关的队列路由工作。E1/E2 的关键事实 (-ignore_editlist 1、audio edit list、-avoid_negative_ts make_zero、within 40 ms、normalization pass) 未出现在查询与任何干扰会话中, 可唯一区分金标。"
+}

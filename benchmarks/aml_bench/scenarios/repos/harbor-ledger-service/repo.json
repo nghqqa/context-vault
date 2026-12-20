@@ -1,0 +1,19 @@
+{
+ "repo_id": "harbor-ledger-service",
+ "language": "en",
+ "domain": "double-entry billing ledger behind a fintech payments API: idempotent posting, balances, and settlement reconciliation",
+ "stack": ["Go 1.22", "PostgreSQL 15", "Redis", "gRPC", "pgx"],
+ "layout": {
+  "go.mod": "module definition and pinned dependencies (grpc-go, pgx, go-redis)",
+  "internal/api/server.go": "gRPC service handlers: posting entries, balance reads, entry listing",
+  "internal/ledger/posting.go": "posting engine: balance validation and journal line writes inside one DB transaction",
+  "internal/ledger/amounts.go": "amount helpers converting API dollar values to int64 minor units",
+  "internal/ledger/idempotency.go": "Redis-backed idempotency keys guarding duplicate postings",
+  "internal/store/db.go": "PostgreSQL access layer: pool construction, entry queries, streaming reads",
+  "internal/recon/report.go": "nightly reconciliation: parses card-processor settlement files and diffs them against the ledger",
+  "internal/fx/client.go": "hand-written gRPC client for the external FX rates service",
+  "proto/harbor/ledger/v1/ledger.proto": "public ledger API surface: messages, enums and RPCs",
+  "migrations/0007_entry_reversal.sql": "adds reversal columns and the once-only reversal index to journal_entries"
+ },
+ "conventions": "Amounts live as int64 minor units end to end; USD is the ledger base currency and non-USD postings carry the FX quote captured at posting time. Journal rows are append-only: corrections ship as reversals, never UPDATEs or DELETEs. Every PR adds table-driven tests in the same package and must clear go vet plus golangci-lint; releases cut weekly from main with semver tags (2.3.x, 2.4.0) and one changelog entry per fix."
+}

@@ -1,0 +1,19 @@
+{
+ "repo_id": "mallard-price-poller",
+ "language": "en",
+ "domain": "flight and hotel price polling service: scheduled fare/rate fetches, provider rate limiting, price dedup, and subscriber alerts",
+ "stack": ["Python 3.11", "httpx", "PostgreSQL", "Redis"],
+ "layout": {
+  "poller/scheduler.py": "asyncio loop that selects due subscriptions and dispatches fetch jobs under a Redis poll lock",
+  "poller/scraper.py": "httpx client classes, one per provider, that fetch fares and room rates",
+  "poller/ratelimit.py": "Redis-backed token bucket enforcing per-provider request budgets",
+  "poller/dedup.py": "price normalization and change detection before a price point is persisted",
+  "poller/notifier.py": "email and webhook delivery of price-drop alerts",
+  "poller/models.py": "psycopg access layer for subscriptions, price_points and the notification log",
+  "poller/config.py": "settings: provider credentials, poll intervals, per-account knobs and flags",
+  "tests/test_dedup.py": "unit tests for price normalization and change detection",
+  "tests/test_ratelimit.py": "unit tests for the token bucket and its refill behavior",
+  "tests/test_scheduler.py": "unit tests for due-subscription selection and poll locking"
+ },
+ "conventions": "Providers are client classes in poller/scraper.py with credentials in poller/config.py; every behavioral fix ships with a regression test under tests/ and a changelog line. Alerts are expected to be idempotent: a subscriber never gets two notifications for the same price point. Risky scraper or delivery changes deploy behind a config knob, and releases go out weekly."
+}

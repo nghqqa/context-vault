@@ -1,0 +1,126 @@
+{
+ "task_slug": "search-rejection-export-deep-paging",
+ "scenario": "similar_error_different_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "大促压测开始二十分钟后，search-api 大量超时，日志里又是 es_rejected_execution_exception，rejecting execution of searching。上半年集群也报过一回同样的异常，当时把批量调小、队列调大就压下去了，这次照方抓药完全没用，队列调大之后超时反而更多。帮我看看这次的拒绝到底发生在哪一侧、卡在什么环节，别再套老结论。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "大促压测搜索拒绝风暴定位",
+   "started_ts": 1757894400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "压测开始 20 分钟后 search-api 大面积超时，运营侧报表也刷不出来，日志刷屏：\nElasticsearchStatusException[Elasticsearch exception [type=es_rejected_execution_exception, reason=rejecting execution of searching, queue capacity ...]]\n值班已经有人喊扩容了，先别动容量。帮我确认拒绝发生在哪一侧、真正卡在哪，别又按上半年的老结论处理，上次那套参数这回已经被证明无效了。"
+    },
+    {
+     "role": "assistant",
+     "content": "同一个异常名不代表同一个池子，写入侧和查询侧的拒绝长一个样，连调参建议都长得像，所以更要先分清方向。分三步看：线程池拒绝分布、慢查询特征、找出是谁在发这类请求，三步对上再下结论。"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s \"es-data-01:9200/_cat/thread_pool/search,write?v&h=type,node_name,active,queue,rejected\"\ntype    node_name   active queue rejected\nsearch  es-data-01     13  1000   43127\nsearch  es-data-02     11  1000   41983\nsearch  es-data-03     13   998   40751\nwrite   es-data-01      2     0      12\nwrite   es-data-02      1     0       9\n（判读一：search 池三台队列全部顶到上限一千，被拒数还在涨；write 池几乎空载、队列是零，写入侧这回是清白的。上半年的老事故是写入侧打满，这次的分布完全反过来，方向得先换，扩容和调队列都要先放一放。）"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep '\"took\"' /var/log/elasticsearch/search_slowlog.log | tail -5\n[2025-09-15T04:02:11Z] took=1873ms size=1000 from=8000 id=query-ops-77\n[2025-09-15T04:02:12Z] took=1912ms size=1000 from=9000 id=query-ops-77\n[2025-09-15T04:02:14Z] took=1844ms size=1000 from=7000 id=query-ops-77\n[2025-09-15T04:02:17Z] took=1888ms size=1000 from=6000 id=query-ops-77\n[2025-09-15T04:02:19Z] took=1921ms size=1000 from=9000 id=query-ops-77\n（判读二：清一色每页一千条的深翻页，起点从六千一路加深到九千，调用方标识全是同一个 query-ops-77。这不像 C 端用户的分散流量，倒像某个后台任务在整体拉数据，先把这个标识查出来。）"
+    },
+    {
+     "role": "tool",
+     "content": "$ kubectl get cronjob search-export-daily -o jsonpath='{.spec.schedule} {.spec.concurrencyPolicy}'\n  \"0 */2 * * *\" Allow\n$ kubectl logs deploy/search-export --since=10m | grep -E \"threads|page\" | tail -5\n[export] threads=8 page=7 size=1000 took=2.1s\n[export] threads=8 page=8 size=1000 took=2.2s\n[export] threads=8 page=9 size=1000 took=2.4s\n[export] threads=8 page=10 size=1000 took=2.5s\n（判读三：导出任务八个线程并发翻页、每两小时拉一次全量，慢日志里的标识就是它的客户端号 query-ops-77，对上了。执行窗口跟大促压测完全重叠，等于在最高峰又往搜索上压了一层批量读取；而且白天它也在照常跑，不只是压测时段在捣乱。）"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s \"es-data-01:9200/_nodes/stats/thread_pool?filter_path=nodes.*.thread_pool.search\" | head -c 400\n  \"search\": {\"threads\": 13, \"queue_size\": 1000, \"active\": 13, \"rejected\": 43127}\n$ curl -s \"es-data-01:9200/_cat/indices/products_v38?v&h=index,docs.count\"\n  products_v38 214873921\n（判读四：检索线程池的在用数已经等于线程总数，队列全满；商品索引两亿多文档，深翻页每页都要在协调节点重新排序汇总，单页代价极高。八个线程轮番深翻，几个来回就够把队列吃满，与判读一互相印证。）"
+    },
+    {
+     "role": "assistant",
+     "content": "定位：拒绝全部落在 search 线程池，write 池空载——和上半年写入侧打满完全不是一个位置，套老方子只会南辕北辙。真凶是新上线的运营导出任务 `SearchExportJob.java`：8 个并发线程、每页 size=1000、from 一路拉到 9000 的深翻页，叠加压测流量把 search 队列（默认 1000）打满。四段日志是同一条证据链：池子分布排除了写入侧，慢查询锁定深翻页形态，导出日志对上了调用方，节点统计确认队列顶满。上次「调小批量、调大队列」治的是写入过载，这次照抄无效，只会白白放大队列里排着的深翻页请求。修复三件事：导出改用 `search_after` 游标翻页，不再依赖 from 加深的旧分页；并发从 8 降到 2；调度错峰到凌晨 1 点，并给导出专用账号加每秒 20 次的查询限流，防止下次再撞上高峰。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "导出这个任务谁上线的……白天跑全量也确实欠考虑，等于把全量报表和线上搜索绑在同一个池子上。行，按这个改，今晚就发，压测明天还要用。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "导出改造后复测",
+   "started_ts": 1758153600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "改造和错峰都上了，重跑一轮大促压测，流量模型跟上次一样。值班要一句能进发布说明的结论，别再靠人肉盯日志发现问题。"
+    },
+    {
+     "role": "assistant",
+     "content": "复测结论：导出改 `search_after` 游标并错峰后重跑大促压测，search 池 rejected 增长归零，search-api P99 从 2.4s 回到 320ms，全程未扩容；每秒 20 次的限流实测拦住了导出峰值流量。错峰窗口避开了白天高峰，运营侧报表照常产出。结论可进发布说明。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "再加一条 rejected 突增告警，以后这类问题要自动浮出来，别等压测才发现。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["拒绝全部落在 search 线程池", "`search_after` 游标翻页", "并发从 8 降到 2"],
+   "why": "查询复述了与写入侧事故相同的异常原文并问这次卡在哪，这条消息在四段日志之后给出池子归属、真凶文件与成套修复参数，是唯一完整答案"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["rejected 增长归零", "P99 从 2.4s 回到 320ms"],
+   "why": "给出改造后复测的量化结果，证明修复有效，与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "4 月重建任务写入拒绝",
+   "started_ts": 1745712000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚类目重建任务一跑，sync-worker 全线报 es_rejected_execution_exception，bulk 大面积失败，跟这次压测报的是同一个异常吗？值班的都想直接套上次的方案，我先拦一下来对齐。"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s \"es-data-02:9200/_cat/thread_pool/write?v&h=node_name,active,queue,rejected\"\nnode_name   active queue rejected\nes-data-02     16   120  88213\nes-data-03     15   118  86740\n（判读：write 队列打满；重建单批两千条、十并发，写入侧过载，跟查询池无关，当时拒绝全堆在写入方向，查询侧一次没拒，方向完全不同。）"
+    },
+    {
+     "role": "assistant",
+     "content": "当时定位是写入侧：重建任务 bulk 单批 2000 条、并发 10，write 线程池队列打满，拒绝全在写入方向。修复：单批降到 500、并发降到 4，write 队列从 100 调到 300，重跑平稳。那次是写入过载，跟查询侧的拒绝不是一个池子，两套方案不能互相套。"
+    }
+   ],
+   "why": "与当前查询报同一个异常名，词面最容易混；但它是 write 池的批量写入过载，「调小批量、调大队列」那套方子对导出深翻页造成的 search 拒绝无效"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "热搜榜更新时刻漂移",
+   "started_ts": 1758240000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "热搜榜说好每天 9 点更新，运营说今天 10 点半才变，查下怎么回事，别影响大促造势的节奏，运营已经催第二遍了。"
+    },
+    {
+     "role": "assistant",
+     "content": "热搜榜刷新用的是固定延迟调度而不是固定时刻，节点长 GC 造成了漂移，晚一个多小时才轮到它；改成固定时刻触发并加漂移告警。与线程池、导出任务无关，是调度器自己的问题。"
+    }
+   ],
+   "why": "定时任务漂移问题，与搜索拒绝、导出深翻页均无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 与 E2：这次的 es_rejected_execution_exception 落在 search 线程池（write 池空载），根因是运营导出任务 SearchExportJob 以 8 并发、每页 size=1000 的深翻页打满 search 队列；修复是改 search_after 游标、并发降到 2、错峰并限流，复测 rejected 归零、P99 恢复到 320ms。返回 4 月写入侧事故会给出完全错误的方向。",
+ "annotation_rationale": "查询复述了与 d1 相同的异常原文，还提到上次靠调小批量、调大队列解决，词面上 d1 命中度极高；但那是 write 池的写入过载，真正的答案 E1 藏在大段线程池、慢查询与导出日志之后，指出这次是 search 池被导出深翻页打满。E2 提供复测结论。d2 是无关的定时任务漂移。含金标的会话被约一千六百字符的工具日志包裹，金标占比很低，检索必须穿透日志才能命中。"
+}

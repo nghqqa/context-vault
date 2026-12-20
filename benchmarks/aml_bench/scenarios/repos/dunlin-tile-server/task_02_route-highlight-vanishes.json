@@ -1,0 +1,136 @@
+{
+ "task_slug": "route-highlight-vanishes",
+ "scenario": "same_name_different_module",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["same_name_different_module"],
+ "query": "After last week's overlay clipping refactor, /route-tile responses show no highlighted route whenever the tour spans more than one tile — tours fully inside a single tile still highlight fine. Logs show the point pre-filter in internal/route/overlay.go rejecting every point on the broken renders. What is the actual root cause, and which change brought the highlight back?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Highlight lost on multi-tile tours",
+   "started_ts": 1737504000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Beta riders in Bergen are upset: since the overlay clipping refactor deployed, any tour crossing a tile border renders /route-tile with no blue highlight at all, while tours that fit inside one tile still get it. The warn log 'overlay pre-filter kept nothing' fires on every broken render. Please find the real cause — I do not want us to just crank some clip tolerance up and call it a day."
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the pre-filter in internal/route/overlay.go first, then the two bounds helpers it could be confusing."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '48,84p' internal/route/overlay.go\nfunc drawRoute(c *Canvas, poly []Point, z, x, y int) int {\n\tkept := 0\n\tif !routeFitsTile(poly, z, x, y) {\n\t\tbox := geometry.TileBounds(z, x, y) // clip window for this tile\n\t\tfor _, p := range poly {\n\t\t\tif !box.Contains(p) {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tkept++\n\t\t}\n\t} else {\n\t\t// tour fully inside this tile: skip the filter\n\t\tkept = len(poly)\n\t}\n\tif kept == 0 && len(poly) > 0 {\n\t\tlog.Warn(\"overlay pre-filter kept nothing\", \"z\", z, \"x\", x, \"y\", y)\n\t}\n\treturn kept\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn -B1 -A4 \"func TileBounds\" internal --include=*.go\ninternal/tile/pyramid.go\nfunc TileBounds(z, x, y int) BBox {\n\t// Geographic bounds of tile z/x/y in lon/lat degrees.\n\t...\n}\ninternal/route/geometry.go\nfunc TileBounds(z, x, y int) BBox {\n\t// Clipping box of tile z/x/y in web-mercator metres.\n\t// The simplifier decodes polylines to metres before\n\t// clipping, so its boxes live in projected space.\n\t...\n}"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: the pre-filter calls geometry.TileBounds from internal/route/geometry.go, which returns web-mercator metres, but drawRoute compares that box against decoded polyline points in lon/lat degrees. No Bergen degree coordinate ever falls inside a metres box, so on multi-tile renders every point is rejected. Single-tile tours take the routeFitsTile fast path and never touch the filter, exactly matching the symptom. The refactor grabbed the same-named helper from the wrong package: pyramid.TileBounds returns degrees and is the box the overlay always meant to use. Fix: clip against pyramid.TileBounds (degrees) in internal/route/overlay.go and leave the metres box to the simplifier; with that one-line change the multi-tile regression test passes.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./internal/route/ -run TestOverlayMultiTileTour -count=1 -v\n=== RUN   TestOverlayMultiTileTour\nhighlight drawn on 3/3 tiles (38, 51, 44 points kept)\n--- PASS: TestOverlayMultiTileTour (0.41s)\nok  \ttilehub/internal/route\t1.204s"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Seam sample for the beta group",
+   "started_ts": 1737763200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Can you prove the highlight survives at tile seams before we message the beta group?"
+    },
+    {
+     "role": "assistant",
+     "content": "Rendered a three-tile tour sample through staging /route-tile: the middle tile keeps 51 of 132 decoded points, both edge tiles keep their shares, all three draw the highlight, and pixel diffs against the pre-refactor build line up. Verified on build 1.9.2-rc1.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Great, ship it."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["returns web-mercator metres", "pyramid.TileBounds returns degrees", "routeFitsTile fast path"],
+   "why": "同名 TileBounds 的单位错配只在这条消息讲清：geometry.TileBounds 返回投影米、polyline 点是经纬度、单瓦片快路径解释症状；修复是换用 pyramid 的度数框。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["three-tile tour sample", "middle tile"],
+   "why": "查询问哪个改动让高亮恢复，这条消息给出接缝样本验证（中间瓦片保留 51 点），与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d1",
+   "title": "Polar row panic in pyramid bounds",
+   "started_ts": 1734566400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "A z19 Svalbard request panicked with index out of range inside the bounds lookup. Is pyramid.TileBounds broken for polar rows?"
+    },
+    {
+     "role": "tool",
+     "content": "$ git show 0b12f3a --stat\n internal/tile/pyramid.go    | 7 +++++-\n internal/tile/pyramid_test.go | 11 +++++++\n$ sed -n '33,41p' internal/tile/pyramid.go\n\tyMax := uint32(1) << z\n\tif y >= yMax {\n\t\ty = yMax - 1 // clamp: rows above ~85 deg latitude do not exist\n\t}\n\treturn BBox{LatMax: lat2y(y, z), LatMin: lat2y(y+1, z), ...}"
+    },
+    {
+     "role": "assistant",
+     "content": "The clamp was missing: tile rows beyond 2^z (latitudes above ~85 degrees) indexed past the table. Fixed in 1.8.1 by clamping y before the bounds math and rejecting z>19 at the handler. Input validation in the pyramid module, unrelated to the overlay filter."
+    }
+   ],
+   "why": "同名 TileBounds 但在 pyramid.go，是极地行钳制的旧修复；与 overlay 预过滤的单位错配无关，且不含任何金标 delta 事实。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Half-tile clip margin attempt",
+   "started_ts": 1737158400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "During refactor review I guessed the clip window was simply too tight, so I padded the bounds box with a half-tile margin on the overlay branch. Some staging tiles got the highlight back, others stayed blank. Should we keep the margin?"
+    },
+    {
+     "role": "assistant",
+     "content": "No. The margin only widens whichever box is already in use; it cannot rescue a filter that rejects every point, which is why results stayed inconsistent across tiles. I reverted the margin commit — box size is not the root cause here."
+    }
+   ],
+   "why": "已回滚的失败尝试：加 margin 只是放大了错误的窗口，部分瓦片看似恢复纯属巧合；会误导成尺寸调参而非换用正确的 bounds。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Elevation fields in the tile envelope",
+   "started_ts": 1736899200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the climb-score card the client wants per-tile elevation min/max inside the tile envelope. Any schema-change risk?"
+    },
+    {
+     "role": "assistant",
+     "content": "Added optional fields elevation_min_m and elevation_max_m as field numbers 21 and 22, regenerated with protoc 25.1; optional fields keep old clients decoding untouched and the envelope version constant stays put."
+    }
+   ],
+   "why": "同仓库的另一条产品线工作（envelope 字段扩展），与 overlay 过滤或 bounds 语义无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（overlay 预过滤调用了 geometry 包里同名 TileBounds，返回的是 web-mercator 米而点坐标是经纬度，单瓦片 tours 走 routeFitsTile 快路径所以幸免；修复是改用 pyramid.TileBounds 的度数框）和 E2（三瓦片接缝样本验证、中间瓦片保留 51 点）。返回 d1 的极地钳制旧修复或 d2 的 margin 调参尝试都不算答对。",
+ "annotation_rationale": "查询点名 overlay.go 预过滤与多瓦片症状，词面上最接近的是 d1 的同名 TileBounds 旧修复与 d2 的 margin 尝试；真正的答案 E1 指出同名不同模块（geometry.go 的米制框 vs pyramid.go 的度数框）。d3 是无关的 envelope 字段扩展。关键事实（web-mercator metres、pyramid.TileBounds returns degrees、routeFitsTile fast path、three-tile tour sample）未出现在查询与任何干扰中，可唯一区分金标。"
+}

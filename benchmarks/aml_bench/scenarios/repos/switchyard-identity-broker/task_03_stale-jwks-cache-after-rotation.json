@@ -1,0 +1,149 @@
+{
+ "task_slug": "stale-jwks-cache-after-rotation",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [
+  "vocabulary_mismatch"
+ ],
+ "query": "Our payroll vendor rotated their sign-in certificates over the weekend, and since then half the company can't get past the login page. The broker answers 'signature validation failed' until somebody restarts the pod, then it works for a few hours and breaks again. Where do we even look, and what change makes the broker trust the new credentials on its own, without restarts?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Lockouts after the payroll vendor swap",
+   "started_ts": 1793404800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Payroll vendor rotated their sign-in certificates Saturday night. Since Sunday morning half the company is stuck at the login page and the broker's answer is 'signature validation failed'. Restarting the pod fixes it for a few hours, then it comes back. The vendor keeps saying 'clear your caches' — we don't have any user-facing cache at all. Where do we even look?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a restart heals it, something process-local is serving outdated material long past its usefulness. I'll trace what the verification path reads and for how long it holds it."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '30,74p' switchyard/cache/entry_cache.py\nclass EntryCache:\n    \"\"\"Process-local TTL store for discovery documents and signing material.\"\"\"\n\n    def get_or_load(self, issuer_url: str, loader):\n        entry = self._entries.get(issuer_url)\n        if entry and entry.expires_at > monotonic():\n            return entry.value\n        value = loader()\n        self._entries[issuer_url] = Entry(value, monotonic() + self.ttl_s)\n        return value\n\n# wired in switchyard/auth/upstream_oidc.py:\n#   JWKS_DOC = entry_cache.get_or_load(issuer_url, lambda: fetch_jwks(issuer_url))\n#   default ttl_s = 24 * 3600"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"kid\\|keys\\[\" switchyard/auth/upstream_oidc.py | head -6\n41:    doc = JWKS_DOC(issuer_url)          # whole document, no key selection\n42:    key = doc.keys[0]                   # first key in the document\n43:    if not verify(token, key):\n44:        raise InvalidSignature(token.header)   # token.header carries the kid we never look at"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "Root cause: two compounding defects. `entry_cache` is keyed by issuer URL only and holds the upstream's document for its full 24h TTL, and the verification path grabs `doc.keys[0]` instead of selecting by the token's `kid` header — so after upstream rotation the process keeps verifying against yesterday's material and nothing ever notices the swap. Fix, in entry_cache.py and upstream_oidc.py: key cached entries by (issuer, kid) with a 10-minute TTL; when a token presents an unknown `kid`, bypass the cache, re-fetch the document once through a single-flight, and retry verification exactly once; POST /admin/cache/purge flushes entries per issuer for ops. Verification heals itself within one TTL window with nobody in the loop."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Rotation rehearsal for the cache rework",
+   "started_ts": 1793491200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prove it heals by itself before I write the vendor a stern letter."
+    },
+    {
+     "role": "assistant",
+     "content": "Rehearsed the exact sequence — verify against old material, flip the upstream's material mid-run, then keep verifying."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\n# rehearse: stub upstream, rotate its signing material mid-run\nfrom switchyard.cache.entry_cache import EntryCache\nfrom switchyard.testing.stub_idp import StubIdp\nidp = StubIdp(); cache = EntryCache(ttl_s=600)\n...\nPY\nbatch1: 500/500 verified on material v1\nrotation injected (material v2, fresh kid)\nbatch2: token 1 bypassed the cache, one fetch, 499 cache hits; 500/500 verified\nfetches against the stub during batch2: 1"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "Rehearsed the whole flow against a stub upstream: 500 logins verified on the old material, then the stub's material flips mid-run — the next token triggers exactly one bypass fetch (one fetch, 499 cache hits) and everything after rides the refreshed entries. All green, and POST /admin/cache/purge empties only the target issuer's entries. Healing happens within one 10-minute TTL window with nobody in the loop."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "(issuer, kid)",
+    "10-minute TTL",
+    "single-flight"
+   ],
+   "why": "The adopted fix — per-kid cache keying with a short TTL, bypass-and-refetch on unknown kid via a single-flight, and an admin purge hook — is stated only here, in implementation terms."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "one fetch, 499 cache hits",
+    "500 logins verified"
+   ],
+   "why": "Rehearsal proof that verification self-heals mid-run without restarts, recorded in a later session."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "June emergency: shorten the discovery TTL",
+   "started_ts": 1781913600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Same payroll vendor did a credential swap last quarter and we saw a trickle of the same login failures. Emergency change I shipped in June: drop the discovery document TTL from 24h to 5 minutes in entry_cache so pods pick up swaps faster."
+    },
+    {
+     "role": "assistant",
+     "content": "It shortened the broken window from hours to minutes, but pods still served dead material inside the window and fetch volume against the vendor doubled. The config review reverted it to 24h pending a design that reacts to the material itself instead of the clock. Do not reach for that lever again — the knob was the wrong axis."
+    },
+    {
+     "role": "user",
+     "content": "Agreed, noted as a dead end in the runbook."
+    }
+   ],
+   "why": "Names the same cache class and the same vendor-rotation trigger, but the TTL knob was reverted after making things worse; it contains none of the per-key or bypass design."
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Munich upstream served stale docs from CDN edge",
+   "started_ts": 1788825600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "'signature validation failed' for the munich upstream yesterday — same error string as the payroll reports. Before anyone touches our cache: fresh fetches did not help, we bypassed every cache and still got the old document."
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s https://idp.munich.example/jwks.json | sha256sum\n9e2b77c0...  # matches LAST quarter's material\n$ curl -s --resolve idp.munich.example:443:203.0.113.10 https://idp.munich.example/jwks.json | sha256sum\n41af03e9...  # origin serves the new material"
+    },
+    {
+     "role": "assistant",
+     "content": "Not our process this time: the vendor's CDN edge served the previous document for six hours after their origin rotated. Mitigation that shipped for munich: pin verification fetches to the origin host and attach a cache-busting nonce. If a future incident smells like this one, compare edge vs origin hashes before touching anything of ours."
+    }
+   ],
+   "why": "Same error string and staleness theme, but the root cause lived in the vendor's CDN edge; the origin-pinning mitigation says nothing about our cache keying or bypass behavior."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Span naming cleanup to semconv",
+   "started_ts": 1794268800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Housekeeping before the year-end review: rename our OpenTelemetry spans to the semantic-convention names across the auth flow. Zero behavior change, pure hygiene."
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed — one sweep PR renaming the spans with the dashboards updated in the same change, and the old names kept as attributes for one release so saved views survive."
+    }
+   ],
+   "why": "Observability naming hygiene with no runtime effect — unrelated to key material, caching or the reported lockouts."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return E1 (entry_cache keyed by issuer URL with a 24h TTL plus keys[0] selection ignores the token's kid header; fix is (issuer, kid)-keyed entries with a 10-minute TTL, bypass and single-flight re-fetch on unknown kid, and a per-issuer admin purge) and E2 (rehearsal: mid-run rotation heals with one fetch, 499 cache hits). Returning the error string, the CDN-edge incident, or the reverted TTL knob is not sufficient.",
+ "annotation_rationale": "The query is written in business language (certificates rotated, lockouts, restarts help) while the gold answers in implementation terms (JWKS document, kid, cache keying, TTL, single-flight), so lexical overlap between query and gold is near zero and only semantically correct retrieval finds E1. d1 is the reverted TTL knob with heavy surface overlap, d2 the CDN-edge lookalike, d3 unrelated observability hygiene. The delta facts appear in neither the query nor any distractor."
+}

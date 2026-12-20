@@ -1,0 +1,136 @@
+{
+ "task_slug": "retention-gfs-replaces-fixed-days",
+ "scenario": "superseded_plan",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["stale_stronger_keyword_match"],
+ "query": "归档清理的保留策略现在到底按什么规则算的？对象什么时候才会真正被删掉？最早那套按固定天数滚动删除、30 天一刀切的做法还在不在用？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "保留策略重设计定稿",
+   "started_ts": 1782979200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "5 月月备被误删的事故复盘定案：保留策略必须区分备份等级重做，今天把新规则敲定，旧的按天数删的做法直接废掉，别再拖。"
+    },
+    {
+     "role": "assistant",
+     "content": "新规则按 GFS 设计：日备保 14 天、周备保 5 周、月备保 12 个月。执行改两段式：打标作业先给每个对象写 retain-until 标记，标记期没到的对象一律跳过；只有既过标记期又不在保留集里的对象会进待清理清单，次日凌晨统一删除。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "备份等级从哪来？要另外维护一张表吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "等级就用清单里的 schedule 字段，daily、weekly、monthly 三种，打标作业读清单算标记期，不额外建表。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "新清理规则的误删验证",
+   "started_ts": 1783321200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上线前怎么证明不会误删？值班同学只认实测结果。"
+    },
+    {
+     "role": "assistant",
+     "content": "实测两层：在演练 bucket 放三个不同保留状态的对象（标记期内、标记期外但在保留集、两者都不沾），清理试跑后只有第三个进待清理清单被删，前两个原样都在；生产首跑后拿 MinIO 对象列表跟保留表逐条核对，月备、周备一个不少。两层都通过才放开的清理。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "可以，把新规则和验证结论一起写进发布说明。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["月备保 12 个月", "retain-until 标记", "既过标记期又不在保留集"],
+   "why": "现行保留规则的完整定义（GFS 等级、打标两段式执行、真正删除的判定条件）只在这条消息里给出，直接回答查询问的按什么规则算、什么时候删"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["放三个不同保留状态的对象", "只有第三个进待清理清单", "月备、周备一个不少"],
+   "why": "新规则不会误删的实测验证在生产首跑对账会话里，与规则定义分属两个会话，构成完整的现行方案"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "旧 30 天固定天数规则作废复盘",
+   "started_ts": 1782637200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "复盘确认：5 月的月备就是被旧规则删掉的。把旧规则的逻辑原样写进事故报告，然后作废。"
+    },
+    {
+     "role": "assistant",
+     "content": "旧规则逻辑：所有备份统一保留 30 天，归档清理作业每天扫一遍对象存储，按对象完成时间判断，超过 30 天直接删掉；月备、周备也走同一条按固定天数滚动删除的路径，不分等级，30 天一到照样删，本质就是 30 天一刀切，没有任何豁免。该规则即日起作废，清理作业先冻结，等新保留策略上线再恢复。"
+    },
+    {
+     "role": "user",
+     "content": "冻结期间谁也不许手动清理，等新方案。"
+    }
+   ],
+   "why": "与查询里的保留策略、固定天数、滚动删除、30 天、一刀切、删掉几乎逐词对应，重合度高于金标，但它描述的旧规则已在本次事故后被作废，照它回答会给出已废弃的做法"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "清理作业遇已删对象整批中断",
+   "started_ts": 1782288000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚清理作业整批没跑成，日志里全是 MinioError，帮看看。"
+    },
+    {
+     "role": "tool",
+     "content": "$ tail -5 /var/log/xwbk/retention.err\n2026-06-24T01:12:07Z MinioError: Object does not exist: archive/mysql/monthly/2026-05-01/full-0300.sql.zst\n2026-06-24T01:12:07Z job retention.sweep exited code 1, 0/47 objects processed"
+    },
+    {
+     "role": "assistant",
+     "content": "原因：删除阶段碰到已被人工删除的对象没有容错，抛异常后整批退出。改成单个对象失败记警告并跳过，不影响其余对象。这是清理作业的健壮性问题，跟保留规则怎么算无关。"
+    }
+   ],
+   "why": "同在清理子系统、同样谈删除与对象，容易被当作保留规则的答案，但它是单对象删除容错问题，不含任何现行保留策略的事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "调度器重启丢定时任务",
+   "started_ts": 1783670400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "备份机一重启所有定时任务就没了，每次都要手动补跑，什么情况？"
+    },
+    {
+     "role": "assistant",
+     "content": "APScheduler 默认用内存 jobstore，进程重启任务就丢；把 jobstore 换成持久化存储并开 coalesce，重启后不再丢任务，与清理和保留逻辑无关。"
+    },
+    {
+     "role": "user",
+     "content": "排个变更窗口改掉。"
+    }
+   ],
+   "why": "同仓库的无关工作（调度器持久化），与保留策略、清理、删除对象词面几乎不重合"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1 与 E2：E1 是现行保留规则（GFS：日备 14 天、周备 5 周、月备保 12 个月，先打 retain-until 标记，既过标记期又不在保留集才进待清理清单、次日凌晨统一删除）；E2 是不会误删的实测验证（三个不同保留状态对象试删加生产首跑逐条核对）。d1 的 30 天固定天数滚动删除规则已被作废，只返回它会给出过时答案。",
+ "annotation_rationale": "查询沿用旧方案的词汇（固定天数、滚动删除、30 天、一刀切），与 d1 旧规则的关键词重合度高于金标，必须结合时间顺序与作废结论排除 d1；E1 回答现行规则怎么算，E2 回答验证，分属两个会话。d2 是清理作业的健壮性问题，d3 是调度器持久化工作，均不含保留规则事实。"
+}

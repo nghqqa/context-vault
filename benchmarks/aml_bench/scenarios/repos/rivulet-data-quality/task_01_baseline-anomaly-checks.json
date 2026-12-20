@@ -1,0 +1,148 @@
+{
+ "task_slug": "baseline-anomaly-checks",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "Every Monday the on-call gets paged by the nightly row-count checks: a weekend backfill halves one table for a day and the static 'swing over 20% vs yesterday' rule fires. It can't tell a backfill from real drift, and it never learns what a table normally looks like. We want checks that compare against recent behavior, shrug off one weird day, and stop re-flagging the same table all week. Where do we start in this codebase and what is the design?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Designing history-aware checks",
+   "started_ts": 1793666400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Paging story, again: Sunday's backfill cut the orders table to half its usual rows for one day, and the static rule ('row count swings more than 20% vs yesterday') woke everyone up. Meanwhile genuinely gradual regressions slip through because day-over-day looks fine. Product wants checks that learn a table's normal range from its own recent runs, tolerate a single odd day, and don't keep flagging the same table repeatedly. Can you scope this for the 3.1 cycle?"
+    },
+    {
+     "role": "assistant",
+     "content": "Before designing anything I want to see what a check can actually observe today - whether past runs are reachable from inside a check at all."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '24,66p' rivulet/engine/runner.py\nCHECK_REGISTRY: dict[str, CheckFn] = {}\n\ndef register(check_type):\n    def deco(fn):\n        CHECK_REGISTRY[check_type] = fn\n        return fn\n    return deco\n\ndef run_pack(pack, conn):\n    findings = []\n    for spec in pack.checks:\n        value = engine.metrics.measure(conn, spec)\n        findings.extend(CHECK_REGISTRY[spec.type](spec, value))\n    return findings\n\n$ grep -rn \"register(\" rivulet/checks/\nrivulet/checks/completeness.py:@register(\"completeness\")\nrivulet/checks/completeness.py:@register(\"not_null\")"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"history\\|previous\\|last_run\" rivulet/engine/ rivulet/checks/\n(no matches in engine or checks)\n\n$ python -c \"import rivulet.engine.runner as r; print(sorted(r.CHECK_REGISTRY))\"\n['completeness', 'not_null']"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed the gap: run_pack only passes the current snapshot, checks are stateless one-shot functions, and nothing in the engine reaches prior runs. Design for 3.1: new module rivulet/checks/anomaly.py registering a 'baseline_deviation' check type. The runner gains a pre-pass that loads the baseline window of 14 runs (metric name, value, run date) and hands it to any check declaring needs_history=True. Statistic: median absolute deviation around the window median - a single backfill day barely moves a median-based band, unlike a mean or percent-change, so one weird day cannot poison the reference; today's value fires only outside 3.5 scaled deviations. Re-flagging: findings carry (table, metric), the runner collapses repeats within a run, and escalation fires only on the first occurrence per night. Existing static rules keep working; packs adopt the new type when they are ready.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Analysts won't know what a scaled deviation is - will the findings make sense to them?"
+    },
+    {
+     "role": "assistant",
+     "content": "Finding text prints concrete numbers: 'expected 1.2M-1.5M rows, saw 640k', with the band derived from the window. The statistic stays internal."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Baseline checks verified on seeded runs",
+   "started_ts": 1794268800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Show me the quiet-day behavior before this goes into the 3.1 notes."
+    },
+    {
+     "role": "assistant",
+     "content": "Seeded 24 runs of synthetic daily counts into the fixture warehouse with one injected backfill dip and one genuine step change, then asserted per scenario."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_runner.py -k baseline -q\n....                                                                    [100%]\n4 passed in 1.82s"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified against 24 seeded runs: test_baseline_ignores_single_spike keeps the morning after the backfill dip green because the median-based band barely moves; test_baseline_flags_step_change fires when counts genuinely shift and stay shifted; and the suppression test confirms one finding per table+metric per night. Suite green - ready for the changelog.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["rivulet/checks/anomaly.py", "baseline window of 14 runs", "median absolute deviation"],
+   "why": "The adopted design only appears here: a new 'baseline_deviation' check type in rivulet/checks/anomaly.py, a pre-pass feeding the last 14 runs as the reference window, and the median-absolute-deviation statistic that makes a single backfill day harmless, plus per-night repeat suppression. Earlier messages and tool output only establish that checks are stateless today."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["test_baseline_ignores_single_spike", "24 seeded runs"],
+   "why": "The query asks how the quiet-day behavior is achieved and proven; this message names the verification: the ignore-single-spike scenario passing over 24 seeded runs with a step-change control. It lives in a separate session from the design."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Monthly auto-tuned swing limits",
+   "started_ts": 1789430400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the Monday paging noise, what about a monthly job that re-tunes every rule's swing limit from trailing averages and commits the new numbers to the packs repo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Sketchable: the scheduler computes each table's trailing average swing and rewrites the limit fields. Flagging the concern now - it bakes yesterday's incidents into the limit and still can't tell a one-off dip from real movement."
+    },
+    {
+     "role": "user",
+     "content": "Fair - this idea is abandoned, it would auto-silence real regressions. Park it."
+    }
+   ],
+   "why": "An earlier, abandoned answer to the same paging noise: keyword-wise close (swing limits, paging, tables) but it is static-threshold tuning, not history-aware detection, and contains none of the adopted design."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Duplicate completeness findings for one column",
+   "started_ts": 1791763200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The orders pack reports the same missing email column twice in one run - two rule entries touch the same column and Slack shows both. Can the framework dedupe?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"dedup\\|seen_keys\" rivulet/engine/runner.py rivulet/checks/completeness.py\n(no matches in either file)\n\n$ rivulet run --pack orders 2>&1 | tail -3\nWARNING  completeness.email  fill 0.83 < 0.90\nWARNING  completeness.email  fill 0.83 < 0.90"
+    },
+    {
+     "role": "assistant",
+     "content": "The runner appends whatever each check emits; two overlapping rule entries both fire. Fix is a seen-set of (table, column, check) keys in run_pack - a straight dedup bug, not a detection-design question."
+    }
+   ],
+   "why": "Same checks subsystem and the same 'too noisy' pain point, but a dedup bug in one pack; unrelated to learning baselines and contains none of the adopted design."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Help text and a dry-run flag",
+   "started_ts": 1796688000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "New joiners keep asking what `rivulet run` actually does end to end. Rewrite the help text and add a --dry-run that loads the packs and prints the planned checks without touching DuckDB."
+    },
+    {
+     "role": "assistant",
+     "content": "Done in rivulet/cli.py: help now walks the pipeline stages, and --dry-run parses the packs and prints the check list. No engine behavior changed."
+    }
+   ],
+   "why": "CLI polish in the same repo; no overlap with detection, baselines, or alerting."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: the design is a new 'baseline_deviation' check type in rivulet/checks/anomaly.py, fed by a pre-pass that loads the baseline window of 14 runs, using median absolute deviation so a single backfill day cannot poison the band, with per-night repeat suppression for (table, metric). E2 adds the proof: test_baseline_ignores_single_spike passing over 24 seeded runs. Returning the abandoned auto-tuned swing limits or the duplicate-findings dedup bug does not answer the query.",
+ "annotation_rationale": "The query describes paging noise, static swing rules, and repeat flagging, so the stale auto-tuning session and the duplicate-findings session are the strongest lexical matches while both are wrong answers. The real design (E1) sits behind two tool-output messages that only establish the stateless gap, and the verification (E2) is in a later session. None of the key facts (anomaly.py path, 14-run window, median absolute deviation, the test name, 24 seeded runs) appears in the query or in any distractor, so gold is uniquely separable."
+}

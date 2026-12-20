@@ -1,0 +1,126 @@
+{
+ "task_slug": "dump-lost-conn-weekly-overlap",
+ "scenario": "similar_error_different_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "周三凌晨的全量备份报 Lost connection to MySQL server during query，断在 orders_archive 导出中途，任务直接失败退出。之前处理过一次同款报错，当时调个参数就好了，但这次发生的时间点不同，帮我确认这次的根因是什么。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "周三凌晨备份断连的时间线比对",
+   "started_ts": 1794213600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天凌晨 3 点的全量备份又报 Lost connection to MySQL server during query，卡在 orders_archive 导出一半，自动重试也没跑过去。1 月处理过一次一模一样的报错，当时改了个超时参数就好了。但这次是周三才犯、周日没事，发生规律不一样，感觉不是一回事。帮我查这次的根因，先别急着动参数。"
+    },
+    {
+     "role": "tool",
+     "content": "$ tail -40 /var/log/xwbk/full_backup.err | grep -B1 -A1 'Lost connection'\n2026-12-09T03:07:41Z mysqldump: Error 2013: Lost connection to MySQL server during query when dumping table `orders_archive` at row: 184310272\n2026-12-09T03:07:41Z job full_backup.daily exited code 2\n$ grep -c 'aborted connection' /var/log/mysql/error.log\n17"
+    },
+    {
+     "role": "tool",
+     "content": "$ mysql -e \"SHOW VARIABLES LIKE 'max_user_connections'; SELECT user, COUNT(*) AS conn FROM information_schema.processlist GROUP BY user ORDER BY conn DESC;\"\nmax_user_connections  40\nxwbk_backup  38\ndba_audit  2\nroot  1"
+    },
+    {
+     "role": "assistant",
+     "content": "这次的根因和 1 月那回不同：全量备份 3:00 启动的同一分钟，巡检作业（weekly consistency sweep）也启动了，而上周的变更单 VC-2213 把巡检改成并行分表，两边都用 xwbk_backup 账号；processlist 里该账号连接已经到 38 个，逼近 max_user_connections=40，mysqldump 的连接被服务端主动断开，才报 Lost connection。1 月调过的 net_write_timeout 今年没动过，这次参数没改也复现，说明是连接被挤占，不是导出超时。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "巡检谁改成并行的？周三并行这事我完全不知情，变更单也没抄送我。另外这个连接数是报错当时抓的还是事后补的？变更单编号发我一份。"
+    },
+    {
+     "role": "assistant",
+     "content": "上周三的变更单 VC-2213，为压缩巡检时长改的，变更说明里只写了性能收益，没评估与全量备份的连接预算冲突。连接数是故障当时的现场快照，巡检退出前连接一直挂着才抓到的，数字可信。这个变更要补一次评审，流程上也得加检查项：凡是动调度时间或并发度的变更，必须拉备份负责人过一遍。评审时间定在明天上午，巡检负责人和 DBA 都要到。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "错峰修复与下一轮复跑",
+   "started_ts": 1794819600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "修复落了没有？下周三凌晨就是下一轮，别再炸一次，值班手册也要同步更新。"
+    },
+    {
+     "role": "assistant",
+     "content": "三处修改已生效：巡检错峰到 3:40 之后启动，与全量备份至少间隔 40 分钟；巡检单独设连接预算上限 10，超了排队；full_backup.py 失败自动重试一次。本周三凌晨复跑通过，未再出现 Lost connection：备份 3:00 正常完成，巡检 3:40 启动，processlist 峰值连接 19。对照记录和现场快照都贴在变更单里，值班随时可查。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "把这个案例写进值班手册：报错相同不代表根因相同，先对时间线再下结论，别上来就调参数。手册条目记得带上时间线比对那一步。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["巡检改成并行分表", "逼近 max_user_connections=40", "mysqldump 的连接被服务端主动断开"],
+   "why": "本次断连的真正根因（巡检并行变更挤占备份账号连接、被服务端踢掉）只在这条消息里给出，并明确排除了 1 月的旧根因"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["错峰到 3:40", "复跑通过，未再出现 Lost connection"],
+   "why": "错峰修复方案与下一轮周三的复跑验证在后续会话里，证明根因判断成立"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "1 月同款报错的旧结论",
+   "started_ts": 1768897800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "周日全量备份报 Lost connection to MySQL server during query，也是在 orders_archive 半路断的，看下什么情况，是备份机的问题还是数据库的问题。"
+    },
+    {
+     "role": "tool",
+     "content": "$ tail -20 /var/log/xwbk/full_backup.err\n2026-01-18T03:41:02Z mysqldump: Error 2013: Lost connection to MySQL server during query when dumping table `orders_archive` at row: 96220113\njob full_backup.weekly exited code 2"
+    },
+    {
+     "role": "assistant",
+     "content": "根因：导出大表耗时超过 net_write_timeout=600，服务端把连接掐断，属于服务端超时行为，备份机本身没问题。DBA 把 net_write_timeout 调到 3600，之后连续四周周日备份正常，该案关闭，这个参数以后不要再动。"
+    },
+    {
+     "role": "user",
+     "content": "好，这个单子结了，把超时参数的变更记录也归档一下，归档完在群里吱一声。"
+    }
+   ],
+   "why": "报错原文与表名和查询几乎完全相同，极具迷惑性，但那是 net_write_timeout 超时的旧根因，案件已关闭且本次复现与该参数无关，照它回答会得出错误结论"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "备份报告落库字段超长",
+   "started_ts": 1794996000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "backup_report 写库报 Data too long for column 'note'，报告生成一半失败，帮忙看看。不急，白天处理就行。"
+    },
+    {
+     "role": "assistant",
+     "content": "note 字段是 varchar(512)，这次报告附了大对象清单把长度撑爆了；入库前先截断并打告警标记即可，不影响备份与校验本身，字段长度要不要扩后面单独评审。"
+    },
+    {
+     "role": "user",
+     "content": "改完发版说一声，报告长度的事一起评审掉。"
+    }
+   ],
+   "why": "同仓库的无关工作（报告落库字段超长），与断连、导出、连接词面几乎不重合"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1 与 E2：E1 给出本次根因（变更单 VC-2213 把巡检改成并行分表，与全量备份同时启动挤占 xwbk_backup 账号连接、逼近 max_user_connections=40，mysqldump 连接被服务端主动断开）并排除 1 月的超时旧因；E2 给出修复与验证（错峰到 3:40、连接预算上限 10、复跑通过且峰值连接 19、未再出现 Lost connection）。",
+ "annotation_rationale": "查询与 d1 共享几乎全部报错原文（Lost connection to MySQL server during query、orders_archive），词面重合度远超金标，但 d1 的 net_write_timeout 根因案件已关闭且本次复现与参数无关，属于典型的相似报错不同根因；金标给出新根因与错峰修复。d2 是报告落库字段超长的无关工作。"
+}

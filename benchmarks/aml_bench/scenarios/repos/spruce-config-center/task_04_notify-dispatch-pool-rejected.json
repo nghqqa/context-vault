@@ -1,0 +1,81 @@
+{
+ "task_slug": "notify-dispatch-pool-rejected",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["solution_in_later_message", "vocabulary_mismatch"],
+ "query": "昨晚发了一批配置，一部分机器到现在还在用旧值，客户端日志里 RejectedExecutionException 刷屏。长轮询这边到底是什么问题导致的？后面按什么方案修的？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "变更回调线程池被拒",
+   "started_ts": 1740739200000,
+   "messages": [
+    {"role": "user", "content": "客服在催：昨晚批量下发配置后，一部分服务到现在还读着旧配置，华东两个集群受影响，已经升级成 P2。客户端版本 2.2.3，最近没升级过，回调监听器也没有变更，配置订阅类的业务全都在报，运营侧把影响面统计完了，先救急再复盘。日志里下面这个异常每秒十几条，帮忙把根因挖出来：\njava.util.concurrent.RejectedExecutionException: Task com.spruce.sdk.NotifyDispatchTask@3f91c2 rejected from java.util.concurrent.ThreadPoolExecutor[Terminated, pool size = 0]\n    at com.spruce.sdk.LongPollingWatch.dispatchNotify(LongPollingWatch.java:214)\n    at com.spruce.sdk.LongPollingWatch.onConfigChanged(LongPollingWatch.java:188)"},
+    {"role": "assistant", "content": "先看 dispatchNotify 和线程池的生命周期，再确认当晚重连的频率有多高，两件事分开核实，别急着下结论。"},
+    {"role": "tool", "content": "$ sed -n '196,220p' client-sdk/src/main/java/com/spruce/sdk/LongPollingWatch.java\n  private ExecutorService dispatcher = Executors.newSingleThreadExecutor();\n  void dispatchNotify(ConfigEvent e) {\n    dispatcher.submit(() -> listener.accept(e));\n  }\n  void reconnect() {\n    dispatcher.shutdown();\n    dispatcher = Executors.newSingleThreadExecutor();\n    registerAndPoll();\n  }"},
+    {"role": "tool", "content": "$ grep -c RejectedExecutionException /var/log/app/spruce-sdk.log\n4271\n$ grep -c reconnect-ok /var/log/app/spruce-sdk.log\n38\n当晚网络抖动，重连集中在 21:04 到 23:40 之间，多数由下游网关闪烁引起"},
+    {"role": "assistant", "content": "根因确认：每次重连都会先 shutdown 旧的单线程调度器再新建实例，这两步之间的替换不是原子操作，窗口期内到达的变更回调仍持有旧引用，投给已经 Terminated 的池被拒绝；当晚重连近 40 次，被拒回调越积越多，推送整批落空，下游就长期读不到新值。修复：把调度器包进 AtomicReference，重连时先构建新池再原子替换，提交前判 isShutdown()，被拒回调转投新池并计数上报，保持单线程保序语义不变。用注入 200 次强制重连加并发回调的用例复测，拒绝数为 0。", "evidence_id": "E1"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "重连风暴回归固化",
+   "started_ts": 1740998400000,
+   "messages": [
+    {"role": "user", "content": "修复合进去之后，把重连风暴场景固化成回归用例，别只跑一遍就收工，值班要看长期表现，连续几轮都不出问题才算数。"},
+    {"role": "assistant", "content": "已固化：并发回调加 200 次强制重连的用例进了 SDK 回归集，连续 3 轮全绿，拒绝计数为 0；保序性用例（回调顺序与事件顺序一致）一并补上，谁再动调度器的生命周期谁红灯。", "evidence_id": "E2"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "上次读到旧值是主从延迟",
+   "started_ts": 1740220800000,
+   "messages": [
+    {"role": "user", "content": "上一次也是发布后部分实例读到旧值，最后查出来是 MySQL 只读副本延迟 12 秒、管理端查询走了副本，那次折腾了一整晚才定位下来。这次时间点又对得上发布，会不会又是这个？"},
+    {"role": "tool", "content": "$ mysql -h prod-mysql-replica -e 'SHOW SLAVE STATUS'\nSeconds_Behind_Master: 0\n$ curl -s localhost:8080/actuator/metrics/replica.lag.seconds\n  VALUE 0.02"},
+    {"role": "assistant", "content": "副本现在很干净，主从延迟可以排除。这次的症状发生在客户端回调阶段，日志里是被拒的调度任务，跟发布查询链路无关，别往主从延迟方向修，方向不对会越查越偏。"},
+    {"role": "user", "content": "好，那就继续查客户端这边。"}
+   ],
+   "why": "症状同为读到旧值，是既往的另一个根因，极易把排查带偏；与线程池生命周期、回调被拒无关"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "直接在轮询线程里执行回调（否决）",
+   "started_ts": 1740912000000,
+   "messages": [
+    {"role": "user", "content": "既然回调池会被拒，干脆不用线程池了，收到变更直接在长轮询线程里执行监听器，行不行？少一个组件少一个坑，你们评估一下。"},
+    {"role": "tool", "content": "$ mvn -q -pl client-sdk verify -Dgroups=watch-lifecycle\nlistener 模拟 800ms 阻塞\nwatch 线程被回调拖住，心跳 5s 超时 3 次\nSDK 断开进入退避重连"},
+    {"role": "assistant", "content": "实测行不通：业务监听器一阻塞，轮询线程的心跳跟着超时，反而触发更频繁的重连，雪崩得更快。否决，仍走独立线程池，只修生命周期，别把两个问题搅在一起。"},
+    {"role": "user", "content": "收回，按原方案修。"}
+   ],
+   "why": "实测失败的候选方案，同样围绕回调投递的改造，词面上与查询相近；已被否决，不能作为修复答案"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "配置项全量导出内存溢出",
+   "started_ts": 1741084800000,
+   "messages": [
+    {"role": "user", "content": "控制台把某个命名空间的配置项全量导出 CSV，几万行就内存溢出，财务月底要用，帮忙看看。"},
+    {"role": "tool", "content": "$ kubectl logs admin-console-6b8f4 -n console | tail -3\njava.lang.OutOfMemoryError: Java heap space\n    at java.util.Arrays.copyOf(Arrays.java:3332)\nexport rows 46000, heap retained 812MB"},
+    {"role": "assistant", "content": "导出是一次性把结果拼成整块字节数组再写响应，行数一多就撑爆。改成流式：分批查库、边写边刷到响应输出流，并给导出加最大行数护栏，别让大租户再把堆撑爆。"},
+    {"role": "user", "content": "行，这个不急，排进迭代。"}
+   ],
+   "why": "同仓库的无关工作，处理导出内存问题，与长轮询、回调线程池无关"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["包进 AtomicReference", "先构建新池再原子替换", "被拒回调转投新池并计数上报"], "why": "根因（重连时旧调度器先关闭再重建、替换非原子）与被采纳的修复只在这条消息完整给出，且出现在报错与排查消息之后"},
+  {"evidence_id": "E2", "key_facts": ["200 次强制重连", "连续 3 轮全绿"], "why": "查询问修复后效果如何，这条消息给出回归用例与结果，与 E1 分属两个会话"}
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（根因：重连时旧调度器先 shutdown 再重建、替换非原子，窗口期回调投到已关闭线程池被拒；修复：AtomicReference 原子替换、提交前判 isShutdown、被拒回调转投新池并计数）与 E2（回归：200 次强制重连并发回调连续 3 轮全绿、拒绝计数为 0）。d1 的主从延迟与 d2 的线程封闭方案都不是答案。",
+ "annotation_rationale": "查询复述了报错与现象，词面命中前面的报错消息而非结尾的根因修复；d1 是同症状（读到旧值）的既往根因，d2 是实测失败的候选方案，d3 是无关的导出内存问题。"
+}

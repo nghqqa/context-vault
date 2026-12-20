@@ -1,0 +1,144 @@
+{
+ "task_slug": "offline-merge-content-loss",
+ "scenario": "cross_session_experience",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["multi_session_evidence"],
+ "query": "有用户反馈手机和平板各离线改了同一篇周报，联网同步完中间少了一段，两端都没有报错。现在端云两边对冲突到底是怎么合并的？以前有没有排查过离线同步丢内容的类似情况？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "服务端合并策略改造定稿",
+   "started_ts": 1737331200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "评审意见很明确：整篇按时间戳覆盖太粗暴，经常把别人刚写的内容整段盖掉。服务端合并这周改成字段级的，别再整篇覆盖了，方案你来定。"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "方案定稿：server/src/sync/merge.ts 从整篇 updated_at 覆盖改为按字段级 LWW 合并，笔记拆成标题、段落列表、标签三个维度分别比较修改时间；段落内部再按 oplog 重放合并，整段被直接盖掉的情况不会再出现。旧的整篇覆盖逻辑只保留给一次性的数据修复脚本。"
+    },
+    {
+     "role": "user",
+     "content": "段落粒度拆这么细，性能顶得住吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "段落列表先按段落 id 配对再逐段比较修改时间，压测 500 篇并发合并耗时 80ms，单机余量充足；真出现超长笔记会走分段合并队列。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "同步丢段问题复现与修复",
+   "started_ts": 1740355200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "还是有丢内容的投诉，刚拿到一个稳定复现：手机和平板离线各编辑同一篇，恢复联网后平板新加的两段没了。合并策略不是已经改了吗？帮忙钉一下根因。"
+    },
+    {
+     "role": "tool",
+     "content": "$ pnpm tsx scripts/replay-sync.ts --fixture=fixtures/lost-paragraph.json\npull: server revisions 41 -> 44\nmerge: fields=3 changed=2 conflicts=1 resolved=server\npush: client diff base_version=41 -> 0 ops (EMPTY)"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "复现出来了，根因不在合并策略：客户端 SyncEngine.ts 拉取合并结果后没有回写新的 base_version，本地一直停在旧版本 41；下一轮 diff 把服务端已合并的段落误判成远端删除，又用本地旧内容覆盖回去，表现就是同步丢段。修复：合并结果落库时同步更新 base_version，并在重试队列里加版本连续性校验。"
+    },
+    {
+     "role": "user",
+     "content": "那这个修复会影响还在用旧协议的老版本端吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "base_version 本来就是协议里的字段，只是客户端一直没维护；服务端再加一个版本断层检测，发现断层就让客户端全量拉一次，不涉及协议变更。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["按字段级 LWW 合并", "按 oplog 重放合并"],
+   "why": "当前生效的端云冲突合并策略（字段级 LWW、段落内 oplog 重放）只在这个会话里定稿，回答查询的前半问"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["没有回写新的 base_version", "把服务端已合并的段落误判成远端删除"],
+   "why": "离线同步丢段的真实根因（客户端未回写版本号导致反向覆盖）在这个会话里定位并修复，回答查询的后半问"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "早期整篇覆盖的过渡方案",
+   "started_ts": 1732060800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "两端同时改一篇笔记总有一端的改动没了，先加个保险：同步时以修改时间较新的整篇为准直接覆盖旧的那份，行不行？"
+    },
+    {
+     "role": "assistant",
+     "content": "当时定的过渡方案：整篇笔记以 updated_at 较新者为准直接覆盖另一端，实现简单，冲突后保证只剩一份内容；慢编辑场景会整段丢字，先顶着，后续有更细的方案就废弃它。"
+    },
+    {
+     "role": "user",
+     "content": "先这样上线，出问题再迭代。"
+    }
+   ],
+   "why": "同样在讲离线冲突与内容丢失，词面与查询高度重合，但它描述的整篇覆盖方案已被字段级方案推翻废弃，照它回答会给出过时结论"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "草稿未落盘导致的假性丢内容",
+   "started_ts": 1740019200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "另一个丢内容的案例：用户连点返回退出编辑器，最后一句还没保存就同步上去了，云端比本地少一句。"
+    },
+    {
+     "role": "tool",
+     "content": "$ adb logcat -d | grep -i \"SyncEngine\" | tail -4\nI SyncEngine: flush draft=false queue=1 pendingLocalOps=1\nI SyncEngine: upload note=1187 len=812 (draft skipped)"
+    },
+    {
+     "role": "assistant",
+     "content": "这个案例和冲突合并无关：自动保存的节流窗口内用户退出，草稿没写入就触发了上传，云端拿到的是旧正文。补一个退出前的强制落盘钩子即可。排查丢内容要先区分是合并丢还是上传丢。"
+    }
+   ],
+   "why": "症状同样是同步后少内容，容易被混为一谈；实际是草稿未落盘的上传问题，与冲突合并策略和版本回写无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "深色模式图标看不清",
+   "started_ts": 1741132800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "深色模式下侧边栏的同步状态图标和背景几乎同色，用户说找不到同步开关在哪。"
+    },
+    {
+     "role": "tool",
+     "content": "$ npx detox test e2e/darkmode.e2e.js --configuration ios.sim.debug\nPASS e2e/darkmode.e2e.js (3 tests)"
+    },
+    {
+     "role": "assistant",
+     "content": "纯样式问题：图标没接暗色主题变量，补了 darkVariant 的配色映射即可，与同步、合并逻辑无关。"
+    }
+   ],
+   "why": "同仓库的无关 UI 工作，与离线冲突、丢内容毫无关联"
+  }
+ ],
+ "expected_evidence": "正确的检索必须同时返回 E1 与 E2：E1 说明当前端云合并策略是字段级 LWW、段落内按 oplog 重放；E2 说明离线丢段的真实根因是客户端拉取合并结果后未回写 base_version，下一轮 diff 反向覆盖。只返回 d1 的整篇覆盖方案是已废弃的过时做法。",
+ "annotation_rationale": "查询同时问当前的冲突合并方式与历史排查经验，答案分散在两个会话：E1 定稿合并策略，E2 定位丢段根因，缺一不可。d1 是词面高度重合的已废弃方案，需按时间与废弃标记排除；d2 症状相似但根因是草稿未落盘；d3 为无关 UI 工作。"
+}

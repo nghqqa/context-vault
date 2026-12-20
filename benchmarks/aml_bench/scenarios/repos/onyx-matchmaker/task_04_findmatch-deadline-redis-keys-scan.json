@@ -1,0 +1,122 @@
+{
+  "task_slug": "findmatch-deadline-redis-keys-scan",
+  "scenario": "similar_error_different_root_cause",
+  "task_type": "bug_fix",
+  "difficulty": "medium",
+  "difficulty_tags": [],
+  "query": "On-call page: FindMatch p99 jumped from 40ms to 900ms right after this morning's deploy, and clients abort with 'rpc error: code = DeadlineExceeded desc: FindMatch deadline 300ms exceeded'. We chased that exact error string during the notification backlog incident in November, but consumer lag dashboards are flat green now. Where do I dig next?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "FindMatch deadline spike after the metrics deploy",
+      "started_ts": 1736899200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "On-call handed me a page from 20 minutes ago: FindMatch p99 is at 900ms and climbing, clients aborting with 'rpc error: code = DeadlineExceeded desc: FindMatch deadline 300ms exceeded'. It started right after this morning's deploy. November's incident looked identical and that time the cause was the matchfound consumer backlog — but the NATS dashboards have been flat green since the pull-consumer migration. I do not want to chase the wrong ghost; where do I dig?"
+        },
+        {
+          "role": "assistant",
+          "content": "Agreed, verify the November suspect is really clean first, then profile whatever this deploy actually changed. I will pull consumer stats and the Redis slowlog side by side."
+        },
+        {
+          "role": "tool",
+          "content": "$ nats consumer info MF matchfound 2>/dev/null | grep -E 'Num Pending|Ack Pending|Redelivered'\nNum Pending:        0\nAck Pending:        37\nNum Redelivered:    12\n$ redis-cli slowlog get 10\n1) 1) (integer) 1736899301\n   2) (integer) 612341\n   3) 1) \"KEYS\" \"matchpool:*\"\n   4) \"matchd health-probe\" \"10.4.2.17:52110\"\n2) 1) (integer) 1736899304\n   2) (integer) 598772\n   3) 1) \"KEYS\" \"matchpool:*\"\n$ redis-cli dbsize\n(integer) 2145118"
+        },
+        {
+          "role": "assistant",
+          "content": "NATS checks out — consumer lag flat, ack pending nominal — so the datastore is the suspect. The slowlog shows a 612ms command every few seconds: KEYS matchpool:*, issued from CountWaiting in internal/api/server.go. The new metrics endpoint calls CountWaiting on every health probe, and with 2.1M keys the full keyspace scan blocks Redis's single event loop, so every scan, enqueue and gRPC handler queues behind it and FindMatch blows its 300ms budget. The root cause is the blocking KEYS scan, not the delivery path — same error string as November, different subsystem entirely. Fix: drop the KEYS call; the enqueue/dequeue Lua scripts in deploy/redis.lua now maintain a waiting_total counter, and CountWaiting degrades to a plain GET.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "So the health probe was strangling the same Redis everything else needs. Ship the counter?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yes — the counter lands with the 2.4.2 deploy and the metrics field keeps its name, so dashboards do not move."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Load-test evidence for the incident review",
+      "started_ts": 1736985600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Evidence for the incident review, please."
+        },
+        {
+          "role": "assistant",
+          "content": "Load test at twice Friday peak after the counter fix: FindMatch p99 back to 42ms, SLOWLOG stayed empty for the full 20-minute run, and waiting_total tracked ZCARD within three during churn (counter and zset briefly disagree mid-script, by design). go test ./internal/api/... passes including the new probe-path regression. The November backlog and this week's blocking scan share an error string and nothing else.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "tool",
+          "content": "$ go test ./internal/api/ -run TestProbePath -count=1\nok  \tmatchmaker/internal/api\t2.3s\n$ curl -s localhost:8087/healthz | jq .waiting_players\n4188\n$ redis-cli slowlog len\n(integer) 0"
+        },
+        {
+          "role": "user",
+          "content": "Perfect — attach the flamegraph from the old build too, it makes the review vivid."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["KEYS matchpool:*", "waiting_total counter"],
+      "why": "本次的根因 (internal/api/server.go 的 CountWaiting 在每次健康探测时执行 KEYS matchpool:* 全键空间扫描, 阻塞 Redis 单线程, 拖垮 FindMatch 300ms 预算) 与修复 (deploy/redis.lua 的脚本维护 waiting_total 计数器) 都只在这条消息里"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["waiting_total tracked ZCARD", "SLOWLOG stayed empty"],
+      "why": "查询问'接下来去哪查', 这条消息给出修复后的压测证据 (p99 回到 42ms、slowlog 全程为空), 与 E1 分属两个会话"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "November: DeadlineExceeded from matchfound ack backlog",
+      "started_ts": 1732070400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Paging myself: FindMatch is timing out fleet-wide with 'rpc error: code = DeadlineExceeded desc: FindMatch deadline 300ms exceeded'. Nothing changed in the deploy — where is the fire?"
+        },
+        {
+          "role": "tool",
+          "content": "$ nats consumer info MF matchfound | grep -E 'Ack Pending|Max Ack|Num Pending'\nAck Pending:      1000\nMax Ack Pending:  1000\nNum Pending:      9214\n$ nats consumer report MF matchfound | tail -2\ndelivery stalled: pull consumer paused at max ack pending"
+        },
+        {
+          "role": "assistant",
+          "content": "Root cause: the matchfound consumer sat at MaxAckPending 1000, so NATS stopped delivering and clients that never received the offer held their searches open until the 300ms deadline fired — the timeout text points at FindMatch but the stall is in delivery. Fix: migrate to pull consumers with an explicit AckWait of 30s and page when ack pending crosses 800. Keep the runbook entry: same error string, totally different subsystem next time."
+        }
+      ],
+      "why": "与本次完全相同的报错文案, 但根因是 NATS 消费积压导致投递停摆; 不含 KEYS 扫描、waiting_total 等本次根因与修复的任何事实"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "Graceful shutdown drains in-flight scans",
+      "started_ts": 1734211200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Rolling deploys drop matches mid-scan; SIGKILL of matchd kills the batch between allocate and notify, and players see a ghost room that never fills."
+        },
+        {
+          "role": "assistant",
+          "content": "Wire a shutdown hook: stop accepting FindMatch, finish the in-flight batch, then exit; Kubernetes terminationGracePeriod goes to 20s so a drained batch still publishes its matchfound events. Delivery-side only, no scoring change, no pool key changes."
+        }
+      ],
+      "why": "部署排空的运维改进, 与 FindMatch 延迟、报错根因无关"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1 (根因: CountWaiting 的 KEYS matchpool:* 全键空间扫描阻塞 Redis 单线程导致 FindMatch 超过 300ms deadline; 修复: deploy/redis.lua 的脚本维护 waiting_total 计数器, CountWaiting 改为 GET) 和 E2 (验证: 压测 p99 回 42ms、SLOWLOG stayed empty、waiting_total tracked ZCARD)。返回 d1 的 NATS 积压事件 (上次同类报错的根因) 不算答对。",
+  "annotation_rationale": "查询复述了与 November 事件完全相同的 DeadlineExceeded 报错文案, 词面上 d1 (上次同类报错、不同根因) 最像答案; 但 s1 先排除了 NATS, 再用 slowlog 定位到 KEYS 扫描这一新根因, 正是 similar_error_different_root_cause 的对照结构。d2 是部署排空的无关工作。E1/E2 的关键事实 (KEYS matchpool:*、waiting_total counter、SLOWLOG stayed empty) 未出现在查询与任何干扰里, 可唯一区分金标。"
+}

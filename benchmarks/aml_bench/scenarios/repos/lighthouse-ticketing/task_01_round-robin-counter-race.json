@@ -1,0 +1,130 @@
+{
+ "task_slug": "round-robin-counter-race",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "夜里跑批量转派，监控里好几个工单在同一秒派给了两个坐席，重复派单了。分派走的是轮询计数取号，怀疑两个请求拿到了同一个号，帮忙看下取号这段有没有并发问题。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "夜间批量转派重复绑定坐席排查",
+   "started_ts": 1794313800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "值班群刚炸了。昨晚批量转派一跑，好几个工单在同一秒被派给了两个坐席，坐席工作台出现两条一模一样的待办，值班同学人工撤了一条才消停。这批是华东区的整批跨组转派，六百多单，被重复派的都是相邻取号的工单；白天零散的手工单笔转派从来没出过这种事。我把 Redis 命令监控、应用日志和分派模块的代码都拉出来了，你先看日志再下结论，别急着改代码。"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli -h cache-01 monitor | grep 'ticket:rr' | tail -12\n1794313801.108 [0 10.20.3.11:52102] \"GET\" \"ticket:rr:counter\"\n1794313801.108 [0 10.20.3.11:52102] \"SET\" \"ticket:rr:counter\" \"41\"\n1794313801.111 [0 10.20.3.19:50774] \"GET\" \"ticket:rr:counter\"\n1794313801.112 [0 10.20.3.19:50774] \"SET\" \"ticket:rr:counter\" \"41\"\n1794313801.115 [0 10.20.3.11:52102] \"GET\" \"ticket:rr:counter\"\n1794313801.115 [0 10.20.3.11:52102] \"SET\" \"ticket:rr:counter\" \"42\"\n1794313801.117 [0 10.20.3.11:52102] \"HSET\" \"ticket:rr:bind:88231\" \"agent\" \"agent_207\"\n1794313801.118 [0 10.20.3.19:50774] \"HSET\" \"ticket:rr:bind:88232\" \"agent\" \"agent_207\"\n1794313801.220 [0 10.20.3.11:52102] \"GET\" \"ticket:rr:counter\"\n1794313801.221 [0 10.20.3.11:52102] \"SET\" \"ticket:rr:counter\" \"43\"\n1794313801.224 [0 10.20.3.19:50774] \"GET\" \"ticket:rr:counter\"\n1794313801.224 [0 10.20.3.19:50774] \"SET\" \"ticket:rr:counter\" \"43\"\n# 20:30:01 两个 worker 同时 GET 到 41 又各自 SET 回 41；同一秒内回写互相覆盖\n# 工单 88231 与 88232 绑到了同一个 agent_207，重复的正是相邻取号的两单"
+    },
+    {
+     "role": "tool",
+     "content": "2026-11-10 20:30:01 WARN assign_worker 取号结果重复 seq=41 worker=assign-3 trace=7f3a2c tkt=88231\n2026-11-10 20:30:01 WARN assign_worker 取号结果重复 seq=41 worker=assign-1 trace=7f3a9d tkt=88232\n2026-11-10 20:30:01 INFO assign_worker 绑定坐席完成 tkt=88231 agent=agent_207\n2026-11-10 20:30:01 INFO assign_worker 绑定坐席完成 tkt=88232 agent=agent_207\n2026-11-10 20:30:02 ERROR assign_worker 重复绑定已上报 patrol=dup_assign threshold=2\n2026-11-10 20:30:03 WARN assign_batch 批次内发现重复绑定，按策略保留首条 待人工复核=2\n2026-11-10 20:31:40 INFO assign_batch 批量转派批次结束 成功=608 重复告警=23 失败=2\n# 当晚同类告警共 23 条，全部集中在批量转派窗口内；白天零散的手工单笔转派从未复现过"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '28,46p' services/assignment/round_robin.py\ndef pick_agent(pool_key):\n    cur = r.get(pool_key)\n    nxt = (int(cur or 0) + 1) % len(pool)\n    r.set(pool_key, nxt)\n    return pool[nxt]\n# 取号与回写是两条独立命令，中间任何延迟都会让并发请求读到同一个计数值\n# 这段是从旧系统照搬的写法，当年单进程跑批不存在并发，上了多实例后就埋了雷"
+    },
+    {
+     "role": "assistant",
+     "content": "日志和代码能对上：两个 worker 在同一毫秒各自 GET 到 41 又各自 SET 回 41。根因是 round_robin.py 的取号先 GET 计数器再 SET 回写，两条命令之间没有原子性，批量转派并发一高就拿到同一个号，工单于是重复绑定坐席。修复：取号改成用 Redis INCR 原子自增，删掉回写那一步；计数键继续用 ticket:rr:counter，绑定、通知这些后续逻辑不动。修复只动取号这一处，对账、通知流程都保持原样。改完本地压了 2000 单并发转派，重复绑定零复现。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "取号换成原子命令后，原来读改写那段直接删掉？"
+    },
+    {
+     "role": "assistant",
+     "content": "直接删，INCR 的返回值就是本次取到的号，不需要再写回。手工转派和批量转派共用这个入口，所以改动只有这一处。后续如果新增别的分派入口，也必须复用这一个取号函数，不要再各自写计数逻辑。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "修复后的预发重放与手册归档",
+   "started_ts": 1794362400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "预发重放了昨晚的转派流量，没有再出现重复绑定，坐席侧待办也正常了，白天复跑两批也没复现。这次的结论进值班手册了吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "进了 ops 手册的分派一节：所有计数器取号必须用原子命令，禁止读改写两步操作；手册里同时注明了旧读改写写法的废弃原因，防止以后照抄。另外补了一条并发转派的回归用例，nightly 会跑，重放脚本也入库了，以后类似改动能一键复放。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["先 GET 计数器再 SET 回写", "改成用 Redis INCR 原子自增", "ticket:rr:counter"],
+   "why": "取号竞态的根因（读改写两步非原子）与修复方案（INCR 原子取号、保留原计数键）只在这条消息里完整给出"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "早期的整段流程分布式锁方案",
+   "started_ts": 1791770400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "批量转派偶尔出现重复派单，先别动取号逻辑，我在外面包一层分布式锁把整段批量流程串行化，setnx 加 30 秒过期，拿不到锁就排队，行不行？锁就用现成的 Redis 实现，不引入新组件。"
+    },
+    {
+     "role": "assistant",
+     "content": "能当过渡方案：锁键 ticket:lock:reassign_batch，同一时间只放一个批量任务进流程，对单笔转派没有影响，重复派单的概率会明显下降。拿不到锁的批次按分钟级退避重试，保证最终都能进流程。"
+    },
+    {
+     "role": "user",
+     "content": "高峰试了一把，正是月底账期结算的批量，锁等待把转派吞吐拖垮了，积压越堆越多，最久的一批等了六分钟，这条废弃，回头还是从取号本身查。"
+    }
+   ],
+   "why": "同样围绕批量转派重复派单与并发控制，词面上与并发锁场景高度相似；但该锁方案已因吞吐问题废弃，真正的根因在取号竞态而非流程串行化"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "上周 auto_reassign 重投递导致的重复派单",
+   "started_ts": 1794117600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上周也出过一次重复派单：工单 87120 的待办出现了两条，后来查是 auto_reassign 这个 Celery 任务被 broker 重投递，两个 worker 各执行了一遍，靠给任务加幂等键去重压住的。这次会不会也是任务重投？重投那次两次执行的日志间隔有三十多秒，跟这次同毫秒的特征完全不一样。"
+    },
+    {
+     "role": "assistant",
+     "content": "那次是任务级重投递，幂等键就能挡住，去重键建在任务维度，跟工单维度是两回事；这次的告警特征是同一毫秒内两条不同 trace 的请求各自完成了绑定，跟单条任务跑两遍不一样，先按两条线分别查。"
+    }
+   ],
+   "why": "症状同为重复派单，且同属分派链路，容易被顺着 Celery 重投递的方向收尾；但那次根因是任务重投，与轮询取号的竞态无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Redis 连接池容量告警调参",
+   "started_ts": 1793844000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "cache-01 的连接池告警，maxconnections 200 快打满了，晚高峰报表任务挤在一起就告警，直接调到 500 行不行？"
+    },
+    {
+     "role": "assistant",
+     "content": "行，改 settings 里 CONNECTION_POOL_KWARGS 的 max_connections，顺带把连接 timeout 从 5 秒提到 8 秒，其他实例的同名参数也核对一遍。纯容量调整，不涉及任何业务逻辑。"
+    }
+   ],
+   "why": "同仓库的基础设施调参，与分派逻辑、取号竞态完全无关，词面上也几乎不重叠"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：根因是轮询取号先 GET 计数器再 SET 回写、两步之间没有原子性，并发时拿到同一个号导致重复绑定坐席；修复是取号改用 Redis INCR 原子自增并删掉回写，计数键 ticket:rr:counter 保持不变。只返回 d1 的分布式锁方案（已废弃）或 d2 的 Celery 重投递事件都会给错答案。",
+ "annotation_rationale": "查询怀疑重复派单来自取号的并发问题，E1 同时给出根因与修复，是唯一金标。d1 是早期的流程级分布式锁过渡方案，已废弃，词面上与并发锁场景最像；d2 是症状相同但根因为任务重投递的历史事件；d3 是无关的连接池调参。三者均不含取号竞态的关键事实。"
+}

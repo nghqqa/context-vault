@@ -1,0 +1,140 @@
+{
+ "task_slug": "envelope-v2-dual-emit",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "The pipeline team finalized the v2 ingest envelope: pod namespace/container metadata in the payload plus a version field, and for the new layout they want time renamed to ts and message renamed to log. Half our consumers still parse the 1.x flat payload and two are vendor appliances we cannot upgrade. Where is the payload built, and how do we roll this out without breaking the old parsers during the migration window?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Envelope v2 rollout plan",
+   "started_ts": 1745400000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The pipeline team finalized the v2 ingest envelope: pod namespace/container metadata in the payload plus a version field, and for the new layout they want time renamed to ts and message renamed to log. Half our consumers still parse the 1.x flat payload and two of them are vendor appliances we cannot upgrade. Where is the payload actually built, and what rollout keeps the old parsers working during the migration window?"
+    },
+    {
+     "role": "assistant",
+     "content": "Envelope construction lives in the shipper package — I'll read envelope.go, the shipper config surface, and where kafka.go stamps the payload before proposing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '12,58p' internal/shipper/envelope.go\n// Flat 1.x wire shape. Consumers depend on these exact JSON keys.\ntype Event struct {\n    Time    string `json:\"time\"`\n    Host    string `json:\"host\"`\n    Tag     string `json:\"tag\"`\n    Message string `json:\"message\"`\n}\n\nfunc Build(ev reader.Event, meta PodMeta) ([]byte, error) {\n    e := Event{\n        Time:    ev.Time.Format(time.RFC3339Nano),\n        Host:    ev.Host,\n        Tag:     ev.Tag,\n        Message: ev.Message,\n    }\n    return json.Marshal(e)\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ kestrel --print-sample-event | python3 -m json.tool\n{\n    \"host\": \"c-42\",\n    \"message\": \"WARN connection pool exhausted after 30s\",\n    \"tag\": \"app/billing-7/billing\",\n    \"time\": \"2025-04-23T09:12:01.502114311Z\"\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '44,66p' internal/config/config.go\ntype ShipperConfig struct {\n    Topic       string   `yaml:\"topic\"`\n    Brokers     []string `yaml:\"brokers\"`\n    BatchMax    int      `yaml:\"batch_max_events\"`\n    BatchDelay  Duration `yaml:\"batch_max_delay\"`\n    Compression string   `yaml:\"compression\"`\n}\nfunc (s *ShipperConfig) validate() error {\n    if len(s.Brokers) == 0 {\n        return errors.New(\"shipper.brokers must not be empty\")\n    }\n    return nil\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"Value\\|Successes\\|sarama\" internal/shipper/kafka.go | head -6\ninternal/shipper/kafka.go:61:    conf.Producer.Return.Successes = true\ninternal/shipper/kafka.go:77:    msgs[i].Value = payload\ninternal/shipper/kafka.go:102:    for m := range prod.Successes() {"
+    },
+    {
+     "role": "assistant",
+     "content": "Compat plan: envelope.go gains a versioned builder — schema_version: 2 payloads carry ts, log, host, tag plus a pod {namespace, container} object, and to keep the 1.x parsers alive we emit both field spellings during one release cycle (time and message stay right next to ts and log; parsers ignore what they don't know). Rollout is a shipper.envelope_format knob in config.go with flat | dual | v2, default dual for the canary group then fleet, and dual is scheduled for removal in 1.10.0 with a deprecation notice in the changelog. Metadata goes in the payload object, not Kafka headers, because two consumer teams are pinned on client libraries that cannot read headers.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Consumer contract matrix",
+   "started_ts": 1745750000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Vendor sign-off wants proof before 1.9.0: old parsers and the new parser on the same wire bytes."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./internal/shipper/ -run TestEnvelopeContract -v\n=== RUN   TestEnvelopeContract\n--- PASS: TestEnvelopeContract/legacy_decoder_reads_dual_payload (0.00s)\n--- PASS: TestEnvelopeContract/v2_decoder_reads_dual_payload (0.00s)\n--- PASS: TestEnvelopeContract/flat_mode_matches_1x_golden_bytes (0.00s)\n--- PASS: TestEnvelopeContract/knob_round_trip (0.00s)\nok  github.com/kestrel/kestrel-log-agent/internal/shipper 0.31s"
+    },
+    {
+     "role": "assistant",
+     "content": "Contract matrix verified: decoding a dual payload with the frozen 1.x parser yields byte-identical time/message values, the v2 decoder reads ts/log plus the pod object from the same bytes, flat mode reproduces the 1.x golden bytes exactly, and the knob round-trips through config. Two days on the canary group showed a zero parse-error rate on the consumer dashboards. Good to tag 1.9.0.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Then 1.9.0 ships with dual as the default."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["schema_version: 2", "emit both field spellings", "shipper.envelope_format"],
+   "why": "被采纳的兼容方案只在这条消息里：payload 带 schema_version: 2、迁移期内同时输出新旧两套字段名（dual-emit）、用 shipper.envelope_format 旋钮（flat/dual/v2）控制灰度并在 1.10.0 移除旧形态，元数据放 payload 而非 headers。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["byte-identical time/message values", "zero parse-error rate"],
+   "why": "查询问迁移窗口内旧解析器不被破坏；这条消息给出契约验证（1.x 解析器对 dual 字节得到 byte-identical time/message values）与 canary 上的 zero parse-error rate，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Parallel logs.v2 topic proposal",
+   "started_ts": 1744800000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "One idea from the pipeline RFC: publish the new envelope to a separate logs.v2 topic and let consumers migrate whenever; drop the old topic next quarter."
+    },
+    {
+     "role": "assistant",
+     "content": "Rejected at the design review: a parallel topic doubles partitions and broker retention cost, and the vendor appliances would need re-pointing twice. Superseded by in-topic envelope versioning — same topic, versioned payload, one migration knob in config."
+    }
+   ],
+   "why": "设计评审上被否决并被取代的双 topic 方案，时间早于金标、看起来也是\"v2 兼容\"思路，实际不是被采纳的路线。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "March hack: namespace inside the tag field",
+   "started_ts": 1745100000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Didn't we already ship pod metadata once? Some old events carry tag values like app/ns-goes-here/pod-3 and consumers complained."
+    },
+    {
+     "role": "assistant",
+     "content": "That was the March hack: namespace crammed into the existing tag field as ns/pod/container. Two consumers match tag exactly and their alerts misfired, so the patch was reverted within a day; tag must stay a pure app/pod/container path. Real metadata needs its own fields, which is exactly what the v2 envelope is for."
+    }
+   ],
+   "why": "三月的失败尝试（把 namespace 塞进 tag 字段）当天即被回滚，容易与\"payload 加 pod 元数据\"的真实方案混淆，但不包含任何字段拼写共存或版本旋钮的事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Compaction for the registry state file",
+   "started_ts": 1746000000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The registry state file grows forever on long-lived nodes. Can we compact it in 1.9?"
+    },
+    {
+     "role": "assistant",
+     "content": "Add a compaction pass at the scan boundary: drop entries whose path has not been seen for 48h and rewrite the state file atomically. Registry-only change, no payload or pipeline impact."
+    }
+   ],
+   "why": "同仓库的无关工作（状态文件压缩），与 Kafka payload、字段兼容或解析器无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：兼容方案是 payload 升级为 schema_version: 2（ts/log 字段加 pod 元数据对象）并在迁移期内 emit both field spellings（新旧字段名共存一个发布周期），由 shipper.envelope_format 旋钮（flat/dual/v2，默认 dual）灰度、1.10.0 移除旧形态，元数据放 payload 而非 Kafka headers；以及 E2：契约矩阵验证旧解析器读到 byte-identical time/message values、canary 上 zero parse-error rate。",
+ "annotation_rationale": "查询描述了 v2 需求与\"不能破坏旧解析器\"的约束但不含方案词；方案（E1）出现在读码与样例输出之后。d1 是评审被否决的双 topic 旧方案（stale，时间早于金标），d2 是三月把 namespace 塞进 tag 的失败尝试（hard），d3 是无关的注册表状态文件压缩（soft）。金标独有事实（schema_version: 2、字段拼写共存、envelope_format 旋钮、契约测试结果）未出现在查询与任何干扰中，可唯一区分金标。"
+}

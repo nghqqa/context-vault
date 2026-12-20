@@ -1,0 +1,152 @@
+{
+ "task_slug": "listing-api-v2-fallback",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Nightly backup to our NimbusBowl bucket now dies during 'discovering remote snapshot' with HTTP 400 InvalidArgument: listing requests must use list-type=2 (marker pagination is not accepted). src/store/listing.rs still paginates with marker=. We also have customer sites on an old MinIO gateway that only speaks the legacy listing format — how do we support the new one without breaking those?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Snapshot discovery 400 after provider maintenance",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The nightly backup to our NimbusBowl bucket started failing right after their Sunday maintenance window. `drift backup /srv/vault --profile nimbus` exits during the 'discovering remote snapshot' phase with:\n\nHTTP 400 InvalidArgument: listing requests must use list-type=2 (marker pagination is not accepted)\n\nSame profile was green on Friday. Careful though: several customer sites run an ancient on-prem MinIO gateway that I believe only implements the old listing. Find out what changed and how we adapt."
+    },
+    {
+     "role": "assistant",
+     "content": "That error comes from the bucket listing, not from the upload path. I'll read how listing.rs builds the request and reproduce the provider response with curl before proposing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '38,72p' src/store/listing.rs\npub async fn find_latest_snapshot(&self, prefix: &str) -> Result<Option<SnapshotHead>> {\n    let mut marker: Option<String> = None;\n    loop {\n        let mut url = format!(\n            \"{}/{}/?list-type=1&max-keys=1000&prefix={}\",\n            self.endpoint, self.bucket, urlencode(prefix)\n        );\n        if let Some(m) = &marker {\n            url.push_str(&format!(\"&marker={}\", urlencode(m)));\n        }\n        let page: ListBucketResult = self.get_xml(&url).await?;\n        if let Some(head) = page.contents.iter().find(|e| e.key.ends_with(\".snapshot.json\")) {\n            return Ok(Some(SnapshotHead::from_entry(head)));\n        } else if page.is_truncated {\n            marker = page.next_marker.clone().ok_or_else(|| anyhow!(\"truncated page without next-marker\"))?;\n        } else {\n            return Ok(None);\n        }\n    }\n}\n\n$ curl -sS \"https://s3.nimbus-bowl.example/vault-prod/?list-type=1&max-keys=3&prefix=snapshots/\" -H \"Authorization: Oz1 $NIMBUS_KEY:$NIMBUS_SIG\"\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>InvalidArgument</Code><Message>listing requests must use list-type=2 (marker pagination is not accepted)</Message><ArgumentName>list-type</ArgumentName></Error>\n\n$ curl -sS \"https://s3.nimbus-bowl.example/vault-prod/?list-type=2&max-keys=3&prefix=snapshots/\" -H \"Authorization: Oz1 $NIMBUS_KEY:$NIMBUS_SIG\"\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>snapshots/vault-2025-01-05T0200Z/snapshot.json</Key><Size>48213</Size></Contents></ListBucketResult>"
+    },
+    {
+     "role": "user",
+     "content": "So the provider dropped the legacy format on the hosted side. The customer MinIO gateways though — I checked one last quarter, it predates the new listing entirely."
+    },
+    {
+     "role": "assistant",
+     "content": "Plan: implement the v2 listing format in src/store/listing.rs as a separate request builder — v2 pages are walked with the continuation-token value the endpoint returns per page instead of marker, and the IsTruncated/next handling changes accordingly. To keep both worlds we add a `listing_api` knob per profile in src/config.rs with auto / v1 / v2 modes: auto tries the v2 format first and falls back to v1 when the endpoint answers 400 InvalidArgument, so old MinIO gateways keep working with zero config changes, while hosted profiles can pin either format explicitly. Snapshot ordering and .snapshot.json detection stay untouched, and no customer gateway is forced to migrate.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Makes sense. NimbusBowl profiles get auto by default, our on-prem templates stay pinned?"
+    },
+    {
+     "role": "assistant",
+     "content": "Exactly — default to auto so hosted profiles heal themselves, keep the on-prem profile template pinned until we survey which gateway versions support the new format."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Listing matrix verification",
+   "started_ts": 1736380800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops wants proof before 0.7.3 ships: how do we know old gateways and the hosted bucket both still work after this change?"
+    },
+    {
+     "role": "assistant",
+     "content": "I extended the end-to-end suite with a listing matrix — four scenarios against the mock endpoint, plus a manual check against a real old MinIO container in CI."
+    },
+    {
+     "role": "tool",
+     "content": "$ cargo test --test integration_backup listing -- --nocapture\nrunning 4 tests\ntest listing::paginates_every_key_across_pages ... ok\ntest listing::auto_falls_back_on_400 ... ok\ntest listing::pinned_legacy_still_lists ... ok\ntest listing::pinned_v2_reaches_new_endpoints ... ok\n\ntest result: ok. 4 passed; 0 failed; 26 passed in other suites"
+    },
+    {
+     "role": "assistant",
+     "content": "Details: the mock serves 2500 snapshot keys split across four pages and the paginator walks every key in both formats; a second mock always answers 400 to the legacy format and auto mode falls back to v1 and still finds the newest snapshot; a profile pinned to v1 passes the identical assertions, and pinned v2 reaches the new endpoint. Verified with cargo test --test integration_backup (4 new tests green, no regressions elsewhere), plus the manual MinIO 2020 container run. Ready for the 0.7.3 changelog entry.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good, that closes the ops ticket."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["continuation-token", "listing_api", "falls back to v1"],
+   "why": "被采纳的方案只在这条消息里完整给出：v2 分页用 continuation-token 逐页遍历、src/config.rs 增加 per-profile 的 listing_api 旋钮（auto/v1/v2）、auto 在 400 InvalidArgument 时回落 v1 让旧 MinIO 网关零配置继续可用。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["2500 snapshot keys", "profile pinned to v1 passes"],
+   "why": "查询问如何做到不破坏旧网关，这条消息给出验证矩阵（2500 个快照键四页全遍历、固定旧格式的 profile 通过相同断言），与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Legacy gateway lists oldest snapshot as latest",
+   "started_ts": 1734470400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "drift snapshots list --profile onprem shows the December 3rd snapshot as latest, and restore --latest picked it over the December 17th one."
+    },
+    {
+     "role": "tool",
+     "content": "$ drift snapshots list --profile onprem | head -4\nvault-2024-12-03T0200Z  complete  412 objects  1.9 GiB\nvault-2024-12-10T0200Z  complete  409 objects  1.9 GiB\nvault-2024-12-17T0200Z  complete  410 objects  2.0 GiB\n\n$ grep -n \"find\\|sort\" src/store/listing.rs\nlisting.rs:41:            if let Some(head) = page.contents.iter().find(|e| e.key.ends_with(\".snapshot.json\")) {\nlisting.rs:57:    entries.sort_by(|a, b| a.key.cmp(&b.key));"
+    },
+    {
+     "role": "assistant",
+     "content": "Two problems here: find() takes the first matching entry of the page, and the pre-scan sort orders keys lexicographically, so the earliest date wins and gets reported as latest. Fix: sort snapshot entries by the timestamp parsed from the key, descending, and take the head element; covered by a unit test with mixed zero-padded and unpadded dates. This is unrelated to the request format the endpoint accepts."
+    }
+   ],
+   "why": "同一个 listing.rs、同样是快照发现问题，但根因是字典序排序而非厂商切换列表格式；不含任何 v2 迁移或配置旋钮的事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Retune default chunk target for media dirs",
+   "started_ts": 1734643200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Backups of the media archive generate a huge number of tiny parts and upload throughput suffers from per-part overhead."
+    },
+    {
+     "role": "assistant",
+     "content": "The chunker currently cuts at an 8 MiB average with a 64 KiB rolling window. Proposal: 4 MiB average with a 1-16 MiB clamp for new snapshots only — strong hashes and the manifest layout stay unchanged, so existing snapshots remain valid. Add a boundary-distribution test over a 10 GB synthetic tree before merging."
+    }
+   ],
+   "why": "同一仓库的另一项调优工作（分块目标大小），与列表格式、分页或厂商兼容性毫无交集。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d3",
+   "title": "Mixing both pagination params in one request",
+   "started_ts": 1736208000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While waiting on the proper fix I tried a quick patch: send the legacy marker AND the new pagination token in one request so both provider generations accept it. Now I see a different 400?"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -sS \"https://s3.nimbus-bowl.example/vault-prod/?list-type=2&marker=snapshots/vault-2024-12-30T0200Z/&prefix=snapshots/\" -H \"Authorization: Oz1 $NIMBUS_KEY:$NIMBUS_SIG\"\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>InvalidArgument</Code><Message>Conflicting query parameters: marker must not be combined with the v2 token</Message></Error>"
+    },
+    {
+     "role": "assistant",
+     "content": "That shortcut cannot work: the v2 format ignores marker entirely, and this provider actively rejects requests that carry both, so even v2-capable endpoints fail on the combination. The fix has to select one format per request — per-profile selection, not parameter mixing. Revert the patch."
+    }
+   ],
+   "why": "看似折中的失败尝试（同一请求混用两种分页参数），已被证实不可行；返回它会误导成混用参数而非按 profile 切换格式。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（v2 列表用 continuation-token 逐页遍历、src/config.rs 增加 per-profile 的 listing_api 旋钮（auto/v1/v2），auto 在 400 InvalidArgument 时回落 v1，旧 MinIO 网关零配置继续可用）和 E2（验证：mock 提供 2500 snapshot keys 四页全遍历、profile pinned to v1 passes 相同断言）。只返回报错原文或 d3 的混参数失败尝试都不算答对。",
+ "annotation_rationale": "查询复述了厂商 400 报错与 marker 分页现状，词面最强的是 s1 开头的报错与 d3 的失败尝试；真正的方案 E1 出现在读码与 curl 复现之后。d1 是同一文件的另一类问题（排序），d2 是无关的分块调优。E1/E2 的关键事实（continuation-token、listing_api、2500 snapshot keys 等）未出现在查询与任何干扰中，可唯一区分金标。"
+}

@@ -1,0 +1,152 @@
+{
+  "task_slug": "online-read-latency-pipeline",
+  "scenario": "cross_session_experience",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": ["multi_session_evidence", "solution_in_later_message"],
+  "query": "Online feature reads got dramatically slower after the 1.7.0 rollout — the scoring endpoints blow past the latency SLO and the model team's eval refresh is blocked. What was the agreed change to the read path, and what measured results backed it before release?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Serving latency regression after 1.7.0",
+      "started_ts": 1768867200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Since 1.7.0 went out Monday, p95 on the two scoring endpoints has crept from ~20 ms to over 400 ms and the latency SLO burn alert is firing on staging and prod alike. The model team cannot finish their eval refresh because scoring is too slow — they are waiting on this before Thursday. What did we decide for the read path?"
+        },
+        {
+          "role": "assistant",
+          "content": "Reading the endpoint and the Redis client first."
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -n \"fetch_features\\|hget\\|hgetall\" online/serve.py online/redis_client.py\nonline/serve.py:41:    features = redis_client.fetch_features(entity_id, view)\nonline/redis_client.py:63:def fetch_features(entity_id: str, view: str) -> dict[str, str]:\nonline/redis_client.py:67:        out[name] = client.hget(f\"fv:{view}:{entity_id}\", name)\n$ sed -n '63,70p' online/redis_client.py\n    63  def fetch_features(entity_id: str, view: str) -> dict[str, str]:\n    64      out: dict[str, str] = {}\n    65      names = registry.fields(view)\n    66      key = f\"fv:{view}:{entity_id}\"\n    67      for name in names:\n    68          out[name] = client.hget(key, name)\n    69      return out"
+        },
+        {
+          "role": "tool",
+          "content": "$ git log --oneline -3 online/redis_client.py\n4be11c2 serve fields one by one to honor per-field TTL overrides\n7ac9012 weekly release 1.7.0\n2d901aa pool sizing note in config\n$ python - <<'PY'\nimport time\nfrom online.redis_client import fetch_features\nt0 = time.perf_counter()\nfor _ in range(200):\n    fetch_features(\"u_1024\", \"ctr_rank\")\ndt = (time.perf_counter() - t0) / 200\nprint(f\"per request: {dt*1000:.1f} ms ({len(fetch_features('u_1024','ctr_rank'))} sequential round trips)\")\nPY\nper request: 402.7 ms (64 sequential round trips)"
+        },
+        {
+          "role": "assistant",
+          "content": "Decision for 1.7.2: fetch_features pays one sequential round trip per field — 64 HGETs per request is the whole regression, and the per-field TTL overrides it was written for are unused in the registry. Replace the loop with a single pipelined HGETALL per entity key — the hash already holds every field for the view — and put a read-through micro-cache with a 2 s TTL in front for hot entities. Agreed with the model team this morning; ship it behind the read-path flag.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "Ship it behind the flag and watch staging."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Staging numbers for the 1.7.2 read path",
+      "started_ts": 1769040000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "I need the before/after numbers for the 1.7.2 change note — what did staging show for the new read path?"
+        },
+        {
+          "role": "assistant",
+          "content": "Verified on the staging load replay: p95 fell from 431 ms to 38 ms and p99 from 612 ms to 51 ms; the micro-cache hit ratio was 92% on replayed traffic and Redis CPU dropped roughly a third. Numbers are in the drafted change note for 1.7.2.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Good — publish it with Thursday's release and note the flag name in the runbook."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["single pipelined HGETALL per entity key", "read-through micro-cache with a 2 s TTL"],
+      "why": "读取路径的结论（每字段一次顺序往返是回归根因，改为单次 pipelined HGETALL 加 2s read-through 微缓存）只在这条消息里给出。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["p95 fell from 431 ms to 38 ms", "p99 from 612 ms to 51 ms", "micro-cache hit ratio was 92%"],
+      "why": "查询问'上线前用什么实测数据支撑'，这条消息给出 staging 回放的 p95/p99 与缓存命中率验证结果，与 E1 分属两个会话。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "Pool exhaustion after the deploy split",
+      "started_ts": 1765324800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reads on the scoring endpoints timed out for about ten minutes after this afternoon's deploy. Same smell as the latency regression — is it the same thing?"
+        },
+        {
+          "role": "tool",
+          "content": "$ redis-cli INFO clients | grep -E \"connected_clients|blocked_clients\"\nconnected_clients:1024\nblocked_clients:0\n$ grep -c \"TimeoutError: timeout on pool checkout\" logs/serve.err\n3891\n$ redis-cli CONFIG GET timeout\n1) \"timeout\"\n2) \"0\""
+        },
+        {
+          "role": "assistant",
+          "content": "Different cause: the deploy split serving into two pods while the pool was still sized for one (max_connections=50 per pod against a 1024-client cap), so requests queued on pool checkout until the client timeout fired. Fix: size the pool per pod count in common/config.py and alert on checkout wait. No change to the read path itself."
+        },
+        {
+          "role": "user",
+          "content": "And that pool change went out with 1.6.5?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yes — 1.6.5 sized the pool per pod count, and the checkout timeouts disappeared after it rolled out. Unrelated to the current regression."
+        }
+      ],
+      "why": "症状相似（读端点变慢超时）但根因是连接池按 pod 数不足，修复在连接池配置，不含 pipelined HGETALL、微缓存或任何 p95 验证数字。"
+    },
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d2",
+      "title": "Pre-hash string-key layout (retired)",
+      "started_ts": 1758326400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Digging through old design notes — how did feature reads work before the hash layout?"
+        },
+        {
+          "role": "assistant",
+          "content": "The 1.4 design stored one string key per feature (fv:{entity}:{feature}) and paid a GET per field; it was replaced by the one-hash-per-entity layout in 1.5 precisely because of round-trip amplification. Any note describing per-feature GET reads is obsolete."
+        },
+        {
+          "role": "user",
+          "content": "Thanks — marking those notes outdated."
+        }
+      ],
+      "why": "1.4 时代已被 hash 布局取代的旧读法，与查询的'读取路径'主题词面相近，但描述的是废弃设计，不是 1.7.2 的修复方案。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Compaction cron moved to Sundays",
+      "started_ts": 1769385600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Data platform moved the Parquet compaction window to Sundays 02:00 UTC — does the offline side care?"
+        },
+        {
+          "role": "assistant",
+          "content": "Only that the scheduled jobs should not fight compaction for row-group locks; the job windows in common/config.py already avoid that slot. No code change needed."
+        },
+        {
+          "role": "user",
+          "content": "Perfect, noted for the vendor sync."
+        }
+      ],
+      "why": "同仓库的无关工作（Parquet 压缩窗口调整），与在线读取延迟、读路径改造完全不相干，词面上与查询几乎不重合。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（修复方案：把每字段一次顺序 HGET 的循环换成单个 pipelined HGETALL 按实体键读取，并加 read-through 微缓存 2s TTL）和 E2（staging 回放验证：p95 从 431ms 降到 38ms，p99 从 612ms 降到 51ms，缓存命中率 92%）。只返回连接池耗尽事件或 1.4 的 string-key 旧布局都不算答对。",
+  "annotation_rationale": "查询同时问'约定了什么改法'与'有什么实测数据'，答案分布在两个会话：E1 给方案，E2 给验证数字（multi_session_evidence）。查询描述现象的措辞与 s1 用户报错前的消息重合，方案出现在其后（solution_in_later_message）。d1 是相似症状的不同根因（连接池耗尽），d2 是已被取代的旧读法（stale），d3 是压缩窗口调整的无关工作。关键事实（pipelined HGETALL、2 s TTL 微缓存、431ms→38ms）未出现在查询与任何干扰会话中。"
+}

@@ -1,0 +1,140 @@
+{
+ "task_slug": "minor-unit-truncation",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "Card charges are occasionally posted 1 cent below the authorization — a $19.99 auth lands as 1998 minor units in the journal instead of 1999. Where do we convert dollar amounts to minor units and what's the right fix?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "One-cent-low charges flagged by recon",
+   "started_ts": 1735689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Finance flagged a pattern in this week's recon report: a small share of card charges settle 1 cent below the authorization. Example from the report: auth was $19.99 but the journal line posted 1998 minor units instead of 1999. It's maybe 2% of charges, always low by exactly one cent, never high. Charges come in through the gRPC API, so somewhere we turn the dollar figure into minor units — where is that, and why would it land one low?"
+    },
+    {
+     "role": "assistant",
+     "content": "One-cent-low on a subset smells like a rounding boundary in the dollars-to-minor-units conversion rather than a posting bug. Let me find the conversion and its call sites."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"MinorUnits\" internal/ --include=\"*.go\" | head -10\ninternal/ledger/amounts.go:12:// ToMinorUnits converts an API dollar amount to int64 minor units.\ninternal/ledger/amounts.go:13:func ToMinorUnits(d float64) int64 {\ninternal/ledger/amounts.go:14:    return int64(d * 100)\ninternal/ledger/amounts.go:15:}\ninternal/api/server.go:88:    minor := ledger.ToMinorUnits(req.GetAmountUsd())\ninternal/api/server.go:131:    refundMinor := ledger.ToMinorUnits(req.GetRefundUsd())\ninternal/recon/report.go:141:    net := ledger.ToMinorUnits(row.NetAmount)\ninternal/fx/client.go:52:    quote.MinorBase = ledger.ToMinorUnits(rate.QuoteUsd)\n\n$ sed -n '1,18p' internal/ledger/amounts.go\npackage ledger\n\n// ToMinorUnits converts an API dollar amount to int64 minor units.\n// The proto field is a legacy double, so floats die exactly here.\nfunc ToMinorUnits(d float64) int64 {\n    return int64(d * 100)\n}\n\n// MinorToDollars renders minor units for legacy API responses.\nfunc MinorToDollars(m int64) float64 {\n    return float64(m) / 100\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ cat > /tmp/repro.go <<'EOF'\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n    for _, d := range []float64{19.99, 10.10, 2.67, 0.29, 105.30} {\n        fmt.Printf(\"%.2f -> %d\\n\", d, int64(d*100))\n    }\n}\nEOF\n$ go run /tmp/repro.go\n19.99 -> 1998\n10.10 -> 1009\n2.67 -> 266\n0.29 -> 28\n105.30 -> 10530"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed truncation: int64() cuts toward zero, so any dollar value whose float64 lands just below the true amount — 19.99, 10.10, 2.67, 0.29 — loses a cent, while 105.30 posts fine. That matches 'some charges, always one low'. Two candidate fixes on the table: math.Round(d*100), or parsing the decimal the client actually sent instead of trusting the double."
+    },
+    {
+     "role": "tool",
+     "content": "$ go doc ./internal/ledger ToMinorUnits\nfunc ToMinorUnits(d float64) int64\n    ToMinorUnits converts an API dollar amount to int64 minor units.\n    Rounding policy: undecided, see issue #512 (cent drift reports).\n\n$ grep -rn \"ToMinorUnits\" --include=\"*.go\" . | grep -v _test | wc -l\n7"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"amount\" proto/harbor/ledger/v1/ledger.proto\n  double amount_usd = 4;  // legacy dollars; converted to minor units in amounts.go\n  double refund_usd = 5;\n\n$ git log --oneline -4 -- internal/ledger/amounts.go\na91f02c amounts: document truncation suspicion in comment, no fix yet\n77c41de api: pass webhook amount doubles through unchanged\n4b8de55 ledger: initial posting engine\n0dd1e3a repo: import skeleton"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: ToMinorUnits in internal/ledger/amounts.go casts with int64(d * 100), and the int64 cast truncates toward zero — every dollar amount whose binary float64 sits just below the true value (19.99, 10.10, 2.67, 0.29) posts one minor unit low, exactly the recon mismatch Finance sees against the processor's settlement file. Fix per the repo rule that minor-unit conversion must round, never truncate: route the conversion through shopspring/decimal and quantize half-up — decimal.NewFromFloat(d).Mul(decimal.NewFromInt(100)) then .Round(0), i.e. decimal.RoundHalfUp semantics — while call sites keep their int64 minor-unit contract. The legacy double proto field stays on the wire; changing it is a separate API-compat discussion.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Regression lock-in for the 2.3.1 cut",
+   "started_ts": 1735952400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Good catch. Lock it down before the 2.3.1 cut please — this class of cent drift should never come back."
+    },
+    {
+     "role": "assistant",
+     "content": "Regression subtests for 19.99, 10.10, 2.67 and 0.29 now live in the amounts package under TestToMinorUnits, each asserting the exact minor units; go test ./internal/ledger/ -run TestToMinorUnits -v passes with the decimal.RoundHalfUp path and fails against the old truncation build. Shipped in 2.3.1, and the recon amount-mismatch list for the affected merchants cleared on the next settlement run.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["int64(d * 100)", "shopspring/decimal", "decimal.RoundHalfUp"],
+   "why": "根因 (int64 截断) 与被采纳的修复 (shopspring/decimal 半进位量化) 都只在这条消息里, 且出现在两次复现实验与文档/历史排查之后"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestToMinorUnits", "exact minor units"],
+   "why": "查询问'正确的修法', 这条消息给出回归用例位置与上线版本, 与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Refund legs rounding up on fee'd charges",
+   "started_ts": 1735516800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Refund reconciliation is noisy: when a charge carried the processor fee line, the refund posts 1 cent more than the original charge net amount. Every single time, exactly one cent high. Is this the same thing Finance is complaining about?"
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./internal/ledger/ -run TestSplitRefund -v\n=== RUN   TestSplitRefund\n--- FAIL: TestSplitRefund\n    refund net for charge 9001: got 4999, want 4998\nFAIL\n$ sed -n '95,112p' internal/ledger/posting.go\nfunc splitRefund(chg Charge) (custBack, feeBack int64) {\n    fee := chg.FeeMinor\n    cust := chg.AmountMinor - fee\n    return (cust+1)/2, (fee+1)/2 // both legs round up\n}"
+    },
+    {
+     "role": "assistant",
+     "content": "Different defect from anything Finance reported: posting.go rounds BOTH refund legs up with (x+1)/2, so a charge whose net is odd gains a cent on refund. Fix: split with truncation and hand the odd cent to the customer leg deterministically; TestSplitRefund plus the refund property test went green and it shipped in 2.2.9. The posting path never touches the dollar conversion."
+    }
+   ],
+   "why": "同为'差一分'的资金不对齐症状, 容易被当成同一个 bug; 但根因在 posting.go 的退款拆分双舍入, 与金额换算截断无关, 也不含真正的换算修复"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Canary hotfix with math.Round, reverted",
+   "started_ts": 1734640800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While we investigate the cent drift: hotfix idea — just wrap the conversion in math.Round on a canary tag tonight and watch recon in the morning."
+    },
+    {
+     "role": "assistant",
+     "content": "Patched ToMinorUnits to return int64(math.Round(d * 100)) on canary 2.3.0-rc1. Recon got quieter, but review flagged it: math.Round still computes from the lossy double, so borderline values like 2.675 stay unpredictable and we would keep chasing one-off cents forever. Reverted in c41f19b before it reached prod; the conversion needs to derive from the decimal string, not nurse the float along."
+    }
+   ],
+   "why": "看似同源的 12 月 hotfix, 与查询共享'差一分/换算'词面; 但它已被评审推翻并回滚, 照它回答会给出被否决的舍入补丁而不是最终方案"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "PayNord settlement format onboarding",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "PayNord finished onboarding — their settlement drops are tab-separated with comma-separated amounts and a trailing checksum column. Can the recon side ingest them next sprint?"
+    },
+    {
+     "role": "assistant",
+     "content": "internal/recon/report.go gets a second dialect: tab delimiter, comma amounts parsed to minor units, checksum verified before any row is emitted; the primary processor path stays byte-identical. Dialect detection goes off the header row so the nightly run picks the right parser automatically."
+    }
+   ],
+   "why": "同一仓库的另一条工作线 (对账文件接入), 与金额换算、分币差无关, 词面上也几乎不重叠"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1: 根因是 internal/ledger/amounts.go 的 ToMinorUnits 用 int64(d * 100) 截断, 二进制浮点略低于真实值的金额 (19.99/10.10/2.67/0.29) 各丢 1 分; 修法是经 shopspring/decimal 以 decimal.RoundHalfUp 半进位量化、调用点保持 int64 minor units 契约; 以及 E2: TestToMinorUnits 回归子测试与 2.3.1 发布。只返回 d2 的 math.Round canary 补丁属于已回滚方案。",
+ "annotation_rationale": "查询复述'差一分、19.99→1998'的现象, 词面最强命中是用户首报与 d2 的旧补丁; 金标 E1 藏在四段工具输出之后, 且金标文本只占该会话约两成篇幅, 满足 tool_log_buried。d1 是同症状 (差一分) 不同根因的退款拆分问题, d2 是已回滚的失败尝试, d3 是无关的对账接入工作。关键事实 (截断转换、shopspring/decimal、RoundHalfUp、回归测试名) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

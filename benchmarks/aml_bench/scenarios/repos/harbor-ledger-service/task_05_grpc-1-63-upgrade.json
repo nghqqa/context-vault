@@ -1,0 +1,136 @@
+{
+ "task_slug": "grpc-1-63-upgrade",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Security wants us off google.golang.org/grpc v1.56 before the next pen-test report lands; the target is 1.63. The FX rates client still builds against the old dial API. What's the recommended replacement path, and what behavior changes did we have to watch?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "grpc-go 1.63 bump and the FX client port",
+   "started_ts": 1738372800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Security finally flagged us: we're on google.golang.org/grpc v1.56.2 and the pen-test report cites the HTTP/2 Rapid Reset advisory. Mandate is 1.63.x this sprint. Server code is generated and compiles clean; the only hand-rolled client is the FX rates caller in internal/fx/client.go, and it still uses the old dial options. Get the module bumped and that client ported — boot can't flap when the FX service is slow to answer."
+    },
+    {
+     "role": "assistant",
+     "content": "Plan: bump the module, then port the client off the deprecated dial APIs while preserving the boot-time readiness behavior. First, what the client actually uses today."
+    },
+    {
+     "role": "tool",
+     "content": "$ go list -m google.golang.org/grpc\ngoogle.golang.org/grpc v1.56.2\n\n$ grep -n \"grpc\\.\\|credentials\\|Dial\" internal/fx/client.go\ninternal/fx/client.go:29: // Dial once at boot; FX lives on the same mesh.\ninternal/fx/client.go:31: conn, err := grpc.DialContext(ctx, cfg.Endpoint,\ninternal/fx/client.go:32:         grpc.WithInsecure(),\ninternal/fx/client.go:33:         grpc.WithBlock(),\ninternal/fx/client.go:34: )\ninternal/fx/client.go:41: fxv1.NewRatesClient(conn)\ninternal/fx/client.go:55: return conn, waitFXReady(ctx, conn)"
+    },
+    {
+     "role": "tool",
+     "content": "$ go get google.golang.org/grpc@v1.63.0 && go mod tidy\ngo: upgraded google.golang.org/grpc v1.56.2 => v1.63.0\ngo: upgraded golang.org/x/net v0.17.0 => v0.19.0\n$ go build ./...\n$ golangci-lint run internal/fx/...\ninternal/fx/client.go:31:12: SA1019: grpc.DialContext is deprecated: use grpc.NewClient instead. (staticcheck)\ninternal/fx/client.go:32:12: SA1019: grpc.WithInsecure is deprecated: use credentials/insecure.NewCredentials instead. (staticcheck)\ninternal/fx/client.go:33:12: SA1019: grpc.WithBlock is deprecated: Dial does not support blocking. (staticcheck)"
+    },
+    {
+     "role": "assistant",
+     "content": "Port for internal/fx/client.go: replace grpc.DialContext + grpc.WithBlock + grpc.WithInsecure with grpc.NewClient plus grpc.WithTransportCredentials(insecure.NewCredentials()) (import google.golang.org/grpc/credentials/insecure). Two behavior notes matter: grpc.NewClient is lazy — it no longer establishes the TCP connection up front and WithBlock has no replacement — so the boot guarantee 'FX reachable before serving' moves into an explicit health.Check call with a 5-second deadline and 3 attempts that aborts boot if the FX service never answers; and transport security is unchanged for the mesh, since plaintext-in-mesh is exactly what the insecure credentials express. Generated server code is source-compatible from 1.56 to 1.63, so nothing else in the repo changes.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff internal/fx/client.go\n-import \"google.golang.org/grpc\"\n+import (\n+       \"google.golang.org/grpc\"\n+       \"google.golang.org/grpc/credentials/insecure\"\n+)\n-\n-conn, err := grpc.DialContext(ctx, cfg.Endpoint,\n-       grpc.WithInsecure(),\n-       grpc.WithBlock(),\n-)\n+conn := grpc.NewClient(cfg.Endpoint,\n+       grpc.WithTransportCredentials(insecure.NewCredentials()))\n+\n+if err := waitFXHealthy(ctx, conn, 5*time.Second, 3); err != nil {\n+       return nil, fmt.Errorf(\"fx not ready at boot: %w\", err)\n+}\n\n$ go build ./... && golangci-lint run internal/fx/...\n(no output)"
+    },
+    {
+     "role": "user",
+     "content": "If FX is down during a deploy, boot still aborts fast like it did with the blocking dial?"
+    },
+    {
+     "role": "assistant",
+     "content": "Same contract as the old WithBlock wait: three health attempts with a 5-second deadline each, then boot aborts and the rollout rolls itself back; the readiness probe was already gated on boot completing, so Kubernetes never routes traffic to a half-started pod. The difference is only that the wait is now explicit instead of hiding inside dial options."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Soak and security re-scan results",
+   "started_ts": 1738632000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Staging soak and the security re-scan — what came back?"
+    },
+    {
+     "role": "assistant",
+     "content": "Both clean, verified: a 4-hour soak pushed 12k FX RPCs through the new client with zero reconnect storms and dial-to-first-RPC p99 unchanged at 3 ms; the security team's rapid-reset probe reports the service as patched on 1.63.0. The module now pins google.golang.org/grpc v1.63.0 together with golang.org/x/net v0.23.0 for the companion HTTP/2 CONTINUATION-flood fix. Merged for the 2.5.0 cut.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["grpc.NewClient", "insecure.NewCredentials()", "health.Check"],
+   "why": "被采纳的移植方案 (替换的 dial API 组合、惰性连接语义、启动就绪改走显式健康检查) 只在这条消息里完整给出"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["12k FX RPCs", "golang.org/x/net v0.23.0"],
+   "why": "查询隐含'升级不能引入行为回归', 这条消息给出压测与安全复扫证据, 与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "November: the 1.59 attempt that got backed out",
+   "started_ts": 1730947200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "We tried bumping grpc to 1.59 during the November hardening week — why did we back it out? The ticket just says 'blocked, revisit'."
+    },
+    {
+     "role": "assistant",
+     "content": "The version bump itself went fine, but the regenerated stubs from protoc-gen-go v1.31 required every server to embed the new UnimplementedLedgerServer surface and the interop harness stopped compiling; the fix sprawled across three packages two days before the release freeze. Reverted to 1.56.2 and deferred, with a note to redo the generator upgrade as its own PR before touching the runtime again."
+    }
+   ],
+   "why": "同为 grpc 版本升级且同样从 1.56 出发, 看似能回答'升级要注意什么'; 但它是 11 月被回滚的失败尝试, 止步于生成器兼容问题, 与 1.63 的移植方案无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "go-redis v9 deferred to next quarter",
+   "started_ts": 1738804800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "go-redis v9 moved the import path again. Do we fold that into this sprint's dependency work?"
+    },
+    {
+     "role": "assistant",
+     "content": "Keep it out of the security window: idempotency.go only touches a small surface (Set, SetNX, EVALSHA), estimate two days including the universal-client options rename. Schedule it as its own PR next quarter alongside the Redis 7.2 server bump."
+    }
+   ],
+   "why": "虽同属依赖升级主题, 但对象是 Redis 客户端, 与 grpc 升级、FX 客户端移植词面几乎不重叠"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d3",
+   "title": "Vendored patched fork idea",
+   "started_ts": 1730505600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While upstream figures out the rapid-reset patches — what if we vendor a patched grpc 1.56 fork under third_party and cherry-pick the http2 fix? Buys us time without a version jump."
+    },
+    {
+     "role": "assistant",
+     "content": "Considered and abandoned: a vendored fork breaks go.sum verification, trips the module proxy allowlist, and forks silently drift from upstream security releases. The 1.56.3 patch release made it moot a week later; we stayed on the module proxy and waited for the 1.63 jump instead."
+    }
+   ],
+   "why": "同为消除 rapid-reset 风险的手段且关键词重叠 (grpc、patch、升级), 但 vendored fork 方案在 1.56.3 发布后即被放弃, 不是最终采用的升级路径"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1: internal/fx/client.go 的移植方案 —— grpc.DialContext/WithBlock/WithInsecure 换成 grpc.NewClient + grpc.WithTransportCredentials(insecure.NewCredentials()), NewClient 惰性连接后把启动就绪保证改为显式 health.Check (5 秒截止、3 次尝试, 失败即中止启动); 以及 E2: 验证结果 (4 小时 soak 12k FX RPCs 无重连风暴、rapid-reset 探测通过、模块固定 grpc 1.63.0 与 golang.org/x/net v0.23.0)。d1 的 1.59 尝试与 d3 的 vendored fork 都是被回滚/放弃的旧路径。",
+ "annotation_rationale": "查询点出 CVE 升级要求与'旧 dial API', 词面命中 d1 (上月失败的 1.59 升级) 与 d3 (fork 提议); 真正被采纳的移植方案在 E1, 且 NewClient 惰性行为带来的启动语义变化只在金标里。d1 是 failed_solution, d3 是 stale 方案, d2 是无关的 Redis 客户端升级讨论。delta 事实 (grpc.NewClient、insecure.NewCredentials()、health.Check、12k FX RPCs) 不出现在查询与任何干扰中。"
+}

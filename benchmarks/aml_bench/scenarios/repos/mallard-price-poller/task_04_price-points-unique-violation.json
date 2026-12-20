@@ -1,0 +1,155 @@
+{
+ "task_slug": "price-points-unique-violation",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "A few times a night poll workers crash on insert with:\n\npsycopg.errors.UniqueViolation: duplicate key value violates unique constraint \"price_points_sub_capture_idx\"\nDETAIL: Key (subscription_id, capture_bucket) already exists.\n\nThe retry that follows always succeeds, so no rows are lost. Where does the duplicate come from, and what is the right fix?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Nightly UniqueViolation pages from poll workers",
+   "started_ts": 1737369600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Workers die two or three times a night with this and the pager keeps going off:\n\npsycopg.errors.UniqueViolation: duplicate key value violates unique constraint \"price_points_sub_capture_idx\"\nDETAIL: Key (subscription_id, capture_bucket)=(9187, 1737124500) already exists.\n  File \"poller/models.py\", line 142, in insert_price_point\n    cur.execute(INSERT_PRICE_POINT, ...)\n\nThe retry always succeeds, so no data loss, but I want the duplicate gone at the source."
+    },
+    {
+     "role": "assistant",
+     "content": "Tracing one failing window end to end: the insert path, who dispatched the job, and whether two workers touched the same subscription."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '128,150p' poller/models.py\nINSERT_PRICE_POINT = \"\"\"\n    INSERT INTO price_points (subscription_id, capture_bucket, value, currency)\n    VALUES (%s, %s, %s, %s)\n\"\"\"\n\ndef insert_price_point(cur, sub_id, bucket, value, currency):\n    cur.execute(INSERT_PRICE_POINT, (sub_id, bucket, value, currency))\n\n$ grep -n 'poll-lock' poller/scheduler.py\n    got = redis.set(f\"poll-lock:{sub.id}\", worker_id, nx=True, ex=20)"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep 'sub=9187' /var/log/poller/dispatch.log | grep '03:1'\n03:15:02 worker-a acquired poll-lock:9187\n03:15:29 worker-b acquired poll-lock:9187\n03:15:31 worker-a INSERT price_points 9187 bucket=1737124500 OK\n03:15:33 worker-b INSERT price_points 9187 bucket=1737124500 UniqueViolation"
+    },
+    {
+     "role": "assistant",
+     "content": "The log shows worker-a and worker-b both acquiring the same poll-lock 27 seconds apart and then both inserting the identical capture bucket for subscription 9187. Interim mitigation would be to catch UniqueViolation inside insert_price_point and treat it as a no-op. Before settling for that I want to know why the lock admitted a second worker — a plain retry-backoff would leave the race in place."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Lock lease shorter than the fetch",
+   "started_ts": 1737376800000,
+   "messages": [
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nimport json, statistics\nlat = json.load(open('/tmp/fetch_ms_9187.json'))\nprint('p50', statistics.median(lat), 'p95', sorted(lat)[int(len(lat)*0.95)], 'max', max(lat))\nPY\np50 6400 p95 21800 max 29400"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: the poll lock lease is ex=20 (20 seconds), but this provider's fetches regularly run 22-29 seconds under load. When the lease lapses mid-fetch, the dispatcher considers the subscription free and hands it to a second worker; both finish, both compute the same capture_bucket, and the loser's INSERT raises UniqueViolation. Fix, two parts: make insert_price_point idempotent with ON CONFLICT DO NOTHING so the double-insert becomes a harmless no-op, and stop trusting a fixed lease — renew the lock with a heartbeat every 5 seconds while the fetch is in flight so a slow provider cannot steal it. The swallowed-error mitigation alone would hide the race instead of fixing it.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Agreed, patch both; the no-op alone felt wrong."
+    }
+   ]
+  },
+  {
+   "session_id": "s3",
+   "title": "Race regression test and canary nights",
+   "started_ts": 1737628800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Can we prove it before the release?"
+    },
+    {
+     "role": "assistant",
+     "content": "Both parts landed with a regression test in tests/test_scheduler.py: two fetchers race the same subscription behind a mocked 24-second provider while the lease sits at 20 seconds with heartbeat renewal; exactly one row lands and no exception escapes the pool. Verified on the staging canary through two nights: zero UniqueViolation pages, and the price_points count matches dispatched jobs one to one.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Closing the alarm runbook item then."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["ON CONFLICT DO NOTHING", "heartbeat", "poll lock lease is ex=20"],
+   "why": "根因 (锁租约 ex=20 短于该供应商 22-29 秒的抓取, 租约到期后第二个 worker 拿到同一订阅、写入相同 capture_bucket) 与双管齐下的修复 (ON CONFLICT DO NOTHING 幂等插入 + 抓取期间每 5 秒心跳续租) 只在这条消息里。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["exactly one row", "zero UniqueViolation", "tests/test_scheduler.py"],
+   "why": "查询问'正确的修复', 这条消息给出竞态回归测试 (两条并发抓取只落一行) 与两晚 canary 的零告警验证, 与 E1 分属会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Old UniqueViolation on provider code imports",
+   "started_ts": 1732809600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "We hit UniqueViolation once before, remember? Provider onboarding crashed with a duplicate key on the provider_codes table when two imports ran together."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep 'UniqueViolation' /var/log/onboarding/job-4412.log | head -3\npsycopg.errors.UniqueViolation duplicate key value violates unique constraint \"provider_codes_code_key\"\nDETAIL: Key (code)=(LX161) already exists.\n\n$ grep -n 'advisory' poller/models.py\n    SELECT pg_advisory_xact_lock(hashtext(%s));"
+    },
+    {
+     "role": "assistant",
+     "content": "That one was the import path: two onboarding jobs inserted the same provider code because the table had no upsert guard. Fixed there with pg_advisory_xact_lock around the import transaction. Different table, different writer, and nothing to do with the scheduler or poll locks — imports are manual and single-threaded today."
+    }
+   ],
+   "why": "错误类型完全相同 (UniqueViolation / duplicate key), 词面匹配极强; 但发生在 provider_codes 导入路径, 根因是并发导入缺 upsert 保护, 与 poll 锁租约过期导致的 price_points 双写无关。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Fetch duration histograms for ops",
+   "started_ts": 1737072000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops asked for poll duration metrics: we are blind on which providers run slow. Just need a histogram per provider."
+    },
+    {
+     "role": "assistant",
+     "content": "Exposed fetch duration as a Prometheus histogram grouped by provider in the scheduler's dispatch path, plus a Grafana panel. Observability only, no behavioral change."
+    }
+   ],
+   "why": "可观测性工作, 与重复插入 / 锁竞态无关。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d3",
+   "title": "Jobs lost when a worker is recycled mid-poll",
+   "started_ts": 1736889600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Different scheduler complaint: some subscriptions silently skip their window when a worker is recycled mid-poll. No exception, just missing rows."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep 'worker recycle' /var/log/poller/dispatch.log | tail -3\n03:40:11 worker-c SIGTERM in-flight sub=2210\n03:40:11 no retry scheduled for sub=2210\n03:41:02 sub=2210 overdue flag raised"
+    },
+    {
+     "role": "assistant",
+     "content": "That is the opposite failure: fire-and-forget tasks die with the worker and nothing re-queues them. Fix was to register in-flight jobs in a Postgres queue table and re-dispatch leftovers at startup. Same subsystem, unrelated bug: nothing there duplicates a row."
+    }
+   ],
+   "why": "同为 scheduler 子系统的历史问题, 但症状是任务丢失而非重复插入, 修复方向 (队列表 + 启动重投) 与锁租约 + 幂等插入正交, 返回它会带偏排查方向。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (根因: poll 锁租约 ex=20 秒短于慢供应商 22-29 秒的抓取, 租约到期后第二个 worker 并发抓取同一订阅并写同一 capture_bucket; 修复: insert_price_point 改为 ON CONFLICT DO NOTHING 幂等插入, 且抓取期间每 5 秒心跳续租锁) 和 E2 (tests/test_scheduler.py 的双抓取竞态回归测试, exactly one row 落库, 两晚 canary zero UniqueViolation)。只返回报错原文或 d1 的 provider_codes 旧案不算答对。",
+ "annotation_rationale": "查询复述了 UniqueViolation 堆栈与约束名, 词面最强的是 s1 的用户报错与 d1 的同类错误旧案; 真正的根因 (E1) 出现在日志取证与延迟统计之后, 且先有一个被否掉的'吞错误'缓解设想。d1 是同错误不同表不同根因的硬干扰, d3 是同子系统另一失败模式, d2 是可观测性软干扰。E1/E2 的关键事实 (ON CONFLICT DO NOTHING、heartbeat、ex=20、exactly one row、zero UniqueViolation、tests/test_scheduler.py) 未出现在查询与任何干扰里。"
+}

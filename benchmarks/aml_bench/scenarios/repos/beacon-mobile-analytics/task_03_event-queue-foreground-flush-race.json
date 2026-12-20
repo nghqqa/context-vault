@@ -1,0 +1,152 @@
+{
+ "task_slug": "event-queue-foreground-flush-race",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "Play Console is spiking with ConcurrentModificationException at beacon.EventQueue.drainForFlush, and two partner apps report duplicate batches right after the app resumes to the foreground. Where exactly is the race in sdk/android/src/EventQueue.kt and what fix did we land?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "ConcurrentModificationException and duplicated batches on foreground",
+   "started_ts": 1736467200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Crash cluster since the 2.9.2 rollout:\n\njava.util.ConcurrentModificationException\n  at beacon.EventQueue.drainForFlush(EventQueue.kt:58)\n  at beacon.EventQueue.flushNow(EventQueue.kt:84)\n  at beacon.SessionTracker.onAppForeground(SessionTracker.kt:41)\n\nTwo partner apps also swear they get duplicate batches whenever users background/foreground rapidly. Where is the race?"
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the flush path and every caller before guessing."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '38,92p' sdk/android/src/EventQueue.kt\n    38    private val buffer = ArrayList<BeaconEvent>()\n    44    fun enqueue(e: BeaconEvent) = synchronized(buffer) { buffer.add(e) }\n    58    fun drainForFlush(): List<BeaconEvent> {\n    59        val out = ArrayList<BeaconEvent>(buffer.size)\n    60        for (e in buffer) out.add(e)\n    63        buffer.clear()\n    64        return out\n    66    }\n    84    fun flushNow(): Boolean = sender.send(drainForFlush())\n\n$ grep -rn -e \"flushNow\" -e \"drainForFlush\" sdk/android/src\nsdk/android/src/EventQueue.kt:84:    fun flushNow(): Boolean = sender.send(drainForFlush())\nsdk/android/src/EventQueue.kt:58:    fun drainForFlush(): List<BeaconEvent> {\nsdk/android/src/SessionTracker.kt:41:        EventQueue.flushNow()\nsdk/android/src/EventQueue.kt:118:        flushTicker.launch { while (true) { delay(30_000); flushNow() } }"
+    },
+    {
+     "role": "tool",
+     "content": "$ ./gradlew :sdk:testDebugUnitTest --tests \"com.beacon.queue.EventQueueRaceTest\"\nEventQueueRaceTest > timer flush races foreground flush FAILED\n    java.util.ConcurrentModificationException at beacon.EventQueue.drainForFlush(EventQueue.kt:58)\nsummary: 100 iterations → 14 CMEs, 9 iterations sent overlapping batches twice"
+    },
+    {
+     "role": "assistant",
+     "content": "Two flush triggers share buffer without a common lock: the 30s ticker and SessionTracker.onAppForeground both call flushNow. drainForFlush iterates the ArrayList that enqueue writes under synchronized(buffer), so the ticker's iteration explodes when a foreground add lands mid-loop; worse, clear() runs after the unlocked copy, so two overlapping flushes can both carry the same events — that is the duplicate batches."
+    },
+    {
+     "role": "assistant",
+     "content": "Fix: drain by swap under one lock — drainForFlush exchanges buffer for a fresh empty list inside synchronized(flushLock), the same lock enqueue() takes, so iteration can never observe concurrent adds and no two flushes can hand out overlapping events; a flush that receives an empty swap is a no-op, which also collapses the ticker/foreground double send.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Prove it before we cut 2.9.3."
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff\n@@ -44 +44 @@\n-    fun enqueue(e: BeaconEvent) = synchronized(buffer) { buffer.add(e) }\n+    fun enqueue(e: BeaconEvent) = synchronized(flushLock) { buffer.add(e) }\n@@ -58,7 +58,7 @@\n-    val out = ArrayList<BeaconEvent>(buffer.size)\n-    for (e in buffer) out.add(e)\n-    buffer.clear()\n-    return out\n+    val drained = ArrayList<BeaconEvent>()\n+    synchronized(flushLock) {\n+        drained.addAll(buffer)\n+        buffer.clear()\n+    }\n+    return drained"
+    },
+    {
+     "role": "assistant",
+     "content": "Regression test now interleaves 200 ticker/foreground flush pairs on test dispatchers: passes with zero CMEs and zero duplicated batches, and it fails on the pre-fix code exactly the way Play Console reported.",
+     "evidence_id": "E2"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Wrap-up before the 2.9.3 tag",
+   "started_ts": 1736553600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Anything else needed before the 2.9.3 tag?"
+    },
+    {
+     "role": "assistant",
+     "content": "No further code changes: changelog entry filed under 2.9.3 and the SDK build is queued with the flush race fix; ktlint gate is clean."
+    },
+    {
+     "role": "user",
+     "content": "How does the canary channel look on the crash cluster?"
+    },
+    {
+     "role": "assistant",
+     "content": "Clean: zero ConcurrentModificationException reports over 48h on 120k canary devices, and both partner apps confirmed the duplicate batches stopped after upgrading. The redundant per-call buffer lock in enqueue is gone now that both paths take the same lock."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["drain by swap under one lock", "synchronized(flushLock)", "no two flushes can hand out overlapping events"],
+   "why": "查询问竞态在哪、修复是什么; 根因 (两个 flush 触发点无共同锁 + 迭代期间并发写 + clear 晚于拷贝) 与被采用的修复 (同一把锁下换出缓冲区) 只在这条消息里"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["zero CMEs", "zero duplicated batches"],
+   "why": "查询问'修复落地了什么'; 回归验证 (200 组交错 flush, 零崩溃零重复) 在同会话尾部, 与 E1 构成同一证据组"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "session_start duplicated after screen rotation",
+   "started_ts": 1736380800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Support says some apps double-count session_start after screen rotation — duplicates again. Same flush bug?"
+    },
+    {
+     "role": "assistant",
+     "content": "Different mechanism entirely: SessionTracker.mintSession ran on every configuration change, so each rotation minted a fresh sessionId and a second session_start event. Fix: reuse the sessionId across configuration changes and mint only after a real background gap. Nothing to do with flush locking."
+    }
+   ],
+   "why": "症状同为重复事件, 但根因是 sessionId 在配置变化时被重造, 与 flush 并发完全无关"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "2.8.1 CopyOnWriteArrayList attempt",
+   "started_ts": 1734940800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Didn't we already silence the EventQueue CMEs in 2.8.1 by swapping buffer to CopyOnWriteArrayList?"
+    },
+    {
+     "role": "assistant",
+     "content": "We did, and it was not enough: CopyOnWriteArrayList removed the enqueue-time CME but did nothing for the drain race, made every add allocate a new array, and duplicate batches kept shipping — it was reverted in 2.8.2 and the drain path still needs a real lock."
+    }
+   ],
+   "why": "关键词与 CME/缓冲区高度重合, 但 CopyOnWriteArrayList 方案已被回滚并证伪, 不是本次崩溃的答案"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Raw retention cut for the cloud bill",
+   "started_ts": 1736640000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Cloud bill review wants raw event retention cut from 90 to 30 days in ClickHouse — any objections?"
+    },
+    {
+     "role": "assistant",
+     "content": "Only the raw table TTL changes; aggregates keep 13 months. Saves roughly 2.1 TB. Dashboards are unaffected."
+    },
+    {
+     "role": "user",
+     "content": "Do it after month-end."
+    }
+   ],
+   "why": "同一仓库的无关工作 (存储成本), 与并发和锁问题无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（竞态：30s ticker 与 onAppForeground 两条 flush 路径无共同锁，drainForFlush 在无锁迭代 buffer 且 clear 晚于拷贝；修复：drain by swap under one lock，drainForFlush 在与 enqueue 相同的 synchronized(flushLock) 内换出空列表，空交换即 no-op）和 E2（验证：200 组交错 flush 回归，零 CME、零重复批次）。只返回 CopyOnWriteArrayList 的旧尝试或 session_start 重复的 sessionId 问题都不算答对。",
+ "annotation_rationale": "查询复述了 Play Console 堆栈与重复批次现象，词面上最易命中 s1 的堆栈文本和 d2 的旧 CME 讨论；真正的根因与修复出现在读代码和失败复现之后。d1 是相似症状（重复事件）的不同根因（sessionId 重造），d2 是已回滚的失败方案，d3 是无关的存储成本工作；关键事实（swap under lock、flushLock、zero duplicated batches）未出现在查询与任何干扰会话中。"
+}

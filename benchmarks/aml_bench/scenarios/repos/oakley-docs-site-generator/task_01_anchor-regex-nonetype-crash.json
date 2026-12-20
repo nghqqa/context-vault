@@ -1,0 +1,148 @@
+{
+ "task_slug": "anchor-regex-nonetype-crash",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["solution_in_later_message", "tool_log_buried"],
+ "query": "oakdoc build --strict started crashing on ordinary pages after I pulled main. It dies with AttributeError: 'NoneType' object has no attribute 'strip' in oakdoc/parser.py extract_anchors on any page with a normal ## heading, while pages using the new {#custom-id} anchor directive build fine. What is the actual root cause, and which change should I apply?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Plain headings crash the strict build",
+   "started_ts": 1735689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After pulling main this morning, oakdoc build --strict dies on the first ordinary page of our docs tree:\n\nAttributeError: 'NoneType' object has no attribute 'strip'\n  File \"oakdoc/parser.py\", line 141, in extract_anchors\n    slug = m.group(3).strip().lower()\n\nIt reproduces on every page that has a plain '## Install' style heading, which is nearly all of them. Strangely the anchor-directive sample page from the feature branch still builds. 5/5 runs locally. Find the root cause before I revert the whole anchor feature."
+    },
+    {
+     "role": "assistant",
+     "content": "The traceback points at the heading scan, so I'll read extract_anchors and its tests, then reproduce on a minimal page before touching anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '126,152p' oakdoc/parser.py\nHEADING_RE = re.compile(r\"^(#{2,4})\\s+(.+?)(?:\\s*\\{#([\\w-]+)\\})?\\s*$\", re.M)\n\ndef extract_anchors(text: str) -> list[str]:\n    \"\"\"Collect one nav slug per heading, deduped with -2, -3 suffixes.\"\"\"\n    anchors: list[str] = []\n    seen: set[str] = set()\n    for m in HEADING_RE.finditer(text):\n        slug = m.group(3).strip().lower()\n        slug = re.sub(r\"[^\\w-]+\", \"-\", slug).strip(\"-\") or \"section\"\n        if slug in seen:\n            suffix = 2\n            while f\"{slug}-{suffix}\" in seen:\n                suffix += 1\n            slug = f\"{slug}-{suffix}\"\n        seen.add(slug)\n        anchors.append(slug)\n    return anchors\n\n$ git log --oneline -3 -- oakdoc/parser.py\na41f9c2 feat(parser): explicit heading anchors (PR #438)\n9c02e1d fix(navtree): stable sibling sort on weight ties\nb71c0aa chore: pin build deps"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m pytest tests/test_parser.py -q\n......F..\n=================================== FAILURES ===================================\n____________________ test_anchors_from_plain_headings _________________________\n    def test_anchors_from_plain_headings():\n>       assert extract_anchors('## Overview\\n\\nbody\\n\\n## Install\\n') == ['overview', 'install']\nE       AttributeError: 'NoneType' object has no attribute 'strip'\n\ntest_parser.py:22: AttributeError\n============================ short test summary info ============================\nFAILED tests/test_parser.py::test_anchors_from_plain_headings - AttributeError\n1 failed, 8 passed in 0.31s"
+    },
+    {
+     "role": "assistant",
+     "content": "So the plain-heading path is broken at unit level too, which means this is not an encoding quirk of the big tree. My first suspicion is the dedupe and suffix branch: punctuation-heavy titles might produce an empty slug and fall through somewhere odd. Let me probe punctuation-heavy and minimal headings directly."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nfrom oakdoc.parser import extract_anchors\nfor t in ['## Install (macOS)', '## !!!', '## Upload endpoint {#upload-endpoint}']:\n    try:\n        print(repr(t), '->', extract_anchors(t))\n    except Exception as e:\n        print(repr(t), 'raised', type(e).__name__, ':', e)\nPY\n'## Install (macOS)' raised AttributeError : 'NoneType' object has no attribute 'strip'\n'## !!!' raised AttributeError : 'NoneType' object has no attribute 'strip'\n'## Upload endpoint {#upload-endpoint}' -> ['upload-endpoint']"
+    },
+    {
+     "role": "assistant",
+     "content": "Not punctuation and not the dedupe branch: even '## !!!' raises, and the explicit-id form returns cleanly. Every plain heading dies while every directive heading works, which narrows it to which capture group the code reads. The heading text lives in group 2; the explicit id is the optional group 3. Re-reading the pattern with that lens, then I'll write the fix."
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: HEADING_RE makes the {#id} part an optional capture — (?:\\s*\\{#([\\w-]+)\\})? — so a plain '## Title' matches with group 2 filled but leaves group 3 as None, and extract_anchors unconditionally calls m.group(3).strip(). The anchor feature only ever exercised directive-style headings in its own tests. Fix: slugify the branch that actually matched — m.group(3) or m.group(2) — keeping the dedupe suffix logic untouched, so explicit ids keep priority and plain headings fall back to the heading text. That also restores '## Install (macOS)' to the install-macos slug.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Regression tests for both heading forms",
+   "started_ts": 1736064000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Agreed on the fix direction. Before this rides the 1.8.1 hotfix train, add the tests the feature author skipped so neither heading form can break silently again."
+    },
+    {
+     "role": "assistant",
+     "content": "Added four regression cases to tests/test_parser.py: a plain multi-word heading, a punctuation-heavy heading, a heading with an explicit {#id} directive, and one page mixing both forms under a duplicate title. Verified: parser suite green 12/12, and oakdoc build --strict over the sample tree renders section anchors for every heading again.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Changelog line and ship it."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["m.group(3) or m.group(2)", "leaves group 3 as None"],
+   "why": "根因 (可选捕获组未参与匹配时 group 3 为 None, 而代码无条件读取) 与被采用的修复 (按实际命中的分支取值) 只在这条消息里; 它出现在报错、单测失败与一次被排除的猜测之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["tests/test_parser.py", "a heading with an explicit {#id} directive"],
+   "why": "查询问应当应用哪个修复, 这条消息给出回归用例位置与覆盖的标题形态, 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "The 1.6 navtree-side slug helper",
+   "started_ts": 1733011200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For 1.6, the section nav anchors can be derived when we assemble the tree instead of during parsing, right? Keeps the parser lean."
+    },
+    {
+     "role": "assistant",
+     "content": "Yes for now: navtree.py lowercases each heading title, replaces runs of spaces with dashes and publishes that as the anchor. Cheap and zero parser changes — a stopgap we accepted knowing titles full of symbols produce odd slugs. The parser-level extractor replaces this in 1.7 and the navtree helper is deprecated, scheduled for deletion once 1.7 ships."
+    },
+    {
+     "role": "user",
+     "content": "Fine, note it as tech debt in the changelog."
+    }
+   ],
+   "why": "1.6 时代的旧做法说明, 词面覆盖 heading/slug/anchor, 但它是被 1.7 解析器方案取代的旧实现, 不含本次崩溃的根因或修复。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "NoneType crash in navtree for missing titles",
+   "started_ts": 1734940800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Different tree, similar smell: oakdoc build dies with AttributeError: 'NoneType' object has no attribute 'get' when I add the internal runbook folder. Stack ends at page_meta.get('title').lower() in the tree builder."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"title\" oakdoc/navtree.py | head -5\nnavtree.py:77:    label = page_meta.get('title').lower()\nnavtree.py:81:    return node\n\n$ python - <<'PY'\nfrom oakdoc.parser import parse_page\nmeta = parse_page('runbooks/draft-page').front_matter\nprint(meta.get('title'))\nPY\nNone"
+    },
+    {
+     "role": "assistant",
+     "content": "Not anchors at all: those runbook pages omit the front matter title, and the tree builder assumes it exists. Fix lands in navtree with a fallback to the file stem plus a linkcheck warning for titleless pages; the parser's anchor scan is untouched. A separate NoneType crash family worth remembering."
+    }
+   ],
+   "why": "同为 NoneType 崩溃但根因是 front matter 缺 title, 出错点在 navtree 而非 parser 的锚点扫描; 与查询的堆栈不同, 不含本次修复。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Search stopword tune-down",
+   "started_ts": 1736496000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Search quality nit: 'the' and 'and' clutter glossary results. Can the indexer just drop short tokens?"
+    },
+    {
+     "role": "assistant",
+     "content": "searchindex.py already filters a stopword list; extend it and raise the minimum token length from 2 to 3. Shards get a one-time rebuild flag so downstream sizes stay stable; parser and nav are unaffected."
+    }
+   ],
+   "why": "同仓库的搜索分词调优, 与标题锚点扫描的崩溃无关, 词面几乎不重叠。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 根因是 HEADING_RE 把 {#id} 设为可选捕获组, 普通标题匹配时 leaves group 3 as None 而 extract_anchors 无条件读取, 修复是按命中分支取值 m.group(3) or m.group(2); 以及 E2: 回归用例已补进 tests/test_parser.py。只返回报错原文或 d1 的旧 navtree 方案都不算答对。",
+ "annotation_rationale": "查询复述了 AttributeError 原文与文件名, 词面最强命中是会话开头的报错描述; 真正的根因与修复 (E1) 出现在两次探查与三段工具输出之后, 在会话中占比很小 (tool_log_buried), 且报错消息与解决方案分离 (solution_in_later_message)。d2 是相似的 NoneType 崩溃但根因是缺 title; d1 是被 1.7 取代的旧锚点方案; d3 是无关的搜索分词调优。金标关键事实未出现在查询与任何干扰中, 可唯一区分金标。"
+}

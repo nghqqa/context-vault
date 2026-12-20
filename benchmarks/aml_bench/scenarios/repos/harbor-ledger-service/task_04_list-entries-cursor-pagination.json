@@ -1,0 +1,132 @@
+{
+ "task_slug": "list-entries-cursor-pagination",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "Merchants with 200k+ entries can't call ListEntries anymore — the unbounded response kills their clients. We need cursor pagination on that RPC, but old SDK versions must keep working unchanged. How do we add it without breaking the existing response contract?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Cursor pagination without breaking v1.0 stubs",
+   "started_ts": 1737614400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Two enterprise merchants OOM'd their own clients calling ListEntries — for a big account it returns every entry since 2021 in one giant response. We promised cursor support on the roadmap, but hundreds of clients run generated stubs from the v1.0 release and can't all regenerate. Whatever we add, the existing messages and old binaries must keep working. How do we shape this?"
+    },
+    {
+     "role": "assistant",
+     "content": "Keyset pagination over (created_at, entry_id) is the right shape — offsets drift under concurrent inserts and get slow past 100k rows. The compat question is what old stubs perceive: proto3 readers skip unknown response fields, and request scalars an old client never sets read as zero values. That gives us a window to add fields without breaking anyone — the design has to pin down what page_size=0 means for callers who never send it."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '140,166p' proto/harbor/ledger/v1/ledger.proto\n// List entries for an account, newest first.\nrpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);\n\nmessage ListEntriesRequest {\n  string account_id = 1;\n  google.protobuf.Timestamp created_after = 2;\n}\n\nmessage ListEntriesResponse {\n  repeated Entry entries = 1;\n}\n\n$ grep -rn \"maxEntries\" internal/api/server.go | head -3\ninternal/api/server.go:204: const maxEntries = 10000 // legacy hard cap on unbounded listing"
+    },
+    {
+     "role": "assistant",
+     "content": "Design: add page_size and an opaque page_token to ListEntriesRequest, and next_page_token to ListEntriesResponse — purely additive fields, so v1.0 generated stubs keep compiling and old binaries simply never populate or read them. The compat contract: when page_size is unset (zero) — which is every legacy client — the server keeps today's behavior exactly, one response capped at the existing 10,000-entry server ceiling, rather than silently applying a small default page that would strand callers assuming they got everything. New clients pass page_size (cap 1,000) and echo next_page_token back as page_token; the token is base64 of the last row's (created_at_ms, entry_id) keyset cursor, and next_page_token is omitted on the last page. Nothing is renamed or renumbered, so the wire format is unchanged; CI gates every proto commit with buf breaking against the published image.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "And document that zero means legacy-full-page? Merchants will ask support the moment this ships."
+    },
+    {
+     "role": "assistant",
+     "content": "Yes — proto comments plus the changelog: page_size=0 keeps the historical full-page-up-to-ceiling semantics; anything above zero opts into cursor paging. The 10k ceiling itself stays; shrinking it would be the actual breaking change."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Canary evidence for old stubs",
+   "started_ts": 1737787200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Canary's up. What do we point at it to prove old stubs are genuinely safe?"
+    },
+    {
+     "role": "assistant",
+     "content": "Canary ran the compat matrix: the pinned Go SDK v1.2.0 harness and the Java 0.9 stub harness call the canary completely unmodified and byte-compare responses against prod — identical, including the page_size=0 legacy path. The new SDK demo walks a 250k-entry merchant account with page_size=500 in 41 requests with flat memory. buf breaking stays green on every proto commit in CI, so the additions can't silently turn into removals later.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["next_page_token", "buf breaking", "10,000-entry server ceiling"],
+   "why": "被采纳的兼容设计 (纯增量字段、零值语义保持旧行为、keyset 游标、buf breaking 看守) 只在这条消息里, 是对'如何不破坏旧客户端'的直接回答"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["compat matrix", "page_size=500"],
+   "why": "查询强调旧 SDK 不能坏, 这条消息给出旧 stub 的实测证据, 与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "ListEntriesV2 split proposal, dropped",
+   "started_ts": 1730332800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the listing scale problem, cleanest long-term is a second RPC — ListEntriesV2 with cursor args and a limit — and we freeze v1 as-is. Opinions before I draft it?"
+    },
+    {
+     "role": "assistant",
+     "content": "Sketch: ListEntriesV2(EntryPageRequest) carrying cursor plus limit, v1 frozen in maintenance mode. Pricing note: every SDK consumer must eventually regenerate against the new method, and we carry two listing contracts forever."
+    },
+    {
+     "role": "user",
+     "content": "SDK survey came back — 90% can't regenerate this year. Abandoned; we need something old clients get for free. Revisit in 2026."
+    }
+   ],
+   "why": "与查询同为'列表接口加游标'的诉求, 词面高度相似; 但它是对旧客户端不友好的 V2 拆分方案, 已在 SDK 调研后被放弃, 不是被采纳的设计"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "The October GetBalance field removal",
+   "started_ts": 1734048000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Merchant dashboards showed zero balances for an hour back in October — what actually happened there? I want the precedent in mind before we touch listing."
+    },
+    {
+     "role": "assistant",
+     "content": "That one was a genuine break: a cleanup PR renamed balance_amount to amount_minor in GetBalanceResponse and deleted the old field in the same release; pinned mobile stubs kept asking for balance_amount by field number and read an empty default. Rolled back within the hour; since then the rule is fields get reserved numbers and never disappear in a minor release. Listing has no such hazard if we only ever add fields."
+    }
+   ],
+   "why": "同为 proto 字段兼容性问题并给出'不可破坏旧客户端'的教训, 容易被当成列表分页的答案; 但它是 GetBalance 的字段删除事故, 与分页设计无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "FX quote cache for cross-currency postings",
+   "started_ts": 1737940800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Posting latency on cross-currency charges is dominated by the FX round-trip. Can we cache the quotes?"
+    },
+    {
+     "role": "assistant",
+     "content": "internal/fx/client.go gets a small in-process TTL cache: 30 seconds per (base,quote) pair, singleflight on miss so concurrent postings share one RPC; quotes older than 30s are never served, matching the recon tolerance for quote staleness. No Redis dependency for now — revisit if the cache hit rate disappoints."
+    }
+   ],
+   "why": "同仓库的另一条性能工作线 (FX 报价缓存), 与列表分页、proto 兼容性无关, 词面几乎不重叠"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1: 兼容式分页设计 —— ListEntriesRequest 增加 page_size 与不透明 page_token、ListEntriesResponse 增加 next_page_token (纯增量字段, 旧 stub 不受影响), page_size 为零时保持旧的整页 + 10,000-entry server ceiling 行为, 游标是 (created_at_ms, entry_id) 的 base64 keyset, CI 用 buf breaking 看守 wire 兼容; 以及 E2: 旧 SDK compat matrix 逐字节对比与 page_size=500 走 25 万条的分页验证。返回 d1 的 V2 拆分是被放弃方案。",
+ "annotation_rationale": "查询强调'必须不破坏旧客户端', 词面上与 d1 的 V2 拆分提议和 d2 的历史破坏事故都相近; 金标 E1 给出增量字段设计与零值兼容语义, E2 给出旧 stub 的实测证据, 两个会话缺一不可。d2 是不同 RPC 上的真实破坏案例 (教训相关但非答案), d3 是无关的 FX 缓存工作。delta 事实 (next_page_token、buf breaking、compat matrix、page_size=500) 未出现在查询与干扰中。"
+}

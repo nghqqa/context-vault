@@ -1,0 +1,130 @@
+{
+ "task_slug": "rules-hot-reload-regression",
+ "scenario": "unit_test_regression",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "CI 上 tests/test_rules_engine.py 新加的词库热更新用例挂了，本地跑却是绿的，报错是 test_hot_reload_words 里那句 should_block 断言返回了 False。动手前想先确认一下：词库热更新之后，已经在跑的规则引擎实例是怎么感知到词库变化的？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "热更新用例只在 CI 上失败",
+   "started_ts": 1796668800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚合入的 tests/test_rules_engine.py 里有个新用例 test_hot_reload_words，今天 CI 上红了，我本地跑又是绿的。断言是热更新之后 engine.should_block 应该命中新加的词，结果返回了 False。帮忙看看是测试写法有问题，还是热更新压根没生效。"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_rules_engine.py -k hot_reload -q\nFAILED tests/test_rules_engine.py::test_hot_reload_words - assert False is True\n1 failed, 21 passed in 1.87s\n本地复跑同一用例：22 passed in 1.62s"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '18,46p' app/rules/engine.py\nclass RulesEngine:\n    def __init__(self, words):\n        self._words = list(words)\n        self._maxlen = max(len(w) for w in self._words)\n\ndef hot_reload(new_words):\n    global CURRENT_WORDS\n    CURRENT_WORDS = list(new_words)\n\nCURRENT_WORDS = load_words()"
+    },
+    {
+     "role": "assistant",
+     "content": "根因不在测试：RulesEngine 在 __init__ 里把传入词表拷贝进 self._words，实例匹配只认自己这份副本；而 hot_reload 只替换模块级 CURRENT_WORDS，不通知任何已创建的实例，也没同步最长词长，所以老实例永远用旧词库。本地绿是因为你的脚本每次都现建 engine。修复：engine 模块维护实例注册表 _LIVE_ENGINES，hot_reload 更新全局后遍历它逐个调用实例的 rebuild()；测试里把 session 级 fixture 改成函数级，避免同类问题再被藏住。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "合理，那就按实例注册表的思路改，改完你在 CI 重跑一轮全量。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "修复合入后的回归确认",
+   "started_ts": 1796755200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚 CI 全量跑完了吗？别只是那一个用例过。"
+    },
+    {
+     "role": "assistant",
+     "content": "全量 22 个用例通过，test_hot_reload_words 连续重跑 5 次稳定；另补了一条用例：热更新后老实例与新实例对同一段文本给出一致结论，确认实例同步逻辑没有遗漏。已合入主干。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["hot_reload 只替换模块级 CURRENT_WORDS", "_LIVE_ENGINES", "逐个调用实例的 rebuild()"],
+   "why": "回答'实例如何感知词库变化'的唯一依据：当时实例根本不感知，靠实例注册表在热更新后遍历重建，根因与修复方案都在这条消息里"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "早前：含空格词条导致漏判",
+   "started_ts": 1791916800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营说含空格变体的违禁内容漏了过去，是不是引擎的匹配逻辑出问题了？"
+    },
+    {
+     "role": "assistant",
+     "content": "查下来是词库数据问题：导入脚本把两条长词带进了首尾空格，索引构建时把它们按空格截断，匹配时永远命不中。清洗词库数据并在导入时加校验后恢复，匹配算法本身没动，与热更新机制无关。"
+    },
+    {
+     "role": "user",
+     "content": "那给导入脚本补一个空格校验的用例。"
+    }
+   ],
+   "why": "同样表现为'该拦的没拦'且与词库相关，容易被当成同一类问题；实际是词库数据脏，与实例不感知热更新的缺陷无关"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "进程内结果缓存提速（已回滚）",
+   "started_ts": 1793644800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "高峰期 should_block 耗时有点顶不住，先加个进程内的结果缓存扛一下？"
+    },
+    {
+     "role": "assistant",
+     "content": "试过一版：按文本做进程内 LRU 缓存，压测耗时降了六成。但词库每次热更新后，缓存里还留着旧结论，出现过更新完依旧放行的线上问题，第二天就回滚了。结论是这条路取决于缓存失效能不能跟上词库节奏，当时没有可靠的通知机制。"
+    },
+    {
+     "role": "user",
+     "content": "那就先不做了，别为提速牺牲正确性。"
+    }
+   ],
+   "why": "同样涉及'词库更新后拿到旧结果'的现象，且是已失败回滚的方案；它缓存的是匹配结论，与词表引用不更新这个根因无关，也不含注册表重建的修复事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "批量送审上限调整",
+   "started_ts": 1795113600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "大客户反馈批量送审一次只能 50 条太少，提到 200 会不会有副作用？"
+    },
+    {
+     "role": "assistant",
+     "content": "app/api/review.py 的批量上限只是防误用的护栏，单条处理本来就是异步排队，提到 200 对后端压力可控，改动只有默认值和一个参数校验。"
+    },
+    {
+     "role": "user",
+     "content": "行，发版说明里写一句。"
+    }
+   ],
+   "why": "接口参数默认值调整，与词库、热更新、测试回归完全无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：RulesEngine 实例在初始化时拷贝词表、hot_reload 只替换模块级全局词表而不通知已创建实例，修复是在 engine 模块维护实例注册表 _LIVE_ENGINES 并在热更新后逐个调用 rebuild()。只返回词库数据脏或进程内缓存回滚的会话都不能解释'实例如何感知热更新'。",
+ "annotation_rationale": "查询问的是热更新后已创建实例如何感知词库变化，只有 E1 同时给出根因（实例持副本、热更新只改全局）与修复（实例注册表遍历重建）。d1 是词库数据脏的另一类漏判，d2 是已回滚的进程内缓存尝试，都复现'旧词库'字样但不含修复事实；d3 是无关的接口参数调整。"
+}

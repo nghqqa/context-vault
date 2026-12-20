@@ -1,0 +1,136 @@
+{
+ "task_slug": "pool-exhaustion-conn-leak",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "PostBalance gRPC calls start timing out every morning under load and the logs show pq: sorry, too many clients already, even though Postgres max_connections is 200 and we run 12 pods. Yesterday's deploy didn't touch the DB layer. Where do the connections go and what's the real fix?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Morning DEADLINE_EXCEEDED and a full connection ceiling",
+   "started_ts": 1736908800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "PostBalance has been timing out every morning since Monday — merchants see gRPC DEADLINE_EXCEEDED roughly 06:00-07:30 UTC, then it recovers on its own. The service logs are full of this:\n\npq: sorry, too many clients already\n\nPostgres max_connections is 200 and we run 12 pods, which was fine for months. Yesterday's deploy touched nothing in the DB layer. Where are all the connections going?"
+    },
+    {
+     "role": "assistant",
+     "content": "Morning-only plus a hard connection ceiling says something is holding connections, not that traffic doubled. Let me look at what Postgres sees and what the pods actually hold."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -c \"SELECT state, count(*) FROM pg_stat_activity WHERE datname='harbor' GROUP BY 1;\"\n       state        | count\n--------------------+-------\n active             |    14\n idle               |   183\n idle in transaction|     3\n(3 rows)\n\n$ psql -c \"SHOW max_connections;\"\n max_connections\n-----------------\n 200\n(1 row)\n\n$ kubectl get pods -l app=harbor-ledger | wc -l\n13"
+    },
+    {
+     "role": "assistant",
+     "content": "183 idle connections across 12 pods is far above the steady-state pool footprint, and it grows instead of cycling. A pile-up of idle connections that never returns to the pool means a leak: something acquires a connection and never hands it back. The recon run starts at 06:00, which matches the incident window. Let me read the streaming paths."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"func (s *Store)\" internal/store/db.go\nfunc (s *Store) StreamAccountEntries(ctx context.Context, accountID int64, fn func(Entry) error) error\nfunc (s *Store) EntriesPage(ctx context.Context, accountID string, after EntryCursor, limit int) ([]Entry, EntryCursor, error)\n\n$ sed -n '54,84p' internal/store/db.go\nfunc (s *Store) StreamAccountEntries(ctx context.Context, accountID int64, fn func(Entry) error) error {\n    rows, err := s.db.QueryContext(ctx, streamSQL, accountID)\n    if err != nil {\n        return err\n    }\n    for rows.Next() {\n        var e Entry\n        if err := rows.Scan(&e.ID, &e.AmountMinor, &e.CreatedAt); err != nil {\n            return fmt.Errorf(\"scan entry: %w\", err)\n        }\n        if err := fn(e); err != nil {\n            return err\n        }\n    }\n    return rows.Err()\n}\n\n$ grep -rn \"StreamAccountEntries\" --include=\"*.go\" internal/ | grep -v db.go\ninternal/recon/report.go:78:    err := store.StreamAccountEntries(ctx, acct.ID, collect)"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: StreamAccountEntries in internal/store/db.go leaks a pool connection on its scan-error return — that early return never calls rows.Close(), and database/sql only hands a connection back to the pool when Rows is closed. The 06:00 recon run walks every account through this stream, and a handful of legacy rows still hold pre-minor-unit text amounts that fail the int64 scan, so each morning run leaks one connection per bad row. Pods accumulate leaked connections overnight until Postgres hits 200 and PostBalance starves — that's your pq: sorry, too many clients already. Fix: make the first statement after the query a defer rows.Close() so every return path, including the scan error, releases the connection, and cap the pool in NewStore with db.SetMaxOpenConns(40) plus SetMaxIdleConns(10) so a future leak degrades one job instead of the whole service. Restart the pods to flush what's already leaked; no Postgres config change.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Incident closure evidence",
+   "started_ts": 1737168000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Shipped this morning — how do we show it's actually fixed before I close the incident?"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -c \"SELECT count(*) FROM pg_stat_activity WHERE datname='harbor';\"\n count\n-------\n    61\n(1 row)\n\n$ go test ./internal/store/ -run TestStreamScanError -v\n=== RUN   TestStreamScanError\n--- PASS: TestStreamScanError (0.41s)\n        forces a scan error mid-stream and asserts PoolStats() shows the connection returned\nPASS\nok      internal/store  1.104s\n\n$ kubectl rollout status deploy/harbor-ledger\ndeployment \"harbor-ledger\" successfully rolled out"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: after the rolling restart pg_stat_activity sits at 61 total connections through three consecutive 06:00 recon runs, where the same window leaked to 200 on Monday; the new TestStreamScanError regression forces a scan error mid-stream and asserts the pool stats show the connection returned, so the leak path is guarded; and the morning DEADLINE_EXCEEDED pages stayed silent. max_connections stays untouched at 200.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["defer rows.Close()", "db.SetMaxOpenConns(40)", "scan-error return"],
+   "why": "根因 (scan-error return 路径泄漏连接) 与被采纳的修复 (defer rows.Close() + 连接池上限) 都只在这条消息里, 位于报错与两段排查输出之后"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["pg_stat_activity", "forces a scan error"],
+   "why": "查询问'真正的修法', 这条消息给出修复后的验证证据, 与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Q3: raise max_connections as the fix",
+   "started_ts": 1731628800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Backfill week knocked Postgres over — too many clients already during the merchant backfill. I'll bump max_connections from 100 to 200 in the console. That should hold."
+    },
+    {
+     "role": "assistant",
+     "content": "Bumped to 200 in the parameter group and the backfill got through. Note for the record: this buys headroom, it doesn't account for where connections actually go; flagged in review as a stopgap, to be superseded by real per-service pool budgeting when we can schedule it."
+    }
+   ],
+   "why": "同一报错文案上季度出现过, 且当时的处置就是抬高 max_connections; 词面与查询高度重合, 但它只是容量兜底, 不是本次泄漏的根因或修复"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Evening p99 spikes: Redis lock storms",
+   "started_ts": 1736731200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "PostBalance p99 spikes around 18:00 daily — merchants see slow calls but nothing fails. Same root as the morning timeouts we're chasing?"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli --latency-history | tail -3\n1563 107 42\n1565 98 39\n1568 121 55\n$ redis-cli SLOWLOG GET 3\n1) 1) (integer) 12\n   2) (integer) 1736712002\n   3) (integer) 41234\n   4) 1) \"EVALSHA\"\n      2) \"idem_release\"\n      3) \"1\"\n      4) \"idem:7c01ba\""
+    },
+    {
+     "role": "assistant",
+     "content": "Different subsystem entirely: the evening spike tracks the settlement flush — idempotency.go's release script holds a Lua EVAL while Redis does an AOF rewrite, and callers pile up on the retry backoff. Fix: jittered backoff plus a shorter lock wait so callers fail fast into a re-read instead of queueing. The DB connection pool is untouched by all of this."
+    }
+   ],
+   "why": "症状都落在 PostBalance 的延迟曲线上, 容易混为一谈; 但它定位在 Redis 幂等锁与 AOF 重写, 与连接池泄漏和 too many clients 无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Turning staticcheck on in CI",
+   "started_ts": 1737336000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Can we finally turn on staticcheck in CI? The golangci-lint config has been sitting in a branch since March."
+    },
+    {
+     "role": "assistant",
+     "content": "Enable golangci-lint with staticcheck plus govet on all packages; baseline the existing SA warnings in an ignore list with owner tags and gate only new warnings. Expect roughly 40 legacy findings, mostly in generated code that gets excluded from the lint pass anyway."
+    }
+   ],
+   "why": "同仓库的工程效能工作, 与连接、Postgres、余额读路径均无关"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1: 根因是 internal/store/db.go 的 StreamAccountEntries 在 scan-error return 路径上不调用 rows.Close(), 连接不归还连接池, 06:00 对账作业遇到遗留文本金额行后每个坏行泄漏一条连接, 直到 Postgres 顶到 200; 修复是查询后立刻 defer rows.Close() 并在 NewStore 里 db.SetMaxOpenConns(40)/SetMaxIdleConns(10), 重启 pod 释放已泄漏连接; 以及 E2: pg_stat_activity 稳定在 61、TestStreamScanError 回归通过。只抬高 max_connections (d1) 是上季度的临时容量手段。",
+ "annotation_rationale": "查询复述报错原文与容量线索 (max_connections 200 / 12 pods), 词面最强命中是 d1 的旧容量处置和用户首条消息; 真正的根因消息 (E1) 位于多段工具输出之后, 满足 solution_in_later_message。d2 是相似延迟症状的 Redis 锁问题, d3 是无关工作。delta 事实 (defer rows.Close()、db.SetMaxOpenConns(40)、scan-error return) 不在查询与任何干扰中出现, 可唯一区分金标。"
+}

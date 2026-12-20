@@ -1,0 +1,160 @@
+{
+  "task_slug": "backfill-watermark-rename-plan",
+  "scenario": "superseded_plan",
+  "task_type": "bug_fix",
+  "difficulty": "medium",
+  "difficulty_tags": ["stale_stronger_keyword_match", "solution_in_later_message", "multi_session_evidence"],
+  "query": "For the January fraud backfill do we still replay whole partitions and overwrite the online keys with the 24-hour TTL fallback, or did that plan change after the incident? Also — when a rerun dies halfway through a partition, what happens on resume?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Backfill redesign after the January overwrite incident",
+      "started_ts": 1767916800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The January fraud backfill melted the online keys again — three hours of replaying overwrote live values while scoring was reading them. Platform wants the old full-partition plan retired today. What did we land on?"
+        },
+        {
+          "role": "assistant",
+          "content": "Pulling up the current run_partition and the incident notes before proposing anything."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '36,46p' offline/backfill.py\n    36  def run_partition(view: str, partition: str, rerun_id: str) -> None:\n    37      stage = f\"stg:{view}:{partition}:{rerun_id}\"\n    38      for batch in parquet_io.iter_batches(partition, batch_rows=256_000):\n    39          client.hset(stage, mapping=encode_batch(batch))\n    40      client.rename(stage, live_key(view, partition))\n    41      commit_watermark(view, partition, batch[-1][\"event_ts\"])\n$ git log --oneline -4 offline/backfill.py\nb3f19e2 stage batches, swap with RENAME, track watermark\n9d21c04 incident 4412: stop direct overwrites of live keys\n77aa10b stream row groups instead of full collect"
+        },
+        {
+          "role": "assistant",
+          "content": "New design, replacing the full-replay plan: each rerun writes its batches into a staging key per rerun — stg:{view}:{partition}:{rerun_id} — and only at the end one atomic RENAME swaps the staged hash over the live key, so readers never see a half-written partition. Progress is tracked by a per-partition watermark — the newest event time already swapped — and the old plan (direct overwrite plus the 24-hour TTL safety net) is deprecated as of this week.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "And reruns? The old plan just replayed everything from zero."
+        },
+        {
+          "role": "assistant",
+          "content": "Rerun semantics changed as well — that is the second half of the design, and ops drilled a forced kill this morning. Worth its own thread so the drill notes stay attached to the resume behaviour."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Kill-and-resume drill for reruns",
+      "started_ts": 1768176000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Ops killed a rerun halfway through the dt=2026-01-08 partition on purpose during today's drill — walk me through what happened on resume, step by step."
+        },
+        {
+          "role": "assistant",
+          "content": "Exactly what the design promises: on resume, rows at or below the watermark are skipped, the rerun rewrote only the remaining batches, and the final live key checksums matched a clean single-pass run — reruns are idempotent. Verified across three partitions with forced kills; drill notes are in the runbook.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Add the drill result to the runbook page."
+        },
+        {
+          "role": "assistant",
+          "content": "Runbook updated: the kill-and-resume section now lists the three drilled partitions, the forced-kill timing, and the checksum comparison command so on-call can repeat the drill next quarter without asking around."
+        },
+        {
+          "role": "user",
+          "content": "Good, that closes the incident follow-ups."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["staging key per rerun", "atomic RENAME swaps", "per-partition watermark"],
+      "why": "当前生效的回填方案（按 rerun 写 staging key、结束一次原子 RENAME 交换、per-partition watermark 记录进度、旧方案废弃）只在这条消息里完整给出。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["rows at or below the watermark are skipped", "checksums matched a clean single-pass run", "reruns are idempotent"],
+      "why": "查询问 rerun 半途挂掉后恢复的行为，这条消息给出跳过水位以下的行、校验和与单次运行一致、可幂等重跑的验证结论，与 E1 分属两个会话。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d1",
+      "title": "Original full-partition overwrite plan",
+      "started_ts": 1763424000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Draft the backfill approach for the January fraud window — simplest thing that works."
+        },
+        {
+          "role": "assistant",
+          "content": "Original plan: replay whole Parquet partitions top to bottom and overwrite the online keys in place; a 24-hour TTL on every rewritten key acts as the fallback if a replay goes sideways; when a run fails halfway, rerun the whole partition from zero. This stopgap will be replaced by the redesign once the incident review lands."
+        },
+        {
+          "role": "user",
+          "content": "Fine for January, note it as temporary."
+        }
+      ],
+      "why": "被事故推翻的旧整分区覆写方案；它与查询的关键词几乎逐词对应（replay、whole partitions、overwrite、24-hour TTL fallback、rerun），重合度高于金标，但已被 staged+RENAME+watermark 的新设计取代。"
+    },
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d2",
+      "title": "Backfill OOM on the oversized December partition",
+      "started_ts": 1765152000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The fraud backfill pod died with OOM on dt=2025-12-02 — that partition is 2.1 GB. Job design question, not an incident?"
+        },
+        {
+          "role": "tool",
+          "content": "$ kubectl logs job/backfill-fraud-1202 | tail -4\nMemoryError\nKilled\nexit code 137\n$ python - <<'PY'\nimport pyarrow.parquet as pq\nf = pq.ParquetFile(\"s3://lattice-offline/vendor_clicks/dt=2025-12-02/\")\nprint(\"row groups:\", f.num_row_groups, \"rows:\", f.metadata.num_rows)\nPY\nrow groups: 42 rows: 18304219\n$ kubectl get job backfill-fraud-1202 -o jsonpath='{.spec.template.spec.containers[0].resources}'\n{\"limits\": {\"memory\": \"512Mi\"}, \"requests\": {\"memory\": \"512Mi\"}}"
+        },
+        {
+          "role": "assistant",
+          "content": "Not a swap-design question — the job was reading the whole partition into memory in one collect(). Fix: stream row groups through parquet_io.iter_batches with a 256k-row cap and encode per batch; peak RSS fell under 400 MB, inside the 512Mi limit. Nothing else about the job flow changes."
+        },
+        {
+          "role": "user",
+          "content": "Did the streaming change land before the January redesign?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yes — the row-group streaming fix went in first in December; the staging swap redesign was layered on top of it a month later, so both are in the current build."
+        }
+      ],
+      "why": "同一 backfill 子系统的另一个问题（内存溢出），修复是流式读 row group，与覆写策略、watermark、恢复语义都无关。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Model registry metadata sync moved to daily",
+      "started_ts": 1768780800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The model registry metadata sync moved from hourly to daily — anything on our side that assumed hourly?"
+        },
+        {
+          "role": "assistant",
+          "content": "Only the dashboard freshness note; the feature store reads the registry file directly and never through the sync job. Documented on the registry page, no code change."
+        },
+        {
+          "role": "user",
+          "content": "Great, that closes it out — thanks."
+        }
+      ],
+      "why": "同仓库的无关工作（注册表元数据同步频率调整），与回填方案、覆写、恢复语义完全不相干。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（新方案：每个 rerun 把批次写进自己的 staging key，结束时一次原子 RENAME 交换到 live key，用 per-partition watermark 记录进度，旧的整分区覆写加 24h TTL 方案已废弃）和 E2（恢复语义：水位以下的行被跳过，最终 live key 校验和与单次运行一致，rerun 幂等，经强制 kill 演练验证）。只返回 d1 的旧整分区覆写方案是过时答案。",
+  "annotation_rationale": "查询复述了旧方案的词汇（replay whole partitions、overwrite、24-hour TTL fallback、rerun），d1 与查询的内容词重合数明显高于金标，必须按时间与新设计排除（stale_stronger_keyword_match）。查询的措辞先与 s1 用户描述的事故重合，方案出现在其后的金标消息里（solution_in_later_message）；方案与恢复语义分布在不同会话（multi_session_evidence）。d2 是同子系统的 OOM 问题，d3 是注册表同步的无关工作。关键事实（staging key per rerun、atomic RENAME swaps、watermark 跳行语义）未出现在查询与任何干扰会话中。"
+}

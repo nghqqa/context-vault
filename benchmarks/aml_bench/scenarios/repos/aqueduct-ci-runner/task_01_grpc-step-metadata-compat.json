@@ -1,0 +1,140 @@
+{
+ "task_slug": "grpc-step-metadata-compat",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "Product wants the dashboard to group log lines by the pipeline step that produced them, but a large slice of our installs still run dashboard builds compiled from the pre-0.9 contract, and those only understand the old flat watch stream. Before I touch proto/aqueduct.proto: how do we expose per-step metadata over gRPC without cutting those installs off, and what decides which shape a client receives?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Step metadata on the watch stream without breaking old dashboards",
+   "started_ts": 1736256000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The dashboard squad filed the headline item for the v0.10 cycle: the job view should render log lines grouped by the step that produced them. Today the watch stream gives them nothing to group on — LogChunk carries only job_id, seq, data and emitted_at. Hard constraint from support: a big slice of customers still run dashboard builds generated from the pre-0.9 contract, and those installs must keep working untouched, no forced upgrade. How do we put step metadata on the wire without cutting them off, and what decides which shape a client receives?"
+    },
+    {
+     "role": "assistant",
+     "content": "Before proposing any wire change I want the exact contract and the emission path — let me read the proto and the server code that publishes chunks."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '12,52p' proto/aqueduct.proto\nsyntax = \"proto3\";\npackage aqueduct.v1;\n\nmessage LogChunk {\n  string job_id = 1;\n  uint64 seq = 2;\n  bytes data = 3;\n  google.protobuf.Timestamp emitted_at = 4;\n}\n\nmessage WatchRequest {\n  string job_filter = 1;\n}\n\nmessage JobEvent {\n  oneof event {\n    JobStatus status = 1;\n    LogChunk chunk = 2;\n  }\n}\n\nservice JobWatch {\n  rpc WatchJobs(WatchRequest) returns (stream JobEvent);\n}\n\n$ grep -n \"LogChunk{\" api/grpcserver.go\napi/grpcserver.go:214:  chunk := &aqueductv1.LogChunk{JobId: jc.JobID, Seq: jc.Seq, Data: jc.Payload, EmittedAt: timestamppb.New(jc.Emitted)}\napi/grpcserver.go:228:  return pollBackfill(ctx, stream, req.JobFilter) // late joiners replay history from the log store"
+    },
+    {
+     "role": "assistant",
+     "content": "Extend, don't fork. Add two optional fields at the end of LogChunk — step_id (5) and attempt (6) — and leave fields 1-4 untouched, so decoding stays wire-compatible; stubs generated from the old proto simply drop unknown fields on the floor. Old dashboards are not plain stub consumers though, they feature-gate, so also add client_version (3) to WatchRequest and emit fields 5/6 only when WatchRequest.client_version >= 0.10; senders that omit it keep today's flat LogChunk stream byte-for-byte. Late joiners on old builds lose nothing because pollBackfill still replays full history from the log store. Fields 5 and 6 are free — the reserved-numbers ledger in the proto header shows 11-15 burned, nothing below 10.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Byte-for-byte for old builds is the part support will hold us to."
+    },
+    {
+     "role": "assistant",
+     "content": "That is exactly what the version gate buys: the wire only changes for clients that declare themselves, and absence of the field means legacy behavior, not an error."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Compat matrix before the v0.10.0 tag",
+   "started_ts": 1736515200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before we tag v0.10.0 I want proof in both directions — an old dashboard build and the new one — plus the REST transcoder the status page goes through."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./api/... -run TestWatch -v\n=== RUN TestWatchCompatMatrix\n=== RUN TestWatchCompatMatrix/legacy_stub_without_client_version\n=== RUN TestWatchCompatMatrix/legacy_stub_replays_full_history\n=== RUN TestWatchCompatMatrix/new_stub_receives_step_and_attempt\n=== RUN TestWatchCompatMatrix/rest_transcoder_keeps_old_shape\n--- PASS: TestWatchCompatMatrix (2.41s)\nok github.com/aqueduct/ci-runner/api 6.9s\n\n$ buf breaking proto/aqueduct.proto --against '.git#branch=main'\nNo breaking changes detected against main."
+    },
+    {
+     "role": "assistant",
+     "content": "Verified end to end: a stub generated from the 0.9 proto decodes the new stream with unknown fields ignored and renders bytes identical to today's output; a stub from the updated contract receives step_id and attempt and groups them correctly; the REST transcoder proxies the same messages so legacy clients keep the old JSON shape, and buf breaking reports no incompatibilities against main. Safe to tag v0.10.0.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["step_id (5) and attempt (6)", "client_version >= 0.10", "flat LogChunk stream"],
+   "why": "被采纳的兼容方案只在这条消息里完整给出：在 LogChunk 末尾追加两个字段、给 WatchRequest 增加 client_version 并按 >= 0.10 门控、旧客户端保持字节级不变。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["unknown fields ignored", "buf breaking reports no incompatibilities"],
+   "why": "查询问哪种形状给哪种客户端，这条消息给出双向兼容矩阵与 wire 兼容验证结论，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Agents crash calling the new CancelJob RPC",
+   "started_ts": 1734988800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After v0.9 shipped, field agents on v0.8 die the moment someone presses cancel: they get RpcError code 12 UNIMPLEMENTED on aqueduct.v1.JobControl/CancelJob, and the agent process exits. The dashboard shows the button because the runner advertises the method."
+    },
+    {
+     "role": "tool",
+     "content": "$ journalctl -u aqueduct-agent --since '2h ago' | grep -m3 -i unimplemented\nagent: rpc error: code = Unimplemented desc = unknown service aqueduct.v1.JobControl\nagent: control stream closed: rpc error: code = Unimplemented\nagent: supervisor: restart 3/5 backoff 8s"
+    },
+    {
+     "role": "assistant",
+     "content": "Compat gap on the control path, unrelated to the watch stream. Fix: AgentHello already round-trips at connect, so it now carries supported_features; the runner lists the methods it serves there, and agents only render or call cancel when 'cancel' appears in that list. Old servers answering newer agents degrade gracefully, and the wire stays additive."
+    }
+   ],
+   "why": "同为 gRPC 兼容性话题（新能力对旧客户端），但讲的是控制 RPC 的能力探测，与 watch 流上的 step 元数据及版本门控无关，不含任何金标关键事实。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Text prefixes in the payload — reverted",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While waiting on the proper design I patched the emitter to prefix every line with [step:build] style text and let the dashboard parse it back out. Two dashboards now render garbage and stored log offsets shifted, so pagination is off."
+    },
+    {
+     "role": "tool",
+     "content": "$ tail -c 400 /var/log/aqueduct/jobs/4819/build.log\n[step:build] $ go vet ./...\n\\x1b[0m[step:build] 4 issues in 3 files\n[step:compile] # github.com/aqueduct/ci-runner/executor\n$ grep -c 'step:' /var/log/aqueduct/jobs/4819/build.log\n1188"
+    },
+    {
+     "role": "assistant",
+     "content": "That shortcut cannot work: the prefix corrupts the byte stream that seq offsets point into, ANSI reset codes land mid-prefix, and legacy dashboards print the tag verbatim because they never parse it. Reverted the patch; metadata has to ride in structured fields, not inside data."
+    }
+   ],
+   "why": "失败尝试（把 step 标记塞进字节流）与本任务同域且词面相近（step、dashboard、log），但已被回滚；返回它会误导成带内标记而非结构化字段加版本门控。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Log segment compression level tuning",
+   "started_ts": 1734384000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After the parallel-steps rollout, upload traffic from runners doubled: executor/logsink.go gzip-compresses every 64 KiB segment at the default level and the runners are bandwidth-bound on the log path."
+    },
+    {
+     "role": "assistant",
+     "content": "For interactive tailing that is overkill: keep live segments at gzip.BestSpeed and recompress at level 6 only when a job finalizes into cold storage. Expect roughly double the throughput on the live path; sizes in cold storage stay unchanged."
+    }
+   ],
+   "why": "同一仓库的无关工作（日志压缩档位），与 gRPC 契约、step 元数据或客户端兼容毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（在 LogChunk 末尾追加 step_id (5) 与 attempt (6)，给 WatchRequest 增加 client_version (3)，仅当 WatchRequest.client_version >= 0.10 时才发送新字段，旧客户端继续收到 flat LogChunk stream、字节不变）和 E2（验证：0.9 stub 解码时 unknown fields ignored 且输出字节不变，buf breaking reports no incompatibilities）。d2 的文本前缀方案是已回滚的失败尝试，d1 的能力探测是另一个问题，都不能作为答案。",
+ "annotation_rationale": "查询描述需求与旧客户端约束但不含任何方案细节，词面最强的是 s1 开头的需求描述与 d2 的失败尝试；真正的兼容方案 E1 出现在读码之后。d1 是另一类 gRPC 兼容问题（控制 RPC 能力探测），d3 是无关的日志压缩调优。金标关键事实（client_version >= 0.10、step_id (5) and attempt (6)、unknown fields ignored、buf breaking reports no incompatibilities）未出现在查询与任何干扰中，可唯一区分金标。"
+}

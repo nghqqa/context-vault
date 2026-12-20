@@ -1,0 +1,19 @@
+{
+  "repo_id": "ferry-shipment-tracker",
+  "language": "en",
+  "domain": "Parcel shipment tracking platform: vehicle GPS ping ingestion, PostGIS geofencing with enter/exit events, and a live dispatch map for the operations team",
+  "stack": ["TypeScript 5", "Node 20", "PostgreSQL 16 + PostGIS 3.4", "React 18", "Vitest"],
+  "layout": {
+    "src/ingest/ping-ingestor.ts": "HTTP batch endpoint that validates vehicle GPS pings and writes them to PostGIS",
+    "src/ingest/reorder-buffer.ts": "per-device out-of-order ping buffer that holds rows until a time watermark before persistence",
+    "src/geofence/event-emitter.ts": "computes fence enter/exit transitions per vehicle and emits them to internal consumers",
+    "src/geofence/polygon-store.ts": "loads customer geofence polygons from PostGIS and exposes point-in-fence lookups",
+    "src/tracker/eta.ts": "server-side ETA computation from the latest vehicle ping to the drop-off stop",
+    "src/api/webhooks.ts": "outbound delivery of geofence events to customer portal webhook endpoints",
+    "src/api/http-client.ts": "shared keep-alive undici agent used by every outbound HTTP call",
+    "scripts/import-fences.ts": "nightly import of customer-supplied fence polygons into PostGIS",
+    "web/src/map/TrailOverlay.tsx": "React polyline overlay that draws each vehicle's recent trail on the dispatch map",
+    "web/src/map/RouteCard.tsx": "dashboard card per shipment with status pill and live ETA chip"
+  },
+  "conventions": "Everything is strict TypeScript ESM on Node 20; eslint and tsc run in CI and every bug fix ships with a Vitest regression case beside the module it covers. Schema changes go through numbered SQL migrations and fence polygons are never hand-edited - they only change via scripts/import-fences.ts. Frontend fixes ride the weekly dispatch-web release train, and each incident ends with a short write-up linked from the on-call handoff doc."
+}

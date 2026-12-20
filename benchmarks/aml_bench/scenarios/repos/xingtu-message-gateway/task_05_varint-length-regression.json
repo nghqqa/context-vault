@@ -1,0 +1,102 @@
+{
+ "task_slug": "varint-length-regression",
+ "scenario": "unit_test_regression",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["solution_in_later_message", "multiple_candidates_one_verified", "tool_log_buried"],
+ "query": "新加的大报文用例 ProtobufFrameDecoderTest.handlesMultiByteVarintLength 在 CI 上必红，300 字节的帧只切出 172，之前整套解码用例一直是绿的。是产品代码的问题还是用例写错了？定位之后要补哪些边界用例防止再犯？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "CI 新用例必红排查",
+   "started_ts": 1763337600000,
+   "messages": [
+    {"role": "user", "content": "昨晚合进去一个大报文解码用例 handlesMultiByteVarintLength，今天 CI 一跑就红：300 字节的帧只切出 172。之前整套解码用例都是绿的。值班还问会不会影响现网发大报文的设备，我说查清楚再回复他们。你查一下是产品代码的问题还是用例写错了，定位完把边界用例补上，别下次再红。"},
+    {"role": "assistant", "content": "先看 CI 完整输出与用例本身，确认是确定性失败还是偶发，再决定往哪个方向查。重点看三样：失败数值的特征、用例的数据构造方式、解码器读长度的实现。"},
+    {"role": "user", "content": "好，CI 的原始日志我刚才也在群里转你了，一起看。值班那边我先回复了：现网只有批量配置下发走大帧，等修复确认后再给他们准话。"},
+    {"role": "tool", "content": "$ mvn -pl gateway-server test -Dtest=ProtobufFrameDecoderTest\n[INFO] Tests run: 7, Failures: 1, Errors: 0, Skipped: 0\n[ERROR] ProtobufFrameDecoderTest.handlesMultiByteVarintLength:129\n[ERROR]   expected: <300> but was: <172>\n[INFO] BUILD FAILURE\n[WARN]  RerunTCLazy: rerun 3 times, failed 3/3 (deterministic)\n$ curl -s ci.internal/jobs/gateway-nightly/4471/summary\n用例总数 7，失败 1；失败用例连续三轮复跑均失败，判定为确定性失败；失败帧参数：声明帧长 300、实测切出 172、载荷 300 字节。"},
+    {"role": "tool", "content": "$ sed -n '96,124p' gateway-server/src/test/java/com/xingtu/gateway/codec/ProtobufFrameDecoderTest.java\n  @Test\n  void handlesMultiByteVarintLength() {\n    byte[] payload = fakeTelemetry(300);\n    ByteBuf in = Unpooled.buffer();\n    writeVarint(in, payload.length);   // 300 -> 0xAC 0x02\n    in.writeBytes(payload);\n    EmbeddedChannel ch = new EmbeddedChannel(new ProtobufFrameDecoder(65536));\n    ch.writeInbound(in);\n    ByteBuf frame = ch.readInbound();\n    assertEquals(300, frame.readableBytes());\n  }"},
+    {"role": "assistant", "content": "用例自身是独立 channel，数据也是确定性构造的；为排除用例间互相污染的可能，单独跑这一个用例看看。"},
+    {"role": "tool", "content": "$ mvn -pl gateway-server test -Dtest='ProtobufFrameDecoderTest#handlesMultiByteVarintLength' -DforkCount=1\n[INFO] Tests run: 1, Failures: 1, Errors: 0\n[ERROR]   expected: <300> but was: <172>\n[INFO] BUILD FAILURE"},
+    {"role": "assistant", "content": "单独跑也红，且稳定是 172/300，不是偶发也不是并行污染。172 和 300 对不上，说明解码器对长度字段的理解跟用例的编码方式不一致。协议文档里帧头长度写的是变长整数，去对照实现核一遍。"},
+    {"role": "tool", "content": "$ sed -n '58,84p' gateway-server/src/main/java/com/xingtu/gateway/codec/ProtobufFrameDecoder.java\n  @Override\n  protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {\n    if (in.readableBytes() < 1) return;\n    int len = in.readUnsignedByte();      // 只读一个字节\n    if (len > maxFrameLength) {\n      throw new FrameTooLargeException(len);\n    }\n    if (in.readableBytes() < len) return; // 10-30 修复半包残留时加的保护\n    out.add(in.readRetainedSlice(len));\n  }"},
+    {"role": "assistant", "evidence_id": "E1", "content": "根因：帧头长度字段是 varint，载荷超过 127 字节时要用两个字节——300 编码为 0xAC 0x02；解码器却只按单个 unsigned byte 读，把 300 读成 172，按 172 切片得到短帧，断言失败。用例没有写错，它替我们抓到了历史遗留：现网回放流量里帧长从没跨过 127，老用例一直绿。修复：长度按 varint 规范逐字节解析，每字节低 7 位、最高位为 0 停止，最多读 4 字节；解析结果超过帧上限直接抛 FrameTooLargeException。解析循环里每一步都判可读，残帧等下一轮，不会再误切。这次的结论我同步给协议组，帧头长度的编码规范要写清楚，别再靠猜。"},
+    {"role": "user", "content": "难怪之前一直绿——回放流量里根本没大帧。这个坑是不是所有用变长长度的地方都有？"},
+    {"role": "assistant", "content": "对。上行遥测和下行配置拉取共用同一套帧头解析，这次抽成公共工具方法，改一处全局生效；顺带把单帧上限从隐式常量挪到配置里显式声明，避免再靠约定。"},
+    {"role": "user", "content": "抽公共方法会不会影响别的调用方？"},
+    {"role": "assistant", "content": "调用方只有两处，方法签名不变，编译期就能确认；两处的单测都会跟着跑，风险可控。"},
+    {"role": "user", "content": "照这个修，边界补齐。"},
+    {"role": "tool", "content": "$ git diff -- gateway-server/src/main/java/com/xingtu/gateway/codec/ProtobufFrameDecoder.java\n+    int len = 0;\n+    for (int i = 0; i < 4; i++) {\n+      if (!in.isReadable()) return;\n+      byte b = in.readByte();\n+      len |= (b & 0x7F) << (7 * i);\n+      if ((b & 0x80) == 0) {\n+        if (len > maxFrameLength) throw new FrameTooLargeException(len);\n+        if (in.readableBytes() < len) return;\n+        out.add(in.readRetainedSlice(len));\n+        return;\n+      }\n+    }\n+    throw new CorruptedFrameException(\"varint length exceeds 4 bytes\");"},
+    {"role": "user", "content": "合之前先在测试环境回放一批真实流量。"},
+    {"role": "assistant", "content": "回放了最近两天的镜像流量，共 140 万帧，解码结果与改造前逐一比对一致，耗时持平；大帧集中在批量配置下发场景，正好覆盖到。回放通过再合，CI 里我加了一个失败即阻断的钩子。"},
+    {"role": "user", "content": "回放报告也贴群里一份。"},
+    {"role": "assistant", "content": "已贴，值班看过大帧场景无回归，可以封版。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "边界用例补齐与复测",
+   "started_ts": 1763510400000,
+   "messages": [
+    {"role": "user", "content": "边界用例补一下，CI 别再红第二次；补完把结论同步到群里。"},
+    {"role": "assistant", "evidence_id": "E2", "content": "补齐了四个边界帧长：127、128、16383、16384，覆盖单字节与两字节 varint 的临界切换；另加一个长度字段声明超限的负向用例，确认抛 FrameTooLargeException。ProtobufFrameDecoderTest 现在 11 个用例全绿，CI 连续两轮通过。复测单同步归档到复盘目录，群里的结论同步也发了，值班和协议组各一份。"},
+    {"role": "user", "content": "复测单给我留一份，下周复盘用，重点标出边界值的选取依据。"},
+    {"role": "assistant", "content": "已留：里面有修复前后对比、四个边界帧的抓包样例，还有回放流量帧长分布统计——127 字节以下占 99.7%，这也解释了老用例为什么一直没暴露。"},
+    {"role": "user", "content": "负向用例的超限值选了多少？"},
+    {"role": "assistant", "content": "选了 100000，远超配置上限 65536，专门验证超限分支真的会抛异常，而不是被静默吞掉。"},
+    {"role": "user", "content": "好，把 varint 长度这段写进协议说明。"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "先用例隔离的尝试",
+   "started_ts": 1763424000000,
+   "messages": [
+    {"role": "user", "content": "我先猜是 ProtobufFrameDecoderTest 用例间污染，加了 @ResourceLock，又把 channel 改成每用例独立，CI 上还是 172/300。改动我先撤了，别留着干扰排查。"},
+    {"role": "assistant", "content": "复现是确定性的，隔离手段治不了它，这个假设放弃，改动回滚，别搅扰真正的排查。隔离配置先留着，对别的用例有用，但确实与这次失败无关。"},
+    {"role": "user", "content": "那下一步从哪儿查？"},
+    {"role": "assistant", "content": "从失败数值入手，172 和 300 的差值不是随机数，八成是编码或解析错位，顺着这条线走。"}
+   ],
+   "why": "同一次失败下的另一个候选解释与尝试, 已放弃回滚; 与金标共享用例名与 172/300 现象, 但不含 varint 根因"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "十月底的越界旧案",
+   "started_ts": 1761782400000,
+   "messages": [
+    {"role": "user", "content": "上个月解码器也报过一次 IndexOutOfBoundsException，跟这次是同一个坑吗？"},
+    {"role": "assistant", "content": "不是。那次是半包残留：断连时累积缓冲里只剩半帧，旧代码把残包当完整帧切片导致越界。修的是切片前的可读长度保护，跟长度字段的解析方式无关，当时的回归用例还在测试集里。"},
+    {"role": "assistant", "content": "是对的，问题出在拿残包当整帧切；这次是长度本身就错位，现象不同，别混在一起看。"},
+    {"role": "user", "content": "这次的修复会不会把你们当时的保护冲掉？"},
+    {"role": "assistant", "content": "不会，那次加的可读长度检查这次原样保留，两个修复是叠加关系，互不影响。当时的回归用例记得带上，正好这次一起跑。"}
+   ],
+   "why": "同一解码器、同为帧边界问题的历史故障, 但根因是半包残帧处理, 容易与长度字段解析混淆"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "证书轮换演练准备",
+   "started_ts": 1763769600000,
+   "messages": [
+    {"role": "user", "content": "下月要做接入层证书轮换演练，网关侧要准备什么？"},
+    {"role": "assistant", "content": "把 NettyAccessServer 的 SslContext 改成支持证书文件热加载，演练当天换密钥后触发 reload 即可，不断连接。"},
+    {"role": "user", "content": "演练需要通知设备侧配合吗？"},
+    {"role": "assistant", "content": "不用，热加载对设备透明，提前把新证书同步到部署目录就行。"}
+   ],
+   "why": "同一仓库的无关工作 (证书轮换演练), 与解码回归无关"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["0xAC 0x02", "每字节低 7 位", "FrameTooLargeException"], "why": "根因 (单字节读长度导致 300 读成 172) 与修复 (varint 多字节解析) 只在这条消息给出"},
+  {"evidence_id": "E2", "key_facts": ["127、128、16383、16384", "CI 连续两轮通过"], "why": "查询问补哪些边界用例防再犯, 边界清单与验证结果在这条消息"}
+ ],
+ "expected_evidence": "正确检索必须返回 E1（根因：帧头长度是 varint，300 编码为 0xAC 0x02，解码器只按单字节读、把 300 读成 172 导致短帧断言失败；修复：按 varint 逐字节解析，每字节低 7 位、最高位为 0 停止，超限抛 FrameTooLargeException）和 E2（补齐 127、128、16383、16384 四个边界与超限负向用例，CI 连续两轮通过）。只返回 d1 的隔离尝试或 d2 的半包旧案都不算答对。",
+ "annotation_rationale": "查询复述了用例名与 172/300 现象，词面命中的是报错与 d1 的隔离尝试；真正的根因藏在四段工具输出之后，E1 在两次失败排查（单跑复现、排除并行污染）之后才给出结论，方案晚于现象。d1 是已放弃的候选解释，d2 是同模块同异常类型的半包旧案，d3 是无关工作。金标消息含验证性表述（CI 连续两轮通过）且与 d1 共享用例名与现象词，满足多候选一验证；含金标会话的工具输出远大于金标篇幅，满足日志掩埋。"
+}
