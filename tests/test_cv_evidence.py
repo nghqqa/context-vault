@@ -429,3 +429,24 @@ def test_strategy_resolution_prefers_explicit_argument_then_env(monkeypatch):
         aml_adapter.resolve_strategy("fast")
     with pytest.raises(ValueError, match="strategy"):
         aml_adapter.TenantRouter(tempfile.mkdtemp(prefix="cv_strategy_"), strategy="turbo")
+
+
+def test_short_narrative_neighbours_are_kept_whole_under_budget(ad):
+    """预算均分的回归测试: 用户提问作锚、后面跟着一条长日志和三条短结论时, 结论必须整句带回。
+    此前相邻预算 (512) 在各块之间均分, 长日志吃掉自己那一份, 而带着根因 / 修复 / 验证的结论句各只分到
+    ~85 token 被截成半句 — dev 上完整证据率因此从 98.2 掉到 77.0, 而条目离单条上限还差一半。"""
+    long_log = "$ pytest tests/test_ingest_roundtrip.py -q\n" + "\n".join(_filler(160))
+    ad.add([
+        {"role": "user", "timestamp": T0, "content": "IngestWorker 为什么在转义路径上丢数据？"},
+        {"role": "tool", "timestamp": T0 + MIN, "content": long_log},
+        {"role": "assistant", "timestamp": T0 + 2 * MIN, "content": "根因是 IngestWorker 的路径拆分没有先做 unescape。"},
+        {"role": "assistant", "timestamp": T0 + 3 * MIN, "content": "修复：IngestWorker.parse 先按段拆分再逐段 unescape。"},
+        {"role": "tool", "timestamp": T0 + 4 * MIN, "content": "$ pytest tests/test_ingest_roundtrip.py -q\n1 passed in 0.04s"},
+        {"role": "assistant", "timestamp": T0 + 5 * MIN, "content": "验证通过：test_ingest_roundtrip passed。"},
+    ], session_id="s1", extract_memory=False)
+    top = ad.search("IngestWorker", top_k=100, include_memories=False)["results"][0]
+    for needle in ("根因是 IngestWorker 的路径拆分没有先做 unescape。",
+                   "修复：IngestWorker.parse 先按段拆分再逐段 unescape。", "验证通过：test_ingest_roundtrip passed。"):
+        assert needle in top["content"], "结论句必须整句带回, 不能参与预算均分"
+    assert R.estimate_tokens(top["content"]) <= 1024 + 16, "单条证据的总预算仍是硬上限"
+    assert top["metadata"]["truncated"] is True and "… " in top["content"] or "…" in top["content"]

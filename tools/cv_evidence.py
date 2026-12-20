@@ -31,6 +31,7 @@ __all__ = ["EvidenceConfig", "search_evidence", "fit_text", "collapse_repeats", 
 RRF_K = 60                    # 记忆票与词法位次做 RRF 融合的常数
 MEMORY_VOTE_WEIGHT = 0.5      # 记忆路权重: 只能「抬」词法候选, 不足以单独把一条消息顶到最前
 MIN_CONTEXT_TOKENS = 16       # 相邻块分到的预算低于此值就整块不带 (带半句话没有意义)
+NARRATIVE_WHOLE_TOKENS = 256  # 不超过这个长度的 user / assistant 相邻块整块带入, 不参与预算均分
 MAX_WINDOWS = 3               # 一条长消息最多取几个区间
 FIRST_WINDOW_SHARE = 0.6      # 首个区间最多占单条预算的比例 (其余留给未覆盖的查询词)
 ELLIPSIS = "…"
@@ -465,24 +466,40 @@ def _render(view: _SnapshotView, anchor: int, blocks: list, cfg: EvidenceConfig,
     if ctx:
         # 上下文分配顺序: assistant 结论 → tool 回显 → 用户提问; 同类按离锚点的距离
         order = sorted(ctx, key=lambda i: ({"assistant": 0, "tool": 1}.get(view.roles[i], 2), abs(i - anchor)))
-        if not item_budget and not cfg.context_budget:
+        room = (item_budget - a_tokens) if item_budget else None          # 单条证据预算里还剩多少 (硬上限)
+        soft = cfg.context_budget or 0                                     # 相邻上下文预算 (起始值)
+        if room is None and not soft:
             remaining = None                      # 两级预算都不限: 相邻块整块带入
-        elif item_budget:
-            remaining = max(0, min(cfg.context_budget or item_budget, item_budget - a_tokens))
+        elif room is not None:
+            remaining = max(0, min(soft, room) if soft else room)
         else:
-            remaining = cfg.context_budget
+            remaining = soft
         pending = [i for i in order
                    if not cfg.min_tokens or R.estimate_tokens(R.message_text(view.conv[i])) >= cfg.min_tokens]
         for n, i in enumerate(pending):
-            if remaining is not None and remaining < MIN_CONTEXT_TOKENS:
-                break
-            share = None if remaining is None else remaining // (len(pending) - n)
-            body, sp, tr = fit_text(R.message_text(view.conv[i]), share, profile)
+            text_i = R.message_text(view.conv[i])
+            need = R.estimate_tokens(text_i)
+            narrative = view.roles[i] in ("user", "assistant")
+            # 短的叙述块 (结论 / 根因 / 提问) 整块带入: 它们才是证据本身, 可以超出相邻预算, 只受单条证据
+            # 总预算约束。均分相邻预算会让长工具输出吃掉自己那一份, 而带着关键事实的结论句被截成半句
+            # (第二阶段实测: 均分时 dev 完整证据率 98.2 → 77.0, 而出问题的条目离单条上限还差一半)。
+            whole = narrative and need <= NARRATIVE_WHOLE_TOKENS and (room is None or need <= room)
+            if whole:
+                share = need if remaining is not None else None
+            elif remaining is None:
+                share = None
+            else:
+                if remaining < MIN_CONTEXT_TOKENS:
+                    break
+                share = remaining // (len(pending) - n)
+            body, sp, tr = fit_text(text_i, share, profile)
             if not body.strip():
                 continue
             cost = R.estimate_tokens(body)
             if remaining is not None:
                 remaining = max(0, remaining - cost)
+            if room is not None:
+                room = max(0, room - cost)
             pieces[i] = body
             spans[str(i)] = sp
             truncated = truncated or tr
