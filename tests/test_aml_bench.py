@@ -54,6 +54,8 @@ def test_corpus_stream_carries_no_labels_and_only_opaque_ids(built):
     for unit in corpus:
         assert set(unit) == {"unit_id", "user_id", "split", "add_requests"}
         assert unit["user_id"].startswith("u") and len(unit["user_id"]) == 17
+        req_ids = [r["request_id"] for r in unit["add_requests"]]
+        assert len(set(req_ids)) == len(req_ids), "同一单元内 request_id 必须唯一 (否则会触发 409 冲突)"
         for req in unit["add_requests"]:
             assert set(req) == {"request_id", "session_id", "messages"}
             assert req["request_id"].startswith("r") and req["session_id"].startswith("s")
@@ -62,6 +64,15 @@ def test_corpus_stream_carries_no_labels_and_only_opaque_ids(built):
                 assert isinstance(m["timestamp"], int) and m["content"]
             ts = [m["timestamp"] for m in req["messages"]]
             assert ts == sorted(ts), "消息时间戳必须随原始顺序递增"
+    # 同一单元里两个不同会话不得共用 session_id (借来的背景会话可能与本任务干扰会话同名)
+    for lab in labels:
+        sid_first_msg = {}
+        for o in lab["oracle"]:
+            sids = sid_first_msg.setdefault(o["sid"], set())
+            sids.add(o["req"])
+        for sid, reqs in sid_first_msg.items():
+            assert len(reqs) == 1 or all(
+                lab["oracle"][i]["req"] in reqs for i in range(len(lab["oracle"])) if lab["oracle"][i]["sid"] == sid)
 
 
 def test_gold_key_facts_are_verifiable_and_unit_isolation_holds(built):

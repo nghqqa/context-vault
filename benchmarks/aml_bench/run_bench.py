@@ -298,8 +298,10 @@ def run_units(system, units, variant, top_k, *, http=False, disk_path_fn=None) -
             status, res = (system.add(corpus_unit["user_id"], req) if http else (200, system.add(req)))
             add_lat.append((time.perf_counter() - t0) * 1000.0)
             if status != 200:
-                add_err += 1
-            elif isinstance(res, dict) and res.get("snapshot_id"):
+                # Add 失败会让该单元的评测结果失真 (证据缺失), 立即中止而不是静默继续
+                raise RuntimeError(f"{variant}: Add 失败 HTTP {status} unit={corpus_unit['unit_id']} "
+                                   f"request={req['request_id']}: {str(res)[:200]}")
+            if isinstance(res, dict) and res.get("snapshot_id"):
                 snap_of_req[i] = res["snapshot_id"]
         t0 = time.perf_counter()
         if http:

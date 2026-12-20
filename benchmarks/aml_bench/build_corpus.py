@@ -189,12 +189,16 @@ def build_unit(task: dict, repo: dict, level: int, split: str, default_level: in
         s["ts"] = session_ts(s["session"], i)
         s["order"] = i
     sessions.sort(key=lambda s: (s["ts"], s["order"]))   # 按时间交织: 干扰不占据固定的位置
+    for i, s in enumerate(sessions):
+        # 会话标识按"单元内的出现序号"哈希: 借来的背景会话与本任务的干扰会话可能同名 (都叫 d1),
+        # 同名会让两个不同 payload 的 Add 请求拿到相同 request_id → 409 冲突
+        s["sid"] = "s" + _h("sess", unit_hash, i)[:12]
 
     add_requests, oracle = [], []
     gold_by_evidence = defaultdict(list)
     misleading = []
     for sess in sessions:
-        sid = "s" + _h("sess", unit_hash, sess["session"].get("session_id"))[:12]
+        sid = sess["sid"]
         messages = [m for _i, m in iter_messages(sess["session"])]
         # 消息时间戳: 会话起点 + 累计间隔 (tool 回显间隔短), 由种子决定
         ts_cursor = sess["ts"]
@@ -223,10 +227,12 @@ def build_unit(task: dict, repo: dict, level: int, split: str, default_level: in
             offset += len(chunk)
 
     for m in task.get("misleading_evidence") or []:
-        by_sid = next((s for s in sessions if s["session"].get("session_id") == m.get("session_id")), None)
-        if by_sid is None:
+        # 只在本任务自己的会话里找 (借来的背景会话可能同名)
+        own = next((s for s in sessions if s["session"].get("session_id") == m.get("session_id")
+                    and s["origin"] != "background"), None)
+        if own is None:
             continue
-        sid = "s" + _h("sess", unit_hash, by_sid["session"].get("session_id"))[:12]
+        sid = own["sid"]
         for mi in m.get("message_indexes") or []:
             ev = next((o["ev"] for o in oracle if o["sid"] == sid and o["msg"] == mi), None)
             if ev is not None:
