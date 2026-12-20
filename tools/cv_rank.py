@@ -814,15 +814,16 @@ class ColdRanker:
     def _sid_of(self, ord_: int) -> str:
         return self._sids[ord_]
 
-    def _block_role(self, sid: str, bidx: int) -> str:
+    def _block_meta(self, sid: str, bidx: int) -> tuple:
+        """(role, ts) — 与热索引 VaultIndex.context 的 block_meta 同契约 (冷热结果字段对齐)。"""
         for i, s in enumerate(self._sids):
             if s == sid:
                 try:
                     b = self.envs[i]["conversation"][bidx]
-                    return b.get("role") or b["type"]
+                    return b.get("role") or b["type"], str(b.get("ts") or "")
                 except (IndexError, KeyError, TypeError):
-                    return "text"
-        return "text"
+                    return "text", ""
+        return "text", ""
 
     def _sort3(self, triples: list) -> list:
         triples.sort(key=lambda t: t[1])
@@ -901,7 +902,7 @@ class ColdRanker:
                                   self.half_life if use_decay else 0.0,
                                   decay=use_decay, decay_floor=d_floor)
         for r in results:
-            r["role"] = self._block_role(r["sid"], r["block"])
+            r["role"], r["ts"] = self._block_meta(r["sid"], r["block"])
             if not r["versions"]:
                 r["versions"] = self._chain_sizes.get(self._root_of(r["sid"]), 1)
         return {"query": self.query, "terms": self.terms, "total": len(ranked),

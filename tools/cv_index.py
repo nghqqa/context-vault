@@ -970,15 +970,16 @@ class VaultIndex:
         def meta_row(s):
             return meta.get(s) or {}
 
-        def block_role(sid, bidx):
+        def block_meta(sid, bidx):
+            """(role, ts): ts 为块内真实事件时间 (AML 等来源带 timestamp 时存在), 供调用方回溯 created_at。"""
             env = self.load_env(sid)
             if env is None:
-                return "text"
+                return "text", ""
             try:
                 b = env["conversation"][bidx]
-                return b.get("role") or b["type"]
+                return b.get("role") or b["type"], str(b.get("ts") or "")
             except (IndexError, KeyError, TypeError):
-                return "text"
+                return "text", ""
 
         d_floor = query_decay_floor(terms)
         results = context_results(ranked, limit, lambda d: doc_sid[d],
@@ -988,7 +989,7 @@ class VaultIndex:
                                   self.half_life if decay else 0.0,
                                   decay=decay, decay_floor=d_floor)
         for r in results:
-            r["role"] = block_role(r["sid"], r["block"])
+            r["role"], r["ts"] = block_meta(r["sid"], r["block"])
             if fold and not r["versions"]:
                 root = root_of(r["sid"])
                 r["versions"] = sum(1 for s in sids if root_of(s) == root)

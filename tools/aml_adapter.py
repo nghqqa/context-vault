@@ -6,6 +6,11 @@
   - search(query, top_k=100, budget_tokens=None): 联合记忆与快照检索, 支持显式 token 预算裁剪
 
 可作为 Python 库直接调用, 也可通过 `--serve` 启动本地 HTTP 接口 (默认 127.0.0.1:8792)。
+
+HTTP 边界的官方契约 (字段校验 / 响应映射 / 错误体 / 鉴权) 全部在 aml_protocol, 本模块只做
+编排: 独立 cv-aml 服务与 `cv serve` 挂载的 /aml/add、/aml/search 都经 add_via_http /
+search_via_http, 不维护两份实现。原有 Python API 的签名与返回结构不变 (结果条目增量附加
+id / created_at)。
 """
 from __future__ import annotations
 
@@ -13,61 +18,101 @@ import argparse
 from collections import OrderedDict
 import hashlib
 import json
+import logging
 import os
 import re
+import signal
+import sqlite3
+import sys
+import threading
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-import signal
-import sys
-import tempfile
-import threading
-import uuid
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from aml_protocol import (  # noqa: E402
+    CONTRACT_VERSION,
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    DEFAULT_VAULT,
+    MAX_ID_LEN,
+    RULES_BASELINE,
+    ContractError,
+    add_response,
+    check_auth,
+    error_body,
+    flatten_content,
+    lingering_close,
+    read_json_body,
+    request_path,
+    search_response,
+    send_json,
+    timestamp_ms_to_iso,
+    to_utc_iso,
+    validate_add_request,
+    validate_search_request,
+)
 import cv_export  # noqa: E402
+from cv_core import (  # noqa: E402
+    LocalThreadingHTTPServer,
+    SCHEMA,
+    atomic_write_text,
+    db,
+    estimate_text_tokens,
+    now_iso,
+    parse_budget_tokens as _parse_budget_tokens,
+    truncate_to_tokens as _truncate_to_tokens,
+)
 import cv_memory  # noqa: E402
-from cv_core import LocalThreadingHTTPServer, SCHEMA, db, estimate_text_tokens, now_iso  # noqa: E402
 from cv_index import VaultIndex, block_text  # noqa: E402
 
-MAX_HTTP_BODY_BYTES = 4 * 1024 * 1024  # 4 MiB 请求体上限
+MAX_HTTP_BODY_BYTES = 64 * 1024 * 1024  # 请求体上限 64 MiB (超限 413 不重试, 上限须容纳单次长轨迹 Add)
+DEFAULT_MAX_TENANTS = 64                # 租户适配器 LRU 上限 (防 SQLite 句柄泄漏)
+MAX_TIMESTAMP_MS = 4102444800000        # 2100-01-01T00:00:00Z, 超出视为非法时间戳
 
 
 def _flatten_content(content) -> str:
-    """将纯文本或 OpenAI 多模态/分块数组统一展平为文本。"""
-    if content is None:
+    """兼容别名: 实现已移至 aml_protocol.flatten_content。"""
+    return flatten_content(content)
+
+
+def _block_ts(msg: dict) -> str:
+    """消息 timestamp (Unix 毫秒) → 块级 ts (UTC ISO); 缺失或非法返回空串 (Python API 保持宽容)。"""
+    ts = msg.get("timestamp")
+    if ts is None or isinstance(ts, bool):
         return ""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict):
-                if "text" in item:
-                    parts.append(str(item["text"]))
-                elif "content" in item:
-                    parts.append(_flatten_content(item["content"]))
-        return "\n".join(p for p in parts if p)
-    return str(content)
+    try:
+        ms = int(ts)
+    except (TypeError, ValueError):
+        return ""
+    if not (0 < ms < MAX_TIMESTAMP_MS):
+        return ""
+    return timestamp_ms_to_iso(ms)
 
 
 def _to_blocks(messages: list[dict]) -> list[dict]:
+    """消息 → 快照块。保持原始顺序与角色 (role 规范化为小写; tool → tool_result 块),
+    携带 timestamp 的消息在块上落 ts, 供记忆引擎取真实事件时间与 created_at 回溯。"""
     blocks = []
     for msg in messages or []:
         if not isinstance(msg, dict):
             continue
-        role = str(msg.get("role") or "user").lower()
-        text = _flatten_content(msg.get("content"))
+        role = str(msg.get("role") or "user").strip().lower() or "user"
+        text = flatten_content(msg.get("content"))
         if not text:
             continue
         if role == "tool":
-            blocks.append({"type": "tool_result", "role": "tool", "content": text})
+            block = {"type": "tool_result", "role": "tool", "content": text}
         else:
-            blocks.append({"type": "text", "role": role, "content": text})
+            block = {"type": "text", "role": role, "content": text}
+        ts = _block_ts(msg)
+        if ts:
+            block["ts"] = ts
+        blocks.append(block)
     return blocks
 
 
@@ -86,17 +131,16 @@ class RequestConflictError(ValueError):
 
 
 def _normalize_request_id(val) -> str | None:
-    """校验并规范化可选的 request_id: 拒绝非字符串、纯空白与超长值。"""
+    """校验可选的 request_id: 拒绝非字符串、纯空白与超长值; 返回原值 (不 strip — 回显须逐字节一致)。"""
     if val is None:
         return None
     if not isinstance(val, str):
         raise ValueError("request_id 必须为字符串")
-    cleaned = val.strip()
-    if not cleaned:
+    if not val.strip():
         raise ValueError("request_id 不能为空白字符串")
-    if len(cleaned) > 256:
-        raise ValueError("request_id 长度不能超过 256 字符")
-    return cleaned
+    if len(val) > MAX_ID_LEN:
+        raise ValueError(f"request_id 长度不能超过 {MAX_ID_LEN} 字符")
+    return val
 
 
 def _safe_tenant_id(user_id: str) -> str:
@@ -110,20 +154,58 @@ def _safe_tenant_id(user_id: str) -> str:
 
 def _atomic_write_text(path: Path, text: str) -> None:
     """同目录临时文件 + os.replace 原子写入, 避免并发读到半写 JSON。"""
-    from cv_core import atomic_write_text
     atomic_write_text(path, text, fsync=True)
 
 
-from cv_core import (  # noqa: E402
-    parse_budget_tokens as _parse_budget_tokens,
-    truncate_to_tokens as _truncate_to_tokens,
-)
+def _memory_evidence_id(kind, content) -> str:
+    """记忆条目的稳定证据 ID: 内容寻址 (派生表重建 / 服务重启后不变)。"""
+    return "mem_" + hashlib.sha1(f"{kind}|{content}".encode("utf-8")).hexdigest()[:16]
+
+
+def _tenant_label(user_id) -> str:
+    """访问日志里的租户标签: 只记哈希前 8 位, 不落原始 user_id (评测数据)。"""
+    return hashlib.sha256(str(user_id or "").encode("utf-8")).hexdigest()[:8] if user_id else "-"
+
+
+def _logger() -> logging.Logger:
+    lg = logging.getLogger("cv.aml")
+    if not lg.handlers:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        lg.addHandler(handler)
+    lg.setLevel(_log_level())
+    lg.propagate = False
+    return lg
+
+
+def _log_level() -> int:
+    name = (os.environ.get("CV_AML_LOG_LEVEL") or "INFO").strip().upper()
+    return getattr(logging, name, logging.INFO)
+
+
+def _max_body_bytes(max_body_mb=None) -> int:
+    """请求体上限: 默认 64 MiB; 参数 / CV_AML_MAX_BODY_MB 可调 (1 MiB ~ 1 GiB, 不允许无上限)。"""
+    src = max_body_mb if max_body_mb not in (None, "") else os.environ.get("CV_AML_MAX_BODY_MB")
+    try:
+        mb = int(float(src if src not in (None, "") else MAX_HTTP_BODY_BYTES // 1048576))
+    except (TypeError, ValueError):
+        mb = MAX_HTTP_BODY_BYTES // 1048576
+    return max(1, min(mb, 1024)) * 1048576
+
+
+def _max_tenants(raw=None) -> int:
+    src = raw if raw is not None else os.environ.get("CV_AML_MAX_TENANTS")
+    try:
+        n = int(float(src if src not in (None, "") else DEFAULT_MAX_TENANTS))
+    except (TypeError, ValueError):
+        n = DEFAULT_MAX_TENANTS
+    return max(1, n)
 
 
 class TenantRouter:
     """按 user_id 隔离的多租户适配器路由器 (带 LRU 上限, 防止 SQLite 句柄泄漏)。"""
 
-    def __init__(self, base_vault: Path | str, max_adapters: int = 64, default_idx: VaultIndex | None = None):
+    def __init__(self, base_vault: Path | str, max_adapters: int = DEFAULT_MAX_TENANTS, default_idx: VaultIndex | None = None):
         self.base_vault = Path(base_vault)
         self.max_adapters = max(1, int(max_adapters))
         self._default_idx = default_idx
@@ -203,7 +285,7 @@ class AMLMemoryAdapter:
                     redacted_n += n
         req_id = _normalize_request_id(request_id)
         eff_cwd = cwd or f"/aml/{project}"
-        # 哈希纳入命名空间与完整元数据, 生成纯 hex ID (匹配全链路 ^cv_[0-9a-f]{8,64}$ 守卫)
+        # 哈希纳入命名空间与完整元数据 (含块级 ts), 生成纯 hex ID (匹配全链路 ^cv_[0-9a-f]{8,64}$ 守卫)
         hash_payload = {
             "ns": "aml",
             "blocks": blocks,
@@ -229,19 +311,8 @@ class AMLMemoryAdapter:
 
         with self._lock:
             if req_id is not None:
-                conn = db(self.vault)
-                try:
-                    row = conn.execute(
-                        "SELECT payload_hash, response_json FROM aml_requests WHERE request_id=?",
-                        (req_id,),
-                    ).fetchone()
-                finally:
-                    conn.close()
-                if row is not None:
-                    if row[0] != req_hash:
-                        raise RequestConflictError(f"request_id 冲突: {req_id}")
-                    cached = json.loads(row[1])
-                    cached["idempotent_replay"] = True
+                cached = self._lookup_request(req_id, req_hash)
+                if cached is not None:
                     return cached
             if snap_path.exists():
                 env = json.loads(snap_path.read_text(encoding="utf-8"))
@@ -288,6 +359,7 @@ class AMLMemoryAdapter:
                 conn.commit()
             finally:
                 conn.close()
+            # 同步语义: 索引与记忆更新完成后才返回 (HTTP 200 = 立即可检索)
             self._idx.rebuild()
             mem_res = {}
             if extract_memory:
@@ -300,17 +372,52 @@ class AMLMemoryAdapter:
                 "idempotent_replay": False,
             }
             if req_id is not None:
-                conn = db(self.vault)
-                try:
-                    conn.execute(
-                        "INSERT INTO aml_requests(request_id, payload_hash, response_json, created_at) "
-                        "VALUES(?,?,?,?)",
-                        (req_id, req_hash, json.dumps(res, ensure_ascii=False), now_iso()),
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
+                res = self._record_request(req_id, req_hash, res)
             return res
+
+    def _lookup_request(self, req_id: str, req_hash: str) -> dict | None:
+        """按 request_id 查幂等账本: 同 payload → 重放缓存响应; 不同 payload → 409 冲突。"""
+        conn = db(self.vault)
+        try:
+            row = conn.execute(
+                "SELECT payload_hash, response_json FROM aml_requests WHERE request_id=?",
+                (req_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        return self._replay_or_conflict(row, req_id, req_hash)
+
+    @staticmethod
+    def _replay_or_conflict(row, req_id: str, req_hash: str) -> dict | None:
+        if row is None:
+            return None
+        if row[0] != req_hash:
+            raise RequestConflictError(f"request_id 冲突: {req_id}")
+        cached = json.loads(row[1])
+        cached["idempotent_replay"] = True
+        return cached
+
+    def _record_request(self, req_id: str, req_hash: str, res: dict) -> dict:
+        """落幂等账本。并发同 request_id 撞主键时按既有行裁决 (同 payload 重放 / 异 payload 冲突)。"""
+        conn = db(self.vault)
+        try:
+            try:
+                conn.execute(
+                    "INSERT INTO aml_requests(request_id, payload_hash, response_json, created_at) "
+                    "VALUES(?,?,?,?)",
+                    (req_id, req_hash, json.dumps(res, ensure_ascii=False), now_iso()),
+                )
+                conn.commit()
+            except sqlite3.IntegrityError:
+                row = conn.execute(
+                    "SELECT payload_hash, response_json FROM aml_requests WHERE request_id=?",
+                    (req_id,),
+                ).fetchone()
+                conn.commit()
+                return self._replay_or_conflict(row, req_id, req_hash) or res
+        finally:
+            conn.close()
+        return res
 
     def search(
         self,
@@ -338,11 +445,15 @@ class AMLMemoryAdapter:
                     conf = float(m.get("confidence") or 1.0)
                     # 用查询相关度做主分, confidence 仅作轻量加权
                     raw_score = rel * (1.0 + 0.05 * min(conf, 5.0)) if rel > 0 else 0.0
+                    content = m.get("content", "")
+                    snap_meta = self._idx.meta.get(m.get("snapshot")) or {}
                     mem_candidates.append({
+                        "id": _memory_evidence_id(m.get("kind"), content),
+                        "created_at": to_utc_iso(m.get("event_ts")) or to_utc_iso(snap_meta.get("created_at")),
                         "source": "memory",
                         "sid": m.get("snapshot", ""),
                         "_raw_score": raw_score,
-                        "content": m.get("content", ""),
+                        "content": content,
                         "metadata": {
                             "kind": m.get("kind"),
                             "status": m.get("status", "active"),
@@ -366,10 +477,14 @@ class AMLMemoryAdapter:
             except Exception:
                 pass
             for r in ctx_results:
+                sid = r.get("sid", "")
                 raw_score = float(r.get("score") or 0.0)
                 snap_candidates.append({
+                    # 证据 ID = 快照 ID + 块序号: 快照不可变 → 同一证据重复查询 ID 稳定
+                    "id": f"{sid}:b{r.get('block')}",
+                    "created_at": to_utc_iso(r.get("ts")) or to_utc_iso((self._idx.meta.get(sid) or {}).get("created_at")),
                     "source": "snapshot",
-                    "sid": r.get("sid", ""),
+                    "sid": sid,
                     "_raw_score": raw_score,
                     "content": r.get("excerpt", ""),
                     "metadata": {
@@ -441,115 +556,196 @@ class AMLMemoryAdapter:
         }
 
 
+# ================================================================ HTTP 入口共用编排 (cv-aml 与 cv serve /aml/*)
+
+def add_via_http(router: TenantRouter, body: dict, headers=None) -> tuple[int, dict]:
+    """校验 → 路由租户 → add → 官方响应。返回 (HTTP 状态码, 响应体)。
+
+    422 字段校验 / 409 request_id 冲突 / 503 存储暂不可用 (平台可重试) / 500 内部错误。
+    校验失败不会创建租户目录。
+    """
+    try:
+        req = validate_add_request(body, headers)
+        adapter = router.for_user(req["user_id"])
+        res = adapter.add(
+            req["messages"],
+            session_id=req["session_id"],
+            request_id=req["request_id"],
+            project=req["project"],
+            cwd=req["cwd"],
+            agent=req["agent"],
+            parent_snapshot=req["parent_snapshot"],
+            extract_memory=req["extract_memory"],
+            redact=req["redact"],
+        )
+        return 200, add_response(res, req)
+    except ContractError as e:
+        return e.status, e.body()
+    except RequestConflictError as e:
+        return 409, error_body(str(e))
+    except ValueError as e:
+        return 422, error_body(str(e), errors=[{"loc": ["messages"], "msg": str(e)}])
+    except sqlite3.OperationalError:
+        _logger().exception("aml add: storage temporarily unavailable")
+        return 503, error_body("storage temporarily unavailable")
+    except Exception:
+        _logger().exception("aml add: internal error")
+        return 500, error_body("internal error")
+
+
+def search_via_http(router: TenantRouter, body: dict) -> tuple[int, dict]:
+    """校验 → 路由租户 → search → 官方 {"data": [...]} 响应。返回 (HTTP 状态码, 响应体)。"""
+    try:
+        req = validate_search_request(body)
+        adapter = router.for_user(req["user_id"])
+        res = adapter.search(
+            req["query"],
+            top_k=req["top_k"],
+            budget_tokens=req["budget_tokens"],
+            include_memories=req["include_memories"],
+            include_history=req["include_history"],
+        )
+        return 200, search_response(res)
+    except ContractError as e:
+        return e.status, e.body()
+    except ValueError as e:
+        return 422, error_body(str(e), errors=[{"loc": ["top_k"], "msg": str(e)}])
+    except sqlite3.OperationalError:
+        _logger().exception("aml search: storage temporarily unavailable")
+        return 503, error_body("storage temporarily unavailable")
+    except Exception:
+        _logger().exception("aml search: internal error")
+        return 500, error_body("internal error")
+
+
+# ================================================================ 独立 HTTP 服务
+
+class _AMLService:
+    """独立 AML 服务的共享状态 (路由器 / 鉴权 / 容量 / 日志), 供 Handler 闭包持有。"""
+
+    def __init__(self, vault: Path, token: str | None, max_body_mb=None, max_tenants=None):
+        self.router = TenantRouter(vault, max_adapters=_max_tenants(max_tenants))
+        self.token = token or ""
+        self.max_body_bytes = _max_body_bytes(max_body_mb)
+        self.started_at = now_iso()
+        self.logger = _logger()
+
+
 class _AMLHTTPServer(LocalThreadingHTTPServer):
     """AML HTTP 服务器 (继承 LocalThreadingHTTPServer: 按 OS 设 reuse 并跳过反向 DNS)。"""
 
 
-def serve_aml(vault: Path, host: str = "127.0.0.1", port: int = 8792, token: str | None = None):
-    router = TenantRouter(vault)
-    auth_token = token or os.environ.get("CV_AML_TOKEN") or ""
-
+def _make_handler(svc: _AMLService):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 300                   # 慢速 / 挂死连接的读超时 (秒): 空闲 keep-alive 线程不会无限堆积
+        disable_nagle_algorithm = True  # 小响应分两次 write 时避免 Nagle × 延迟 ACK 的 40ms 停顿
 
         def log_message(self, *a):
             pass
 
-        def _authorized(self) -> bool:
-            if not auth_token:
-                return True
-            hdr = self.headers.get("Authorization") or ""
-            api_key = self.headers.get("X-API-Key") or ""
-            return hdr == f"Bearer {auth_token}" or api_key == auth_token
-
         def _send(self, code: int, obj: dict, close: bool = False):
-            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            if close:
-                self.send_header("Connection", "close")
-                self.close_connection = True
-            self.end_headers()
-            self.wfile.write(body)
+            send_json(self, code, obj, close=close)
+
+        def _not_found(self):
+            self._send(404, {"error": "not found", "detail": {"reason": "not found"}})
 
         def do_GET(self):
-            if self.path == "/health":
-                self._send(200, {"ok": True, "adapter": "aml-v1", "tenant_isolation": True})
+            if request_path(self.path) == "/health":
+                # 官方: Health 为免鉴权 GET, 任意 2xx 即健康
+                self._send(200, {
+                    "ok": True, "service": "context-vault-aml", "adapter": "aml-v1",
+                    "contract": CONTRACT_VERSION, "rules_baseline": RULES_BASELINE,
+                    "tenant_isolation": True, "auth_required": bool(svc.token),
+                    "started_at": svc.started_at,
+                })
                 return
-            self._send(404, {"error": "not found"})
+            self._not_found()
+
+        def do_HEAD(self):
+            if request_path(self.path) == "/health":
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_POST(self):
-            if not self._authorized():
-                self._send(401, {"error": "unauthorized"})
+            t0 = time.perf_counter()
+            status, path, tenant, nbytes = 500, request_path(self.path), "-", 0
+            try:
+                if not check_auth(self.headers, svc.token):
+                    status = 401
+                    self._send(401, error_body("unauthorized"))
+                    return
+                # 先判路由再读体: 未知路径不得创建租户目录, 也不为它读大包
+                if path not in ("/add", "/search"):
+                    status = 404
+                    self._not_found()
+                    return
+                body, status, reason = read_json_body(self, svc.max_body_bytes)
+                if body is None:
+                    undrained = getattr(self, "_aml_undrained", False)
+                    self._send(status, error_body(reason), close=(status == 413))
+                    if status == 413 and undrained:
+                        lingering_close(self)
+                    return
+                nbytes = int(self.headers.get("Content-Length") or 0)
+                tenant = _tenant_label(body.get("user_id")) if isinstance(body, dict) else "-"
+                if path == "/add":
+                    status, payload = add_via_http(svc.router, body, self.headers)
+                else:
+                    status, payload = search_via_http(svc.router, body)
+                self._send(status, payload)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
                 return
-            if self.path not in ("/add", "/search"):
-                self._send(404, {"error": "not found"})
+            except (TimeoutError, OSError) as e:
+                # 客户端在读体阶段断开或超时: 记录后关闭连接, 不回写 (对端已不可达)
+                svc.logger.info("POST %s aborted: %s", path, type(e).__name__)
+                self.close_connection = True
                 return
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None or raw_len == "":
-                length = 0
-            else:
+            except Exception:
+                svc.logger.exception("POST %s: unhandled error", path)
+                status = 500
                 try:
-                    length = int(raw_len)
-                except ValueError:
-                    self._send(400, {"error": "invalid Content-Length"})
-                    return
-                if length < 0:
-                    self._send(400, {"error": "invalid Content-Length"})
-                    return
-                if length > MAX_HTTP_BODY_BYTES:
-                    self._send(413, {"error": f"payload too large (max {MAX_HTTP_BODY_BYTES} bytes)"}, close=True)
-                    return
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            try:
-                body = json.loads(raw.decode("utf-8"))
-            except Exception as e:
-                self._send(400, {"error": f"invalid json: {e}"})
-                return
-            if not isinstance(body, dict):
-                self._send(400, {"error": "request body must be a JSON object"})
-                return
-            try:
-                uid = body.get("user_id")
-                adapter = router.for_user(uid)
-                if self.path == "/add":
-                    req_id = body.get("request_id")
-                    if req_id is None:
-                        req_id = (
-                            self.headers.get("Idempotency-Key")
-                            or self.headers.get("X-Idempotency-Key")
-                        )
-                    res = adapter.add(
-                        body.get("messages") or [],
-                        session_id=body.get("session_id"),
-                        request_id=req_id,
-                        project=body.get("project") or "aml",
-                        cwd=body.get("cwd") or "",
-                        agent=body.get("agent") or "aml",
-                        parent_snapshot=body.get("parent_snapshot"),
-                        extract_memory=bool(body.get("extract_memory", True)),
-                        redact=body.get("redact"),
-                    )
-                    self._send(200, res)
-                    return
-                top_k_raw = body.get("top_k", 100)
-                if isinstance(top_k_raw, bool):
-                    raise ValueError("top_k 必须为整数")
-                res = adapter.search(
-                    body.get("query") or "",
-                    top_k=int(top_k_raw),
-                    budget_tokens=body.get("budget_tokens"),
-                    include_memories=bool(body.get("include_memories", True)),
-                    include_history=bool(body.get("include_history", False)),
+                    self._send(500, error_body("internal error"), close=True)
+                except OSError:
+                    self.close_connection = True
+            finally:
+                svc.logger.info(
+                    "%s %s %s %.1fms in=%s tenant=%s", self.command, path, status,
+                    (time.perf_counter() - t0) * 1000.0, nbytes, tenant,
                 )
-                self._send(200, res)
-            except RequestConflictError as e:
-                self._send(409, {"error": str(e)})
-            except Exception as e:
-                self._send(400, {"error": str(e)})
 
-    srv = _AMLHTTPServer((host, port), Handler)
+    return Handler
+
+
+def build_aml_server(vault: Path, host: str = "127.0.0.1", port: int = 8792, token: str | None = None,
+                     *, max_body_mb=None, max_tenants=None):
+    """构建独立 AML HTTP 服务 (不阻塞)。返回 (server, service); server.server_close() 会释放租户路由器。"""
+    svc = _AMLService(Path(vault), token or os.environ.get("CV_AML_TOKEN") or "",
+                      max_body_mb, max_tenants)
+    srv = _AMLHTTPServer((host, port), _make_handler(svc))
+    srv.aml_service = svc
+    orig_close = srv.server_close
+
+    def _close_with_resources():
+        try:
+            svc.router.close_all()
+        finally:
+            orig_close()
+
+    srv.server_close = _close_with_resources
+    return srv, svc
+
+
+def serve_aml(vault: Path, host: str = "127.0.0.1", port: int = 8792, token: str | None = None,
+              *, max_body_mb=None, max_tenants=None):
+    srv, svc = build_aml_server(vault, host, port, token, max_body_mb=max_body_mb,
+                                max_tenants=max_tenants)
     prev_sigterm = None
     install_sigterm = (
         hasattr(signal, "SIGTERM")
@@ -560,7 +756,10 @@ def serve_aml(vault: Path, host: str = "127.0.0.1", port: int = 8792, token: str
             # 在独立线程调用 shutdown, 避免主线程信号回调内自锁
             threading.Thread(target=srv.shutdown, daemon=True).start()
         prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
-    print(f"AML adapter listening on http://{host}:{port} (POST /add, POST /search, GET /health)")
+    print(f"AML adapter listening on http://{host}:{srv.server_address[1]} "
+          f"(POST /add, POST /search, GET /health) contract={CONTRACT_VERSION} "
+          f"auth={'on' if svc.token else 'OFF (smoke only)'} max_body={svc.max_body_bytes // 1048576}MiB "
+          f"tenants={svc.router.max_adapters}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -569,27 +768,45 @@ def serve_aml(vault: Path, host: str = "127.0.0.1", port: int = 8792, token: str
         if install_sigterm and prev_sigterm is not None:
             signal.signal(signal.SIGTERM, prev_sigterm)
         srv.server_close()
-        router.close_all()
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Context Vault AML Add/Search 适配器")
-    ap.add_argument("--vault", default=os.environ.get("CV_VAULT_DIR") or "vault")
+    ap.add_argument("--vault", default=os.environ.get("CV_VAULT_DIR") or DEFAULT_VAULT)
     ap.add_argument("--serve", action="store_true", help="启动 HTTP Add/Search 服务")
-    ap.add_argument("--host", default=os.environ.get("HOST") or "127.0.0.1")
-    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or "8792"))
+    ap.add_argument("--host", default=os.environ.get("HOST") or DEFAULT_HOST)
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or DEFAULT_PORT))
     ap.add_argument("--token", default=None, help="可选鉴权令牌 (或设 CV_AML_TOKEN)")
+    ap.add_argument("--profile", default=None,
+                    help="服务配置档 JSON (如 competition/aml/profiles/coding.json): 独立 Vault / 容量 / 模型开关")
+    ap.add_argument("--workdir", default=None,
+                    help="配置档工作目录 (存放独立 Vault; 默认 <配置档目录>/../work, 或 CV_AML_WORKDIR)")
+    ap.add_argument("--max-body-mb", default=None, help="请求体上限 MiB (默认 64; 或 CV_AML_MAX_BODY_MB)")
+    ap.add_argument("--max-tenants", default=None, help="租户适配器 LRU 上限 (默认 64; 或 CV_AML_MAX_TENANTS)")
+    ap.add_argument("--allow-shared-vault", action="store_true",
+                    help="允许 Vault 目录是一个已存在的真实 Vault (默认拒绝, 防止评测数据污染日常 Vault)")
     return ap
 
 
 def main(argv=None):
     ap = _build_arg_parser()
     args = ap.parse_args(argv)
-    if args.serve:
-        serve_aml(Path(args.vault), host=args.host, port=args.port, token=args.token)
-    else:
+    if not args.serve:
         ap.print_help()
+        return 0
+    from aml_profile import resolve_runtime
+    try:
+        rt = resolve_runtime(args, dict(os.environ))
+    except ValueError as e:
+        print(f"aml: {e}", file=sys.stderr)
+        return 2
+    os.environ.update(rt.env_updates)
+    for line in rt.report:
+        print(f"  {line}", flush=True)
+    serve_aml(rt.vault, host=rt.host, port=rt.port, token=rt.token,
+              max_body_mb=rt.max_body_mb, max_tenants=rt.max_tenants)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -255,17 +255,21 @@ class TestAMLFeatures(unittest.TestCase):
             finally:
                 c.close()
 
-            # 4) 正常 /add + /search
+            # 4) 正常 /add + /search (HTTP 层按官方契约校验: request_id / session_id 必填)
             st, add_res = req(
                 "POST",
                 "/add",
                 json.dumps({
+                    "request_id": "http_req_000",
                     "user_id": "u_http",
+                    "session_id": "ses_http",
                     "messages": [{"role": "assistant", "content": "决定：HTTP 接口使用限流保护。"}],
                 }).encode("utf-8"),
             )
             self.assertEqual(st, 200)
             self.assertRegex(add_res["snapshot_id"], r"^cv_[0-9a-f]{8,64}$")
+            self.assertTrue(add_res["success"])
+            self.assertEqual(add_res["request_id"], "http_req_000")
 
             st, sr_res = req(
                 "POST",
@@ -274,11 +278,13 @@ class TestAMLFeatures(unittest.TestCase):
             )
             self.assertEqual(st, 200)
             self.assertGreaterEqual(sr_res["total"], 1)
+            self.assertEqual(sr_res["total"], len(sr_res["data"]))
 
             # 5) HTTP 层 request_id 幂等重放 (200) 与 payload 冲突 (409 Conflict)
             idem_payload = json.dumps({
                 "user_id": "u_http",
                 "request_id": "http_req_001",
+                "session_id": "ses_http",
                 "messages": [{"role": "assistant", "content": "决定：HTTP 层启用幂等重放。"}],
             }).encode("utf-8")
             st1, r_first = req("POST", "/add", idem_payload)
@@ -296,15 +302,18 @@ class TestAMLFeatures(unittest.TestCase):
                 json.dumps({
                     "user_id": "u_http",
                     "request_id": "http_req_001",
+                    "session_id": "ses_http",
                     "messages": [{"role": "assistant", "content": "完全不同的冲突内容。"}],
                 }).encode("utf-8"),
             )
             self.assertEqual(st3, 409)
             self.assertIn("冲突", r_conflict["error"])
+            self.assertIn("冲突", r_conflict["detail"]["reason"])
 
             # 6) 兼容 Idempotency-Key 请求头
             hdr_body = json.dumps({
                 "user_id": "u_http",
+                "session_id": "ses_http",
                 "messages": [{"role": "user", "content": "通过 Header 传递幂等键。"}],
             }).encode("utf-8")
             st4, h1 = req("POST", "/add", hdr_body, headers={"Idempotency-Key": "hdr_req_001"})
@@ -318,23 +327,39 @@ class TestAMLFeatures(unittest.TestCase):
                 "/add",
                 json.dumps({
                     "user_id": "u_http",
+                    "session_id": "ses_http",
                     "messages": [{"role": "user", "content": "Header 幂等键冲突内容。"}],
                 }).encode("utf-8"),
                 headers={"Idempotency-Key": "hdr_req_001"},
             )
             self.assertEqual(st6, 409)
 
-            # 7) 非法 request_id (纯空白/非字符串) 返回 400
-            st7, _ = req(
+            # 7) 非法 request_id (纯空白) → 官方契约字段校验失败 422 (结构化错误明细)
+            st7, bad = req(
                 "POST",
                 "/add",
                 json.dumps({
                     "user_id": "u_http",
+                    "session_id": "ses_http",
                     "request_id": "   ",
                     "messages": [{"role": "user", "content": "空白 request_id 测试"}],
                 }).encode("utf-8"),
             )
-            self.assertEqual(st7, 400)
+            self.assertEqual(st7, 422)
+            self.assertEqual(bad["detail"]["errors"][0]["loc"], ["request_id"])
+
+            # 8) user_id 是官方必填字段: 缺失时不得落到共享默认 Vault
+            st8, no_uid = req(
+                "POST",
+                "/add",
+                json.dumps({
+                    "request_id": "http_req_nouid",
+                    "session_id": "ses_http",
+                    "messages": [{"role": "user", "content": "缺少 user_id 的写入必须被拒绝。"}],
+                }).encode("utf-8"),
+            )
+            self.assertEqual(st8, 422)
+            self.assertFalse((self.tmp / "snapshots").exists())
         finally:
             getfqdn_guard.stop()
             aml_adapter._AMLHTTPServer = orig_cls

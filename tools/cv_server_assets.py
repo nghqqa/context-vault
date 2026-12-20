@@ -430,42 +430,16 @@ def _post_memory_pin(h, ctx: _ServerCtx, body: dict):
 
 
 def _post_aml_add(h, ctx: _ServerCtx, body: dict):
+    # 官方契约 (校验 / 响应映射 / 409 / 422) 由 aml_adapter.add_via_http 统一实现, 与独立 cv-aml 同一份
     import aml_adapter as _aml
-    try:
-        uid = body.get("user_id")
-        adapter = ctx.get_aml_router().for_user(uid)
-        req_id = body.get("request_id")
-        if req_id is None:
-            req_id = h.headers.get("Idempotency-Key") or h.headers.get("X-Idempotency-Key")
-        ares = adapter.add(
-            body.get("messages") or [], session_id=body.get("session_id"), request_id=req_id,
-            project=body.get("project") or "aml", cwd=body.get("cwd") or "",
-            agent=body.get("agent") or "aml", parent_snapshot=body.get("parent_snapshot"),
-            extract_memory=bool(body.get("extract_memory", True)), redact=body.get("redact"),
-        )
-        if not uid:
-            ctx.idx.rebuild()
-            ctx.cache.clear()
-        h._json(ares)
-    except _aml.RequestConflictError as e:
-        h._json({"error": str(e)}, 409)
-    except ValueError as e:
-        h._json({"error": str(e)}, 400)
+    status, payload = _aml.add_via_http(ctx.get_aml_router(), body, h.headers)
+    h._json(payload, status)
 
 
 def _post_aml_search(h, ctx: _ServerCtx, body: dict):
-    try:
-        uid = body.get("user_id")
-        adapter = ctx.get_aml_router().for_user(uid)
-        top_k = _parse_int_arg(body.get("top_k", 100), "top_k")
-        ares = adapter.search(
-            body.get("query") or "", top_k=top_k, budget_tokens=body.get("budget_tokens"),
-            include_memories=bool(body.get("include_memories", True)),
-            include_history=bool(body.get("include_history", False)),
-        )
-        h._json(ares)
-    except ValueError as e:
-        h._json({"error": str(e)}, 400)
+    import aml_adapter as _aml
+    status, payload = _aml.search_via_http(ctx.get_aml_router(), body)
+    h._json(payload, status)
 
 
 def _post_fork(h, ctx: _ServerCtx, body: dict):
