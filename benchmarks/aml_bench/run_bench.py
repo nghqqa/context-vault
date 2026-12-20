@@ -750,17 +750,17 @@ def write_outputs(res: dict, out_dir: Path):
             w.writerow([r.get(c) if c != "difficulty_tags" else tags for c in cols])
 
 
-def ledger_holdout(res: dict):
+def ledger_holdout(res: dict, ledger: Path):
     """保留测试集只能作为冻结参考: 每次评估 holdout 都登记一行, 报告里提示累计次数。"""
     if res["meta"]["split"] == "dev":
         return 0
-    RESULTS.mkdir(parents=True, exist_ok=True)
+    ledger.parent.mkdir(parents=True, exist_ok=True)
     n = 0
-    if HOLDOUT_LEDGER.is_file():
-        n = sum(1 for _ in HOLDOUT_LEDGER.read_text(encoding="utf-8").splitlines() if _.strip())
+    if ledger.is_file():
+        n = sum(1 for _ in ledger.read_text(encoding="utf-8").splitlines() if _.strip())
     cfg = hashlib.sha256(json.dumps({k: res["meta"][k] for k in ("variants", "top_k", "seed", "split", "noise")},
                                     sort_keys=True).encode()).hexdigest()[:12]
-    with open(HOLDOUT_LEDGER, "a", encoding="utf-8", newline="\n") as fh:
+    with open(ledger, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps({"at": res["meta"]["generated_at"], "git_commit": res["meta"]["git_commit"],
                              "config": cfg, "corpus": res["meta"]["corpus"]["fingerprints"]["corpus_sha256"][:16],
                              "units": res["meta"]["units_evaluated"]}, ensure_ascii=False) + "\n")
@@ -786,14 +786,15 @@ def main(argv=None) -> int:
     ap.add_argument("--results-dir", default=str(RESULTS), help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     res = run(args)
-    prior = ledger_holdout(res)
+    ledger = Path(args.results_dir) / HOLDOUT_LEDGER.name
+    prior = ledger_holdout(res, ledger)
     name = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{args.tag}" if args.tag else "")
     out_dir = Path(args.results_dir) / name
     write_outputs(res, out_dir)
     print(render_report(res))
     print(f"\n结果已写入 {out_dir}")
     if prior:
-        print(f"注意: 这是第 {prior + 1} 次评估 holdout 划分 (见 results/holdout_runs.jsonl)。保留测试集只应用于最终确认, 不应用于反复调参。")
+        print(f"注意: 这是第 {prior + 1} 次评估 holdout 划分 (见 {ledger})。保留测试集只应用于最终确认, 不应用于反复调参。")
     return 0
 
 

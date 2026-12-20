@@ -238,7 +238,8 @@ def test_run_bench_smoke_on_exemplars(tmp_path):
     assert res["summary"]["keyword"]["all"]["recall@100"] == 1.0
     for key in ("CV_EMBEDDINGS_URL", "CV_EMBEDDINGS_MODEL", "CV_EMBEDDINGS_KEY"):
         assert key not in os.environ, "运行器结束后不得残留 Embedding 环境变量"
-    assert not (ROOT / "benchmarks" / "aml_bench" / "holdout_runs.jsonl").exists()
+    assert (results / "holdout_runs.jsonl").is_file(), "评估 holdout 必须留痕"
+    assert not (BENCH / "results" / "holdout_runs.jsonl").exists(), "冒烟 / 自测不得污染真实 holdout 账本"
 
 
 def test_engine_never_references_benchmark_identifiers():
