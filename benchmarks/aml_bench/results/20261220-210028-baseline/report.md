@@ -475,12 +475,12 @@ cv-aml 服务重启后重新打开租户 (加载索引 + 记忆表): p50 3.5 ms,
 | feature_impl | noisy | 4 | not_retrieved | 0.0 | 0.0 |
 | feature_impl | relevant | 0 | not_retrieved | 0.0 | 0.0 |
 | superseded_plan | noisy | 1 | not_retrieved | 0.0 | 0.0 |
-| superseded_plan | relevant | 0 | not_retrieved | 0.0 | 0.0 |
-| cross_session_experience | noisy | 3 | not_retrieved | 0.0 | 0.0 |
-| cross_session_experience | relevant | 0 | not_retrieved | 0.0 | 0.0 |
 | cache_invalidation | noisy | 2 | not_retrieved | 0.0 | 0.0 |
 | cache_invalidation | relevant | 0 | not_retrieved | 0.0 | 0.0 |
-| superseded_plan | noisy | 4 | not_retrieved | 0.0 | 0.0 |
+| feature_impl | noisy | 2 | not_retrieved | 0.0 | 0.0 |
+| feature_impl | relevant | 0 | not_retrieved | 0.0 | 0.0 |
+| file_path_encoding | noisy | 2 | not_retrieved | 0.0 | 0.0 |
+| file_path_encoding | relevant | 0 | not_retrieved | 0.0 | 0.0 |
 
 ### `alert-grouping-fingerprint` — superseded_plan / noisy / L4 — not_retrieved
 

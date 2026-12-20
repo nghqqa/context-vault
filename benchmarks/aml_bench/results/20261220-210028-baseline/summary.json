@@ -11254,134 +11254,6 @@
    ]
   },
   {
-   "task_id": "chunk-concat-audio-drift",
-   "unit_id": "1df3f3e7d7aba5",
-   "split": "dev",
-   "condition": "relevant",
-   "noise_level": 0,
-   "scenario": "superseded_plan",
-   "language": "en",
-   "tags": [
-    "stale_stronger_keyword_match",
-    "tool_log_buried"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "Ever since the recorder firmware update, hour-long lectures come out of the nightly batch with audio drifting ahead of the video by more than a second at the end. We already tried forcing a constant 30 fps frame rate (-vsync cfr) on the transcode and it did nothing. Where does the drift actually com",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "-ignore_editlist 1",
-    "audio edit list",
-    "-avoid_negative_ts make_zero",
-    "within 40 ms",
-    "normalization pass"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_2f715f816d7f404b:b0",
-     "content": "Firmware 2.4 makes the recorder split every capture into 10-minute chunk files, and transcoder/pipeline.py glues them with the concat demuxer before segmentation. Since that landed, hour-long recordings drift badly — by the final slide the ",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_e78f337c1fa0d5be:b0",
-     "content": "Ops re-ran the Circuits 301 batch overnight with the normalization pass in place. Did the drift actually disappear?",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "daily-stats-mismatch-fix",
-   "unit_id": "3a83340243339d",
-   "split": "holdout",
-   "condition": "noisy",
-   "noise_level": 3,
-   "scenario": "cross_session_experience",
-   "language": "zh",
-   "tags": [
-    "multi_session_evidence"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "早会上又对起来了：日报里的昨日新建工单数和工单列表导出的总数差十几单。之前处理过日报数字不准的问题，把当时定位到的几个原因和最终落地的修法帮我翻出来对一下。",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "按 UTC 零点切日期",
-    "timezone.localtime()",
-    "Asia/Shanghai",
-    "update_or_create",
-    "(stat_date, group_id) 唯一键覆盖写"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_ad3be2cd1a0cce07:b0",
-     "content": "日报的昨日新建工单数和工单列表导出的总数对不上，差十几单。先把 daily_stats 的统计口径查一遍。",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_7b3531ee64fd8869:b0",
-     "content": "另外导出的列表总数偶尔也偏少，翻到后面页少几行，跟日报是不是同一个毛病？",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_99757760d9ec153f:b3",
-     "content": "这两个原因整理成排查清单，下次再对不上直接按单子查。",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_48d16b18575dd409:b1",
-     "content": "行，改 settings 里 CONNECTION_POOL_KWARGS 的 max_connections，顺带把连接 timeout 从 5 秒提到 8 秒，其他实例的同名参数也核对一遍。纯容量调整，不涉及任何业务逻辑。",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "daily-stats-mismatch-fix",
-   "unit_id": "c69a2f0380630f",
-   "split": "holdout",
-   "condition": "relevant",
-   "noise_level": 0,
-   "scenario": "cross_session_experience",
-   "language": "zh",
-   "tags": [
-    "multi_session_evidence"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "早会上又对起来了：日报里的昨日新建工单数和工单列表导出的总数差十几单。之前处理过日报数字不准的问题，把当时定位到的几个原因和最终落地的修法帮我翻出来对一下。",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "按 UTC 零点切日期",
-    "timezone.localtime()",
-    "Asia/Shanghai",
-    "update_or_create",
-    "(stat_date, group_id) 唯一键覆盖写"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_bb99dc309ba36cd8:b0",
-     "content": "日报的昨日新建工单数和工单列表导出的总数对不上，差十几单。先把 daily_stats 的统计口径查一遍。",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_10167fc89d8f7be3:b3",
-     "content": "这两个原因整理成排查清单，下次再对不上直接按单子查。",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
    "task_id": "dashboard-stale-after-backfill",
    "unit_id": "31b461fb595a77",
    "split": "dev",
@@ -11470,101 +11342,6 @@
    ]
   },
   {
-   "task_id": "doc-version-cache-invalidation",
-   "unit_id": "45181ef912ec66",
-   "split": "dev",
-   "condition": "noisy",
-   "noise_level": 4,
-   "scenario": "superseded_plan",
-   "language": "zh",
-   "tags": [
-    "stale_stronger_keyword_match",
-    "vocabulary_mismatch"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "医生工作站那边反馈：病程记录改完点保存，过一会儿再点开，有时候看到的还是改动之前的旧内容，过阵子又自己恢复正常，时好时坏没有规律。这种读到旧数据的情况是哪一段链路造成的？最近这块有没有定过什么处理方案？",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "EMR:doc:{docId}:v{version}",
-    "写端提交成功后主动删除旧版本的缓存键",
-    "读端只按精确版本号命中",
-    "16 个并发客户端交替写入与按版本号取数",
-    "连续 500 轮旧正文命中 0 次"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_b5f84707d823fc33:b0",
-     "content": "临床端今天又报了一次：改完病程记录点保存，回头再点开，偶尔看到的还是改动之前的旧内容，过一阵子又自己变对，时好时坏。值班排查没头绪，今天必须把这块的处理定下来，之前那版靠过期兜底的别再续用了。",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_b90737cf0b0bd259:b0",
-     "content": "医生改完病程记录点保存，其他医生再点开，有时候看到的还是旧内容，时好时坏的，先简单兜一下。",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_f5f726172d4f28aa:b0",
-     "content": "护士站说会诊单再点开还是上一版，你们缓存不是删了吗，是不是没删干净？",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_04b3b5f711a5e824:b0",
-     "content": "改造排进这个版本了，上线前把新做法复测一下，值班那边要数据支撑。",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_21457f090d4312db:b0",
-     "content": "临时给分析组拼过一版患者全量数据，那个脚本还记得吗？",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "doc-version-cache-invalidation",
-   "unit_id": "8b2bb494ef0c02",
-   "split": "dev",
-   "condition": "relevant",
-   "noise_level": 0,
-   "scenario": "superseded_plan",
-   "language": "zh",
-   "tags": [
-    "stale_stronger_keyword_match",
-    "vocabulary_mismatch"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "医生工作站那边反馈：病程记录改完点保存，过一会儿再点开，有时候看到的还是改动之前的旧内容，过阵子又自己恢复正常，时好时坏没有规律。这种读到旧数据的情况是哪一段链路造成的？最近这块有没有定过什么处理方案？",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "EMR:doc:{docId}:v{version}",
-    "写端提交成功后主动删除旧版本的缓存键",
-    "读端只按精确版本号命中",
-    "16 个并发客户端交替写入与按版本号取数",
-    "连续 500 轮旧正文命中 0 次"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_88be86d209c5d916:b0",
-     "content": "临床端今天又报了一次：改完病程记录点保存，回头再点开，偶尔看到的还是改动之前的旧内容，过一阵子又自己变对，时好时坏。值班排查没头绪，今天必须把这块的处理定下来，之前那版靠过期兜底的别再续用了。",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_b353013124b5bb8e:b0",
-     "content": "改造排进这个版本了，上线前把新做法复测一下，值班那边要数据支撑。",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
    "task_id": "edition-remaining-counter",
    "unit_id": "898b1051ae4162",
    "split": "dev",
@@ -11646,194 +11423,6 @@
     {
      "id": "cv_3d95b9432bbca1a8:b0",
      "content": "Ops wants proof before this goes anywhere near the live print page. Show me two buyers can't take the last slot.",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "entry-reversal-rpc",
-   "unit_id": "4ee9565df0774b",
-   "split": "dev",
-   "condition": "noisy",
-   "noise_level": 4,
-   "scenario": "feature_impl",
-   "language": "en",
-   "tags": [
-    "multi_session_evidence"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "Support needs to cancel a posted entry, but compliance forbids touching journal history — everything stays append-only. Has the team already settled how to expose a cancel in the ledger API, and what schema changes it needs so balances still net out?",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "ReverseEntry",
-    "reversed_by_entry_id",
-    "mirror lines",
-    "20 parallel reversals",
-    "ALREADY_REVERSED",
-    "pre-posting value"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_010df92703f9343a:b0",
-     "content": "Support spec'd a 'cancel charge' button, but compliance blocked the obvious version: journal rows are append-only — no UPDATE, no DELETE, ever. So how do we give merchants a cancel that actually nets out? Decide the RPC shape and the storag",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_b4891d932b8fe611:b0",
-     "content": "Compliance review is Thursday. What did we actually run to prove balances net out and a double cancel can't post twice?",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_abbf972b9e6788eb:b1",
-     "content": "Mechanically it works — UPDATE journal_entries SET status = 'voided' and exclude voided rows from the balance aggregate. But any UPDATE path breaks the append-only invariant the reconciler diffs rely on, and exclude-on-read silently rewrite",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_7de708144ee7188c:b1",
-     "content": "Add OpenTelemetry spans around the posting stages — validation, balance check, journal write, idempotency lookup — with the entry id as a span attribute and a shared tracer named harbor-ledger. Recon stages can inherit the context later; no",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_ed5c102e5435dccd:b0",
-     "content": "Merchant dashboards showed zero balances for an hour back in October — what actually happened there? I want the precedent in mind before we touch listing.",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "entry-reversal-rpc",
-   "unit_id": "fc94337e710f5b",
-   "split": "dev",
-   "condition": "relevant",
-   "noise_level": 0,
-   "scenario": "feature_impl",
-   "language": "en",
-   "tags": [
-    "multi_session_evidence"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "Support needs to cancel a posted entry, but compliance forbids touching journal history — everything stays append-only. Has the team already settled how to expose a cancel in the ledger API, and what schema changes it needs so balances still net out?",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "ReverseEntry",
-    "reversed_by_entry_id",
-    "mirror lines",
-    "20 parallel reversals",
-    "ALREADY_REVERSED",
-    "pre-posting value"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_d9919b5b7bba921a:b0",
-     "content": "Support spec'd a 'cancel charge' button, but compliance blocked the obvious version: journal rows are append-only — no UPDATE, no DELETE, ever. So how do we give merchants a cancel that actually nets out? Decide the RPC shape and the storag",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_ce959896f651720b:b0",
-     "content": "Compliance review is Thursday. What did we actually run to prove balances net out and a double cancel can't post twice?",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "event-queue-foreground-flush-race",
-   "unit_id": "18732f2242c0f0",
-   "split": "dev",
-   "condition": "noisy",
-   "noise_level": 3,
-   "scenario": "concurrency_lock",
-   "language": "en",
-   "tags": [
-    "solution_in_later_message"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "Play Console is spiking with ConcurrentModificationException at beacon.EventQueue.drainForFlush, and two partner apps report duplicate batches right after the app resumes to the foreground. Where exactly is the race in sdk/android/src/EventQueue.kt and what fix did we land?",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "drain by swap under one lock",
-    "synchronized(flushLock)",
-    "no two flushes can hand out overlapping events",
-    "zero CMEs",
-    "zero duplicated batches"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_bc9db4840f014259:b0",
-     "content": "Crash cluster since the 2.9.2 rollout:\n\njava.util.ConcurrentModificationException\n  at beacon.EventQueue.drainForFlush(EventQueue.kt:58)\n  at beacon.EventQueue.flushNow(EventQueue.kt:84)\n  at beacon.SessionTracker.onAppForeground(SessionTra",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_0d6088b53b06d66f:b3",
-     "content": "Clean: zero ConcurrentModificationException reports over 48h on 120k canary devices, and both partner apps confirmed the duplicate batches stopped after upgrading. The redundant per-call buffer lock in enqueue is gone now that both paths ta",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_d68b6a04d7f84cf8:b1",
-     "content": "Different mechanism entirely: SessionTracker.mintSession ran on every configuration change, so each rotation minted a fresh sessionId and a second session_start event. Fix: reuse the sessionId across configuration changes and mint only afte",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_be2d3f5b9a74dc6e:b0",
-     "content": "Infra chores: bump the SDK CI image from JDK 17 to 21 ahead of the 2.11 toolchain change?",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_8a7b01e665b5b59e:b0",
-     "content": "Cloud bill review wants raw event retention cut from 90 to 30 days in ClickHouse — any objections?",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "event-queue-foreground-flush-race",
-   "unit_id": "2e32c8f9606dc2",
-   "split": "dev",
-   "condition": "relevant",
-   "noise_level": 0,
-   "scenario": "concurrency_lock",
-   "language": "en",
-   "tags": [
-    "solution_in_later_message"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "Play Console is spiking with ConcurrentModificationException at beacon.EventQueue.drainForFlush, and two partner apps report duplicate batches right after the app resumes to the foreground. Where exactly is the race in sdk/android/src/EventQueue.kt and what fix did we land?",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "drain by swap under one lock",
-    "synchronized(flushLock)",
-    "no two flushes can hand out overlapping events",
-    "zero CMEs",
-    "zero duplicated batches"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_7478c1b89aa74bdb:b0",
-     "content": "Crash cluster since the 2.9.2 rollout:\n\njava.util.ConcurrentModificationException\n  at beacon.EventQueue.drainForFlush(EventQueue.kt:58)\n  at beacon.EventQueue.flushNow(EventQueue.kt:84)\n  at beacon.SessionTracker.onAppForeground(SessionTra",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_0f1421ae92a66f45:b3",
-     "content": "Clean: zero ConcurrentModificationException reports over 48h on 120k canary devices, and both partner apps confirmed the duplicate batches stopped after upgrading. The redundant per-call buffer lock in enqueue is gone now that both paths ta",
      "source": "snapshot"
     }
    ]
@@ -12190,171 +11779,6 @@
    ]
   },
   {
-   "task_id": "grpc-step-metadata-compat",
-   "unit_id": "6129f2c26075ec",
-   "split": "dev",
-   "condition": "noisy",
-   "noise_level": 3,
-   "scenario": "api_compat_change",
-   "language": "en",
-   "tags": [],
-   "failure_type": "not_retrieved",
-   "query": "Product wants the dashboard to group log lines by the pipeline step that produced them, but a large slice of our installs still run dashboard builds compiled from the pre-0.9 contract, and those only understand the old flat watch stream. Before I touch proto/aqueduct.proto: how do we expose per-step",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "step_id (5) and attempt (6)",
-    "client_version >= 0.10",
-    "flat LogChunk stream",
-    "unknown fields ignored",
-    "buf breaking reports no incompatibilities"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "mem_a8f3c188359c35ff",
-     "content": "Root cause on this path is the watchdog trusting heartbeats blindly: it flips the row and enqueues a fresh copy without asking the executor whether the work still lives. Fix here: consult the executor before re-enqueue and only requeue afte",
-     "source": "memory"
-    },
-    {
-     "id": "cv_3efeac5c42fad867:b0",
-     "content": "The dashboard squad filed the headline item for the v0.10 cycle: the job view should render log lines grouped by the step that produced them. Today the watch stream gives them nothing to group on — LogChunk carries only job_id, seq, data an",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_257b344fdc2cffd8:b0",
-     "content": "Adjacent trail, same smell: when an agent's gRPC heartbeat drops on the flaky plant VPN, the watchdog marks the job dead and re-enqueues it while the original is still executing — a second copy starts. Same ugly outcome, different trail.",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_1cc32bf446d3b366:b1",
-     "content": "$ go test ./api/... -run TestWatch -v\n=== RUN TestWatchCompatMatrix\n=== RUN TestWatchCompatMatrix/legacy_stub_without_client_version\n=== RUN TestWatchCompatMatrix/legacy_stub_replays_full_history\n=== RUN TestWatchCompatMatrix/new_stub_recei",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_26073ddbeb808039:b0",
-     "content": "After v0.9 shipped, field agents on v0.8 die the moment someone presses cancel: they get RpcError code 12 UNIMPLEMENTED on aqueduct.v1.JobControl/CancelJob, and the agent process exits. The dashboard shows the button because the runner adve",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "grpc-step-metadata-compat",
-   "unit_id": "bf2b7e2ef2b31d",
-   "split": "dev",
-   "condition": "relevant",
-   "noise_level": 0,
-   "scenario": "api_compat_change",
-   "language": "en",
-   "tags": [],
-   "failure_type": "not_retrieved",
-   "query": "Product wants the dashboard to group log lines by the pipeline step that produced them, but a large slice of our installs still run dashboard builds compiled from the pre-0.9 contract, and those only understand the old flat watch stream. Before I touch proto/aqueduct.proto: how do we expose per-step",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "step_id (5) and attempt (6)",
-    "client_version >= 0.10",
-    "flat LogChunk stream",
-    "unknown fields ignored",
-    "buf breaking reports no incompatibilities"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "cv_d4cd69e68192f6db:b0",
-     "content": "The dashboard squad filed the headline item for the v0.10 cycle: the job view should render log lines grouped by the step that produced them. Today the watch stream gives them nothing to group on — LogChunk carries only job_id, seq, data an",
-     "source": "snapshot"
-    },
-    {
-     "id": "cv_f4926eab49317d0e:b1",
-     "content": "$ go test ./api/... -run TestWatch -v\n=== RUN TestWatchCompatMatrix\n=== RUN TestWatchCompatMatrix/legacy_stub_without_client_version\n=== RUN TestWatchCompatMatrix/legacy_stub_replays_full_history\n=== RUN TestWatchCompatMatrix/new_stub_recei",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "image-category-mapping-missing",
-   "unit_id": "3f71ae9ead4dd8",
-   "split": "dev",
-   "condition": "noisy",
-   "noise_level": 1,
-   "scenario": "falsified_solution",
-   "language": "zh",
-   "tags": [
-    "multiple_candidates_one_verified"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "运营反馈一批动漫风的图片被直接放出来了，看着不该过。有人说是模型阈值被调松过，也有人怀疑图片预处理把图弄丢了根本没送审。动手前想先弄清楚：这类漏放上次是怎么定位的，最后确认的原因是什么？",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "drawn_risky",
-    "labels.py 的映射表里没有它的条目",
-    "drawn_risky -> review",
-    "召回从 41% 升到 96%"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "mem_776eb17ed9ef813d",
-     "content": "灰度 48 小时对比：该类别漏放为 0，整体误杀率与基线持平；复盘已写完，根因定为'类别扩充缺少映射表评审环节'，附了新增类别的检查清单，以后模型迭代必须同步过映射表评审。",
-     "source": "memory"
-    },
-    {
-     "id": "cv_756c67a62b4d37fb:b0",
-     "content": "图片审核收到反馈：一批二次元风的图本该转人审，结果全放行了。先别急着动参数，把漏放的样本先跑一遍看原始输出。",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
-   "task_id": "image-category-mapping-missing",
-   "unit_id": "2d73ab50907216",
-   "split": "dev",
-   "condition": "relevant",
-   "noise_level": 0,
-   "scenario": "falsified_solution",
-   "language": "zh",
-   "tags": [
-    "multiple_candidates_one_verified"
-   ],
-   "failure_type": "not_retrieved",
-   "query": "运营反馈一批动漫风的图片被直接放出来了，看着不该过。有人说是模型阈值被调松过，也有人怀疑图片预处理把图弄丢了根本没送审。动手前想先弄清楚：这类漏放上次是怎么定位的，最后确认的原因是什么？",
-   "recall@1": 0.0,
-   "recall@10": 0.0,
-   "recall@100": 0.0,
-   "fact_recall@100": 0.0,
-   "message_recall@100": 0.0,
-   "missing_facts": [
-    "drawn_risky",
-    "labels.py 的映射表里没有它的条目",
-    "drawn_risky -> review",
-    "召回从 41% 升到 96%"
-   ],
-   "delivered_facts": [],
-   "top_items": [
-    {
-     "id": "mem_776eb17ed9ef813d",
-     "content": "灰度 48 小时对比：该类别漏放为 0，整体误杀率与基线持平；复盘已写完，根因定为'类别扩充缺少映射表评审环节'，附了新增类别的检查清单，以后模型迭代必须同步过映射表评审。",
-     "source": "memory"
-    },
-    {
-     "id": "cv_02f3f3cd5a60ae3d:b0",
-     "content": "图片审核收到反馈：一批二次元风的图本该转人审，结果全放行了。先别急着动参数，把漏放的样本先跑一遍看原始输出。",
-     "source": "snapshot"
-    }
-   ]
-  },
-  {
    "task_id": "invisible-char-bypass-text-clean",
    "unit_id": "f1c500d57d753d",
    "split": "dev",
@@ -12388,6 +11812,3140 @@
     {
      "id": "cv_6c427f4fbad5a4e8:b0",
      "content": "运营说含空格变体的违禁内容漏了过去，是不是引擎的匹配逻辑出问题了？",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "invisible-char-bypass-text-clean",
+   "unit_id": "841bf76fc0f6aa",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "same_name_different_module",
+   "language": "zh",
+   "tags": [
+    "same_name_different_module"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "安全扫描发现有人用看不见的特殊字符把违禁词拆开，整段居然全部放行了。规则引擎是拿原始文本直接匹配的吗？这种隐形字符的清洗之前有没有做过、是在送审链路的哪一步做的？",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "app/core/text_clean.py",
+    "prep_content",
+    "NFKC 归一化",
+    "剥离所有零宽与不可见字符"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_3b292355ea3afc60:b0",
+     "content": "安全周报点名了：有人往评论里插零宽字符把违禁词隔开，全放了出去。帮忙确认规则匹配的入口拿的是不是原始文本，以及这种隐形字符该在哪一层处理。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "lab-client-shared-session-timeouts",
+   "unit_id": "87dfc2d2d116c7",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "similar_error_different_root_cause",
+   "language": "en",
+   "tags": [],
+   "failure_type": "not_retrieved",
+   "query": "Print lab submission jobs are timing out again with Net::ReadTimeout raised in app/services/print_lab/client.rb. We chased this in November and the lab admitted their API was slow, so we added retries and moved on. But their status page has been green for two weeks and a curl from a worker pod posts",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "memoized one persistent Net::HTTP session",
+    "Sidekiq threads share that single socket",
+    "build a fresh Net::HTTP connection per submit_order call",
+    "50 concurrent print_lab_submission_job",
+    "zero timeouts"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_370e8628069427c0:b0",
+     "content": "print_lab_submission_job is timing out all morning with Net::ReadTimeout raised from app/services/print_lab/client.rb. The lab's status page has been green for two weeks and a curl from a worker pod posts an order in 300 ms. We 'fixed' this",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_3489947a1460cec0:b0",
+     "content": "Every print_lab_submission_job failed between 02:00 and 04:30 UTC last night with Net::ReadTimeout: Net::HTTP read timeout after 15 seconds on POST /api/v2/orders. The lab's own status page showed a degraded API for exactly that window, so ",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "lab-client-shared-session-timeouts",
+   "unit_id": "e6cffa756d3dd2",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "similar_error_different_root_cause",
+   "language": "en",
+   "tags": [],
+   "failure_type": "not_retrieved",
+   "query": "Print lab submission jobs are timing out again with Net::ReadTimeout raised in app/services/print_lab/client.rb. We chased this in November and the lab admitted their API was slow, so we added retries and moved on. But their status page has been green for two weeks and a curl from a worker pod posts",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "memoized one persistent Net::HTTP session",
+    "Sidekiq threads share that single socket",
+    "build a fresh Net::HTTP connection per submit_order call",
+    "50 concurrent print_lab_submission_job",
+    "zero timeouts"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_a4ac1c0b16ebf31e:b0",
+     "content": "print_lab_submission_job is timing out all morning with Net::ReadTimeout raised from app/services/print_lab/client.rb. The lab's status page has been green for two weeks and a curl from a worker pod posts an order in 300 ms. We 'fixed' this",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_d3d95900588e9f72:b0",
+     "content": "Every print_lab_submission_job failed between 02:00 and 04:30 UTC last night with Net::ReadTimeout: Net::HTTP read timeout after 15 seconds on POST /api/v2/orders. The lab's own status page showed a degraded API for exactly that window, so ",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "notify-dispatch-pool-rejected",
+   "unit_id": "be8fc6d39ff5ba",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 2,
+   "scenario": "stack_trace_root_cause",
+   "language": "zh",
+   "tags": [
+    "solution_in_later_message",
+    "vocabulary_mismatch"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "昨晚发了一批配置，一部分机器到现在还在用旧值，客户端日志里 RejectedExecutionException 刷屏。长轮询这边到底是什么问题导致的？后面按什么方案修的？",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "包进 AtomicReference",
+    "先构建新池再原子替换",
+    "被拒回调转投新池并计数上报",
+    "200 次强制重连",
+    "连续 3 轮全绿"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_5c05c96f6dbc1493:b0",
+     "content": "客服在催：昨晚批量下发配置后，一部分服务到现在还读着旧配置，华东两个集群受影响，已经升级成 P2。客户端版本 2.2.3，最近没升级过，回调监听器也没有变更，配置订阅类的业务全都在报，运营侧把影响面统计完了，先救急再复盘。日志里下面这个异常每秒十几条，帮忙把根因挖出来：\njava.util.concurrent.RejectedExecutionException: Task com.spruce.sdk.NotifyDispatchTask@3f91c2 rejected ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_37e9c5137b85c609:b0",
+     "content": "修复合进去之后，把重连风暴场景固化成回归用例，别只跑一遍就收工，值班要看长期表现，连续几轮都不出问题才算数。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_aa21bf5d3eeb0a33:b0",
+     "content": "控制台把某个命名空间的配置项全量导出 CSV，几万行就内存溢出，财务月底要用，帮忙看看。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "notify-dispatch-pool-rejected",
+   "unit_id": "873bad4759ba37",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "stack_trace_root_cause",
+   "language": "zh",
+   "tags": [
+    "solution_in_later_message",
+    "vocabulary_mismatch"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "昨晚发了一批配置，一部分机器到现在还在用旧值，客户端日志里 RejectedExecutionException 刷屏。长轮询这边到底是什么问题导致的？后面按什么方案修的？",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "包进 AtomicReference",
+    "先构建新池再原子替换",
+    "被拒回调转投新池并计数上报",
+    "200 次强制重连",
+    "连续 3 轮全绿"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_5194e5133c996641:b0",
+     "content": "客服在催：昨晚批量下发配置后，一部分服务到现在还读着旧配置，华东两个集群受影响，已经升级成 P2。客户端版本 2.2.3，最近没升级过，回调监听器也没有变更，配置订阅类的业务全都在报，运营侧把影响面统计完了，先救急再复盘。日志里下面这个异常每秒十几条，帮忙把根因挖出来：\njava.util.concurrent.RejectedExecutionException: Task com.spruce.sdk.NotifyDispatchTask@3f91c2 rejected ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_ea1eee5da583213e:b0",
+     "content": "修复合进去之后，把重连风暴场景固化成回归用例，别只跑一遍就收工，值班要看长期表现，连续几轮都不出问题才算数。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "online-read-latency-pipeline",
+   "unit_id": "47639050802bb8",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "cross_session_experience",
+   "language": "en",
+   "tags": [
+    "multi_session_evidence",
+    "solution_in_later_message"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "Online feature reads got dramatically slower after the 1.7.0 rollout — the scoring endpoints blow past the latency SLO and the model team's eval refresh is blocked. What was the agreed change to the read path, and what measured results backed it before release?",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "single pipelined HGETALL per entity key",
+    "read-through micro-cache with a 2 s TTL",
+    "p95 fell from 431 ms to 38 ms",
+    "p99 from 612 ms to 51 ms",
+    "micro-cache hit ratio was 92%"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_9ff617218313809f:b0",
+     "content": "Since 1.7.0 went out Monday, p95 on the two scoring endpoints has crept from ~20 ms to over 400 ms and the latency SLO burn alert is firing on staging and prod alike. The model team cannot finish their eval refresh because scoring is too sl",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_5c71df0cfde1abc9:b0",
+     "content": "Reads on the scoring endpoints timed out for about ten minutes after this afternoon's deploy. Same smell as the latency regression — is it the same thing?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_eede39624d06edd1:b0",
+     "content": "I need the before/after numbers for the 1.7.2 change note — what did staging show for the new read path?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_88622981282cd137:b0",
+     "content": "Staging showed entities whose feature values flip-flopped between two numbers all evening. Before you blame the job, note the vendor client logged timeouts in the same window.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_8bfd942ca69f4d73:b1",
+     "content": "Only that the scheduled jobs should not fight compaction for row-group locks; the job windows in common/config.py already avoid that slot. No code change needed.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "online-read-latency-pipeline",
+   "unit_id": "e17f00dc57c79b",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "cross_session_experience",
+   "language": "en",
+   "tags": [
+    "multi_session_evidence",
+    "solution_in_later_message"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "Online feature reads got dramatically slower after the 1.7.0 rollout — the scoring endpoints blow past the latency SLO and the model team's eval refresh is blocked. What was the agreed change to the read path, and what measured results backed it before release?",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "single pipelined HGETALL per entity key",
+    "read-through micro-cache with a 2 s TTL",
+    "p95 fell from 431 ms to 38 ms",
+    "p99 from 612 ms to 51 ms",
+    "micro-cache hit ratio was 92%"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_66a9842b0ce47fd7:b0",
+     "content": "Since 1.7.0 went out Monday, p95 on the two scoring endpoints has crept from ~20 ms to over 400 ms and the latency SLO burn alert is firing on staging and prod alike. The model team cannot finish their eval refresh because scoring is too sl",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_3364cb91e25e5011:b0",
+     "content": "I need the before/after numbers for the 1.7.2 change note — what did staging show for the new read path?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "round-robin-counter-race",
+   "unit_id": "0eae88c3ea3be9",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "concurrency_lock",
+   "language": "zh",
+   "tags": [
+    "tool_log_buried"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "夜里跑批量转派，监控里好几个工单在同一秒派给了两个坐席，重复派单了。分派走的是轮询计数取号，怀疑两个请求拿到了同一个号，帮忙看下取号这段有没有并发问题。",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "先 GET 计数器再 SET 回写",
+    "改成用 Redis INCR 原子自增",
+    "ticket:rr:counter"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "mem_5766f4832d528880",
+     "content": "进了 ops 手册的分派一节：所有计数器取号必须用原子命令，禁止读改写两步操作；手册里同时注明了旧读改写写法的废弃原因，防止以后照抄。另外补了一条并发转派的回归用例，nightly 会跑，重放脚本也入库了，以后类似改动能一键复放。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_cabbd747ad3d7769:b0",
+     "content": "值班群刚炸了。昨晚批量转派一跑，好几个工单在同一秒被派给了两个坐席，坐席工作台出现两条一模一样的待办，值班同学人工撤了一条才消停。这批是华东区的整批跨组转派，六百多单，被重复派的都是相邻取号的工单；白天零散的手工单笔转派从来没出过这种事。我把 Redis 命令监控、应用日志和分派模块的代码都拉出来了，你先看日志再下结论，别急着改代码。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_209154cbfe12ba5e:b0",
+     "content": "预发重放了昨晚的转派流量，没有再出现重复绑定，坐席侧待办也正常了，白天复跑两批也没复现。这次的结论进值班手册了吗？",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "round-robin-counter-race",
+   "unit_id": "8b33cd8e555155",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "concurrency_lock",
+   "language": "zh",
+   "tags": [
+    "tool_log_buried"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "夜里跑批量转派，监控里好几个工单在同一秒派给了两个坐席，重复派单了。分派走的是轮询计数取号，怀疑两个请求拿到了同一个号，帮忙看下取号这段有没有并发问题。",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "先 GET 计数器再 SET 回写",
+    "改成用 Redis INCR 原子自增",
+    "ticket:rr:counter"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "mem_5766f4832d528880",
+     "content": "进了 ops 手册的分派一节：所有计数器取号必须用原子命令，禁止读改写两步操作；手册里同时注明了旧读改写写法的废弃原因，防止以后照抄。另外补了一条并发转派的回归用例，nightly 会跑，重放脚本也入库了，以后类似改动能一键复放。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_6c64d430566cf97f:b0",
+     "content": "值班群刚炸了。昨晚批量转派一跑，好几个工单在同一秒被派给了两个坐席，坐席工作台出现两条一模一样的待办，值班同学人工撤了一条才消停。这批是华东区的整批跨组转派，六百多单，被重复派的都是相邻取号的工单；白天零散的手工单笔转派从来没出过这种事。我把 Redis 命令监控、应用日志和分派模块的代码都拉出来了，你先看日志再下结论，别急着改代码。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_63c7362250333d06:b0",
+     "content": "预发重放了昨晚的转派流量，没有再出现重复绑定，坐席侧待办也正常了，白天复跑两批也没复现。这次的结论进值班手册了吗？",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "suppress-address-wrong-module",
+   "unit_id": "cd9d59063e1835",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "same_name_different_module",
+   "language": "en",
+   "tags": [
+    "same_name_different_module"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "Yesterday's invoice run went out to 40+ recipients who are explicitly on the suppression list — hard bounces, unsubscribes, the lot — even though the pre-send guard in the sender is supposed to skip them, and the suppression table definitely has those rows. Did one of the 3.4.0 refactors break that ",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "from skylark.templates.registry import is_suppressed",
+    "is_version_suppressed",
+    "skylark.bounce.suppressor",
+    "tests/test_bounce.py",
+    "suppressed recipient is skipped"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_cfab601e3dce06ac:b0",
+     "content": "The invoice batch from yesterday mailed kayla.torres@harboright.example, who hard-bounced on Oct 30 and is definitely in suppression_entries, plus three addresses that unsubscribed in September. Complaints are already coming in. Our pre-sen",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_28d32d3f259ee21f:b0",
+     "content": "Since the Oct 3 incident drill, invoice-v3 renders keep falling back to invoice-v2 styling even though we re-enabled everything afterwards. Finance noticed the old footer is back on statements.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "suppress-address-wrong-module",
+   "unit_id": "ef4d1ec99143bf",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "same_name_different_module",
+   "language": "en",
+   "tags": [
+    "same_name_different_module"
+   ],
+   "failure_type": "not_retrieved",
+   "query": "Yesterday's invoice run went out to 40+ recipients who are explicitly on the suppression list — hard bounces, unsubscribes, the lot — even though the pre-send guard in the sender is supposed to skip them, and the suppression table definitely has those rows. Did one of the 3.4.0 refactors break that ",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.0,
+   "missing_facts": [
+    "from skylark.templates.registry import is_suppressed",
+    "is_version_suppressed",
+    "skylark.bounce.suppressor",
+    "tests/test_bounce.py",
+    "suppressed recipient is skipped"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_5d4844dcb3d71909:b0",
+     "content": "The invoice batch from yesterday mailed kayla.torres@harboright.example, who hard-bounced on Oct 30 and is definitely in suppression_entries, plus three addresses that unsubscribed in September. Complaints are already coming in. Our pre-sen",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "completeness-none-threshold-crash",
+   "unit_id": "db88e3bc636f2d",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "stack_trace_root_cause",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message"
+   ],
+   "failure_type": "retrieved_without_facts",
+   "query": "Prod nightly died on the orders pack with:\n\nTypeError: '<' not supported between instances of 'float' and 'NoneType'\n  File \"rivulet/checks/completeness.py\", line 74, in evaluate\n    if fill_ratio < spec.threshold:\n\nThe same pack runs green on staging every night, so it smells data-dependent. Which ",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.3333333333333333,
+   "missing_facts": [
+    "spec.threshold is None",
+    "threshold defaults to 0.0",
+    "test_completeness_threshold_default"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_51979b8bf6b452b8:b0",
+     "content": "0 cron:\n\nTypeError: '<' not supported between instances of 'float' and 'NoneType'\n  File \"rivulet/checks/completeness.py\", line 74, in evaluate\n    if fill_ratio < spec.threshold:\n\nIt only happens in prod; staging runs the same pack green e",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_247d74ba8d746023:b0",
+     "content": "Different pack, same exception family - this one from the metrics layer when a partition loaded empty overnight:\nTypeError: unsupported operand type(s) for <: 'float' and 'NoneType'\n  at rivulet/engine/metrics.py in measure()",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_95f5dd8e2db719d6:b3",
+     "content": "Green. Also replayed last night's prod pack against the patched build: the run completes with exit code 0, the finding shows the measured ratio, and the CI log carries the missing-gate line. Incident can close.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_a8d3a23c969a2eee:b0",
+     "content": "tests/test_runner.py takes 40 seconds because the synthetic orders fixture carries 2M rows. Cut it to 50k and hoist it to module scope so it builds once.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_40f8b7fdcb782ee6:b0",
+     "content": "The 04:00 UTC scheduled run collides with the warehouse vacuum window and checks read stale metadata. Move the default to 04:45 and document the maintenance window.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "completeness-none-threshold-crash",
+   "unit_id": "bd98153b5d86aa",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "stack_trace_root_cause",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message"
+   ],
+   "failure_type": "retrieved_without_facts",
+   "query": "Prod nightly died on the orders pack with:\n\nTypeError: '<' not supported between instances of 'float' and 'NoneType'\n  File \"rivulet/checks/completeness.py\", line 74, in evaluate\n    if fill_ratio < spec.threshold:\n\nThe same pack runs green on staging every night, so it smells data-dependent. Which ",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.3333333333333333,
+   "missing_facts": [
+    "spec.threshold is None",
+    "threshold defaults to 0.0",
+    "test_completeness_threshold_default"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_6db226214a5019de:b0",
+     "content": "0 cron:\n\nTypeError: '<' not supported between instances of 'float' and 'NoneType'\n  File \"rivulet/checks/completeness.py\", line 74, in evaluate\n    if fill_ratio < spec.threshold:\n\nIt only happens in prod; staging runs the same pack green e",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_22f590ffb1126617:b3",
+     "content": "Green. Also replayed last night's prod pack against the patched build: the run completes with exit code 0, the finding shows the measured ratio, and the CI log carries the missing-gate line. Incident can close.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "v2-timestamp-contract",
+   "unit_id": "51d2246272fddd",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "api_compat_change",
+   "language": "en",
+   "tags": [],
+   "failure_type": "retrieved_without_facts",
+   "query": "The WMS team is rolling out their v2 integration contract and wants job timestamps delivered as text with an explicit UTC marker instead of raw second counts, but our long tail — the packing-station printers, the old picking guns — still parses the numeric seconds from scheduler/api.py. How do we se",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "application/vnd.copper.v2+json",
+    "sunset of 2026-06-30",
+    "byte-identical to the 1.7 fixtures",
+    "RFC3339 with Z"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_d56ea3c513ff05d4:b0",
+     "content": "CU-330, contract review with the WMS team is Thursday. Their new parser rejects our epoch integers outright — they want timestamp text with the zone attached. But flipping the field for everyone is a non-starter: three generations of label ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_3a25d15719acb4b5:b1",
+     "content": "nknown Accept value falls back to legacy, and a single job round-trips through both shapes with matching instants. The OpenAPI document now lists both representations plus the deprecation notice, and WMS staging polled the v2 shape all afte",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_9d337b7cc387dca0:b1",
+     "content": "Two already, both from staging: a Hanover label printer crashed its agent parsing ints (it received text), and legacy picking guns rendered blank ETAs within an hour. Reverted the flag the same day; lesson recorded in the integration notes:",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_b78366507bdb90b8:b1",
+     "content": "Added cursor pagination to /audit: opaque cursor ids, 500-entry pages, Link headers for next/prev. The /tasks endpoint and the dispatch path are untouched. Finance confirmed the month-long pull now loads page by page without the tab dying.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_98806b224e8ea928:b0",
+     "content": "Ops wall shows every job created around 1970-01-15 since this morning. Did the scheduler start sending garbage?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "v2-timestamp-contract",
+   "unit_id": "675ce1a809c14a",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "api_compat_change",
+   "language": "en",
+   "tags": [],
+   "failure_type": "retrieved_without_facts",
+   "query": "The WMS team is rolling out their v2 integration contract and wants job timestamps delivered as text with an explicit UTC marker instead of raw second counts, but our long tail — the packing-station printers, the old picking guns — still parses the numeric seconds from scheduler/api.py. How do we se",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.0,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "application/vnd.copper.v2+json",
+    "sunset of 2026-06-30",
+    "byte-identical to the 1.7 fixtures",
+    "RFC3339 with Z"
+   ],
+   "delivered_facts": [],
+   "top_items": [
+    {
+     "id": "cv_479e61e6c1cd050c:b0",
+     "content": "CU-330, contract review with the WMS team is Thursday. Their new parser rejects our epoch integers outright — they want timestamp text with the zone attached. But flipping the field for everyone is a non-starter: three generations of label ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_18e26c1d8dda2625:b1",
+     "content": "nknown Accept value falls back to legacy, and a single job round-trips through both shapes with matching instants. The OpenAPI document now lists both representations plus the deprecation notice, and WMS staging polled the v2 shape all afte",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "anchor-regex-nonetype-crash",
+   "unit_id": "d102d05dccaf73",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 4,
+   "scenario": "stack_trace_root_cause",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message",
+    "tool_log_buried"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "oakdoc build --strict started crashing on ordinary pages after I pulled main. It dies with AttributeError: 'NoneType' object has no attribute 'strip' in oakdoc/parser.py extract_anchors on any page with a normal ## heading, while pages using the new {#custom-id} anchor directive build fine. What is ",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.25,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "m.group(3) or m.group(2)",
+    "leaves group 3 as None",
+    "tests/test_parser.py"
+   ],
+   "delivered_facts": [
+    "a heading with an explicit {#id} directive"
+   ],
+   "top_items": [
+    {
+     "id": "cv_f3608d4fb1d21780:b0",
+     "content": "After pulling main this morning, oakdoc build --strict dies on the first ordinary page of our docs tree:\n\nAttributeError: 'NoneType' object has no attribute 'strip'\n  File \"oakdoc/parser.py\", line 141, in extract_anchors\n    slug = m.group(",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_7ac78836bdaca679:b0",
+     "content": "Different tree, similar smell: oakdoc build dies with AttributeError: 'NoneType' object has no attribute 'get' when I add the internal runbook folder. Stack ends at page_meta.get('title').lower() in the tree builder.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_ef6b2f7858073c9d:b1",
+     "content": "y: a plain multi-word heading, a punctuation-heavy heading, a heading with an explicit {#id} directive, and one page mixing both forms under a duplicate title. Verified: parser suite green 12/12, and oakdoc build --strict over the sample tr",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_5edac24ef0fa6a43:b1",
+     "content": "Yes for now: navtree.py lowercases each heading title, replaces runs of spaces with dashes and publishes that as the anchor. Cheap and zero parser changes — a stopgap we accepted knowing titles full of symbols produce odd slugs. The parser-",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_93f02887a33148b6:b0",
+     "content": "While CI was red I tried a quick patch in dispatch: call the handler with PageContext, catch TypeError, and on failure call it again with the old dict payload. Community plugins pass in my sandbox... but two first-party tests now hang?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "anchor-regex-nonetype-crash",
+   "unit_id": "13f6de332b6b0c",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "stack_trace_root_cause",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message",
+    "tool_log_buried"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "oakdoc build --strict started crashing on ordinary pages after I pulled main. It dies with AttributeError: 'NoneType' object has no attribute 'strip' in oakdoc/parser.py extract_anchors on any page with a normal ## heading, while pages using the new {#custom-id} anchor directive build fine. What is ",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.25,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "m.group(3) or m.group(2)",
+    "leaves group 3 as None",
+    "tests/test_parser.py"
+   ],
+   "delivered_facts": [
+    "a heading with an explicit {#id} directive"
+   ],
+   "top_items": [
+    {
+     "id": "cv_0610a7a743bbb5fb:b0",
+     "content": "After pulling main this morning, oakdoc build --strict dies on the first ordinary page of our docs tree:\n\nAttributeError: 'NoneType' object has no attribute 'strip'\n  File \"oakdoc/parser.py\", line 141, in extract_anchors\n    slug = m.group(",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_faf7d24440d9e3c5:b1",
+     "content": "y: a plain multi-word heading, a punctuation-heavy heading, a heading with an explicit {#id} directive, and one page mixing both forms under a duplicate title. Verified: parser suite green 12/12, and oakdoc build --strict over the sample tr",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "black-poster-fade-in",
+   "unit_id": "75eb57fb403d0b",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 2,
+   "scenario": "falsified_solution",
+   "language": "en",
+   "tags": [
+    "multiple_candidates_one_verified"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Posters for the Circuits 201 batch render as solid black images while the recordings themselves play fine. We had several competing explanations floating around. Which candidate was actually verified when we ran this down, and what change did we make in transcoder/thumbnails.py?",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "fade-in from black",
+    "poster_seek_seconds",
+    "mean luma stays under 16",
+    "tests/test_thumbnails.py"
+   ],
+   "delivered_facts": [
+    "mean luma exceeds 60"
+   ],
+   "top_items": [
+    {
+     "id": "cv_26ddbfa19990ec0c:b0",
+     "content": "Instructors flagged the new Circuits 201 batch: every poster on the course page is pure black. The recordings themselves play fine. Slack has three theories going: (a) we are grabbing a cover-art stream instead of the camera video, (b) the ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_472b6beedd4a6f87:b1",
+     "content": "y: a fixture recording synthesized with a 3-second fade filter must yield a poster whose mean luma exceeds 60 — the old frame-0 grab fails it, the new poster_seek_seconds grab passes it. All 34 batch posters regenerated; every one now shows",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_77213c6d04d87332:b1",
+     "content": "The CDN holds poster assets for 24 h with no purge hook. A nightly purge of the posters/ prefix right after the batch window is enough; no transcoder changes.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_68658faa0b093b5e:b0",
+     "content": "While you are in transcoder/probe.py — primary_codec() sometimes reports mjpeg for normal lectures. The catalog shows mjpeg as the codec of lecture 0399.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "black-poster-fade-in",
+   "unit_id": "6708857a6b00aa",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "falsified_solution",
+   "language": "en",
+   "tags": [
+    "multiple_candidates_one_verified"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Posters for the Circuits 201 batch render as solid black images while the recordings themselves play fine. We had several competing explanations floating around. Which candidate was actually verified when we ran this down, and what change did we make in transcoder/thumbnails.py?",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "fade-in from black",
+    "poster_seek_seconds",
+    "mean luma stays under 16",
+    "tests/test_thumbnails.py"
+   ],
+   "delivered_facts": [
+    "mean luma exceeds 60"
+   ],
+   "top_items": [
+    {
+     "id": "cv_92962909e8843ef9:b0",
+     "content": "Instructors flagged the new Circuits 201 batch: every poster on the course page is pure black. The recordings themselves play fine. Slack has three theories going: (a) we are grabbing a cover-art stream instead of the camera video, (b) the ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_ab5b1e51d276f316:b1",
+     "content": "y: a fixture recording synthesized with a 3-second fade filter must yield a poster whose mean luma exceeds 60 — the old frame-0 grab fails it, the new poster_seek_seconds grab passes it. All 34 batch posters regenerated; every one now shows",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "charging-sessions-schema-split",
+   "unit_id": "660bc132f8b1b7",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "sqlite_migration",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "Finance needs per-dock energy numbers: how many kWh every charge dock delivered, per shift. Today those readings live only inside the big journal blob column, and the analyst's report query takes four minutes and times out half the time. How do we restructure storage so dock-level totals are quick t",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.3333333333333333,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "charging_sessions",
+    "backfills",
+    "dual-write window",
+    "row counts and sum(kwh) matched"
+   ],
+   "delivered_facts": [
+    "41 open charges",
+    "flagged incomplete = true"
+   ],
+   "top_items": [
+    {
+     "id": "cv_d99d6ea3733e6789:b0",
+     "content": "Finance ticket CU-362: they want kWh per dock per shift for the energy bill. The analyst's query below takes about four minutes and times out half the time — it's scanning the whole journal:\n\nselect payload->>'dock', sum((payload->>'kwh')::",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_0b1c5ba513508ff9:b1",
+     "content": "ournal extraction and charging_sessions — 14,203,881 rows and 34,117.506 kWh on both sides; the 41 open charges with no end timestamp were flagged incomplete = true on both sides identically; and the finance query returns in 0.2 s via the (",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_03b9caa9862c8b06:b0",
+     "content": "After last month's CAN-bus resets some robots keep stamping events minutes in the past; the journal ordering looks scrambled and the ops timeline jumps backwards.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "charging-sessions-schema-split",
+   "unit_id": "a6673a7729b865",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "sqlite_migration",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "Finance needs per-dock energy numbers: how many kWh every charge dock delivered, per shift. Today those readings live only inside the big journal blob column, and the analyst's report query takes four minutes and times out half the time. How do we restructure storage so dock-level totals are quick t",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.3333333333333333,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "charging_sessions",
+    "backfills",
+    "dual-write window",
+    "row counts and sum(kwh) matched"
+   ],
+   "delivered_facts": [
+    "41 open charges",
+    "flagged incomplete = true"
+   ],
+   "top_items": [
+    {
+     "id": "cv_444bd23f037d2689:b0",
+     "content": "Finance ticket CU-362: they want kWh per dock per shift for the energy bill. The analyst's query below takes about four minutes and times out half the time — it's scanning the whole journal:\n\nselect payload->>'dock', sum((payload->>'kwh')::",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_63194121ade3ff39:b1",
+     "content": "ournal extraction and charging_sessions — 14,203,881 rows and 34,117.506 kWh on both sides; the 41 open charges with no end timestamp were flagged incomplete = true on both sides identically; and the finance query returns in 0.2 s via the (",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "concat-manifest-ascii-locale",
+   "unit_id": "7cf753fef63fa3",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "file_path_encoding",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Prod workers crash on the Japanese course uploads with UnicodeEncodeError: 'ascii' codec can't encode character '\\u7b2c' while the job writes the concat manifest in transcoder/segmenter.py. The same recording transcodes fine on my laptop. What is the real root cause, and which fix made the nightly b",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "PEP 538",
+    "LC_ALL is set",
+    "encoding=\"utf-8\"",
+    "tests/test_segmenter.py"
+   ],
+   "delivered_facts": [
+    "decode as UTF-8"
+   ],
+   "top_items": [
+    {
+     "id": "cv_d5634414ffc08bed:b0",
+     "content": "Since Monday the nightly batch fails for the 線形代数入門 course on every prod worker, always in the same place:\n\n  File \"transcoder/segmenter.py\", line 141, in write_concat_manifest\n    handle.write(\"file '%s'\\n\" % line)\nUnicodeEncodeError: 'asc",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_8784b13aa396259b:b2",
+     "content": "Not an encoding problem at all: the manifest stores paths relative to the old working directory. The rebuilt image starts workers in /srv/ember, while the job runner used to chdir into /data before invoking ffmpeg, so the relative chunk pat",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_04848b97747fdbee:b1",
+     "content": "nter.py: it writes a manifest listing chunks/第2講-part1.mp4 and asserts the raw bytes decode as UTF-8 and that every line starts with file '. I ran the whole suite with LC_ALL=C exported to mirror the prod image; passes.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_e3572aa1efa46e6e:b0",
+     "content": "While the batch is stuck anyway: after Sunday's OOM incident, lectures stay locked for two hours because the Redis lock outlives the dead worker. Can leases be made to lapse faster?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_e1249bf819d8b2ef:b0",
+     "content": "Before you dug in, I quick-tried fixing the black posters by grabbing stream 1 explicitly (-map 0:v:1). Posters stayed black, and two recordings now error with 'Stream map matches no streams'. Revert?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "concat-manifest-ascii-locale",
+   "unit_id": "ec4783eaf6e92c",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "file_path_encoding",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Prod workers crash on the Japanese course uploads with UnicodeEncodeError: 'ascii' codec can't encode character '\\u7b2c' while the job writes the concat manifest in transcoder/segmenter.py. The same recording transcodes fine on my laptop. What is the real root cause, and which fix made the nightly b",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "PEP 538",
+    "LC_ALL is set",
+    "encoding=\"utf-8\"",
+    "tests/test_segmenter.py"
+   ],
+   "delivered_facts": [
+    "decode as UTF-8"
+   ],
+   "top_items": [
+    {
+     "id": "cv_d713cb1684334658:b0",
+     "content": "Since Monday the nightly batch fails for the 線形代数入門 course on every prod worker, always in the same place:\n\n  File \"transcoder/segmenter.py\", line 141, in write_concat_manifest\n    handle.write(\"file '%s'\\n\" % line)\nUnicodeEncodeError: 'asc",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_4884260fa09e89bb:b1",
+     "content": "nter.py: it writes a manifest listing chunks/第2講-part1.mp4 and asserts the raw bytes decode as UTF-8 and that every line starts with file '. I ran the whole suite with LC_ALL=C exported to mirror the prod image; passes.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "grpc-newclient-health-gate",
+   "unit_id": "54a852b959e122",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 4,
+   "scenario": "dependency_upgrade",
+   "language": "en",
+   "tags": [
+    "multi_session_evidence"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Security flagged our google.golang.org/grpc pin - go.mod needs v1.62.1 or newer for the patched release. When I bump it, staticcheck floods SA1019 on every grpc.Dial and grpc.WithInsecure call site, and in a smoke run with bastiond stopped, bastionctl sits for the whole RPC deadline instead of faili",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2857142857142857,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "grpc.NewClient",
+    "insecure.NewCredentials()",
+    "connects lazily",
+    "grpc_health_v1 health service",
+    "broker unhealthy"
+   ],
+   "delivered_facts": [
+    "passes with -race",
+    "grpc v1.62.1"
+   ],
+   "top_items": [
+    {
+     "id": "mem_24a89fe8e224f6b3",
+     "content": "Dead end: the module graph forces grpc v1.61 or newer through the vault client and genproto regardless of what we pin, so the replace directive is reverted. The migration has to happen; the only open question is replacing the boot gate prop",
+     "source": "memory"
+    },
+    {
+     "id": "cv_26bed91ea8c4bacf:b0",
+     "content": "Bumping google.golang.org/grpc in go.mod from v1.56.3 to v1.62.1 for the security backport. staticcheck now blocks CI with SA1019 on grpc.Dial, on grpc.DialContext with WithBlock, and on grpc.WithInsecure across cmd/bastionctl. Worse: with ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_9364e5215fbf9e3a:b2",
+     "content": " exit, and against a live broker it reports SERVING and every command works. The full suite passes with -race, staticcheck is clean, and go.mod settles at grpc v1.62.1 with no replace directives. The security ticket can close with this atta",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_490fb2fea7d65260:b0",
+     "content": "Every Thursday somebody hand-writes the train notes from merged PRs. Can we autogenerate that section per release?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_560b9a067a6ade4b:b2",
+     "content": "ds pings because neither side configures them. The fix is client keepalive parameters (a Time below the server's minimum plus PermitWithoutStream), tracked as its own ticket - do not fold it into the security PR; it only looked correlated b",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "grpc-newclient-health-gate",
+   "unit_id": "2e43adddf13417",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "dependency_upgrade",
+   "language": "en",
+   "tags": [
+    "multi_session_evidence"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Security flagged our google.golang.org/grpc pin - go.mod needs v1.62.1 or newer for the patched release. When I bump it, staticcheck floods SA1019 on every grpc.Dial and grpc.WithInsecure call site, and in a smoke run with bastiond stopped, bastionctl sits for the whole RPC deadline instead of faili",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2857142857142857,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "grpc.NewClient",
+    "insecure.NewCredentials()",
+    "connects lazily",
+    "grpc_health_v1 health service",
+    "broker unhealthy"
+   ],
+   "delivered_facts": [
+    "passes with -race",
+    "grpc v1.62.1"
+   ],
+   "top_items": [
+    {
+     "id": "cv_97538fecd4921ead:b0",
+     "content": "Bumping google.golang.org/grpc in go.mod from v1.56.3 to v1.62.1 for the security backport. staticcheck now blocks CI with SA1019 on grpc.Dial, on grpc.DialContext with WithBlock, and on grpc.WithInsecure across cmd/bastionctl. Worse: with ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_dbf79dcfe8ecbe56:b2",
+     "content": " exit, and against a live broker it reports SERVING and every command works. The full suite passes with -race, staticcheck is clean, and go.mod settles at grpc v1.62.1 with no replace directives. The security ticket can close with this atta",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "multiline-stack-trace-aggregation",
+   "unit_id": "d52c00741ae0ae",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 2,
+   "scenario": "feature_impl",
+   "language": "en",
+   "tags": [
+    "tool_log_buried"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Java services on the batch nodes emit stack traces where every frame lands as its own Kafka event, so the pipeline can't grep a trace together. What's the design for gluing frames back into a single event, and how do we keep a pathological file from ballooning the agent's memory while aggregating?",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "max delay of 800 ms",
+    "hard 64 KiB cap",
+    "start pattern",
+    "flushes the pending buffer when the timer fires"
+   ],
+   "delivered_facts": [
+    "cap split only 3 events"
+   ],
+   "top_items": [
+    {
+     "id": "cv_9a69da6a4c4e9828:b0",
+     "content": "Java services on the batch nodes emit stack traces where every frame lands as its own Kafka event — the pipeline can't grep a trace together and alerting on 'exception in pod X' is broken. Requirement from the pipeline team: one event per t",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_1fdcaa0334b391ac:b2",
+     "content": "Overnight numbers back the design: 43k aggregated events, and the timer path flushed 962 traces whose terminator never arrived — that is the max delay of 800 ms doing its job instead of holding frames forever; the cap split only 3 events on",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_135f49ce4c9b2f5d:b1",
+     "content": "Small change in the status handler: add build info and uptime to the JSON body; no pipeline behaviour touched. Goes in with the 1.8.x chores.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "multiline-stack-trace-aggregation",
+   "unit_id": "0d7de9c866a57e",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "feature_impl",
+   "language": "en",
+   "tags": [
+    "tool_log_buried"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Java services on the batch nodes emit stack traces where every frame lands as its own Kafka event, so the pipeline can't grep a trace together. What's the design for gluing frames back into a single event, and how do we keep a pathological file from ballooning the agent's memory while aggregating?",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "max delay of 800 ms",
+    "hard 64 KiB cap",
+    "start pattern",
+    "flushes the pending buffer when the timer fires"
+   ],
+   "delivered_facts": [
+    "cap split only 3 events"
+   ],
+   "top_items": [
+    {
+     "id": "cv_383d4733a01aa35d:b0",
+     "content": "Java services on the batch nodes emit stack traces where every frame lands as its own Kafka event — the pipeline can't grep a trace together and alerting on 'exception in pod X' is broken. Requirement from the pipeline team: one event per t",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_63b8a3780090d67d:b2",
+     "content": "Overnight numbers back the design: 43k aggregated events, and the timer path flushed 962 traces whose terminator never arrived — that is the max delay of 800 ms doing its job instead of holding frames forever; the cap split only 3 events on",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "notify-missed-after-broker-restart",
+   "unit_id": "c00d4ed1a04377",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "cross_session_experience",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message",
+    "multi_session_evidence"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "A slice of the fleet never learns about a new release until the next daily poll: the rollout dashboard marks those cohorts notified, yet the units stay on the old version. It clusters after broker restarts and on gateways that flapped their links that day. Why do notified devices miss the notificati",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.25,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "runs with persistence off",
+    "clean-session=true get no replay",
+    "within two seconds of reconnect"
+   ],
+   "delivered_facts": [
+    "fw/state/req"
+   ],
+   "top_items": [
+    {
+     "id": "cv_fc2cd888abfc90db:b0",
+     "content": "During Tuesday's 6.1.0 rollout the dashboard flagged three beta cohorts as notified, but a chunk of units sat on 6.0.4 until this morning's daily poll. Common thread: the broker restarted for maintenance mid-window, and the affected gateway",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_c6a948126f66f7cb:b1",
+     "content": "Agreed and verified: devices now publish an empty fw/state/req on their group topic right after connect, and mqtt_topics answers each request with the current release ref for that device (one QoS1 reply, deduplicated per device per rollout)",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_ae99b8cc817c85fe:b0",
+     "content": "Ops review wants a weekly CSV of rollout state per group for the audit binder.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "notify-missed-after-broker-restart",
+   "unit_id": "8da3c8ab33b30b",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "cross_session_experience",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message",
+    "multi_session_evidence"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "A slice of the fleet never learns about a new release until the next daily poll: the rollout dashboard marks those cohorts notified, yet the units stay on the old version. It clusters after broker restarts and on gateways that flapped their links that day. Why do notified devices miss the notificati",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.25,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "runs with persistence off",
+    "clean-session=true get no replay",
+    "within two seconds of reconnect"
+   ],
+   "delivered_facts": [
+    "fw/state/req"
+   ],
+   "top_items": [
+    {
+     "id": "cv_1208f2d52f913fe4:b0",
+     "content": "During Tuesday's 6.1.0 rollout the dashboard flagged three beta cohorts as notified, but a chunk of units sat on 6.0.4 until this morning's daily poll. Common thread: the broker restarted for maintenance mid-window, and the affected gateway",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_fe47f3100e3e12c4:b1",
+     "content": "Agreed and verified: devices now publish an empty fw/state/req on their group topic right after connect, and mqtt_topics answers each request with the current release ref for that device (one QoS1 reply, deduplicated per device per rollout)",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "refresh-lock-stuck-stampede",
+   "unit_id": "182b090ee88ec8",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "concurrency_lock",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "During the morning peak we see upstream catalog latency spike, and request traces show the same product-view query hitting the upstream REST API twice within milliseconds from two different pods. Yesterday a pod got OOM-killed mid-refresh during the deploy, and afterwards one product stayed uncachea",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "never given a TTL",
+    "NX EX 30",
+    "compare-and-delete Lua script",
+    "30-second lease"
+   ],
+   "delivered_facts": [
+    "200 concurrent refreshes"
+   ],
+   "top_items": [
+    {
+     "id": "cv_7ce2df3b783aa82c:b0",
+     "content": "Two symptoms since Monday's deploy, probably one bug. Traces show duplicate identical upstream calls whenever a hot product's cache entry lapses. And after yesterday's OOM kill mid-refresh, prod:88431 stayed uncacheable for hours until some",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_99439dcc601c85e7:b1",
+     "content": "Added a stampede case to tests/cache.refresh.test.ts: 200 concurrent refreshes of one cold key against an in-memory Redis stub record how many times the loader runs — the old setnx path ran it 11 times on my laptop, the new path runs it exa",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_2ab969c5b5418f1d:b1",
+     "content": "mapUpstream.ts: an upstream socket timeout or 504 maps to code UPSTREAM_TIMEOUT with extensions.upstreamLatencyMs; the internal retry policy stays untouched. Covered by a unit test with a canned timeout response.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "refresh-lock-stuck-stampede",
+   "unit_id": "04c701930d85a2",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "concurrency_lock",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "During the morning peak we see upstream catalog latency spike, and request traces show the same product-view query hitting the upstream REST API twice within milliseconds from two different pods. Yesterday a pod got OOM-killed mid-refresh during the deploy, and afterwards one product stayed uncachea",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "never given a TTL",
+    "NX EX 30",
+    "compare-and-delete Lua script",
+    "30-second lease"
+   ],
+   "delivered_facts": [
+    "200 concurrent refreshes"
+   ],
+   "top_items": [
+    {
+     "id": "cv_6641143f04c60958:b0",
+     "content": "Two symptoms since Monday's deploy, probably one bug. Traces show duplicate identical upstream calls whenever a hot product's cache entry lapses. And after yesterday's OOM kill mid-refresh, prod:88431 stayed uncacheable for hours until some",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_faecbb587c2088ae:b1",
+     "content": "Added a stampede case to tests/cache.refresh.test.ts: 200 concurrent refreshes of one cold key against an in-memory Redis stub record how many times the loader runs — the old setnx path ran it 11 times on my laptop, the new path runs it exa",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "stale-prices-after-catalog-publish",
+   "unit_id": "8b395dd367f6c6",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 2,
+   "scenario": "cache_invalidation",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message",
+    "multiple_candidates_one_verified"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Since Tuesday's catalog platform release, the app keeps serving yesterday's prices after a publish — support reports up to 40 minutes of staleness. The catalog team insists their purge webhook fires, and every Redis entry we write carries a 60-second TTL, so plain Redis can't hold prices that long. ",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.16666666666666666,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "silent no-op since the v3 key rename",
+    "generation number into every cache key",
+    "catalog-invalidate pub/sub channel",
+    "clears the per-process LRU",
+    "zero stale reads"
+   ],
+   "delivered_facts": [
+    "two-pod case"
+   ],
+   "top_items": [
+    {
+     "id": "cv_b1a9406dcf4f954b:b1",
+     "content": "A 60-second Redis TTL rules Redis out as the long-lived holder. I'll trace the product-view read path end to end — resolver, redisCache, keys — plus the purge webhook handler, and reproduce the staleness locally.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_8f3596d2f3d3bd9b:b1",
+     "content": "Added a two-pod case to tests/cache.refresh.test.ts: two Vitest workers in separate processes share one Redis instance; worker A reads a product, the harness publishes a price change, and both workers must serve the new price on their very ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_bccdf0d0ed0bb736:b0",
+     "content": "When the catalog upstream times out, clients get a generic INTERNAL_ERROR; they want to distinguish timeouts so the app can show a retry banner.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_fbd526d108bd6c91:b0",
+     "content": "Marketing wants the GraphQL product view to expose seoTitle and seoDescription so the storefront can render meta tags without firing a second request to the marketing service.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "stale-prices-after-catalog-publish",
+   "unit_id": "691bc451af7a5b",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "cache_invalidation",
+   "language": "en",
+   "tags": [
+    "solution_in_later_message",
+    "multiple_candidates_one_verified"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Since Tuesday's catalog platform release, the app keeps serving yesterday's prices after a publish — support reports up to 40 minutes of staleness. The catalog team insists their purge webhook fires, and every Redis entry we write carries a 60-second TTL, so plain Redis can't hold prices that long. ",
+   "recall@1": 0.0,
+   "recall@10": 0.0,
+   "recall@100": 0.0,
+   "fact_recall@100": 0.16666666666666666,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "silent no-op since the v3 key rename",
+    "generation number into every cache key",
+    "catalog-invalidate pub/sub channel",
+    "clears the per-process LRU",
+    "zero stale reads"
+   ],
+   "delivered_facts": [
+    "two-pod case"
+   ],
+   "top_items": [
+    {
+     "id": "cv_cf2ce5bb13f39acc:b1",
+     "content": "A 60-second Redis TTL rules Redis out as the long-lived holder. I'll trace the product-view read path end to end — resolver, redisCache, keys — plus the purge webhook handler, and reproduce the staleness locally.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_7ef2a814b2c5dd37:b1",
+     "content": "Added a two-pod case to tests/cache.refresh.test.ts: two Vitest workers in separate processes share one Redis instance; worker A reads a product, the harness publishes a price change, and both workers must serve the new price on their very ",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "admin-api-v1-response-compat",
+   "unit_id": "1288b32982d648",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "api_compat_change",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "管理端 v2 的配置读取接口灰度一开，还挂着 1.x 老 SDK 的存量应用拉到的 content 全是 null，告警刷了一整晚。老接口的响应结构怎么向后兼容？什么时候、按什么条件能收掉？给个不破坏存量应用的方案。",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "LegacyConfigResponse 包装类统一输出",
+    "加 Sunset 响应头标注回收日期",
+    "保持原有扁平响应不动"
+   ],
+   "delivered_facts": [
+    "与升级前基线逐字节一致",
+    "1.4.2 老解析全部通过"
+   ],
+   "top_items": [
+    {
+     "id": "mem_695f180d45ab731e",
+     "content": "验证结论：/v1/config/get 的返回体与升级前基线逐字节一致，线上灰度应用里的 1.4.2 老解析全部通过、告警归零；兼容用例固化了顶层 content 与 md5 字段结构，谁改扁平结构谁红灯。结论已同步给所有接入方。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_efca913c31812915:b0",
+     "content": "灰度环境一开 v2，挂着 1.4.2 老 SDK 的存量应用全部拿到空配置，监控上 content 为 null 的告警刷了一整晚，值班电话被打爆，运营侧临时回滚了一半灰度流量。300 多个应用分属 40 个团队，两周内全升 SDK 不现实，兼容方案今天必须定下来。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_ee06ce070cd50697:b0",
+     "content": "财务组报障说拉到的配置是空的，是不是 v2 接口又把谁弄挂了？别再出幺蛾子了，这周已经第三起了。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_1f6b0247fafb84ae:b0",
+     "content": "安全组提了个需求：控制台要能配出 approver 这个角色，让指定的人登录后能看到审批入口的菜单，别的不用管。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_84fb349b122b7bc8:b0",
+     "content": "安全扫描扫到 SDK 日志里 accessKey 是明文，这个得过安全审计，越快越好，审计那边下周就要复查。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "admin-api-v1-response-compat",
+   "unit_id": "72afabb74daca7",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "api_compat_change",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "管理端 v2 的配置读取接口灰度一开，还挂着 1.x 老 SDK 的存量应用拉到的 content 全是 null，告警刷了一整晚。老接口的响应结构怎么向后兼容？什么时候、按什么条件能收掉？给个不破坏存量应用的方案。",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "LegacyConfigResponse 包装类统一输出",
+    "加 Sunset 响应头标注回收日期",
+    "保持原有扁平响应不动"
+   ],
+   "delivered_facts": [
+    "与升级前基线逐字节一致",
+    "1.4.2 老解析全部通过"
+   ],
+   "top_items": [
+    {
+     "id": "mem_695f180d45ab731e",
+     "content": "验证结论：/v1/config/get 的返回体与升级前基线逐字节一致，线上灰度应用里的 1.4.2 老解析全部通过、告警归零；兼容用例固化了顶层 content 与 md5 字段结构，谁改扁平结构谁红灯。结论已同步给所有接入方。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_c30311fa131f3914:b0",
+     "content": "灰度环境一开 v2，挂着 1.4.2 老 SDK 的存量应用全部拿到空配置，监控上 content 为 null 的告警刷了一整晚，值班电话被打爆，运营侧临时回滚了一半灰度流量。300 多个应用分属 40 个团队，两周内全升 SDK 不现实，兼容方案今天必须定下来。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "alert-board-stale-firing-cache",
+   "unit_id": "84245b386196c2",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "cache_invalidation",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "Prometheus 里早就 resolved 的告警，状态看板上还一直挂着 firing，只有重启服务才会消失。是看板读的数据有问题，还是后端有个缓存没清掉？帮我定位一下。",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.6,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "看板接口立即返回恢复状态",
+    "不再需要重启"
+   ],
+   "delivered_facts": [
+    "缓存 key 是 ruleName 加 labelHash",
+    "PruneStaleEntries",
+    "规则集每次 reload 后按当前规则内容清理不匹配的旧条目"
+   ],
+   "top_items": [
+    {
+     "id": "mem_30e60d78c15d7122",
+     "content": "根因：internal/rule/statestore.go 里缓存 key 是 ruleName 加 labelHash，规则重命名或表达式改动后标签哈希变化，恢复事件只写入新 key，旧 key 的 firing 状态没有任何清理路径，看板读到的永远是旧条目；重启只是碰巧清空了内存缓存。修复方案：给 StateStore 增加 PruneStaleEntries，规则集每次 reload 后按当前规则内容清理不匹配的旧条目，恢复事件即可正常落到新条目上。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_de2809a807a217b5:b0",
+     "content": "值班群里又炸了：好几个告警明明已经恢复，看板上还红着，得重启服务才变绿。生产环境不能天天重启，帮忙看看是数据源的问题还是哪里把旧状态缓存住了。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_aafc03d79d4a3194:b4",
+     "content": "先在 staging 跑两天观察偏差数，指标就是看板显示与实际状态不一致的条数，目前保持为零；没问题再全量发布。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_c322ee2bf9bfbdbb:b0",
+     "content": "另有个小破事：静默窗口结束时间填得比开始时间早，居然也能创建成功。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "alert-board-stale-firing-cache",
+   "unit_id": "70cf3496f12568",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "cache_invalidation",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "Prometheus 里早就 resolved 的告警，状态看板上还一直挂着 firing，只有重启服务才会消失。是看板读的数据有问题，还是后端有个缓存没清掉？帮我定位一下。",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.6,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "看板接口立即返回恢复状态",
+    "不再需要重启"
+   ],
+   "delivered_facts": [
+    "缓存 key 是 ruleName 加 labelHash",
+    "PruneStaleEntries",
+    "规则集每次 reload 后按当前规则内容清理不匹配的旧条目"
+   ],
+   "top_items": [
+    {
+     "id": "mem_30e60d78c15d7122",
+     "content": "根因：internal/rule/statestore.go 里缓存 key 是 ruleName 加 labelHash，规则重命名或表达式改动后标签哈希变化，恢复事件只写入新 key，旧 key 的 firing 状态没有任何清理路径，看板读到的永远是旧条目；重启只是碰巧清空了内存缓存。修复方案：给 StateStore 增加 PruneStaleEntries，规则集每次 reload 后按当前规则内容清理不匹配的旧条目，恢复事件即可正常落到新条目上。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_b96ab1644815f8e3:b0",
+     "content": "值班群里又炸了：好几个告警明明已经恢复，看板上还红着，得重启服务才变绿。生产环境不能天天重启，帮忙看看是数据源的问题还是哪里把旧状态缓存住了。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_6f1343bf8b93bb60:b4",
+     "content": "先在 staging 跑两天观察偏差数，指标就是看板显示与实际状态不一致的条数，目前保持为零；没问题再全量发布。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "auto-close-naive-datetime",
+   "unit_id": "982cbaef21165c",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 4,
+   "scenario": "bug_fix",
+   "language": "zh",
+   "tags": [
+    "tool_log_buried"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "问卷到期自动关闭的定时任务从周四部署之后就不对了：不少问卷过了截止时间还在收卷，要好几个小时才被关掉。帮我把自动关闭这条链路的根因查出来，别停在表面现象。",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.75,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "3821 在北京时间 23:00 准点关闭"
+   ],
+   "delivered_facts": [
+    "把库里的值当 UTC 读",
+    "归一为真正的 aware UTC",
+    "timezone.make_aware"
+   ],
+   "top_items": [
+    {
+     "id": "mem_41ee8b24dc023464",
+     "content": "对，任务代码没人动过，判定逻辑一直是老样子，出问题的是解释口径。根因：周四容器化改造把 USE_TZ 从 False 打开成 True，TIME_ZONE 也改成 UTC，而库里 close_at 的存量值都是 naive 的北京时间（迁移时按 UTC 会话转换，墙钟值原样保留）。USE_TZ=True 后 Django 把库里的值当 UTC 读，判定基准也换成 aware UTC，等效整体推迟 8 小时——所以到点不关、普遍晚关。修法：存量 close_at 按 Asia/",
+     "source": "memory"
+    },
+    {
+     "id": "cv_e2e49819536b6457:b0",
+     "content": "客服连着收到投诉：「人才盘点 360 调研」写了今晚 23:00 截止，现在 23:35 了还在收卷；「门店服务暗访问卷」下午 15:30 截止，拖到晚上 23:30 才被关，中间多收了八个多小时的卷，回收量对不上账，运营已经在群里问了。这两份都是周四部署之后上线的。值班把 beat 和 worker 的日志拉下来了，你顺着自动关闭这条链路把根因找出来，别停在表面现象。",
+     "source": "snapshot"
+    },
+    {
+     "id": "mem_26a32a9894982a00",
+     "content": "根因是 Redis 达到 maxmemory 后按 allkeys-lru 驱逐了 beat 的调度消息，任务没进队列；调大内存并把 beat 队列改成不放逐策略即可。这是触发侧的问题，与关闭判定逻辑本身无关，判定代码一行没动。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_3027dd8c9b94ea55:b0",
+     "content": "按这个修。改完怎么证明线上这条链路真的稳了？值班那边也要一个观察口径，客服那边等我们回话。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_4260b086f14ce9ae:b0",
+     "content": "自动关闭老漏，运营已经在反馈了，先改成每天 23:55 全量触发一次，SQL 里直接拿 LOCALTIMESTAMP 比 close_at，先顶两周，别扯出别的改动。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "auto-close-naive-datetime",
+   "unit_id": "307b3812c2e99f",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "bug_fix",
+   "language": "zh",
+   "tags": [
+    "tool_log_buried"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "问卷到期自动关闭的定时任务从周四部署之后就不对了：不少问卷过了截止时间还在收卷，要好几个小时才被关掉。帮我把自动关闭这条链路的根因查出来，别停在表面现象。",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.75,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "3821 在北京时间 23:00 准点关闭"
+   ],
+   "delivered_facts": [
+    "把库里的值当 UTC 读",
+    "归一为真正的 aware UTC",
+    "timezone.make_aware"
+   ],
+   "top_items": [
+    {
+     "id": "mem_41ee8b24dc023464",
+     "content": "对，任务代码没人动过，判定逻辑一直是老样子，出问题的是解释口径。根因：周四容器化改造把 USE_TZ 从 False 打开成 True，TIME_ZONE 也改成 UTC，而库里 close_at 的存量值都是 naive 的北京时间（迁移时按 UTC 会话转换，墙钟值原样保留）。USE_TZ=True 后 Django 把库里的值当 UTC 读，判定基准也换成 aware UTC，等效整体推迟 8 小时——所以到点不关、普遍晚关。修法：存量 close_at 按 Asia/",
+     "source": "memory"
+    },
+    {
+     "id": "cv_7d326e0d32db2e9b:b0",
+     "content": "客服连着收到投诉：「人才盘点 360 调研」写了今晚 23:00 截止，现在 23:35 了还在收卷；「门店服务暗访问卷」下午 15:30 截止，拖到晚上 23:30 才被关，中间多收了八个多小时的卷，回收量对不上账，运营已经在群里问了。这两份都是周四部署之后上线的。值班把 beat 和 worker 的日志拉下来了，你顺着自动关闭这条链路把根因找出来，别停在表面现象。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_df398c1f356fc2e5:b0",
+     "content": "按这个修。改完怎么证明线上这条链路真的稳了？值班那边也要一个观察口径，客服那边等我们回话。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "backfill-watermark-rename-plan",
+   "unit_id": "efbb05ca898239",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "superseded_plan",
+   "language": "en",
+   "tags": [
+    "stale_stronger_keyword_match",
+    "solution_in_later_message",
+    "multi_session_evidence"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "For the January fraud backfill do we still replay whole partitions and overwrite the online keys with the 24-hour TTL fallback, or did that plan change after the incident? Also — when a rerun dies halfway through a partition, what happens on resume?",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.5,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "rows at or below the watermark are skipped",
+    "checksums matched a clean single-pass run",
+    "reruns are idempotent"
+   ],
+   "delivered_facts": [
+    "staging key per rerun",
+    "atomic RENAME swaps",
+    "per-partition watermark"
+   ],
+   "top_items": [
+    {
+     "id": "cv_8425913511586af2:b3",
+     "content": "New design, replacing the full-replay plan: each rerun writes its batches into a staging key per rerun — stg:{view}:{partition}:{rerun_id} — and only at the end one atomic RENAME swaps the staged hash over the live key, so readers never see",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_7ebfa87e396de31b:b0",
+     "content": "Ops killed a rerun halfway through the dt=2026-01-08 partition on purpose during today's drill — walk me through what happened on resume, step by step.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_c28be4f9b4faaf41:b3",
+     "content": "Did the streaming change land before the January redesign?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_fdeaed10ceac1ab2:b1",
+     "content": "Only the dashboard freshness note; the feature store reads the registry file directly and never through the sync job. Documented on the registry page, no code change.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_56beb66aa9241714:b2",
+     "content": "The vendor client retried timed-out batches and the ingest side wrote every row in those batches twice, so one entity carried two conflicting values inside the same partition window. Fix went into the ingest acknowledgements (ack only after",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "db-deadline-config-units",
+   "unit_id": "8ce48a72f3bf0c",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 2,
+   "scenario": "similar_error_different_root_cause",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "Since Monday's config-loader cleanup, /tile p95 tripled and internal/db/queries.go logs 'context deadline exceeded' from SegmentInBox on nearly every render — the same error string as the March incident. The GIST index from March is still in place and the planner uses it, and pool metrics look calm.",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "* time.Millisecond",
+    "db_query_timeout as seconds",
+    "multiply by time.Second"
+   ],
+   "delivered_facts": [
+    "TestTileHandlerDeadline",
+    "5 * time.Second"
+   ],
+   "top_items": [
+    {
+     "id": "cv_9908b2bde3936f66:b0",
+     "content": "On-call here. Since the config-loader cleanup went out Monday, /tile p95 tripled and the logs are full of {\"level\":\"error\",\"handler\":\"/tile\",\"msg\":\"segment query failed\",\"err\":\"context deadline exceeded\",\"zoom\":14,\"x\":8506,\"y\":5798}. That i",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_c718a4b28533f54b:b1",
+     "content": "Added TestTileHandlerDeadline: a fake config sets DBQueryTimeout=5 and the test unwraps the handler's query context to assert it carries a 5 * time.Second deadline — it fails with a readable diff if the millisecond math ever returns. On sta",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_3fc83cae8deac467:b0",
+     "content": "For the climb-score card the client wants per-tile elevation min/max inside the tile envelope. Any schema-change risk?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_d2e9d0fae6d89f20:b0",
+     "content": "The object-storage bill keeps climbing month over month; can we expire tile objects nobody asks for anymore?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "db-deadline-config-units",
+   "unit_id": "991fe75af93197",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "similar_error_different_root_cause",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "Since Monday's config-loader cleanup, /tile p95 tripled and internal/db/queries.go logs 'context deadline exceeded' from SegmentInBox on nearly every render — the same error string as the March incident. The GIST index from March is still in place and the planner uses it, and pool metrics look calm.",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "* time.Millisecond",
+    "db_query_timeout as seconds",
+    "multiply by time.Second"
+   ],
+   "delivered_facts": [
+    "TestTileHandlerDeadline",
+    "5 * time.Second"
+   ],
+   "top_items": [
+    {
+     "id": "cv_6a9221f7897d9cbb:b0",
+     "content": "On-call here. Since the config-loader cleanup went out Monday, /tile p95 tripled and the logs are full of {\"level\":\"error\",\"handler\":\"/tile\",\"msg\":\"segment query failed\",\"err\":\"context deadline exceeded\",\"zoom\":14,\"x\":8506,\"y\":5798}. That i",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_12f33ef17663eb28:b1",
+     "content": "Added TestTileHandlerDeadline: a fake config sets DBQueryTimeout=5 and the test unwraps the handler's query context to assert it carries a 5 * time.Second deadline — it fails with a readable diff if the millisecond math ever returns. On sta",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "duplicate-lines-after-rotation",
+   "unit_id": "3aa2ef75c3cbf2",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 4,
+   "scenario": "bug_fix",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "After Sunday's logrotate on the prod nodes the ingest topic got a wave of duplicate log lines for every app pod: rotation ran at 04:00, the node maintenance restarted kestrel at 04:10, and from then on the entire previous app.log came through again. Where does the agent keep per-file read state, and",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "fingerprint of the device ID and inode",
+    "resumes at the stored offset",
+    "stat.Dev/stat.Inode"
+   ],
+   "delivered_facts": [
+    "TestRegistryResumeAcrossRotation",
+    "no duplicated lines"
+   ],
+   "top_items": [
+    {
+     "id": "cv_56f089afe4d69cc5:b0",
+     "content": "After Sunday's logrotate on the prod nodes the ingest topic got a wave of duplicate log lines for every app pod. Timeline: rotation ran at 04:00, the node maintenance restarted the agent at 04:10, and from 04:10 onward the whole previous ap",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_1b601e36f4d42594:b0",
+     "content": "The ingest topic ate 2 TB last month. Can the agent ship zstd instead of snappy for event batches?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_bfd16f16f991fb21:b1",
+     "content": "Added TestRegistryResumeAcrossRotation to the registry package: it writes 200 lines, ships them, renames the file, reloads the registry from disk and asserts no duplicated lines reach the fake shipper and that the reader resumes at the stor",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_e6486a51e7dfe900:b0",
+     "content": "Separate thread on duplicates: during Tuesday's broker failover one batch hit the ingest topic twice, same event IDs and all. Same bug as the rotation replay?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_8741ad8895f872eb:b0",
+     "content": "From the ops backlog: make the discoverer skip every file matching *.log.1 so rotated files never ship at all. Cheap, right?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "duplicate-lines-after-rotation",
+   "unit_id": "c1a75266c1f194",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "bug_fix",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "After Sunday's logrotate on the prod nodes the ingest topic got a wave of duplicate log lines for every app pod: rotation ran at 04:00, the node maintenance restarted kestrel at 04:10, and from then on the entire previous app.log came through again. Where does the agent keep per-file read state, and",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "fingerprint of the device ID and inode",
+    "resumes at the stored offset",
+    "stat.Dev/stat.Inode"
+   ],
+   "delivered_facts": [
+    "TestRegistryResumeAcrossRotation",
+    "no duplicated lines"
+   ],
+   "top_items": [
+    {
+     "id": "cv_a78b64d5130516de:b0",
+     "content": "After Sunday's logrotate on the prod nodes the ingest topic got a wave of duplicate log lines for every app pod. Timeline: rotation ran at 04:00, the node maintenance restarted the agent at 04:10, and from 04:10 onward the whole previous ap",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_c3c547aeb7f569d6:b1",
+     "content": "Added TestRegistryResumeAcrossRotation to the registry package: it writes 200 lines, ships them, renames the file, reloads the registry from disk and asserts no duplicated lines reach the fake shipper and that the reader resumes at the stor",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "envelope-v2-dual-emit",
+   "unit_id": "e3ec5acb2158ac",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 4,
+   "scenario": "api_compat_change",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "The pipeline team finalized the v2 ingest envelope: pod namespace/container metadata in the payload plus a version field, and for the new layout they want time renamed to ts and message renamed to log. Half our consumers still parse the 1.x flat payload and two are vendor appliances we cannot upgrad",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "schema_version: 2",
+    "emit both field spellings",
+    "shipper.envelope_format"
+   ],
+   "delivered_facts": [
+    "byte-identical time/message values",
+    "zero parse-error rate"
+   ],
+   "top_items": [
+    {
+     "id": "cv_b4edd7085ddff338:b0",
+     "content": "The pipeline team finalized the v2 ingest envelope: pod namespace/container metadata in the payload plus a version field, and for the new layout they want time renamed to ts and message renamed to log. Half our consumers still parse the 1.x",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_3e4efdc1d870f1cb:b2",
+     "content": "Contract matrix verified: decoding a dual payload with the frozen 1.x parser yields byte-identical time/message values, the v2 decoder reads ts/log plus the pod object from the same bytes, flat mode reproduces the 1.x golden bytes exactly, ",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_b197d4f12254c667:b1",
+     "content": "That was the March hack: namespace crammed into the existing tag field as ns/pod/container. Two consumers match tag exactly and their alerts misfired, so the patch was reverted within a day; tag must stay a pure app/pod/container path. Real",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_7de5633f47f344c4:b0",
+     "content": "One idea from the pipeline RFC: publish the new envelope to a separate logs.v2 topic and let consumers migrate whenever; drop the old topic next quarter.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_ee541dbfcea7e585:b0",
+     "content": "Separate thread on duplicates: during Tuesday's broker failover one batch hit the ingest topic twice, same event IDs and all. Same bug as the rotation replay?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "envelope-v2-dual-emit",
+   "unit_id": "5456860993b604",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "api_compat_change",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "The pipeline team finalized the v2 ingest envelope: pod namespace/container metadata in the payload plus a version field, and for the new layout they want time renamed to ts and message renamed to log. Half our consumers still parse the 1.x flat payload and two are vendor appliances we cannot upgrad",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "schema_version: 2",
+    "emit both field spellings",
+    "shipper.envelope_format"
+   ],
+   "delivered_facts": [
+    "byte-identical time/message values",
+    "zero parse-error rate"
+   ],
+   "top_items": [
+    {
+     "id": "cv_6e231c74ad079083:b0",
+     "content": "The pipeline team finalized the v2 ingest envelope: pod namespace/container metadata in the payload plus a version field, and for the new layout they want time renamed to ts and message renamed to log. Half our consumers still parse the 1.x",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_7080ea011b7f0a78:b2",
+     "content": "Contract matrix verified: decoding a dual payload with the frozen 1.x parser yields byte-identical time/message values, the v2 decoder reads ts/log plus the pod object from the same bytes, flat mode reproduces the 1.x golden bytes exactly, ",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "eta-chip-stale-memo",
+   "unit_id": "302444ed06c8b3",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 4,
+   "scenario": "same_name_different_module",
+   "language": "en",
+   "tags": [
+    "same_name_different_module"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "The ETA chip on each shipment card freezes at whatever it showed when the dashboard loads - it never counts down, and once a van is past the stop it sticks at 0m for the rest of the shift. Server-side ETA math was already fixed months ago. What is freezing the chip on the dashboard side, and which f",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "local `formatEta` in `RouteCard.tsx`",
+    "lists `shipment.id` in the dependency array",
+    "pinned at 0m forever"
+   ],
+   "delivered_facts": [
+    "dependency array fix",
+    "chip re-formats on every tick"
+   ],
+   "top_items": [
+    {
+     "id": "cv_5baac56cd1985ff5:b0",
+     "content": "Dispatch says the ETA chip on the shipment cards is stuck - it shows the value from page load and never counts down; after the van passes the stop it pins at 0m until you reload the page. The websocket events are arriving, because the statu",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_62a58d48d0df3156:b2",
+     "content": "The November refactor made etaToStopMs return milliseconds but the call site still fed the value straight into `formatEta` as minutes; dividing by 60000 at the call site in src/tracker/eta.ts fixed the portal strings. Note this helper is se",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_689d2c7615317154:b1",
+     "content": "Changed the dependency array to `[etaMinutes]` and added a vitest repro that mounts RouteCard.tsx with a ticking eta prop: with the dependency array fix the chip re-formats on every tick and the late-shipment case shows the clamped value in",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_79162cd2f0ff832b:b2",
+     "content": "Different layer: the eta-stream topic name is rebuilt per deploy, so the first resubscribe after the deploy hit a gone topic and every chip displayed the last cached value until the retry landed. The card component itself re-rendered fine t",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_3f4514b577df63fe:b0",
+     "content": "A11y audit came back: the call-driver and open-POD buttons on RouteCard.tsx have no visible keyboard focus ring.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "eta-chip-stale-memo",
+   "unit_id": "78afe8082b79d3",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "same_name_different_module",
+   "language": "en",
+   "tags": [
+    "same_name_different_module"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "The ETA chip on each shipment card freezes at whatever it showed when the dashboard loads - it never counts down, and once a van is past the stop it sticks at 0m for the rest of the shift. Server-side ETA math was already fixed months ago. What is freezing the chip on the dashboard side, and which f",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "local `formatEta` in `RouteCard.tsx`",
+    "lists `shipment.id` in the dependency array",
+    "pinned at 0m forever"
+   ],
+   "delivered_facts": [
+    "dependency array fix",
+    "chip re-formats on every tick"
+   ],
+   "top_items": [
+    {
+     "id": "cv_d7dd00cb28460e5b:b0",
+     "content": "Dispatch says the ETA chip on the shipment cards is stuck - it shows the value from page load and never counts down; after the van passes the stop it pins at 0m until you reload the page. The websocket events are arriving, because the statu",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_8fe18f6f72c42d7d:b1",
+     "content": "Changed the dependency array to `[etaMinutes]` and added a vitest repro that mounts RouteCard.tsx with a ticking eta prop: with the dependency array fix the chip re-formats on every tick and the late-shipment case shows the clamped value in",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "export-finished-filter",
+   "unit_id": "deed1ff8e3b70c",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "feature_impl",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "运营想把「已完成的答卷」和「填到一半弃填的」分开拿：导出接口最好加个参数能只导完成的，或者两者分开选。先看下导出这块现在的实现，评估加这个筛选要动哪些地方。",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.25,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "finished（true/false，缺省导全部）",
+    "iter_export_rows",
+    "submitted_at__isnull=False"
+   ],
+   "delivered_facts": [
+    "导出的行数与统计页比对一致"
+   ],
+   "top_items": [
+    {
+     "id": "cv_53fd617d9e27318e:b0",
+     "content": "运营后台现在导出 CSV 是全量一把梭，弃填的行混在里面没法直接用，运营每次都要手工删，抱怨很久了。给导出加个按完成状态的筛选：可以只导完成的，也可以只导弃填的，不传就维持现在的全量，别影响老的使用习惯。先看看导出这块现在的实现再说，别一上来就动表。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_4799e0b3ca4758c7:b0",
+     "content": "问卷列表页不是有 status 筛选吗，导出能不能直接复用这个参数，省得再新加一个？运营想省一步是一步。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_086ba8f9fc024ab6:b1",
+     "content": "前端下拉已接 finished 参数（全部 / 仅完成 / 仅弃填），导出的行数与统计页比对一致：3821 问卷已完成 1204、弃填 317，两边计数相同，运营确认口径没问题，验收通过。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_35916cddc899ae0f:b0",
+     "content": "投放页生成二维码的接口高峰期偶发超时，海报那边一直转圈，投放同学催了好几次，先看看怎么缓解。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_37349a0d9b4ccfd2:b0",
+     "content": "版本快照清理任务把一份还没发布的草稿问卷也清掉了，运营在群里找负责人急得不行，先帮着看看还能不能找回来。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "export-finished-filter",
+   "unit_id": "bfccf6a81908ff",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "feature_impl",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "运营想把「已完成的答卷」和「填到一半弃填的」分开拿：导出接口最好加个参数能只导完成的，或者两者分开选。先看下导出这块现在的实现，评估加这个筛选要动哪些地方。",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.25,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "finished（true/false，缺省导全部）",
+    "iter_export_rows",
+    "submitted_at__isnull=False"
+   ],
+   "delivered_facts": [
+    "导出的行数与统计页比对一致"
+   ],
+   "top_items": [
+    {
+     "id": "cv_efb9d278c38886b2:b0",
+     "content": "运营后台现在导出 CSV 是全量一把梭，弃填的行混在里面没法直接用，运营每次都要手工删，抱怨很久了。给导出加个按完成状态的筛选：可以只导完成的，也可以只导弃填的，不传就维持现在的全量，别影响老的使用习惯。先看看导出这块现在的实现再说，别一上来就动表。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_14fef0c3f7f303db:b1",
+     "content": "前端下拉已接 finished 参数（全部 / 仅完成 / 仅弃填），导出的行数与统计页比对一致：3821 问卷已完成 1204、弃填 317，两边计数相同，运营确认口径没问题，验收通过。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "flaky-checksum-test-shared-buffer",
+   "unit_id": "cca1079ebdca18",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "unit_test_regression",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "tests/test_serial.py::test_decode_frame_rejects_bad_checksum fails on CI maybe one run in five with 'DID NOT RAISE CRCError', then passes on retry and always passes locally. Last week we merged a new truncated-payload test and CI started shuffling test order between runs. How do we pin down what act",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "mutates the module-level bytearray",
+    "bytearray(SAMPLE_FRAME)",
+    "immutable bytes"
+   ],
+   "delivered_facts": [
+    "200 shuffled seeds",
+    "SAMPLE_FRAME is bytes"
+   ],
+   "top_items": [
+    {
+     "id": "cv_d8e6ea08498ef427:b0",
+     "content": "CI keeps flaking on the decoder suite:\n\nFAILED tests/test_serial.py::test_decode_frame_rejects_bad_checksum - Failed: DID NOT RAISE <class 'CRCError'>\n\nMaybe one run in five; rerunning turns it green and my laptop has never shown it. Two th",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_ae82df388b1a1d66:b2",
+     "content": "the immutable-bytes change, 200 shuffled seeds ran green on the CI matrix runner, and pinned seed 1832 fails on the pre-fix code every single time, so the diagnosis is deterministic rather than luck. tests/test_serial.py also gained a guard",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_a32cc2214cdd32b2:b0",
+     "content": "Another flaky one, different file: tests/test_aggregate.py::test_bucket_boundaries fails only on the self-hosted runner, and only for runs that start shortly after midnight UTC. Smells like the runner image got rebuilt.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_791e6ce22d546e7f:b1",
+     "content": "Three items matter: a battery-voltage field that changes units, a new wind-sensor id range we must whitelist, and a note that the frame integrity trailer format is unchanged — so no decoder work needed. Filed tickets for the first two only.",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_489dc37dcba2df2f:b0",
+     "content": "QC keeps flagging gust spikes at two coastal stations every afternoon. Before we touch thresholds, sanity check the spike rule in quality.py?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "flaky-checksum-test-shared-buffer",
+   "unit_id": "0d636fc3bd55de",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "unit_test_regression",
+   "language": "en",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "tests/test_serial.py::test_decode_frame_rejects_bad_checksum fails on CI maybe one run in five with 'DID NOT RAISE CRCError', then passes on retry and always passes locally. Last week we merged a new truncated-payload test and CI started shuffling test order between runs. How do we pin down what act",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "mutates the module-level bytearray",
+    "bytearray(SAMPLE_FRAME)",
+    "immutable bytes"
+   ],
+   "delivered_facts": [
+    "200 shuffled seeds",
+    "SAMPLE_FRAME is bytes"
+   ],
+   "top_items": [
+    {
+     "id": "cv_03a566c5e545e34b:b0",
+     "content": "CI keeps flaking on the decoder suite:\n\nFAILED tests/test_serial.py::test_decode_frame_rejects_bad_checksum - Failed: DID NOT RAISE <class 'CRCError'>\n\nMaybe one run in five; rerunning turns it green and my laptop has never shown it. Two th",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_4063cc83c5cf98ff:b2",
+     "content": "the immutable-bytes change, 200 shuffled seeds ran green on the CI matrix runner, and pinned seed 1832 fails on the pre-fix code every single time, so the diagnosis is deterministic rather than luck. tests/test_serial.py also gained a guard",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "geofence-exit-dedupe-rewrite",
+   "unit_id": "2761b2e99f7c7b",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "superseded_plan",
+   "language": "en",
+   "tags": [
+    "stale_stronger_keyword_match"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "Meridian Freight's portal received the left-the-depot webhook three times in one hour for two trucks parked right on the depot boundary line - GPS jitter walks them in and out. Which dedupe approach did we finally adopt for exit events, and is the old cooldown-based suppression still what runs in pr",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "transition-only",
+    "`geofence_states` table",
+    "25 m hysteresis band"
+   ],
+   "delivered_facts": [
+    "zero duplicate exit events",
+    "genuine re-entries"
+   ],
+   "top_items": [
+    {
+     "id": "cv_31d346d007df37ff:b0",
+     "content": "Support escalation from Meridian Freight: their portal received the left-the-depot webhook three times within an hour for two trucks loading at the north dock, parked right on the fence line. Telemetry shows GPS jitter of a few meters putti",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_e537b386e9c2efa1:b1",
+     "content": "Replayed the prior week of north-dock telemetry through the new emitter: zero duplicate exit events for the two dwellers at the dock, while genuine re-entries - a truck leaving and coming back within two minutes at the gate - still emit bot",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_1c88483ab9c610fc:b1",
+     "content": "Bumped the pill palette to WCAG AA pairs (amber-700 on amber-100, red-700 on red-100) and added a left border shape cue so state is not color-only. Fence logic untouched.",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "ingest-duplicate-key-idempotency",
+   "unit_id": "9bfc3c88873d86",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 2,
+   "scenario": "similar_error_different_root_cause",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "回收接口凌晨开始大面积报 django.db.utils.IntegrityError: duplicate key value violates unique constraint，Sentry 上几百条。我记得上个月发布接口也撞过一次一模一样的 duplicate key，当时修好了。这次是不是同一个原因又犯了？把这次真正的根因和修法找出来。",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "跟上月发布接口那次不是同一个原因",
+    "渠道网关每个请求都会换 cookie",
+    "submit_token",
+    "ON CONFLICT DO NOTHING"
+   ],
+   "delivered_facts": [
+    "重复提交只落一条答卷"
+   ],
+   "top_items": [
+    {
+     "id": "cv_e014fc10de4fb2dd:b0",
+     "content": "回收接口凌晨开始大面积 500，Sentry 里全是 django.db.utils.IntegrityError: duplicate key value violates unique constraint，粗看像同一份答卷被写了两遍。客服那边补充了两点：一是报障集中在「朋友圈广告」渠道的回跳用户身上，二是出了问题的用户都强调自己只点过一次提交，客服已经挨个回访确认过。帮我查根因，顺便确认下跟上个月发布接口那次 duplicate key 是不是一回事，别把两件事混在一起",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_7940679ad59c3f74:b2",
+     "content": "回归用例已加：同一 submit_token 连续提交三次、重复提交只落一条答卷；冲突路径走幂等分支并写归因日志，全部实测通过。上线当晚的观察口径：Sentry 该报错归零，渠道对账数字与回收量对得上，值班按无新增告警盯一晚即可。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_ae454bd2417a1b56:b2",
+     "content": "导出模板时 description 字段带了未转义换行，分享包不是合法 JSON；在导出侧补转义并加包体校验即可，先出一个临时包给运营救急，与回收链路无关。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_c0dc6a578eed34ee:b0",
+     "content": "版本快照清理任务把一份还没发布的草稿问卷也清掉了，运营在群里找负责人急得不行，先帮着看看还能不能找回来。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "ingest-duplicate-key-idempotency",
+   "unit_id": "92a0499f95a597",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "similar_error_different_root_cause",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "回收接口凌晨开始大面积报 django.db.utils.IntegrityError: duplicate key value violates unique constraint，Sentry 上几百条。我记得上个月发布接口也撞过一次一模一样的 duplicate key，当时修好了。这次是不是同一个原因又犯了？把这次真正的根因和修法找出来。",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.2,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "跟上月发布接口那次不是同一个原因",
+    "渠道网关每个请求都会换 cookie",
+    "submit_token",
+    "ON CONFLICT DO NOTHING"
+   ],
+   "delivered_facts": [
+    "重复提交只落一条答卷"
+   ],
+   "top_items": [
+    {
+     "id": "cv_e2c9e34795498ef3:b0",
+     "content": "回收接口凌晨开始大面积 500，Sentry 里全是 django.db.utils.IntegrityError: duplicate key value violates unique constraint，粗看像同一份答卷被写了两遍。客服那边补充了两点：一是报障集中在「朋友圈广告」渠道的回跳用户身上，二是出了问题的用户都强调自己只点过一次提交，客服已经挨个回访确认过。帮我查根因，顺便确认下跟上个月发布接口那次 duplicate key 是不是一回事，别把两件事混在一起",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_21f500906599c82f:b2",
+     "content": "回归用例已加：同一 submit_token 连续提交三次、重复提交只落一条答卷；冲突路径走幂等分支并写归因日志，全部实测通过。上线当晚的观察口径：Sentry 该报错归零，渠道对账数字与回收量对得上，值班按无新增告警盯一晚即可。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "inhibit-anchor-test-regression",
+   "unit_id": "8dbca4330d066f",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "unit_test_regression",
+   "language": "zh",
+   "tags": [
+    "vocabulary_mismatch"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "值班同学投诉：两条毫不相干的事件，一条把另一条压住了，该收到消息的人反而没收到。上个版本还没这个现象。帮忙查一下为什么压制范围变大了。",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.75,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "notify 包全绿"
+   ],
+   "delivered_facts": [
+    "改成了子串匹配",
+    "少加 ^ 和 $ 锚定",
+    "恢复全等语义，正则两端补回 ^ 和 $"
+   ],
+   "top_items": [
+    {
+     "id": "mem_daabae64a57faf25",
+     "content": "值班那边要不要发个说明？他们被这个事烦了一上午。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_c9a9ed42089949af:b0",
+     "content": "CI 挂了，internal/notify 下有个用例红了，同时值班那边也在投诉压制的问题，先从测试入手看。",
+     "source": "snapshot"
+    },
+    {
+     "id": "mem_0f0eeddcb8392787",
+     "content": "根因：internal/notify/inhibit.go 重构时把 source_match 的正则改成了子串匹配，少加 ^ 和 $ 锚定，像 .*prod.* 会命中所有带 prod 的标签值，把无关的触发也压进抑制里；inhibit_test.go 里 TestInhibitUnrelatedAlertsNotSuppressed 就是先抓住这个回归的用例。修复：恢复全等语义，正则两端补回 ^ 和 $。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_583e8b0c0b935eb9:b0",
+     "content": "另一个事：看板断网重连后收不到实时推送，要手动刷新。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "inhibit-anchor-test-regression",
+   "unit_id": "d88518854331e5",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "unit_test_regression",
+   "language": "zh",
+   "tags": [
+    "vocabulary_mismatch"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "值班同学投诉：两条毫不相干的事件，一条把另一条压住了，该收到消息的人反而没收到。上个版本还没这个现象。帮忙查一下为什么压制范围变大了。",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.75,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "notify 包全绿"
+   ],
+   "delivered_facts": [
+    "改成了子串匹配",
+    "少加 ^ 和 $ 锚定",
+    "恢复全等语义，正则两端补回 ^ 和 $"
+   ],
+   "top_items": [
+    {
+     "id": "mem_daabae64a57faf25",
+     "content": "值班那边要不要发个说明？他们被这个事烦了一上午。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_2ac5f0d99ae8906f:b0",
+     "content": "CI 挂了，internal/notify 下有个用例红了，同时值班那边也在投诉压制的问题，先从测试入手看。",
+     "source": "snapshot"
+    },
+    {
+     "id": "mem_0f0eeddcb8392787",
+     "content": "根因：internal/notify/inhibit.go 重构时把 source_match 的正则改成了子串匹配，少加 ^ 和 $ 锚定，像 .*prod.* 会命中所有带 prod 的标签值，把无关的触发也压进抑制里；inhibit_test.go 里 TestInhibitUnrelatedAlertsNotSuppressed 就是先抓住这个回归的用例。修复：恢复全等语义，正则两端补回 ^ 和 $。",
+     "source": "memory"
+    }
+   ]
+  },
+  {
+   "task_id": "midnight-reset-wrong-module",
+   "unit_id": "a73ada16f8ee6c",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "same_name_different_module",
+   "language": "zh",
+   "tags": [
+    "same_name_different_module"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "连续两天了: 凌晨日切之后命中率和特征计数对不上, 命中率虚高, 到早上又自己恢复正常, 时间点都卡在零点整。怀疑是日切那段定时清理逻辑写错了。翻代码的时候发现里面好像有两个同名的 Reset, 到底哪个才是日切该调的?",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "把滑窗游标清零重来",
+    "日切里删掉对 feature 窗口的调用",
+    "feature 包把 Reset 改名为 RebaseCursor"
+   ],
+   "delivered_facts": [
+    "TestRebaseCursor",
+    "灰度白名单商户观察一晚"
+   ],
+   "top_items": [
+    {
+     "id": "cv_92f91a7e430ccf96:b0",
+     "content": "凌晨的虚高告警又来了, 连续第二天: 零点过后命中率和特征计数完全对不上, 早上七点多自己恢复。特征组的同学说特征值翻了一倍, 但事件量并没有变化。帮忙看看是不是日切那段的定时任务出了问题?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_9cd885523a862c82:b1",
+     "content": "验证通过: 新增回归用例 `TestRebaseCursor` 构造跨零点事件序列, 断言零点后旧事件只被计入一次, 本地与 CI 全绿; 灰度白名单商户观察一晚, 零点后命中率与特征计数保持一致, 未再出现虚高告警。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_4cafd36ae3e2d1ad:b0",
+     "content": "下游想让我们在判定响应里带上命中的规则版本号, 方便他们对账。proto 怎么改才不影响老客户端?",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "midnight-reset-wrong-module",
+   "unit_id": "36eebb1f2494c5",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "same_name_different_module",
+   "language": "zh",
+   "tags": [
+    "same_name_different_module"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "连续两天了: 凌晨日切之后命中率和特征计数对不上, 命中率虚高, 到早上又自己恢复正常, 时间点都卡在零点整。怀疑是日切那段定时清理逻辑写错了。翻代码的时候发现里面好像有两个同名的 Reset, 到底哪个才是日切该调的?",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "把滑窗游标清零重来",
+    "日切里删掉对 feature 窗口的调用",
+    "feature 包把 Reset 改名为 RebaseCursor"
+   ],
+   "delivered_facts": [
+    "TestRebaseCursor",
+    "灰度白名单商户观察一晚"
+   ],
+   "top_items": [
+    {
+     "id": "cv_fb0d4da1ee3e524b:b0",
+     "content": "凌晨的虚高告警又来了, 连续第二天: 零点过后命中率和特征计数完全对不上, 早上七点多自己恢复。特征组的同学说特征值翻了一倍, 但事件量并没有变化。帮忙看看是不是日切那段的定时任务出了问题?",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_7c7cb7c8e18d46ec:b1",
+     "content": "验证通过: 新增回归用例 `TestRebaseCursor` 构造跨零点事件序列, 断言零点后旧事件只被计入一次, 本地与 CI 全绿; 灰度白名单商户观察一晚, 零点后命中率与特征计数保持一致, 未再出现虚高告警。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "oncall-rotation-timezone",
+   "unit_id": "cdadfdbf74015d",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "cross_session_experience",
+   "language": "zh",
+   "tags": [
+    "multi_session_evidence"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "平台上显示的当班人跟排班表对不上，周末换班那半天最明显，页面还停留在上一个人的名字。之前有没有人处理过类似的现象？结论是什么？",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.5,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "time.Parse 直接拿到 UTC 时刻",
+    "按 Asia/Shanghai 本地时间填写"
+   ],
+   "delivered_facts": [
+    "转成带本地偏移的时刻再做比较",
+    "internal/oncall/rotation_test.go"
+   ],
+   "top_items": [
+    {
+     "id": "mem_bd59e569671785af",
+     "content": "修复与结论：轮换边界统一先转成带本地偏移的时刻再做比较，internal/oncall/rotation_test.go 补了跨周末换班与负偏移时区两条用例，全部通过；周末当班人显示已与排班表核对一致，可以写进周报。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_233cb1b5250c408b:b0",
+     "content": "周五晚上换班，周六早上看板还显示老张当班，排班表里写的是小王。当班人是从哪算出来的？这种事以前出现过吗？",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_e0dc33dd933f84af:b1",
+     "content": "不是。值班表算的是对的，问题在 internal/notify/router.go：渠道绑定的组标签还是重构前写死的旧值，通知被送去了旧小组。把绑定改成动态读取当班组后恢复。当班人显示与通知送达是两条链路。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_75a98f8d72ac74d9:b1",
+     "content": "前端 WebSocket 重连后没有重新订阅主题，服务端照常推，客户端没挂上监听；补一个重连后重新订阅的逻辑即可，与通知链路无关。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_f50c06af9b1e2933:b1",
+     "content": "导出任务全挤在早高峰串行跑，改成异步队列并限制并发为 2，高峰排队时间降到 1 分钟内。与值班表无关。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "oncall-rotation-timezone",
+   "unit_id": "531c11226284bb",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "cross_session_experience",
+   "language": "zh",
+   "tags": [
+    "multi_session_evidence"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "平台上显示的当班人跟排班表对不上，周末换班那半天最明显，页面还停留在上一个人的名字。之前有没有人处理过类似的现象？结论是什么？",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.5,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "time.Parse 直接拿到 UTC 时刻",
+    "按 Asia/Shanghai 本地时间填写"
+   ],
+   "delivered_facts": [
+    "转成带本地偏移的时刻再做比较",
+    "internal/oncall/rotation_test.go"
+   ],
+   "top_items": [
+    {
+     "id": "mem_bd59e569671785af",
+     "content": "修复与结论：轮换边界统一先转成带本地偏移的时刻再做比较，internal/oncall/rotation_test.go 补了跨周末换班与负偏移时区两条用例，全部通过；周末当班人显示已与排班表核对一致，可以写进周报。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_92a32e282dda5875:b0",
+     "content": "周五晚上换班，周六早上看板还显示老张当班，排班表里写的是小王。当班人是从哪算出来的？这种事以前出现过吗？",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "price-update-search-visibility",
+   "unit_id": "71c20c4a65afef",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "falsified_solution",
+   "language": "zh",
+   "tags": [
+    "multiple_candidates_one_verified"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "客服那边反馈：商家改价成功后，搜索列表里的价格要等一分钟左右才变过来，下单页却已经是新价。是索引同步慢了，还是搜索结果缓存没过期？先别急着清缓存，帮我定位真正的原因。",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "refresh_interval 从 1s 调到了 60s",
+    "`refresh=wait_for`",
+    "改价这条低频链路"
+   ],
+   "delivered_facts": [
+    "2 秒内搜索列表即显示新价",
+    "全量同步路径仍走默认刷新"
+   ],
+   "top_items": [
+    {
+     "id": "mem_282aef15087031b0",
+     "content": "验证结论：灰度环境实测，商家改价后 2 秒内搜索列表即显示新价，连跑 20 次改价全部通过；`refresh=wait_for` 只挂在改价回调上，全量同步路径仍走默认刷新，集群 CPU 无抬头。回归用例已加进 index-sync 模块的单测，把「改价必须立即可见」也写成了断言，mvn verify 绿。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_67ad751969c7d835:b0",
+     "content": "商家后台改价已经成功，App 和 Web 的搜索列表里还是老价格，大概一分钟后才刷新出来；比价用户炸锅了，客服已经升成 P2。先别上来就清缓存，清缓存只能糊一层皮，我要确凿的定位，不然明天还会再犯。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_fe68c53a1fe910e4:b0",
+     "content": "合规要求搜索日志里的用户关键词先脱敏再落盘，手机号和身份证号必须打码，本周内上线，审计那边要抽查。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "price-update-search-visibility",
+   "unit_id": "159da6861ca88c",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "falsified_solution",
+   "language": "zh",
+   "tags": [
+    "multiple_candidates_one_verified"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "客服那边反馈：商家改价成功后，搜索列表里的价格要等一分钟左右才变过来，下单页却已经是新价。是索引同步慢了，还是搜索结果缓存没过期？先别急着清缓存，帮我定位真正的原因。",
+   "recall@1": 0.5,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.4,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "refresh_interval 从 1s 调到了 60s",
+    "`refresh=wait_for`",
+    "改价这条低频链路"
+   ],
+   "delivered_facts": [
+    "2 秒内搜索列表即显示新价",
+    "全量同步路径仍走默认刷新"
+   ],
+   "top_items": [
+    {
+     "id": "mem_282aef15087031b0",
+     "content": "验证结论：灰度环境实测，商家改价后 2 秒内搜索列表即显示新价，连跑 20 次改价全部通过；`refresh=wait_for` 只挂在改价回调上，全量同步路径仍走默认刷新，集群 CPU 无抬头。回归用例已加进 index-sync 模块的单测，把「改价必须立即可见」也写成了断言，mvn verify 绿。",
+     "source": "memory"
+    },
+    {
+     "id": "cv_46193cfbab276d14:b0",
+     "content": "商家后台改价已经成功，App 和 Web 的搜索列表里还是老价格，大概一分钟后才刷新出来；比价用户炸锅了，客服已经升成 P2。先别上来就清缓存，清缓存只能糊一层皮，我要确凿的定位，不然明天还会再犯。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "push-dedupe-watermark",
+   "unit_id": "1ffa3314710e61",
+   "split": "holdout",
+   "condition": "noisy",
+   "noise_level": 1,
+   "scenario": "superseded_plan",
+   "language": "zh",
+   "tags": [
+    "stale_stronger_keyword_match"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "安卓上同一条评论会连弹两个通知，推送去重现在到底是怎么做的？之前那版在内存里记 id、靠过期清理的方案还在用吗？进程被杀掉之后会不会就失效了？",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.3333333333333333,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "push_dedupe 水位表",
+    "push_id 小于等于已落库水位直接丢弃"
+   ],
+   "delivered_facts": [
+    "重复投递 100 条实测只弹一次"
+   ],
+   "top_items": [
+    {
+     "id": "cv_35d9166a48ae8000:b0",
+     "content": "应用被杀掉再打开，之前收过的评论提醒又弹一遍，用户抱怨了一周。复现步骤：后台划掉应用，重新点开桌面图标，旧提醒立刻又冒出来。这周把可靠的方案定下来，内存里那种顶多算应急的东西别再依赖了。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_f226ff9991b38512:b2",
+     "content": "验证通过：同一 push_id 重复投递 100 条实测只弹一次，水位单调推进，双进程并发投递也没有出现二次弹出；老用户水位默认从 0 起步，只可能多提示、不会漏。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "push-dedupe-watermark",
+   "unit_id": "90cc57a6cb9db7",
+   "split": "holdout",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "superseded_plan",
+   "language": "zh",
+   "tags": [
+    "stale_stronger_keyword_match"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "安卓上同一条评论会连弹两个通知，推送去重现在到底是怎么做的？之前那版在内存里记 id、靠过期清理的方案还在用吗？进程被杀掉之后会不会就失效了？",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.3333333333333333,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "push_dedupe 水位表",
+    "push_id 小于等于已落库水位直接丢弃"
+   ],
+   "delivered_facts": [
+    "重复投递 100 条实测只弹一次"
+   ],
+   "top_items": [
+    {
+     "id": "cv_589eab492cff0ab4:b0",
+     "content": "应用被杀掉再打开，之前收过的评论提醒又弹一遍，用户抱怨了一周。复现步骤：后台划掉应用，重新点开桌面图标，旧提醒立刻又冒出来。这周把可靠的方案定下来，内存里那种顶多算应急的东西别再依赖了。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_7a7b1cdf6349635d:b2",
+     "content": "验证通过：同一 push_id 重复投递 100 条实测只弹一次，水位单调推进，双进程并发投递也没有出现二次弹出；老用户水位默认从 0 起步，只可能多提示、不会漏。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "rebind-race-cross-device-upstream",
+   "unit_id": "5939952afbd38d",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 4,
+   "scenario": "concurrency_lock",
+   "language": "zh",
+   "tags": [
+    "vocabulary_mismatch",
+    "solution_in_later_message"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "昨晚骨干网闪断，几万台终端在同一两分钟里涌回来重连。连接数稳住以后，平台侧发现有几十台设备的上报数据被记到了别的设备名下，而且一旦错就一直错，把网关实例挨个重启过才恢复正常。帮我查一下接入侧哪里会造成这种张冠李戴，以及为什么错了不会自己恢复？",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.5,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "sessions.remove(deviceId, session)",
+    "connSeq",
+    "AtomicLong 连接序号"
+   ],
+   "delivered_facts": [
+    "8000 条模拟连接",
+    "延迟 3 秒投递",
+    "逐一比对全部一致"
+   ],
+   "top_items": [
+    {
+     "id": "cv_68827101b279836f:b0",
+     "content": "昨晚网络闪断那事的后续来了：风暴重连结束、连接数稳住后，上游清出来一批错绑——有设备的数据挂着别的设备的名字进了下游，而且这批是持续错不是偶发，重启进程才清干净。值班还问会不会影响现网发大报文的设备，我说先查清楚再回复他们。你先把接入侧会话这块从头到尾捋一遍，先别动手改。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_960aab848701f676:b0",
+     "content": "现网要拉黑一批伪造签名的设备，名单怎么下发？",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_0eccca4efea96745:b0",
+     "content": "9 月也出过一次『数据挂错设备』，那次跟这次是同一类问题吗？",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_e3b248caec2012aa:b1",
+     "content": "复测数据：8000 条模拟连接做风暴重连，并让旧连接的关闭事件统一延迟 3 秒投递来放大竞态窗口；修复前每轮必现 40 条以上错绑，修复后连跑 10 轮零错绑，会话注册表与下游收到的 deviceId 逐一比对全部一致。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_160f7611b94e87f4:b2",
+     "content": "那这次错绑会不会跟攒批也有关系？",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "rebind-race-cross-device-upstream",
+   "unit_id": "86071ba0aca16c",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "concurrency_lock",
+   "language": "zh",
+   "tags": [
+    "vocabulary_mismatch",
+    "solution_in_later_message"
+   ],
+   "failure_type": "partially_delivered",
+   "query": "昨晚骨干网闪断，几万台终端在同一两分钟里涌回来重连。连接数稳住以后，平台侧发现有几十台设备的上报数据被记到了别的设备名下，而且一旦错就一直错，把网关实例挨个重启过才恢复正常。帮我查一下接入侧哪里会造成这种张冠李戴，以及为什么错了不会自己恢复？",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.5,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "sessions.remove(deviceId, session)",
+    "connSeq",
+    "AtomicLong 连接序号"
+   ],
+   "delivered_facts": [
+    "8000 条模拟连接",
+    "延迟 3 秒投递",
+    "逐一比对全部一致"
+   ],
+   "top_items": [
+    {
+     "id": "cv_41d36dde22f0b0bc:b0",
+     "content": "昨晚网络闪断那事的后续来了：风暴重连结束、连接数稳住后，上游清出来一批错绑——有设备的数据挂着别的设备的名字进了下游，而且这批是持续错不是偶发，重启进程才清干净。值班还问会不会影响现网发大报文的设备，我说先查清楚再回复他们。你先把接入侧会话这块从头到尾捋一遍，先别动手改。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_de384aaafde1f57c:b1",
+     "content": "复测数据：8000 条模拟连接做风暴重连，并让旧连接的关闭事件统一延迟 3 秒投递来放大竞态窗口；修复前每轮必现 40 条以上错绑，修复后连跑 10 轮零错绑，会话注册表与下游收到的 deviceId 逐一比对全部一致。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "report-download-path-encoding",
+   "unit_id": "323fa11a633604",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 3,
+   "scenario": "file_path_encoding",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "值班周报导出后点下载就 404，文件名带中文或者空格的必挂，纯英文文件名能正常下。帮忙看下是下载链接的问题还是文件没写出来。",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.3333333333333333,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "字符串拼接 name，没有做 URL 编码",
+    "统一 encodeURIComponent"
+   ],
+   "delivered_facts": [
+    "中文与带空格的文件名都能正常下载"
+   ],
+   "top_items": [
+    {
+     "id": "cv_15c94550cefcaa9b:b0",
+     "content": "运营反馈导出的周报下载全是 404，试了一下，中文文件名必挂，英文的能下。先查查是链接构造的问题还是文件根本没落盘。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_c1b5e0479044fa81:b2",
+     "content": "已验证：前端统一走 encodeURIComponent 后，中文与带空格的文件名都能正常下载，服务端日志里的名字恢复为可读中文，导出与下载全链路回归通过。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_d79456fd1ffecdcf:b1",
+     "content": "那个是文件内容的问题：CSV 没写 UTF-8 BOM，Windows 的 Excel 按 GBK 猜，中文就花了。在导出流最前面写入 BOM 头即可，下载链接一直是好的，两件事别混。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "report-download-path-encoding",
+   "unit_id": "6e88fafd93df1b",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "file_path_encoding",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "值班周报导出后点下载就 404，文件名带中文或者空格的必挂，纯英文文件名能正常下。帮忙看下是下载链接的问题还是文件没写出来。",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.3333333333333333,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "字符串拼接 name，没有做 URL 编码",
+    "统一 encodeURIComponent"
+   ],
+   "delivered_facts": [
+    "中文与带空格的文件名都能正常下载"
+   ],
+   "top_items": [
+    {
+     "id": "cv_864a56cded0ff621:b0",
+     "content": "运营反馈导出的周报下载全是 404，试了一下，中文文件名必挂，英文的能下。先查查是链接构造的问题还是文件根本没落盘。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_78d216ee3836525d:b2",
+     "content": "已验证：前端统一走 encodeURIComponent 后，中文与带空格的文件名都能正常下载，服务端日志里的名字恢复为可读中文，导出与下载全链路回归通过。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "sqlite-gray-rule-table-split",
+   "unit_id": "c180ff378d2912",
+   "split": "dev",
+   "condition": "noisy",
+   "noise_level": 2,
+   "scenario": "sqlite_migration",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "要把灰度规则从网关本地缓存库的路由表里拆出来单独存放，本地 SQLite 要走一版 schema 迁移；现在加载逻辑也跟这个字段耦合着。迁移脚本怎么组织、老数据怎么搬、加载怎么改，给个落地方案？",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.5,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "V4__split_gray_rule.sql",
+    "ALTER TABLE device_route DROP COLUMN gray_percent",
+    "PRAGMA user_version"
+   ],
+   "delivered_facts": [
+    "user_version 从 3 升到 4",
+    "gray_rule 搬出 3206 行",
+    "迁移不会重复执行"
+   ],
+   "top_items": [
+    {
+     "id": "cv_36a59f4cd07e1f2e:b0",
+     "content": "这个迭代要把灰度规则从路由缓存库拆出来。现在灰度比例长在 device_route 每一行上，路由数据越灌越大，调一次灰度还得去动路由行，读写都别扭。本地 SQLite 按咱们的版本脚本规矩走一版迁移，别像上次有人在启动代码里塞 ALTER 那样。加载逻辑跟着改，灰度模块以后读新表，搬完以后路由表的读写路径我再看一眼有没有能顺手优化的。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_2ac45bdfba9710d8:b2",
+     "content": "验证过了：拿生产缓存库的副本先跑了一遍迁移，user_version 从 3 升到 4，gray_rule 搬出 3206 行，device_route 前后行数一致；同一个副本再跑第二次，确认迁移不会重复执行。单测和本地启动全部通过，随 2.10 发布。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_d167a8c7e60c1c14:b3",
+     "content": "先把阈值本身配置化，分组规则下迭代再抽出去，一次别改太多。",
+     "source": "snapshot"
+    }
+   ]
+  },
+  {
+   "task_id": "sqlite-gray-rule-table-split",
+   "unit_id": "8d86bfa5eb834b",
+   "split": "dev",
+   "condition": "relevant",
+   "noise_level": 0,
+   "scenario": "sqlite_migration",
+   "language": "zh",
+   "tags": [],
+   "failure_type": "partially_delivered",
+   "query": "要把灰度规则从网关本地缓存库的路由表里拆出来单独存放，本地 SQLite 要走一版 schema 迁移；现在加载逻辑也跟这个字段耦合着。迁移脚本怎么组织、老数据怎么搬、加载怎么改，给个落地方案？",
+   "recall@1": 0.0,
+   "recall@10": 0.5,
+   "recall@100": 0.5,
+   "fact_recall@100": 0.5,
+   "message_recall@100": 0.5,
+   "missing_facts": [
+    "V4__split_gray_rule.sql",
+    "ALTER TABLE device_route DROP COLUMN gray_percent",
+    "PRAGMA user_version"
+   ],
+   "delivered_facts": [
+    "user_version 从 3 升到 4",
+    "gray_rule 搬出 3206 行",
+    "迁移不会重复执行"
+   ],
+   "top_items": [
+    {
+     "id": "cv_946b693bad222c0c:b0",
+     "content": "这个迭代要把灰度规则从路由缓存库拆出来。现在灰度比例长在 device_route 每一行上，路由数据越灌越大，调一次灰度还得去动路由行，读写都别扭。本地 SQLite 按咱们的版本脚本规矩走一版迁移，别像上次有人在启动代码里塞 ALTER 那样。加载逻辑跟着改，灰度模块以后读新表，搬完以后路由表的读写路径我再看一眼有没有能顺手优化的。",
+     "source": "snapshot"
+    },
+    {
+     "id": "cv_9fab7c298a16492c:b2",
+     "content": "验证过了：拿生产缓存库的副本先跑了一遍迁移，user_version 从 3 升到 4，gray_rule 搬出 3206 行，device_route 前后行数一致；同一个副本再跑第二次，确认迁移不会重复执行。单测和本地启动全部通过，随 2.10 发布。",
      "source": "snapshot"
     }
    ]

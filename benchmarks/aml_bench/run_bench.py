@@ -535,7 +535,7 @@ def _tags(r):
     return label_tags or []
 
 
-def collect_failures(rows, primary, limit=40):
+def collect_failures(rows, primary, limit=150):
     """代表性失败案例 (主方案): 完全未召回 > 召回了消息但没带回事实 > 部分送达。"""
     if not primary:
         return []
@@ -561,7 +561,15 @@ def collect_failures(rows, primary, limit=40):
                     "top_items": r.get("top_items", [])})
     order = {"not_retrieved": 0, "retrieved_without_facts": 1, "partially_delivered": 2}
     out.sort(key=lambda f: (order[f["failure_type"]], -(1 - (f["recall@100"] or 0)), f["task_id"], f["condition"]))
-    return out[:limit]
+    # 分层保留: 每种失败类型 × 场景 × 语言 最多 2 条 (Relevant 与 Noisy 各一), 保证各类型都有代表
+    picked, seen = [], Counter()
+    for f in out:
+        key = (f["failure_type"], f["scenario"], f["language"])
+        if seen[key] >= 2:
+            continue
+        seen[key] += 1
+        picked.append(f)
+    return picked[:limit]
 
 
 def run_meta(args, manifest, n_units):

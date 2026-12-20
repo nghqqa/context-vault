@@ -131,24 +131,24 @@ cv-aml 服务重启后重新打开租户 (加载索引 + 记忆表): p50 3.7 ms,
 |---|---|---|---|---|---|
 | superseded_plan | noisy | 1 | not_retrieved | 0.0 | 0.0 |
 | superseded_plan | noisy | 2 | not_retrieved | 0.0 | 0.0 |
-| superseded_plan | noisy | 3 | not_retrieved | 0.0 | 0.0 |
-| superseded_plan | noisy | 4 | not_retrieved | 0.0 | 0.0 |
-| superseded_plan | relevant | 0 | not_retrieved | 0.0 | 0.0 |
 | cross_session_experience | noisy | 1 | not_retrieved | 0.0 | 0.0 |
 | cross_session_experience | noisy | 2 | not_retrieved | 0.0 | 0.0 |
-| cross_session_experience | noisy | 3 | not_retrieved | 0.0 | 0.0 |
-| cross_session_experience | noisy | 4 | not_retrieved | 0.0 | 0.0 |
-| cross_session_experience | relevant | 0 | not_retrieved | 0.0 | 0.0 |
 | dependency_upgrade | noisy | 1 | not_retrieved | 0.0 | 0.0 |
 | dependency_upgrade | noisy | 2 | not_retrieved | 0.0 | 0.0 |
-| dependency_upgrade | noisy | 3 | not_retrieved | 0.0 | 0.0 |
-| dependency_upgrade | noisy | 4 | not_retrieved | 0.0 | 0.0 |
-| dependency_upgrade | relevant | 0 | not_retrieved | 0.0 | 0.0 |
 | superseded_plan | noisy | 1 | not_retrieved | 0.0 | 0.0 |
 | superseded_plan | noisy | 2 | not_retrieved | 0.0 | 0.0 |
-| superseded_plan | noisy | 3 | not_retrieved | 0.0 | 0.0 |
-| superseded_plan | noisy | 4 | not_retrieved | 0.0 | 0.0 |
-| superseded_plan | relevant | 0 | not_retrieved | 0.0 | 0.0 |
+| cache_invalidation | noisy | 1 | not_retrieved | 0.0 | 0.0 |
+| cache_invalidation | noisy | 2 | not_retrieved | 0.0 | 0.0 |
+| feature_impl | noisy | 1 | not_retrieved | 0.0 | 0.0 |
+| feature_impl | noisy | 2 | not_retrieved | 0.0 | 0.0 |
+| concurrency_lock | noisy | 1 | not_retrieved | 0.0 | 0.0 |
+| concurrency_lock | noisy | 2 | not_retrieved | 0.0 | 0.0 |
+| file_path_encoding | noisy | 1 | not_retrieved | 0.0 | 0.0 |
+| file_path_encoding | noisy | 2 | not_retrieved | 0.0 | 0.0 |
+| falsified_solution | noisy | 1 | not_retrieved | 0.0 | 0.0 |
+| falsified_solution | noisy | 2 | not_retrieved | 0.0 | 0.0 |
+| api_compat_change | noisy | 1 | not_retrieved | 0.0 | 0.0 |
+| api_compat_change | noisy | 2 | not_retrieved | 0.0 | 0.0 |
 
 ### `alert-grouping-fingerprint` — superseded_plan / noisy / L1 — not_retrieved
 
@@ -168,32 +168,6 @@ cv-aml 服务重启后重新打开租户 (加载索引 + 记忆表): p50 3.7 ms,
   - top2 [snapshot]: 上线前把效果量化，不然群里又要各说各话。
   - top3 [snapshot]: internal/notify/router.go 的热加载只重读了配置文件，没有重建渠道客户端，旧连接一直复用；补上客户端重建逻辑后改配置即时生效。与聚合演进无关。
 
-### `alert-grouping-fingerprint` — superseded_plan / noisy / L3 — not_retrieved
-
-- 查询: 告警聚合现在线上跑的是哪种分组策略？早先那版按标签分组、靠时间窗攒一波再发的设计，在告警量上来之后还适用吗？群里说法不一，我该按哪版理解？
-- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
-- 未送达的关键事实: `把 labels 排序后哈希成 alert fingerprint`; `按 fingerprint 前缀聚类`; `旧的攒批窗口实现随本次上线一并废弃`; `比旧的攒批窗口少发 62% 的通知`
-  - top1 [memory]: 聚合这块今天必须定稿：之前按标签分组攒批的那版，告警量破千之后通知延迟明显，群里倾向换掉。先把取舍讲清楚。
-  - top2 [snapshot]: 还有个怪事：恢复通知比触发通知先到，群里都懵了。
-  - top3 [snapshot]: 上线前把效果量化，不然群里又要各说各话。
-
-### `alert-grouping-fingerprint` — superseded_plan / noisy / L4 — not_retrieved
-
-- 查询: 告警聚合现在线上跑的是哪种分组策略？早先那版按标签分组、靠时间窗攒一波再发的设计，在告警量上来之后还适用吗？群里说法不一，我该按哪版理解？
-- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
-- 未送达的关键事实: `把 labels 排序后哈希成 alert fingerprint`; `按 fingerprint 前缀聚类`; `旧的攒批窗口实现随本次上线一并废弃`; `比旧的攒批窗口少发 62% 的通知`
-  - top1 [memory]: 聚合这块今天必须定稿：之前按标签分组攒批的那版，告警量破千之后通知延迟明显，群里倾向换掉。先把取舍讲清楚。
-  - top2 [snapshot]: 旧方案：在 internal/grouping/cluster.go 里按标签的 job 与 severity 两个维度做分组，同一分组内的告警用 5 分钟时间窗攒一波，窗口关闭才统一外发；group_interval 固定 5 分钟，当时评估对每天几百条的告警量是适用的，聚合能省下八成重复通知；这只是过渡实现。
-  - top3 [snapshot]: 上线前把效果量化，不然群里又要各说各话。
-
-### `alert-grouping-fingerprint` — superseded_plan / relevant / L0 — not_retrieved
-
-- 查询: 告警聚合现在线上跑的是哪种分组策略？早先那版按标签分组、靠时间窗攒一波再发的设计，在告警量上来之后还适用吗？群里说法不一，我该按哪版理解？
-- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
-- 未送达的关键事实: `把 labels 排序后哈希成 alert fingerprint`; `按 fingerprint 前缀聚类`; `旧的攒批窗口实现随本次上线一并废弃`; `比旧的攒批窗口少发 62% 的通知`
-  - top1 [memory]: 聚合这块今天必须定稿：之前按标签分组攒批的那版，告警量破千之后通知延迟明显，群里倾向换掉。先把取舍讲清楚。
-  - top2 [snapshot]: 上线前把效果量化，不然群里又要各说各话。
-
 ### `appeal-trace-lookup` — cross_session_experience / noisy / L1 — not_retrieved
 
 - 查询: 客服组转来一个投诉：有条评论被拦了，用户喊冤说没违规。我得把这一单当时的判断依据整个调出来，弄清是词库拦的还是算法判的、分数各是多少，好跟用户交代。当初这套追查链路是怎么做的？去哪儿能查到？最久能查到多久之前的单子？
@@ -212,32 +186,6 @@ cv-aml 服务重启后重新打开租户 (加载索引 + 记忆表): p50 3.7 ms,
   - top2 [snapshot]: 上面要求申诉处理提速，现在人工翻原始日志对一单误杀的来龙去脉要个把小时。追查需要的要素得在设计阶段就定下来，别等事到临头再补。
   - top3 [snapshot]: 升级窗口放在月底，先在灰度节点跑回归集对比分数漂移，差异小于千分之一再全量；推理封装不用改接口。
 
-### `appeal-trace-lookup` — cross_session_experience / noisy / L3 — not_retrieved
-
-- 查询: 客服组转来一个投诉：有条评论被拦了，用户喊冤说没违规。我得把这一单当时的判断依据整个调出来，弄清是词库拦的还是算法判的、分数各是多少，好跟用户交代。当初这套追查链路是怎么做的？去哪儿能查到？最久能查到多久之前的单子？
-- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
-- 未送达的关键事实: `appeal:trace:{trace_id}`; `键 TTL 设 30 天`; `命中的词表条目`; `build_trace_report(trace_id)`
-  - top1 [snapshot]: 客服真拿着一单来问了：一条被拦的内容要给对方解释。别让值班再翻原始日志了，给我一个能直接跑的查法。
-  - top2 [snapshot]: 上面要求申诉处理提速，现在人工翻原始日志对一单误杀的来龙去脉要个把小时。追查需要的要素得在设计阶段就定下来，别等事到临头再补。
-  - top3 [snapshot]: 升级窗口放在月底，先在灰度节点跑回归集对比分数漂移，差异小于千分之一再全量；推理封装不用改接口。
-
-### `appeal-trace-lookup` — cross_session_experience / noisy / L4 — not_retrieved
-
-- 查询: 客服组转来一个投诉：有条评论被拦了，用户喊冤说没违规。我得把这一单当时的判断依据整个调出来，弄清是词库拦的还是算法判的、分数各是多少，好跟用户交代。当初这套追查链路是怎么做的？去哪儿能查到？最久能查到多久之前的单子？
-- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
-- 未送达的关键事实: `appeal:trace:{trace_id}`; `键 TTL 设 30 天`; `命中的词表条目`; `build_trace_report(trace_id)`
-  - top1 [snapshot]: 客服真拿着一单来问了：一条被拦的内容要给对方解释。别让值班再翻原始日志了，给我一个能直接跑的查法。
-  - top2 [snapshot]: 上面要求申诉处理提速，现在人工翻原始日志对一单误杀的来龙去脉要个把小时。追查需要的要素得在设计阶段就定下来，别等事到临头再补。
-  - top3 [snapshot]: 升级窗口放在月底，先在灰度节点跑回归集对比分数漂移，差异小于千分之一再全量；推理封装不用改接口。
-
-### `appeal-trace-lookup` — cross_session_experience / relevant / L0 — not_retrieved
-
-- 查询: 客服组转来一个投诉：有条评论被拦了，用户喊冤说没违规。我得把这一单当时的判断依据整个调出来，弄清是词库拦的还是算法判的、分数各是多少，好跟用户交代。当初这套追查链路是怎么做的？去哪儿能查到？最久能查到多久之前的单子？
-- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
-- 未送达的关键事实: `appeal:trace:{trace_id}`; `键 TTL 设 30 天`; `命中的词表条目`; `build_trace_report(trace_id)`
-  - top1 [snapshot]: 客服真拿着一单来问了：一条被拦的内容要给对方解释。别让值班再翻原始日志了，给我一个能直接跑的查法。
-  - top2 [snapshot]: 上面要求申诉处理提速，现在人工翻原始日志对一单误杀的来龙去脉要个把小时。追查需要的要素得在设计阶段就定下来，别等事到临头再补。
-
 ### `asyncpg-driver-migration` — dependency_upgrade / noisy / L1 — not_retrieved
 
 - 查询: Platform review failed our control plane: the component that reads and writes the robot state store is pinned to a client library line that went end-of-life back in 2021, and each of those round-trips stalls the whole asyncio loop, so the floor dashboard stutt
@@ -254,6 +202,60 @@ cv-aml 服务重启后重新打开租户 (加载索引 + 记忆表): p50 3.7 ms,
   - top1 [snapshot]: CU-344 came back red from the platform review. Two findings: our PostgreSQL access still runs on psycopg2-binary, a pin nobody has touched since 2021 that upstream no lon
   - top2 [snapshot]: Battery telemetry from the upper floor drops packets whenever the robots cross between access points — gaps of ten seconds or more, on both floors since Tuesday's access-
   - top3 [snapshot]: The service monitor's label selector still matched the old replica labels, so the new pods were never discovered. Updated the selector in the deploy chart; scrape targets
+
+### `chunk-concat-audio-drift` — superseded_plan / noisy / L1 — not_retrieved
+
+- 查询: Ever since the recorder firmware update, hour-long lectures come out of the nightly batch with audio drifting ahead of the video by more than a second at the end. We already tried forcing a constant 30 fps frame rate (-vsync cfr) on the transcode and it did no
+- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
+- 未送达的关键事实: `-ignore_editlist 1`; `audio edit list`; `-avoid_negative_ts make_zero`; `within 40 ms`
+  - top1 [snapshot]: Firmware 2.4 makes the recorder split every capture into 10-minute chunk files, and transcoder/pipeline.py glues them with the concat demuxer before segmentation. Since t
+  - top2 [snapshot]: Ops re-ran the Circuits 301 batch overnight with the normalization pass in place. Did the drift actually disappear?
+  - top3 [snapshot]: The nightly retranscode backfill is starving fresh uploads. Split them in worker/celery_app.py?
+
+### `chunk-concat-audio-drift` — superseded_plan / noisy / L2 — not_retrieved
+
+- 查询: Ever since the recorder firmware update, hour-long lectures come out of the nightly batch with audio drifting ahead of the video by more than a second at the end. We already tried forcing a constant 30 fps frame rate (-vsync cfr) on the transcode and it did no
+- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
+- 未送达的关键事实: `-ignore_editlist 1`; `audio edit list`; `-avoid_negative_ts make_zero`; `within 40 ms`
+  - top1 [snapshot]: Firmware 2.4 makes the recorder split every capture into 10-minute chunk files, and transcoder/pipeline.py glues them with the concat demuxer before segmentation. Since t
+  - top2 [snapshot]: Ops re-ran the Circuits 301 batch overnight with the normalization pass in place. Did the drift actually disappear?
+  - top3 [snapshot]: Yes, revert. On these recordings stream 1 is audio, and on the few with embedded cover art the attached pic is a slide image, not black — so the stream-selection theory w
+
+### `dashboard-stale-after-backfill` — cache_invalidation / noisy / L1 — not_retrieved
+
+- 查询: Since the December backfill the exec retention tile has served pre-backfill numbers for hours. The backfill job calls cache.invalidate('retention_daily') when it starts, so why does dashboard/cache.py keep serving stale rows, and what ordering fix did we land?
+- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
+- 未送达的关键事实: `repopulation race`; `system.view_refreshes.last_success_time`; `after the watermark advances`; `byte-identical to a direct MV query`
+  - top1 [snapshot]: The exec dashboard retention tile still shows pre-backfill December numbers hours after ingest/backfill.py finished re-writing beacon_events. The job calls cache.invalida
+  - top2 [snapshot]: $ pytest tests/ -k invalidation -q .. test_invalidation_after_refresh PASSED 2 passed in 0.84s  $ python -m dashboard.cache_probe --view retention_daily --replay-staging 
+  - top3 [snapshot]: Design finalized the dashboard grid redesign — tiles move to a CSS grid with drag-and-drop.
+
+### `dashboard-stale-after-backfill` — cache_invalidation / noisy / L2 — not_retrieved
+
+- 查询: Since the December backfill the exec retention tile has served pre-backfill numbers for hours. The backfill job calls cache.invalidate('retention_daily') when it starts, so why does dashboard/cache.py keep serving stale rows, and what ordering fix did we land?
+- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
+- 未送达的关键事实: `repopulation race`; `system.view_refreshes.last_success_time`; `after the watermark advances`; `byte-identical to a direct MV query`
+  - top1 [snapshot]: The exec dashboard retention tile still shows pre-backfill December numbers hours after ingest/backfill.py finished re-writing beacon_events. The job calls cache.invalida
+  - top2 [snapshot]: $ pytest tests/ -k invalidation -q .. test_invalidation_after_refresh PASSED 2 passed in 0.84s  $ python -m dashboard.cache_probe --view retention_daily --replay-staging 
+  - top3 [snapshot]: Design finalized the dashboard grid redesign — tiles move to a CSS grid with drag-and-drop.
+
+### `edition-remaining-counter` — feature_impl / noisy / L1 — not_retrieved
+
+- 查询: Collectors keep phoning to ask how many prints are left in a limited run, and last month two buyers both walked away with 'edition 43 of 50' for the same print. We need a live remaining counter on the print page and a guarantee that concurrent checkouts can ne
+- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
+- 未送达的关键事实: `remaining_count integer column on print_editions`; `remaining_count = remaining_count - 1`; `remaining_count > 0`; `raising SoldOutError`
+  - top1 [snapshot]: Collectors keep calling to ask how many prints are left in a run, and twice this month the studio promised the same '43 of 50' slot to two different buyers. I want a live
+  - top2 [snapshot]: Ops wants proof before this goes anywhere near the live print page. Show me two buyers can't take the last slot.
+  - top3 [snapshot]: The pricing page reads like an invoice. Rewrite the copy so it sounds like a studio, and fix the alt text while you are in there.
+
+### `edition-remaining-counter` — feature_impl / noisy / L2 — not_retrieved
+
+- 查询: Collectors keep phoning to ask how many prints are left in a limited run, and last month two buyers both walked away with 'edition 43 of 50' for the same print. We need a live remaining counter on the print page and a guarantee that concurrent checkouts can ne
+- 指标: R@10 0.0, R@100 0.0, FactRec@100 0.0, MsgRec@100 0.0
+- 未送达的关键事实: `remaining_count integer column on print_editions`; `remaining_count = remaining_count - 1`; `remaining_count > 0`; `raising SoldOutError`
+  - top1 [snapshot]: Collectors keep calling to ask how many prints are left in a run, and twice this month the studio promised the same '43 of 50' slot to two different buyers. I want a live
+  - top2 [snapshot]: Ops wants proof before this goes anywhere near the live print page. Show me two buyers can't take the last slot.
+  - top3 [snapshot]: New studio assistant starts Monday — refresh the About page bio and swap in the group portrait.
 
 
 ## 未运行 / 限制
