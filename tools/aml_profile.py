@@ -17,7 +17,9 @@ import os
 import re
 from pathlib import Path
 
-from aml_protocol import DEFAULT_HOST, DEFAULT_PORT, DEFAULT_VAULT
+import cv_evidence  # noqa: E402
+import cv_retrieval  # noqa: E402
+from aml_protocol import DEFAULT_HOST, DEFAULT_PORT, DEFAULT_VAULT, SEARCH_STRATEGIES  # noqa: E402
 
 PROFILE_VERSION = 1
 DEFAULT_MAX_BODY_MB = 64
@@ -127,7 +129,40 @@ def validate_profile(prof: dict, source: str = "profile") -> list[str]:
     if not isinstance(comps, dict) or not isinstance(comps.get("implemented"), list) \
             or not isinstance(comps.get("not_implemented"), list):
         bad.append(f"{source}: components.implemented / not_implemented 必须是数组")
+    bad.extend(_validate_retrieval(ret, source))
     return bad
+
+
+def _validate_retrieval(ret: dict, source: str) -> list:
+    """第二阶段检索配置 (全部可选, 缺省 = 适配器默认): strategy / index_text / evidence 组装参数。"""
+    bad: list = []
+    strategy = ret.get("strategy")
+    if strategy is not None and strategy not in SEARCH_STRATEGIES:
+        bad.append(f"{source}: retrieval.strategy 必须是 {' / '.join(SEARCH_STRATEGIES)}, 得到 {strategy!r}")
+    index_text = ret.get("index_text")
+    if index_text is not None and index_text not in ("default", "full"):
+        bad.append(f"{source}: retrieval.index_text 必须是 default / full, 得到 {index_text!r}")
+    ev = ret.get("evidence")
+    if ev is not None:
+        if not isinstance(ev, dict):
+            bad.append(f"{source}: retrieval.evidence 必须是对象")
+        else:
+            merged = {"index_text": index_text} if index_text else {}
+            merged.update(ev)
+            try:
+                cv_evidence.EvidenceConfig.resolve(merged, environ={})
+            except ValueError as e:
+                bad.append(f"{source}: retrieval.evidence 不合法 — {e}")
+    return bad
+
+
+def _env_text(value) -> str:
+    import json
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return str(value)
 
 
 def load_profile(path) -> dict:
@@ -278,5 +313,25 @@ def resolve_runtime(args, env: dict) -> RuntimeSettings:
             report.append(f"组件 {comp}: {state}")
         for item in prof["components"].get("not_implemented", []):
             report.append(f"未实现: {item}")
+
+        # ---- 检索策略 / 证据组装参数 / 索引文本档 (环境里已显式设置的值优先于配置档) ----
+        ret = prof["retrieval"]
+        strategy = (env.get(cv_retrieval.STRATEGY_ENV) or "").strip() or ret.get("strategy") or cv_retrieval.DEFAULT_STRATEGY
+        updates[cv_retrieval.STRATEGY_ENV] = strategy
+        ev_cfg = {}
+        if ret.get("index_text"):
+            ev_cfg["index_text"] = ret["index_text"]
+        ev_cfg.update(ret.get("evidence") or {})
+        applied = {}
+        for key, value in ev_cfg.items():
+            name = cv_retrieval.EVIDENCE_ENV_PREFIX + key.upper()
+            if (env.get(name) or "").strip():
+                applied[key] = env[name]          # 运行环境显式给过: 不被配置档覆盖
+                continue
+            updates[name] = _env_text(value)
+            applied[key] = updates[name]
+        report.append(f"检索策略: {strategy}; 索引文本: {applied.get('index_text', 'default')}"
+                      + (f"; 证据参数: " + ", ".join(f"{k}={v}" for k, v in applied.items() if k != "index_text")
+                         if len(applied) > (1 if "index_text" in applied else 0) else ""))
     return RuntimeSettings(vault, host, port, token, max_body_mb, max_tenants,
                            updates, report, prof)

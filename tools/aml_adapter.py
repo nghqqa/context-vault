@@ -41,6 +41,7 @@ from aml_protocol import (  # noqa: E402
     DEFAULT_VAULT,
     MAX_ID_LEN,
     RULES_BASELINE,
+    SEARCH_STRATEGIES,
     ContractError,
     add_response,
     check_auth,
@@ -56,7 +57,13 @@ from aml_protocol import (  # noqa: E402
     validate_add_request,
     validate_search_request,
 )
+import cv_evidence  # noqa: E402
 import cv_export  # noqa: E402
+from cv_retrieval import (  # noqa: E402
+    DEFAULT_STRATEGY,
+    EVIDENCE_ENV_PREFIX,
+    STRATEGY_ENV,
+)
 from cv_core import (  # noqa: E402
     LocalThreadingHTTPServer,
     SCHEMA,
@@ -68,11 +75,18 @@ from cv_core import (  # noqa: E402
     truncate_to_tokens as _truncate_to_tokens,
 )
 import cv_memory  # noqa: E402
-from cv_index import VaultIndex, block_text  # noqa: E402
+from cv_index import VaultIndex, block_text, make_block_text  # noqa: E402
+from cv_rank import TextCaps  # noqa: E402
 
 MAX_HTTP_BODY_BYTES = 64 * 1024 * 1024  # 请求体上限 64 MiB (超限 413 不重试, 上限须容纳单次长轨迹 Add)
 DEFAULT_MAX_TENANTS = 64                # 租户适配器 LRU 上限 (防 SQLite 句柄泄漏)
 MAX_TIMESTAMP_MS = 4102444800000        # 2100-01-01T00:00:00Z, 超出视为非法时间戳
+# 索引文本 full 档: tool 回显与长消息全文进索引 (默认档只索引 tool 前 500 字符 / 叙述前 180 词,
+# 日志尾部的报错与根因无法被词法召回)。上限仍然有界, 只是抬到能覆盖一次官方分块的规模。
+FULL_TEXT_TOOL_CHARS = 32768
+FULL_TEXT_TOOL_CALL_CHARS = 2048
+FULL_TEXT_CAPS = TextCaps(narr_words=2000, narr_cjk=1500, tool_cjk=400)
+FULL_TEXT_CONFIG_ID = "aml-full-text"
 
 
 def _flatten_content(content) -> str:
@@ -202,13 +216,35 @@ def _max_tenants(raw=None) -> int:
     return max(1, n)
 
 
+def resolve_strategy(raw=None, environ=None) -> str:
+    """检索策略: 显式参数 > 环境变量 CV_AML_STRATEGY > 默认 evidence。非法值抛 ValueError。"""
+    env = os.environ if environ is None else environ
+    val = raw if raw not in (None, "") else env.get(STRATEGY_ENV)
+    val = DEFAULT_STRATEGY if val in (None, "") else str(val).strip().lower()
+    if val not in SEARCH_STRATEGIES:
+        raise ValueError(f"strategy 必须是 {' / '.join(SEARCH_STRATEGIES)}, 得到 {raw!r}")
+    return val
+
+
+def build_vault_index(vault: Path, cfg: cv_evidence.EvidenceConfig) -> VaultIndex:
+    """按证据配置建租户索引。index_text=full 时用全文块文本与放宽的索引词上限 —
+    两者都进 VaultIndex 的配置指纹, 与默认索引不会被互相复用。"""
+    if cfg.index_text == "full":
+        return VaultIndex(vault, make_block_text(FULL_TEXT_TOOL_CHARS, FULL_TEXT_TOOL_CALL_CHARS),
+                          text_caps=FULL_TEXT_CAPS, config_id=FULL_TEXT_CONFIG_ID)
+    return VaultIndex(vault, block_text)
+
+
 class TenantRouter:
     """按 user_id 隔离的多租户适配器路由器 (带 LRU 上限, 防止 SQLite 句柄泄漏)。"""
 
-    def __init__(self, base_vault: Path | str, max_adapters: int = DEFAULT_MAX_TENANTS, default_idx: VaultIndex | None = None):
+    def __init__(self, base_vault: Path | str, max_adapters: int = DEFAULT_MAX_TENANTS, default_idx: VaultIndex | None = None,
+                 strategy: str | None = None, config=None):
         self.base_vault = Path(base_vault)
         self.max_adapters = max(1, int(max_adapters))
         self._default_idx = default_idx
+        self.strategy = resolve_strategy(strategy)                 # 非法值在构造时就报错
+        self.evidence_config = cv_evidence.EvidenceConfig.resolve(config)
         self._lock = threading.Lock()
         self._adapters: OrderedDict[str, AMLMemoryAdapter] = OrderedDict()
 
@@ -222,7 +258,7 @@ class TenantRouter:
                 return ad
             target = self.base_vault if not key else (self.base_vault / "tenants" / key)
             shared_idx = self._default_idx if not key else None
-            ad = AMLMemoryAdapter(target, idx=shared_idx)
+            ad = AMLMemoryAdapter(target, idx=shared_idx, strategy=self.strategy, config=self.evidence_config)
             self._adapters[key] = ad
             if len(self._adapters) > self.max_adapters:
                 _, evicted = self._adapters.popitem(last=False)
@@ -241,9 +277,15 @@ class TenantRouter:
 class AMLMemoryAdapter:
     """AML Add / Search 协议适配器 (零第三方依赖, 线程安全)。"""
 
-    def __init__(self, vault: Path | str, idx: VaultIndex | None = None):
+    def __init__(self, vault: Path | str, idx: VaultIndex | None = None, strategy: str | None = None, config=None):
         self.vault = Path(vault)
         self._lock = threading.RLock()
+        self.strategy = resolve_strategy(strategy)
+        # 证据配置: 显式 dict / EvidenceConfig > 环境变量 (CV_AML_EVIDENCE_*) > 默认
+        self.evidence_config = (config if isinstance(config, cv_evidence.EvidenceConfig)
+                                else cv_evidence.EvidenceConfig.resolve(config))
+        self.last_profile: dict = {}     # 最近一次 Add 的分阶段耗时 (profile=True 时记录)
+        self.profile = False
         (self.vault / "snapshots").mkdir(parents=True, exist_ok=True)
         conn = db(self.vault)
         try:
@@ -253,7 +295,7 @@ class AMLMemoryAdapter:
         finally:
             conn.close()
         self._owns_idx = idx is None
-        self._idx = idx if idx is not None else VaultIndex(self.vault, block_text)
+        self._idx = idx if idx is not None else build_vault_index(self.vault, self.evidence_config)
 
     def close(self):
         with self._lock:
@@ -427,9 +469,40 @@ class AMLMemoryAdapter:
         budget_tokens: int | None = None,
         include_memories: bool = True,
         include_history: bool = False,
+        strategy: str | None = None,
     ) -> dict:
+        """AML Search。返回结构对三种策略一致: {query, total, trimmed, results}, 条目含
+        id / content / score / created_at (+ source / sid / metadata 供调试与内部调用方)。
+
+        strategy (默认取适配器配置, 再默认 evidence):
+          legacy   第一阶段路径: 每演进链一条 400 字符摘录 + 记忆条目融合 (对照用, 原样保留)
+          message  消息级召回: 一条消息一条 (稳定 ID = 快照:块序号), 不扩展相邻
+          evidence 消息级召回 + 相邻组装 / 合并去重 / Token 预算 (cv_evidence)
+        """
         if isinstance(top_k, bool):
             raise ValueError("top_k 必须为整数")
+        _parse_budget_tokens(budget_tokens)
+        strat = self.strategy if strategy in (None, "") else resolve_strategy(strategy)
+        if strat == "legacy":
+            return self._search_legacy(query, top_k=top_k, budget_tokens=budget_tokens,
+                                       include_memories=include_memories, include_history=include_history)
+        res = cv_evidence.search_evidence(self, query, top_k=top_k, budget_tokens=budget_tokens,
+                                          include_memories=include_memories, include_history=include_history,
+                                          cfg=self.evidence_config, strategy=strat)
+        for item in res["results"]:      # 块级 ts 已是 UTC ISO; 非标准写法统一成官方 created_at 形态
+            if item.get("created_at"):
+                item["created_at"] = to_utc_iso(item["created_at"])
+        return res
+
+    def _search_legacy(
+        self,
+        query: str,
+        *,
+        top_k: int = 100,
+        budget_tokens: int | None = None,
+        include_memories: bool = True,
+        include_history: bool = False,
+    ) -> dict:
         top_k = max(1, min(int(top_k), 1000))
         parsed_budget = _parse_budget_tokens(budget_tokens)
 
@@ -604,11 +677,13 @@ def search_via_http(router: TenantRouter, body: dict) -> tuple[int, dict]:
             budget_tokens=req["budget_tokens"],
             include_memories=req["include_memories"],
             include_history=req["include_history"],
+            strategy=req.get("strategy"),
         )
         return 200, search_response(res)
     except ContractError as e:
         return e.status, e.body()
     except ValueError as e:
+        _logger().info("aml search: rejected (%s)", type(e).__name__)
         return 422, error_body(str(e), errors=[{"loc": ["top_k"], "msg": str(e)}])
     except sqlite3.OperationalError:
         _logger().exception("aml search: storage temporarily unavailable")
@@ -623,8 +698,9 @@ def search_via_http(router: TenantRouter, body: dict) -> tuple[int, dict]:
 class _AMLService:
     """独立 AML 服务的共享状态 (路由器 / 鉴权 / 容量 / 日志), 供 Handler 闭包持有。"""
 
-    def __init__(self, vault: Path, token: str | None, max_body_mb=None, max_tenants=None):
-        self.router = TenantRouter(vault, max_adapters=_max_tenants(max_tenants))
+    def __init__(self, vault: Path, token: str | None, max_body_mb=None, max_tenants=None,
+                 strategy: str | None = None, config=None):
+        self.router = TenantRouter(vault, max_adapters=_max_tenants(max_tenants), strategy=strategy, config=config)
         self.token = token or ""
         self.max_body_bytes = _max_body_bytes(max_body_mb)
         self.started_at = now_iso()
@@ -657,6 +733,8 @@ def _make_handler(svc: _AMLService):
                     "ok": True, "service": "context-vault-aml", "adapter": "aml-v1",
                     "contract": CONTRACT_VERSION, "rules_baseline": RULES_BASELINE,
                     "tenant_isolation": True, "auth_required": bool(svc.token),
+                    "strategy": svc.router.strategy,
+                    "index_text": svc.router.evidence_config.index_text,
                     "started_at": svc.started_at,
                 })
                 return
@@ -724,10 +802,13 @@ def _make_handler(svc: _AMLService):
 
 
 def build_aml_server(vault: Path, host: str = "127.0.0.1", port: int = 8792, token: str | None = None,
-                     *, max_body_mb=None, max_tenants=None):
-    """构建独立 AML HTTP 服务 (不阻塞)。返回 (server, service); server.server_close() 会释放租户路由器。"""
+                     *, max_body_mb=None, max_tenants=None, strategy: str | None = None, config=None):
+    """构建独立 AML HTTP 服务 (不阻塞)。返回 (server, service); server.server_close() 会释放租户路由器。
+
+    strategy / config: 检索策略与证据配置; 缺省时按环境变量 (CV_AML_STRATEGY / CV_AML_EVIDENCE_*)
+    解析, 再退回默认 (evidence)。"""
     svc = _AMLService(Path(vault), token or os.environ.get("CV_AML_TOKEN") or "",
-                      max_body_mb, max_tenants)
+                      max_body_mb, max_tenants, strategy=strategy, config=config)
     srv = _AMLHTTPServer((host, port), _make_handler(svc))
     srv.aml_service = svc
     orig_close = srv.server_close
@@ -743,9 +824,9 @@ def build_aml_server(vault: Path, host: str = "127.0.0.1", port: int = 8792, tok
 
 
 def serve_aml(vault: Path, host: str = "127.0.0.1", port: int = 8792, token: str | None = None,
-              *, max_body_mb=None, max_tenants=None):
+              *, max_body_mb=None, max_tenants=None, strategy: str | None = None, config=None):
     srv, svc = build_aml_server(vault, host, port, token, max_body_mb=max_body_mb,
-                                max_tenants=max_tenants)
+                                max_tenants=max_tenants, strategy=strategy, config=config)
     prev_sigterm = None
     install_sigterm = (
         hasattr(signal, "SIGTERM")
@@ -759,7 +840,8 @@ def serve_aml(vault: Path, host: str = "127.0.0.1", port: int = 8792, token: str
     print(f"AML adapter listening on http://{host}:{srv.server_address[1]} "
           f"(POST /add, POST /search, GET /health) contract={CONTRACT_VERSION} "
           f"auth={'on' if svc.token else 'OFF (smoke only)'} max_body={svc.max_body_bytes // 1048576}MiB "
-          f"tenants={svc.router.max_adapters}", flush=True)
+          f"tenants={svc.router.max_adapters} strategy={svc.router.strategy} "
+          f"index_text={svc.router.evidence_config.index_text}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -284,3 +284,51 @@ def test_real_process_refuses_to_serve_a_personal_vault(tmp_path):
     assert proc.returncode == 2
     assert "真实 Vault" in proc.stderr
     assert sorted(p.name for p in real.iterdir()) == ["vault.db"], "拒绝启动时不得写入任何文件"
+
+
+# ================================================================ 第二阶段: 检索策略 / 证据参数 / 索引文本档
+
+def test_profile_carries_retrieval_strategy_and_evidence_settings(tmp_path):
+    write = _profile_copy(tmp_path, "local")
+
+    def mutate(body):
+        body["retrieval"].update({"strategy": "message", "index_text": "full",
+                                  "evidence": {"total_budget": 2048, "merge": False, "memory": "off"}})
+    path = write(mutate)
+    rt = resolve_runtime(_args("--workdir", str(tmp_path / "work"), profile=path), CLEAN_ENV)
+    assert rt.env_updates["CV_AML_STRATEGY"] == "message"
+    assert rt.env_updates["CV_AML_EVIDENCE_INDEX_TEXT"] == "full"
+    assert rt.env_updates["CV_AML_EVIDENCE_TOTAL_BUDGET"] == "2048"
+    assert rt.env_updates["CV_AML_EVIDENCE_MERGE"] == "off" and rt.env_updates["CV_AML_EVIDENCE_MEMORY"] == "off"
+    assert any("检索策略: message" in line and "索引文本: full" in line for line in rt.report)
+    # 不带这些字段的配置档 (第一阶段的原样): 解析结果里不出现策略相关变量, 适配器用自己的默认值
+    rt = resolve_runtime(_args("--workdir", str(tmp_path / "work2"), profile=PROFILE_DIR / "local.json"), CLEAN_ENV)
+    assert rt.env_updates["CV_AML_STRATEGY"] == "evidence" and "CV_AML_EVIDENCE_MEMORY" not in rt.env_updates
+
+
+def test_environment_overrides_profile_retrieval_settings(tmp_path):
+    write = _profile_copy(tmp_path, "local")
+    path = write(lambda body: body["retrieval"].update({"strategy": "message", "evidence": {"total_budget": 2048}}))
+    env = {**CLEAN_ENV, "CV_AML_STRATEGY": "legacy", "CV_AML_EVIDENCE_TOTAL_BUDGET": "512"}
+    rt = resolve_runtime(_args("--workdir", str(tmp_path / "work"), profile=path), env)
+    assert rt.env_updates["CV_AML_STRATEGY"] == "legacy", "运行环境显式给过的值不被配置档覆盖"
+    assert "CV_AML_EVIDENCE_TOTAL_BUDGET" not in rt.env_updates
+    # 解析结果喂给适配器后确实生效 (环境变量名一律大写, Linux 上区分大小写)
+    import cv_evidence
+    cfg = cv_evidence.EvidenceConfig.resolve(None, {**CLEAN_ENV, "CV_AML_EVIDENCE_TOTAL_BUDGET": "512"})
+    assert cfg.total_budget == 512
+
+
+@pytest.mark.parametrize("mutate, needle", [
+    (lambda body: body["retrieval"].update({"strategy": "turbo"}), "retrieval.strategy"),
+    (lambda body: body["retrieval"].update({"index_text": "huge"}), "retrieval.index_text"),
+    (lambda body: body["retrieval"].update({"evidence": {"nope": 1}}), "retrieval.evidence"),
+    (lambda body: body["retrieval"].update({"evidence": {"memory": "vector"}}), "retrieval.evidence"),
+    (lambda body: body["retrieval"].update({"evidence": []}), "retrieval.evidence"),
+])
+def test_profile_rejects_invalid_retrieval_settings(tmp_path, mutate, needle):
+    write = _profile_copy(tmp_path, "coding")
+    path = write(mutate)
+    with pytest.raises(ValueError) as e:
+        load_profile(path)
+    assert needle in str(e.value)

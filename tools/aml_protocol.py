@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from cv_rank import _parse_iso_dt
 
 CONTRACT_VERSION = "aml-sync-v1"
+SEARCH_STRATEGIES = ("legacy", "message", "evidence")   # 非官方扩展字段 search.strategy 的合法值
 RULES_BASELINE = "AML Cycle 2 (2026-09-20 ~ 2026-11-19); Cycle 3 rules unpublished as of 2026-12-20"
 DEFAULT_TOP_K = 100      # 正式评测固定 top_k
 MAX_TOP_K = 1000         # 官方: Search 最多 1000 条
@@ -314,6 +315,12 @@ def validate_search_request(body: dict) -> dict:
 
     for field in ("include_memories", "include_history"):
         _require_bool(body, field, errors)
+    strategy = body.get("strategy")
+    if strategy is not None and (not isinstance(strategy, str) or strategy.strip().lower() not in SEARCH_STRATEGIES):
+        _err(errors, ["strategy"], f"must be one of {', '.join(SEARCH_STRATEGIES)}, got {_type_name(strategy)}")
+        strategy = None
+    elif strategy is not None:
+        strategy = strategy.strip().lower()
     budget = body.get("budget_tokens")
     if budget is not None and (isinstance(budget, bool) or not isinstance(budget, (int, str))):
         _err(errors, ["budget_tokens"], f"must be an integer, got {_type_name(budget)}")
@@ -328,6 +335,7 @@ def validate_search_request(body: dict) -> dict:
         "budget_tokens": body.get("budget_tokens"),
         "include_memories": body.get("include_memories") if isinstance(body.get("include_memories"), bool) else True,
         "include_history": body.get("include_history") if isinstance(body.get("include_history"), bool) else False,
+        "strategy": strategy,
     }
 
 
