@@ -6,9 +6,18 @@
   L3 fact     归因到金标消息的条目, 其内容里**真的含有**该证据组的关键事实 (key_facts)。
 主指标 (Recall@k / MRR@10 / nDCG@10 / Precision@5) 一律按 L3 计; L1 / L2 只作诊断。
 
-归因 (attribution): 用 6 词 shingle 把返回的 content 映射回来源消息 —— 条目中 ≥ 50% 的 shingle
-来自同一条消息即归因到它。适用于"原文摘录 / 单行记忆"类系统; 会改写原文的系统需要另行提供
-出处映射 (本评测不含此类系统)。
+归因 (attribution): 用 6 词 shingle 把返回的 content 映射回来源消息。一条结果可能包含多条原始
+消息 (证据组装把相邻消息合并进来), 所以归因是**多来源**的 (attribute_sources):
+  - 条目以某消息为主: ≥ 50% 的条目 shingle 来自它 (与第一阶段的单来源口径 attribute() 一致);
+  - 条目包含某消息的大部分: ≥ 50% 的该消息 shingle 出现在条目里 (合并条目比单条消息长,
+    锚点消息会因"不是主来源"被漏判, 这里按消息自身的覆盖率补上);
+  - 不足 6 词的短消息: 归一化后整句是条目的子串。
+对"一条结果 = 一条消息"的系统, 多来源归因的结果与第一阶段逐项相同 (tests/test_aml_bench.py 守卫);
+合并条目里出现的关键事实按其所属的金标消息判定, 不会因为拼进了无关邻句而被多算。
+计分去重: nDCG / Precision 只给"带来新证据的结果"计分 — 一条结果含有此前没送达过的关键事实记 2 分,
+含有此前没出现过的金标消息 (但没有新事实) 记 1 分, 只是重复前面的金标内容记 0 分。召回与 MRR 本来就
+只看每个事实 / 每条消息的首次送达位次, 不受影响。
+适用于"原文 / 原文区间"类系统; 会改写原文的系统需要另行提供出处映射。
 
 定义 (G = 单元内金标证据组数, F = 关键事实总数, k 为截断位次):
   Recall@k            = (前 k 条内被完整送达的证据组数) / G          证据组"完整送达" = 其全部 key_fact
@@ -27,6 +36,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import re
 import math
 
 from textutil import norm_key, shingles
@@ -39,15 +49,74 @@ GRADES = {2: "gold_with_fact", 1: "gold_no_fact", 0: "other"}
 # ================================================================ 归因
 
 def build_unit_index(corpus_unit: dict, label: dict) -> dict:
-    """逐消息 shingle 索引: by_shingle[shingle] = {ev...}; text[ev] = 消息原文。"""
+    """逐消息 shingle 索引: by_shingle[shingle] = {ev...}; text[ev] = 消息原文;
+    sizes[ev] = 该消息的 shingle 数; short[ev] = 不足 6 词的消息的归一化全文 (没有 shingle, 用子串包含判定)。"""
     by_shingle: dict[str, set] = defaultdict(set)
     text: dict[int, str] = {}
+    sizes: dict[int, int] = {}
+    short: dict[int, str] = {}
     for o in label["oracle"]:
         content = corpus_unit["add_requests"][o["req"]]["messages"][o["msg"]]["content"]
         text[o["ev"]] = content
-        for sh in shingles(content, SHINGLE_N):
-            by_shingle[sh].add(o["ev"])
-    return {"by_shingle": dict(by_shingle), "text": text}
+        sh = shingles(content, SHINGLE_N)
+        sizes[o["ev"]] = len(sh)
+        if not sh:
+            short[o["ev"]] = norm_key(content)
+        for x in sh:
+            by_shingle[x].add(o["ev"])
+    return {"by_shingle": dict(by_shingle), "text": text, "sizes": sizes, "short": short}
+
+
+_ROLE_TAG_RE = re.compile(r"^\[(?:user|assistant|tool|system|memory)\]$")
+_OMISSION_RE = re.compile(r"^…(?:\s*\[[^\]]*\])?\s*…?$")
+
+
+def split_segments(content: str) -> list:
+    """按角色标签行把一条结果切成若干段 (证据组装把相邻消息合并成一条时用 `[role]` 标出每段)。
+    角色标签行与省略标记行不参与归因: 它们不是来源消息的正文, 混进去会改变块边界处的 shingle。"""
+    segments, cur = [], []
+    for line in (content or "").splitlines():
+        s = line.strip()
+        if _ROLE_TAG_RE.match(s):
+            if cur:
+                segments.append("\n".join(cur))
+            cur = []
+        elif _OMISSION_RE.match(s):
+            continue
+        else:
+            cur.append(line)
+    if cur:
+        segments.append("\n".join(cur))
+    return segments
+
+
+def attribute_sources(content: str, index: dict) -> dict:
+    """多来源归因: 返回 {来源消息 ev: 该消息被这条结果包含的比例} (空字典 = 无法归因)。
+
+    结果先按角色标签分段, 每段独立计票 (短锚点不会被合并进来的长邻句淹没):
+      - 某段以消息 ev 为主 (≥ 50% 的该段 shingle 来自 ev), 或
+      - 消息 ev 的大部分 (≥ 50% 的 ev 的 shingle) 出现在这条结果里 (没有标签的合并条目 / 近乎重复的消息)。
+    对单来源条目 (没有标签、只有一条消息), 结果与 attribute() 一致。"""
+    out: dict = {}
+    sizes = index.get("sizes") or {}
+    for seg in split_segments(content):
+        sh = shingles(seg, SHINGLE_N)
+        votes: Counter = Counter()
+        for x in sh:
+            for ev in index["by_shingle"].get(x, ()):
+                votes[ev] += 1
+        n_sh = len(sh)
+        for ev, n in votes.items():
+            size = sizes.get(ev, 0)
+            if (n_sh and n >= ATTRIBUTION_MIN_COVERAGE * n_sh) or (size and n >= ATTRIBUTION_MIN_COVERAGE * size):
+                out[ev] = round(n / size, 4) if size else 1.0
+    if index.get("short"):
+        low = norm_key(content)
+        if low:
+            for ev, text in index["short"].items():
+                if text and text in low and ev not in out:
+                    out[ev] = 1.0
+    return out
 
 
 def attribute(content: str, index: dict) -> tuple[int | None, float]:
@@ -88,40 +157,56 @@ def evaluate_unit(items: list[dict], index: dict, label: dict, ks=(1, 5, 10, 20,
     attributed: list[int | None] = []
     fact_rank: dict[tuple, int] = {}       # (evidence_id, fact) -> 首次被送达的位次
     message_rank: dict[int, int] = {}      # gold ev -> 首次被归因到的位次
+    credited: set = set()                  # 已计过分的金标消息 (同一段证据在后面的结果里重复出现不再加分)
     session_hit_rank: int | None = None
     stale_rank = failed_rank = misleading_rank = None
-    unattributed = 0
+    unattributed = merged = duplicated = 0
 
     for rank, item in enumerate(items, start=1):
         content = item.get("content") or ""
-        ev, cov = attribute(content, index)
-        attributed.append(ev)
-        if ev is None:
+        sources = attribute_sources(content, index)      # {ev: 包含比例} — 一条结果可以含多条消息
+        attributed.append(min(sources) if sources else None)
+        if not sources:
             unattributed += 1 if content.strip() else 0
             grades.append(0)
             continue
-        meta = ev_kind.get(ev) or {}
-        if meta.get("sid") in gold_sid and session_hit_rank is None:
-            session_hit_rank = rank   # L1: 归因到"含金标证据的会话"里的任意消息
-        if meta.get("dkind") == "superseded_solution" and stale_rank is None:
-            stale_rank = rank
-        if meta.get("dkind") == "failed_solution" and failed_rank is None:
-            failed_rank = rank
-        if ev in misleading and misleading_rank is None:
-            misleading_rank = rank
-        if ev in gold_ev:
-            message_rank.setdefault(ev, rank)
-            nkey = norm_key(content)
-            hit_fact = False
-            for g in gold_groups:
-                if ev in g["ev"]:
-                    for f in g["key_facts"]:
-                        if norm_key(f) in nkey:
-                            fact_rank.setdefault((g["evidence_id"], f), rank)
-                            hit_fact = True
-            grades.append(2 if hit_fact else 1)
-        else:
-            grades.append(0)
+        merged += 1 if len(sources) >= 2 else 0
+        nkey = norm_key(content)
+        grade = 0
+        new_message = False
+        for ev in sorted(sources):                       # 逐个来源消息判定, 取最严的命中等级
+            meta = ev_kind.get(ev) or {}
+            if meta.get("sid") in gold_sid and session_hit_rank is None:
+                session_hit_rank = rank   # L1: 归因到"含金标证据的会话"里的任意消息
+            if meta.get("dkind") == "superseded_solution" and stale_rank is None:
+                stale_rank = rank
+            if meta.get("dkind") == "failed_solution" and failed_rank is None:
+                failed_rank = rank
+            if ev in misleading and misleading_rank is None:
+                misleading_rank = rank
+            if ev in gold_ev:
+                message_rank.setdefault(ev, rank)
+                if ev not in credited:
+                    new_message = True
+                new_fact = False
+                for g in gold_groups:
+                    if ev in g["ev"]:
+                        for f in g["key_facts"]:
+                            if norm_key(f) in nkey:
+                                key = (g["evidence_id"], f)
+                                if key not in fact_rank:
+                                    new_fact = True          # 这条结果带来了此前没有送达过的关键事实
+                                fact_rank.setdefault(key, rank)
+                if new_fact:
+                    grade = max(grade, 2)
+        credited.update(ev for ev in sources if ev in gold_ev)
+        # 只有带来新证据的结果才计分: 同一段金标内容在后面的结果里重复出现 (不合并的相邻扩展、
+        # 记忆条目与摘录条目重复) 是冗余, 计 0 — 否则 nDCG / P@5 会被重复内容刷高
+        if grade == 0 and new_message:
+            grade = 1
+        elif grade == 0 and any(ev in gold_ev for ev in sources):
+            duplicated += 1
+        grades.append(grade)
 
     def delivered_groups(k):
         n = 0
@@ -138,6 +223,9 @@ def evaluate_unit(items: list[dict], index: dict, label: dict, ks=(1, 5, 10, 20,
         "returned_chars": sum(len(i.get("content") or "") for i in items),
         "returned_tokens": sum(estimate_tokens(i.get("content") or "") for i in items),
         "grade_counts": dict(Counter(GRADES[g] for g in grades)),
+        "gold_items": sum(1 for g in grades if g == 2),
+        "merged_items": merged,
+        "duplicate_items": duplicated,
         "stale_rank": stale_rank, "failed_rank": failed_rank, "misleading_rank": misleading_rank,
         "gold_message_ranks": sorted(message_rank.values()),
         # 分母标记: 单元里是否真的含"已废弃方案 / 已证伪方案"干扰, 决定对应比率的统计范围
@@ -179,7 +267,7 @@ def evaluate_unit(items: list[dict], index: dict, label: dict, ks=(1, 5, 10, 20,
 METRIC_KEYS = ("recall@1", "recall@5", "recall@10", "recall@20", "recall@100",
                "fact_recall@10", "fact_recall@100", "message_recall@10", "message_recall@100",
                "session_recall@10", "session_recall@100", "mrr@10", "ndcg@10", "precision@5",
-               "returned_tokens", "n_items", "unattributed_items")
+               "returned_tokens", "n_items", "unattributed_items", "gold_items", "merged_items", "duplicate_items")
 
 
 def _mean(values):
@@ -212,12 +300,20 @@ def summarize(rows: list[dict]) -> dict:
         ) / len(gold_rows), 6)
         out["units_with_gold_message_attributed"] = sum(1 for r in gold_rows if r["gold_message_ranks"])
         out["units_with_zero_fact"] = sum(1 for r in gold_rows if r.get("fact_recall@100", 0) == 0)
+        # Token 效率 (聚合比值, 不是逐单元均值): 每千返回 token 里有几条"带关键事实的证据" / 送达了几条关键事实
+        tok = sum(r.get("returned_tokens") or 0 for r in gold_rows)
+        out["gold_items_per_1k_tokens"] = (round(sum(r.get("gold_items") or 0 for r in gold_rows) * 1000.0 / tok, 4)
+                                           if tok else None)
+        facts = sum(1 for r in gold_rows for d in r.get("fact_delivery", []) if d["rank"] is not None)
+        out["facts_per_1k_tokens"] = round(facts * 1000.0 / tok, 4) if tok else None
     no_gold = [r for r in rows if r.get("no_gold")]
     if no_gold:
         out["no_gold_empty_return_rate"] = _mean(1.0 if r["empty_return"] else 0.0 for r in no_gold)
         out["no_gold_misleading_top5_rate"] = _mean(1.0 if (r["misleading_rank"] or 10 ** 9) <= 5 else 0.0 for r in no_gold)
         out["no_gold_returned_tokens"] = _mean(r["returned_tokens"] for r in no_gold)
         out["no_gold_returned_items"] = _mean(r["n_items"] for r in no_gold)
+        # 非空返回即"误返回": 这些单元按标注没有任何可以回答查询的历史
+        out["no_gold_false_positive_rate"] = _mean(0.0 if r["empty_return"] else 1.0 for r in no_gold)
     stale_units = [r for r in rows if r.get("has_stale")]
     if stale_units:
         out["has_stale_units"] = len(stale_units)

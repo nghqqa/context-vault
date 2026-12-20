@@ -31,6 +31,7 @@ import math
 import os
 import platform
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -49,15 +50,44 @@ from textutil import token_list  # noqa: E402
 
 RESULTS = HERE / "results"
 HOLDOUT_LEDGER = RESULTS / "holdout_runs.jsonl"
+# 方案规格。kind:
+#   baseline  评测器自带的消息级检索 (独立分词, 不依赖被测引擎)
+#   inproc    Context Vault Python API / 索引内核 (进程内, 无 HTTP)
+#   http      真实 HTTP 服务 (cv-aml), strategy 为每次请求携带的 strategy 字段 (None = 服务默认 evidence),
+#             env 为启动服务前写入的环境变量 (CV_AML_EVIDENCE_*), budget 为每次请求的 budget_tokens。
+# 变体名后缀 "@<N>" (如 cv-ev-budget@2048): 对 http 方案 = 每次请求带 budget_tokens=N;
+# 对 baseline 方案 = 由评测器按同一规则 (cv_evidence 的贪心前缀 + 首条截断) 事后裁剪 — 这是
+# "相同 Token 预算下对比"的口径, 与被测系统自身实现的预算无关, 报告里单独标注。
 VARIANTS = {
-    "keyword": "A 简单关键词检索 (消息级)",
-    "bm25": "B 标准 BM25 (消息级)",
-    "cv-default": "C Context Vault 默认检索 (进程内, 无记忆融合)",
-    "cv-aml": "D Context Vault AML Add/Search 完整路径 (HTTP)",
-    "cv-aml-dense": "E Context Vault 语义路径 (BM25 候选池上的稠密 RRF 重排)",
-    "cv-context-fullblock": "诊断: C 的排序 + 返回整条消息",
-    "cv-block-bm25": "诊断: Context Vault 自己的块级打分器对所有块排序, 按消息粒度返回整条消息",
-    "cv-aml-nomem": "诊断: D 关闭记忆融合 (include_memories=False)",
+    "keyword": {"kind": "baseline", "doc": "A 简单关键词检索 (消息级, IDF 加权)"},
+    "bm25": {"kind": "baseline", "doc": "B 标准 BM25 (消息级, k1=1.2 b=0.75, 与 A 同一分词器)"},
+    "cv-default": {"kind": "inproc", "doc": "C Context Vault 第一阶段检索 (AMLMemoryAdapter legacy, 进程内, 无记忆融合)",
+                   "extract_memory": False, "include_memories": False, "strategy": "legacy"},
+    "cv-aml": {"kind": "http", "doc": "B0 / D Context Vault 第一阶段 AML 完整路径 (HTTP /add → /search, strategy=legacy, 含记忆融合)",
+               "strategy": "legacy"},
+    "cv-aml-dense": {"kind": "http", "doc": "E Context Vault 语义路径 (BM25 候选池上的稠密 RRF 重排)",
+                     "strategy": "legacy", "dense": True},
+    "cv-context-fullblock": {"kind": "inproc", "doc": "诊断: C 的排序 + 返回整条消息",
+                             "extract_memory": False, "include_memories": False, "full_block": True, "strategy": "legacy"},
+    "cv-block-bm25": {"kind": "inproc", "doc": "诊断: Context Vault 块级打分器对所有块排序, 按消息粒度返回整条消息 (第一阶段诊断上限)",
+                      "extract_memory": False, "include_memories": False, "block_level": True, "strategy": "legacy"},
+    # ---- 第二阶段消融阶梯 (全部走真实 HTTP 服务; 同一索引、同一查询、同一 top_k) ----
+    "cv-ev-msg": {"kind": "http", "doc": "B1 消息级返回 (strategy=message; 无相邻扩展; 记忆关闭; 单条不设预算)",
+                  "strategy": "message", "env": {"MEMORY": "off", "ITEM_BUDGET": "0"}},
+    "cv-ev-nb": {"kind": "http", "doc": "B2 消息级 + 固定相邻扩展 (不合并; 记忆关闭; 不设预算)",
+                 "strategy": "evidence", "env": {"MEMORY": "off", "MERGE": "off", "ITEM_BUDGET": "0", "CONTEXT_BUDGET": "0"}},
+    "cv-ev-merge": {"kind": "http", "doc": "B3 消息级 + 相邻合并去重 (记忆关闭; 不设预算)",
+                    "strategy": "evidence", "env": {"MEMORY": "off", "ITEM_BUDGET": "0", "CONTEXT_BUDGET": "0"}},
+    "cv-ev-budget": {"kind": "http", "doc": "B4 消息级 + 预算约束证据组装 (单条 1024 / 相邻 512; 总预算见 @N; 记忆关闭)",
+                     "strategy": "evidence", "env": {"MEMORY": "off"}},
+    "cv-ev-gov": {"kind": "http", "doc": "B5 消息级 + 预算 + 错误证据治理与弃答 (记忆关闭)",
+                  "strategy": "evidence", "env": {"MEMORY": "off", "GOVERN": "on", "ABSTAIN": "on"}},
+    "cv-ev-msg-mem": {"kind": "http", "doc": "B1 + 规则记忆投票 (memory=boost)", "strategy": "message",
+                      "env": {"MEMORY": "boost", "ITEM_BUDGET": "0"}},
+    "cv-ev-budget-mem": {"kind": "http", "doc": "B4 + 规则记忆投票 (memory=boost)", "strategy": "evidence",
+                         "env": {"MEMORY": "boost"}},
+    "cv-ev-full": {"kind": "http", "doc": "B4 + 全文索引档 (tool 回显与长消息全文进索引)", "strategy": "evidence",
+                   "env": {"MEMORY": "off", "INDEX_TEXT": "full"}},
 }
 DEFAULT_VARIANTS = ("keyword", "bm25", "cv-default", "cv-aml")
 # 被测引擎会读取的环境变量: 评测开始前清空, 保证除 E 之外没有任何方案"顺手"接上外部端点或改变入库行为
@@ -69,6 +99,42 @@ META_KEYS = ("unit_id", "task_id", "split", "language", "scenario", "task_type",
 
 def _iso(ms: int) -> str:
     return dt.datetime.fromtimestamp(ms / 1000, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_variant(name: str):
+    """'cv-ev-budget@2048' → ('cv-ev-budget', 2048); 没有 @ 后缀时 budget 为 None。"""
+    if "@" in name:
+        base, _, tail = name.partition("@")
+        if not tail.isdigit():
+            raise SystemExit(f"未知方案: {name} (预算后缀必须是整数 token 数, 如 cv-ev-budget@2048)")
+        return base, int(tail)
+    return name, None
+
+
+def variant_doc(name: str) -> str:
+    base, budget = parse_variant(name)
+    spec = VARIANTS.get(base)
+    if spec is None:
+        raise SystemExit(f"未知方案: {name}")
+    return spec["doc"] + (f" [budget_tokens={budget}]" if budget else "")
+
+
+def harness_budget(items: list, budget: int) -> tuple:
+    """评测器侧的 Token 预算裁剪 (baseline 方案用): 与 cv_evidence 相同的选择规则 — 按位次取连续前缀,
+    装不下即停; 首条就超预算时只保留首条并截断。估算用 metrics.estimate_tokens (独立实现)。"""
+    kept, used, trimmed = [], 0, False
+    for i, item in enumerate(items):
+        cost = M.estimate_tokens(item.get("content") or "")
+        if kept and used + cost > budget:
+            trimmed = True
+            break
+        if not kept and cost > budget:
+            text = item.get("content") or ""
+            item = {**item, "content": text[:max(1, int(len(text) * budget / cost * 0.9))]}
+            trimmed = True
+        kept.append(item)
+        used += M.estimate_tokens(item.get("content") or "")
+    return kept, trimmed
 
 
 def _dir_bytes(path: Path) -> int:
@@ -146,7 +212,9 @@ class KeywordSystem:
         for i, (toks, _m, _l) in enumerate(self.idx.docs):
             common = q & toks.keys()
             if common:
-                scored.append((sum(math.log(1.0 + n / self.idx.df[t]) for t in common), i))
+                # 按排序后的词项累加: 集合的迭代顺序依赖 PYTHONHASHSEED, 浮点累加顺序一变,
+                # 近似同分的并列就会在不同进程里排出不同结果
+                scored.append((sum(math.log(1.0 + n / self.idx.df[t]) for t in sorted(common)), i))
         scored.sort(key=lambda x: (-x[0], x[1]))
         smax = scored[0][0] if scored else 0.0
         return [self.idx._item(i, s, smax) for s, i in scored[:top_k]]
@@ -165,7 +233,7 @@ class BM25System(KeywordSystem):
         scored = []
         for i, (toks, _m, length) in enumerate(docs):
             s = 0.0
-            for t in q & toks.keys():
+            for t in sorted(q & toks.keys()):      # 排序后累加, 与 PYTHONHASHSEED 无关
                 tf = toks[t]
                 idf = math.log(1.0 + (n - self.idx.df[t] + 0.5) / (self.idx.df[t] + 0.5))
                 s += idf * tf * (self.K1 + 1.0) / (tf + self.K1 * (1.0 - self.B + self.B * length / max(avgdl, 1.0)))
@@ -177,19 +245,23 @@ class BM25System(KeywordSystem):
 
 
 class CvInProcessSystem:
-    """C / 诊断: 直接调用 Context Vault 的 Python API (无 HTTP)。"""
+    """C / 诊断: 直接调用 Context Vault 的 Python API (无 HTTP)。strategy 固定为 legacy — 第一阶段的
+    '默认检索' 就是他; 第二阶段适配器默认已切到 evidence, 这里必须显式钉住才能继续当对照。"""
 
-    def __init__(self, root, *, extract_memory, include_memories, full_block=False, block_level=False):
+    def __init__(self, root, *, extract_memory, include_memories, full_block=False, block_level=False,
+                 strategy="legacy"):
         self.root = Path(root)
         self.extract_memory = extract_memory
         self.include_memories = include_memories
         self.full_block = full_block
         self.block_level = block_level
+        self.strategy = strategy
 
     def open_unit(self, unit):
         import aml_adapter
         self.unit_id = unit["unit_id"]
-        self.ad = aml_adapter.AMLMemoryAdapter(self.root / self.unit_id)
+        self.ad = aml_adapter.AMLMemoryAdapter(self.root / self.unit_id, strategy=self.strategy,
+                                               config={"memory": "off", "abstain": False, "govern": False})
 
     def add(self, req):
         return self.ad.add(req["messages"], session_id=req["session_id"], request_id=req["request_id"],
@@ -243,11 +315,14 @@ class CvInProcessSystem:
 
 
 class CvHttpSystem:
-    """D / E: 真实 HTTP 往返 (进程内起独立 cv-aml 服务线程, 回环随机端口)。"""
+    """D / E / 第二阶段全部消融变体: 真实 HTTP 往返 (进程内起独立 cv-aml 服务线程, 回环随机端口)。
+    strategy / budget 写进每次 /search 请求 (非官方扩展字段); 证据配置在 start() 前写入环境变量。"""
 
-    def __init__(self, root):
+    def __init__(self, root, strategy=None, budget=None):
         self.root = Path(root)
         self.conn = None
+        self.strategy = strategy
+        self.budget = budget
 
     def start(self):
         import aml_adapter
@@ -289,7 +364,32 @@ class CvHttpSystem:
         return status, data
 
     def search(self, user_id, query, top_k):
-        return self._call("/search", {"user_id": user_id, "query": query, "top_k": top_k})
+        body = {"user_id": user_id, "query": query, "top_k": top_k}
+        if self.strategy:
+            body["strategy"] = self.strategy
+        if self.budget:
+            body["budget_tokens"] = self.budget
+        return self._call("/search", body)
+
+
+class _EvidenceEnv:
+    """启动服务前写入证据配置环境变量 (CV_AML_EVIDENCE_<NAME>=value), 退出时恢复原值。"""
+
+    def __init__(self, env: dict | None):
+        self.env = {"CV_AML_EVIDENCE_" + k: v for k, v in (env or {}).items()}
+
+    def __enter__(self):
+        self.saved = {k: os.environ.get(k) for k in self.env}
+        os.environ.update(self.env)
+        return self
+
+    def __exit__(self, *exc):
+        for k, v in self.saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        return False
 
 
 # ================================================================ 运行
@@ -311,7 +411,7 @@ def _exact_provenance(items, snap_of_req, oracle):
     return out
 
 
-def run_units(system, units, variant, top_k, *, http=False, disk_path_fn=None) -> list[dict]:
+def run_units(system, units, variant, top_k, *, http=False, disk_path_fn=None, harness_budget_tokens=None) -> list[dict]:
     rows, agree = [], [0, 0]
     snap_of_req_all = {}
     for corpus_unit, label in units:
@@ -335,17 +435,19 @@ def run_units(system, units, variant, top_k, *, http=False, disk_path_fn=None) -
             items = data.get("data", []) if status == 200 else []
         else:
             items = system.search(label["query"], top_k)
+        if harness_budget_tokens:
+            items, _trimmed = harness_budget(items, harness_budget_tokens)
         search_lat = (time.perf_counter() - t0) * 1000.0
         if not http:
             system.close_unit()
         ev = M.evaluate_unit(items, index, label)
-        # 归因交叉验证: shingle 归因 vs 精确出处 (仅 cv 变体能提供精确出处)
+        # 归因交叉验证: shingle 多来源归因 vs 精确出处 (仅 cv 变体能提供精确出处: 快照 id + 块序号)
         exact = _exact_provenance(items, snap_of_req, label["oracle"]) if snap_of_req else {}
         for it in items:
             if it["id"] in exact:
-                attr, _cov = M.attribute(it["content"], index)
+                srcs = M.attribute_sources(it["content"], index)
                 agree[1] += 1
-                agree[0] += 1 if attr == exact[it["id"]] else 0
+                agree[0] += 1 if exact[it["id"]] in srcs else 0
         disk = _dir_bytes(disk_path_fn(corpus_unit)) if disk_path_fn else None
         rows.append({
             **_meta(label), "variant": variant, **ev,
@@ -362,10 +464,11 @@ def run_units(system, units, variant, top_k, *, http=False, disk_path_fn=None) -
                   "agreement_rate": round(agree[0] / agree[1], 4) if agree[1] else None}, snap_of_req_all
 
 
-def cold_reopen(units, hot_rows, http_root, top_k):
+def cold_reopen(units, hot_rows, http_root, top_k, *, strategy=None, budget=None, with_nomem=False):
     """服务重启视角: 对每个租户重新打开适配器 (从磁盘加载索引 + 记忆表) 后检索。
 
-    返回 (关闭记忆融合的对照行, 统计): 热 / 冷结果 ID 序列是否一致, 以及重新加载索引的耗时。
+    返回 (对照行, 统计): 热 / 冷结果 ID 序列是否一致, 以及重新加载索引的耗时。
+    with_nomem=True 时 (仅第一阶段路径) 另产出"关闭记忆融合"的对照行 (cv-aml-nomem)。
     """
     import aml_adapter
     by_unit = {r["unit_id"]: r for r in hot_rows}
@@ -378,20 +481,25 @@ def cold_reopen(units, hot_rows, http_root, top_k):
         ad = aml_adapter.AMLMemoryAdapter(tenant)
         try:
             t_open = time.perf_counter()      # 重新打开租户 (加载索引 + 记忆表) 的耗时, 不含检索
-            hot = [i["id"] for i in ad.search(label["query"], top_k=top_k, include_memories=True)["results"]]
+            hot = [i["id"] for i in ad.search(label["query"], top_k=top_k, include_memories=True,
+                                               strategy=strategy, budget_tokens=budget)["results"]]
             t1 = time.perf_counter()
-            res = ad.search(label["query"], top_k=top_k, include_memories=False)["results"]
+            res = []
+            if with_nomem:
+                res = ad.search(label["query"], top_k=top_k, include_memories=False,
+                                strategy=strategy, budget_tokens=budget)["results"]
             nomem_ms = (time.perf_counter() - t1) * 1000.0
         finally:
             ad.close()
         reload_ms.append((t_open - t0) * 1000.0)
         checked += 1
         same += 1 if hot == by_unit[label["unit_id"]].get("ids") else 0
-        ev = M.evaluate_unit(res, M.build_unit_index(corpus_unit, label), label)
-        rows.append({**_meta(label), "variant": "cv-aml-nomem", **ev,
-                     "search_latency_ms": round(nomem_ms, 3),
-                     "top_items": [{"id": i["id"], "content": (i.get("content") or "")[:240],
-                                    "source": i.get("source", "")} for i in res[:5]]})
+        if res:
+            ev = M.evaluate_unit(res, M.build_unit_index(corpus_unit, label), label)
+            rows.append({**_meta(label), "variant": "cv-aml-nomem", **ev,
+                         "search_latency_ms": round(nomem_ms, 3),
+                         "top_items": [{"id": i["id"], "content": (i.get("content") or "")[:240],
+                                        "source": i.get("source", "")} for i in res[:5]]})
     stats = {"units_checked": checked, "units_identical": same,
              "restart_parity_rate": round(same / checked, 4) if checked else None,
              "index_reload_ms": M.latency_summary(reload_ms)}
@@ -415,60 +523,70 @@ def run(args) -> dict:
     if not units_all:
         raise SystemExit(f"没有可评估的单元 (split={args.split}, noise={args.noise}); 检查语料划分或用 --rebuild 重建。")
 
+    for name in args.variants:              # 先整体校验, 不跑了一半才报未知方案
+        base, _budget = parse_variant(name)
+        if base not in VARIANTS:
+            raise SystemExit(f"未知方案: {name}")
+
     workdir = Path(tempfile.mkdtemp(prefix="aml_bench_"))
     not_run, rows_all, perf, parity = {}, [], {}, {}
-    http_root = workdir / "cv-http" / "tenants"
     try:
         for variant in args.variants:
+            base, budget = parse_variant(variant)
+            spec = VARIANTS[base]
+            kind = spec["kind"]
             t0 = time.perf_counter()
-            if variant == "keyword":
-                rows, _agr, _m = run_units(KeywordSystem(), units_all, variant, args.top_k)
-            elif variant == "bm25":
-                rows, _agr, _m = run_units(BM25System(), units_all, variant, args.top_k)
-            elif variant in ("cv-default", "cv-context-fullblock", "cv-block-bm25"):
-                sysm = CvInProcessSystem(workdir / variant, extract_memory=False, include_memories=False,
-                                         full_block=(variant == "cv-context-fullblock"),
-                                         block_level=(variant == "cv-block-bm25"))
+            if kind == "baseline":
+                system = BM25System() if base == "bm25" else KeywordSystem()
+                rows, _agr, _m = run_units(system, units_all, variant, args.top_k, harness_budget_tokens=budget)
+            elif kind == "inproc":
+                sysm = CvInProcessSystem(workdir / base, extract_memory=spec["extract_memory"],
+                                         include_memories=spec["include_memories"],
+                                         full_block=spec.get("full_block", False),
+                                         block_level=spec.get("block_level", False),
+                                         strategy=spec["strategy"])
                 rows, agr, _m = run_units(sysm, units_all, variant, args.top_k,
-                                          disk_path_fn=lambda u, root=workdir / variant: root / u["unit_id"])
+                                          disk_path_fn=lambda u, root=workdir / base: root / u["unit_id"])
                 parity[variant] = agr
-            elif variant in ("cv-aml", "cv-aml-dense"):
-                if variant == "cv-aml-dense" and not args.embed_url:
+            else:
+                if spec.get("dense") and not args.embed_url:
                     not_run[variant] = ("NOT RUN: 未提供 Embedding 端点 (--embed-url / --embed-model)。本机无已授权、"
                                         "零费用的向量服务, 不以模拟结果冒充真实模型成绩。")
                     continue
-                if variant == "cv-aml-dense":
-                    os.environ["CV_EMBEDDINGS_URL"] = args.embed_url
-                    if args.embed_model:
-                        os.environ["CV_EMBEDDINGS_MODEL"] = args.embed_model
-                    if os.environ.get(args.embed_key_env or ""):
-                        os.environ["CV_EMBEDDINGS_KEY"] = os.environ[args.embed_key_env]
-                http = CvHttpSystem(workdir / "cv-http")
-                http.start()
-                try:
-                    import aml_adapter
-                    rows, agr, _m = run_units(
-                        http, units_all, variant, args.top_k, http=True,
-                        disk_path_fn=lambda u: http_root / aml_adapter._safe_tenant_id(u["user_id"]))
-                finally:
-                    http.stop()
-                for key in ("CV_EMBEDDINGS_URL", "CV_EMBEDDINGS_MODEL", "CV_EMBEDDINGS_KEY"):
-                    os.environ.pop(key, None)
-                parity[variant] = agr
-            else:
-                raise SystemExit(f"未知方案: {variant}")
+                # 每个方案独立的租户根目录: 不同方案不得复用彼此已写入的租户
+                http_root = workdir / ("http-" + re.sub(r"[^A-Za-z0-9]+", "_", variant)) / "tenants"
+                with _EvidenceEnv(spec.get("env")):
+                    if spec.get("dense"):
+                        os.environ["CV_EMBEDDINGS_URL"] = args.embed_url
+                        if args.embed_model:
+                            os.environ["CV_EMBEDDINGS_MODEL"] = args.embed_model
+                        if os.environ.get(args.embed_key_env or ""):
+                            os.environ["CV_EMBEDDINGS_KEY"] = os.environ[args.embed_key_env]
+                    http = CvHttpSystem(http_root.parent, strategy=spec.get("strategy"), budget=budget)
+                    http.start()
+                    try:
+                        rows, agr, _m = run_units(
+                            http, units_all, variant, args.top_k, http=True,
+                            disk_path_fn=lambda u: http_root / aml_adapter_safe_tenant(u["user_id"]))
+                        # 服务重启视角: 同一批租户 Vault 重新打开后检索, 结果 ID 序列必须一致
+                        t1 = time.perf_counter()
+                        nomem, stats = cold_reopen(units_all, rows, http_root, args.top_k,
+                                                   strategy=spec.get("strategy"), budget=budget,
+                                                   with_nomem=(base == "cv-aml"))
+                        if nomem:
+                            rows_all.extend(nomem)
+                            perf["cv-aml-nomem"] = {"search": M.latency_summary([r["search_latency_ms"] for r in nomem]),
+                                                    "wall_seconds": round(time.perf_counter() - t1, 1)}
+                        perf.setdefault(variant, {})["index_reload_ms"] = stats["index_reload_ms"]
+                        parity[f"{variant}-restart"] = {k: v for k, v in stats.items() if k != "index_reload_ms"}
+                    finally:
+                        http.stop()
+                    for key in ("CV_EMBEDDINGS_URL", "CV_EMBEDDINGS_MODEL", "CV_EMBEDDINGS_KEY"):
+                        os.environ.pop(key, None)
+                    parity[variant] = agr
             wall = time.perf_counter() - t0
             rows_all.extend(rows)
-            perf[variant] = performance(rows, wall)
-            if variant == "cv-aml":
-                # 服务重启视角 + 关闭记忆融合的对照 (同一批租户 Vault)
-                t1 = time.perf_counter()
-                nomem, stats = cold_reopen(units_all, rows, http_root, args.top_k)
-                rows_all.extend(nomem)
-                perf["cv-aml-nomem"] = {"search": M.latency_summary([r["search_latency_ms"] for r in nomem]),
-                                        "wall_seconds": round(time.perf_counter() - t1, 1)}
-                perf["cv-aml"]["index_reload_ms"] = stats["index_reload_ms"]
-                parity["cv-aml-restart"] = {k: v for k, v in stats.items() if k != "index_reload_ms"}
+            perf[variant] = {**perf.get(variant, {}), **performance(rows, wall)}
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
         for key in ("CV_EMBEDDINGS_URL", "CV_EMBEDDINGS_MODEL", "CV_EMBEDDINGS_KEY"):
@@ -477,15 +595,21 @@ def run(args) -> dict:
     summary = {}
     for variant in dict.fromkeys(r["variant"] for r in rows_all):
         summary[variant] = summarize_variant([r for r in rows_all if r["variant"] == variant])
-    failures = collect_failures(rows_all, primary="cv-aml" if "cv-aml" in summary else None)
+    primary = args.primary if args.primary in summary else next(iter(summary))
+    failures = collect_failures(rows_all, primary=primary)
     diag = {}
     if args.diagnostics:
         import diagnostics
         diag = diagnostics.run_all(units_all, rows_all)
     meta = run_meta(args, manifest, len(units_all))
     return {"meta": meta, "summary": summary, "performance": perf, "attribution_parity": parity,
-            "not_run": not_run, "failures": failures, "diagnostics": diag, "rows": rows_all,
-            "variants_doc": {v: VARIANTS[v] for v in args.variants}}
+            "not_run": not_run, "failures": failures, "primary": primary, "diagnostics": diag, "rows": rows_all,
+            "variants_doc": {v: variant_doc(v) for v in args.variants}}
+
+
+def aml_adapter_safe_tenant(user_id: str) -> str:
+    import aml_adapter
+    return aml_adapter._safe_tenant_id(user_id)
 
 
 def ensure_fixtures(args):
@@ -590,7 +714,7 @@ def run_meta(args, manifest, n_units):
         "python": sys.version.split()[0], "platform": platform.platform(),
         "cpu_count": os.cpu_count(), "peak_rss_mb": peak_rss_mb(),
         "seed": args.seed, "top_k": args.top_k, "split": args.split, "noise": args.noise,
-        "variants": list(args.variants), "units_evaluated": n_units,
+        "variants": list(args.variants), "units_evaluated": n_units, "primary": args.primary,
         "corpus": {k: manifest[k] for k in ("generator", "seed", "all_noise_levels", "chunk_policy", "fingerprints",
                                             "repos", "tasks", "tasks_by_split", "units", "units_by_split",
                                             "units_by_noise_level", "default_units", "messages_total",
@@ -602,7 +726,8 @@ def run_meta(args, manifest, n_units):
 
 COLS = [("recall@1", "R@1"), ("recall@5", "R@5"), ("recall@10", "R@10"), ("recall@20", "R@20"),
         ("recall@100", "R@100"), ("mrr@10", "MRR@10"), ("ndcg@10", "nDCG@10"), ("precision@5", "P@5"),
-        ("fact_recall@100", "FactRec@100"), ("message_recall@100", "MsgRec@100"), ("session_recall@100", "SessRec@100")]
+        ("fact_recall@100", "FactRec@100"), ("all_groups_delivered@100", "完整证据率"),
+        ("message_recall@100", "MsgRec@100"), ("session_recall@100", "SessRec@100")]
 
 
 def _fmt(v, pct=True):
@@ -619,7 +744,8 @@ def table(headers, rows):
 
 def render_report(res: dict) -> str:
     meta, summary = res["meta"], res["summary"]
-    L = [f"# AML 代理评测基线报告 — {meta['generated_at']}", ""]
+    primary = res.get("primary") or next(iter(summary))
+    L = [f"# AML 代理评测报告 — {meta['generated_at']}", ""]
     L += ["> **定位**: " + meta["disclaimer"] +
           " 指标口径是「金标证据的关键事实是否出现在返回内容中」, 衡量记忆系统返回证据的能力, 不是端到端任务解决率。", ""]
     L += ["## 运行信息", ""]
@@ -643,6 +769,16 @@ def render_report(res: dict) -> str:
         a = s["all"]
         rows.append([v, a["gold_units"], *(_fmt(a.get(k)) for k, _c in COLS)])
     L.append(table(["方案", "有金标单元", *[c for _k, c in COLS]], rows))
+    L += ["", "### Token 效率 (全部评估单元; 聚合比值, 分母 = 有金标单元的返回 token 总量)", ""]
+    rows = []
+    for v, s in summary.items():
+        a = s["all"]
+        rows.append([v, _fmt(a.get("returned_tokens"), False), _fmt(a.get("n_items"), False),
+                     _fmt(a.get("gold_items"), False), _fmt(a.get("merged_items"), False),
+                     _fmt(a.get("gold_items_per_1k_tokens"), False), _fmt(a.get("facts_per_1k_tokens"), False),
+                     _fmt(a.get("no_gold_false_positive_rate"))])
+    L.append(table(["方案", "返回 token/次", "返回条数/次", "带事实证据条数/次", "合并条目数/次",
+                    "有效证据/千 token", "送达事实/千 token", "无金标误返回率"], rows))
     L += ["", "> 数值为百分比。R@k = Recall@k (证据组全部关键事实都被送达); MsgRec / SessRec 为更宽松的 L2 / L1 口径, 只作诊断。"
           "绝大多数任务含 2 个证据组, 因此 R@1 的上限只有 50% —— 排序质量请看 R@5 / R@10 与 MRR@10。", ""]
     L += ["## Relevant vs Noisy", ""]
@@ -670,10 +806,10 @@ def render_report(res: dict) -> str:
             rows.append([v, *cells])
         L.append(table(["方案", "L1 低 (R@10 / FactRec@100)", "L2 中低", "L3 中高", "L4 高"], rows))
         L.append("")
-    L += ["## 分场景 (cv-aml, 全部评估单元)", ""]
-    if "cv-aml" in summary:
+    L += [f"## 分场景 ({primary}, 全部评估单元)", ""]
+    if primary in summary:
         rows = []
-        for scn, g in summary["cv-aml"]["by_scenario"].items():
+        for scn, g in summary[primary]["by_scenario"].items():
             if g.get("no_gold_units") and not g.get("gold_units"):
                 rows.append([scn, "无金标", "—", "—", "—", _fmt(g.get("no_gold_misleading_top5_rate")),
                              _fmt(g.get("no_gold_empty_return_rate"))])
@@ -732,16 +868,18 @@ def render_report(res: dict) -> str:
                      _fmt(res["summary"][v]["all"].get("returned_tokens"), False), _fmt(res["summary"][v]["all"].get("n_items"), False)])
     L.append(table(["方案", "Add p50 ms", "Add p95 ms", "Add p99 ms", "Add/s", "Search p50 ms", "Search p95 ms",
                     "Search p99 ms", "建索引 ms/单元", "磁盘 KiB/单元", "返回 token/次", "返回条数/次"], rows))
-    if (res["performance"].get("cv-aml") or {}).get("index_reload_ms"):
-        rl = res["performance"]["cv-aml"]["index_reload_ms"]
-        L += ["", f"cv-aml 服务重启后重新打开租户 (加载索引 + 记忆表): p50 {round(rl['p50'], 1)} ms, p95 {round(rl['p95'], 1)} ms; "
-              f"热 / 冷结果 ID 序列一致率 {_fmt((res['attribution_parity'].get('cv-aml-restart') or {}).get('restart_parity_rate'))}%。"]
+    for v, p in res["performance"].items():
+        rl = p.get("index_reload_ms")
+        if rl:
+            L += ["", f"{v} 服务重启后重新打开租户 (加载索引 + 记忆表): p50 {round(rl['p50'], 1)} ms, "
+                  f"p95 {round(rl['p95'], 1)} ms; 热 / 冷结果 ID 序列一致率 "
+                  f"{_fmt((res['attribution_parity'].get(v + '-restart') or {}).get('restart_parity_rate'))}%。"]
     L += ["", "## 诊断实验", ""]
     if res.get("diagnostics"):
         L += render_diagnostics(res["diagnostics"])
     else:
         L.append("本次运行未包含诊断实验 (`--diagnostics`)。")
-    L += ["", "## 代表性失败案例 (cv-aml)", ""]
+    L += ["", f"## 代表性失败案例 ({primary})", ""]
     if res["failures"]:
         L.append(table(["场景", "条件", "噪声", "失败类型", "R@10", "FactRec@100"],
                        [[f["scenario"], f["condition"], f["noise_level"], f["failure_type"],
@@ -758,7 +896,7 @@ def render_report(res: dict) -> str:
                 L.append(f"  - top{i} [{it.get('source', '')}]: {it.get('content', '')[:170].replace(chr(10), ' ')}")
             L.append("")
     else:
-        L.append("cv-aml 在全部有金标单元上 R@100 = 100%, 无失败案例。")
+        L.append(f"{primary} 在全部有金标单元上 R@100 = 100%, 无失败案例。")
     L += ["", "## 未运行 / 限制", ""]
     for v, why in res["not_run"].items():
         L.append(f"- {v}: {why}")
@@ -801,7 +939,8 @@ def write_outputs(res: dict, out_dir: Path):
             "multi_evidence_units", "multi_evidence_recall@10", "multi_evidence_fact_recall@100",
             "mean_groups_per_unit", "has_stale_units", "stale_evidence_top5_rate", "stale_outranks_gold_rate",
             "stale_message_share", "has_failed_units", "failed_solution_top5_rate", "failed_outranks_gold_rate",
-            "no_gold_empty_return_rate", "no_gold_misleading_top5_rate", "no_gold_returned_tokens"]
+            "no_gold_empty_return_rate", "no_gold_misleading_top5_rate", "no_gold_returned_tokens",
+            "no_gold_false_positive_rate", "gold_items_per_1k_tokens", "facts_per_1k_tokens"]
         w.writerow(["variant", "scope", *keys])
         for v, s in res["summary"].items():
             scopes = [("all", s["all"])] + [(f"{k}:{name}", g) for k in ("split", "condition", "noise_level",
@@ -813,7 +952,8 @@ def write_outputs(res: dict, out_dir: Path):
         w = csv.writer(fh)
         cols = ["variant", *META_KEYS, "n_items", "recall@1", "recall@5", "recall@10", "recall@20", "recall@100",
                 "mrr@10", "ndcg@10", "precision@5", "fact_recall@100", "message_recall@100", "session_recall@100",
-                "returned_chars", "returned_tokens", "search_latency_ms", "stale_rank", "failed_rank", "misleading_rank"]
+                "returned_chars", "returned_tokens", "search_latency_ms", "stale_rank", "failed_rank", "misleading_rank",
+                "gold_items", "merged_items"]
         w.writerow(cols)
         for r in res["rows"]:
             tags = ";".join(_tags(r))
@@ -839,7 +979,8 @@ def ledger_holdout(res: dict, ledger: Path):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="AML-inspired Coding Memory Proxy Benchmark 运行器")
-    ap.add_argument("--variants", nargs="+", default=list(DEFAULT_VARIANTS), choices=list(VARIANTS))
+    ap.add_argument("--variants", nargs="+", default=list(DEFAULT_VARIANTS),
+                    help="方案名 (可用 '@<token 数)' 后缀指定预算, 如 cv-ev-budget@2048; 见 VARIANTS)")
     ap.add_argument("--split", choices=("dev", "holdout", "all"), default="all")
     ap.add_argument("--noise", choices=("default", "all"), default="default")
     ap.add_argument("--seed", type=int, default=20261220)
@@ -848,6 +989,7 @@ def main(argv=None) -> int:
     ap.add_argument("--diagnostics", action="store_true", help="运行 7 个已知问题的诊断实验")
     ap.add_argument("--limit", type=int, default=0, help="只跑前 N 个单元 (冒烟)")
     ap.add_argument("--tag", default="", help="结果目录名后缀")
+    ap.add_argument("--primary", default="cv-aml", help="分场景 / 失败案例 / 消融分析针对的方案名")
     ap.add_argument("--embed-url", default=None, help="E 方案: OpenAI 兼容 Embedding 端点")
     ap.add_argument("--embed-model", default=None, help="E 方案: 向量模型名")
     ap.add_argument("--embed-key-env", default="CV_AML_EMBED_KEY", help="E 方案: 存放密钥的环境变量名")

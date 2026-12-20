@@ -266,3 +266,108 @@ def test_engine_never_references_benchmark_identifiers():
         text = path.read_text(encoding="utf-8")
         hits += [f"{path.name}:{b}" for b in banned if b in text]
     assert not hits, f"引擎代码出现了评测标识: {hits}"
+
+
+# ================================================================ 第二阶段: 评测器 v2 (多来源归因 + 计分去重)
+
+_NOISE = "Unrelated chatter about the font cache eviction policy for rendered pages in the worker pool."
+_REPORT = "Rendering fails intermittently in the sandbox for uploaded files with odd names and paths."
+_FIX = ("Root cause: the path check compared unresolved strings. Fix: compare os.path.realpath() "
+        "against SANDBOX_ROOT before opening any uploaded file in the renderer.")
+_FACTS = ["os.path.realpath()", "SANDBOX_ROOT"]
+
+
+def test_attribution_sources_matches_single_source_rule_and_adds_contained_messages():
+    corpus, label = _unit([_NOISE, _REPORT, _FIX], gold_idx={2}, facts=_FACTS)
+    index = M.build_unit_index(corpus, label)
+    # 单来源条目: 与第一阶段口径逐项一致 (归因到谁 / 是否可归因)
+    for content in (_NOISE, _REPORT, _FIX, _FIX[:60], "completely different tokens that appear nowhere at all"):
+        old = M.attribute(content, index)[0]
+        assert set(M.attribute_sources(content, index)) == ({old} if old is not None else set())
+    merged = f"[user]\n{_REPORT}\n\n[assistant]\n{_FIX}"
+    assert set(M.attribute_sources(merged, index)) == {1, 2}
+    ev = M.evaluate_unit([{"id": "m", "content": merged}], index, label)
+    assert ev["recall@1"] == 1.0 and ev["merged_items"] == 1 and ev["duplicate_items"] == 0
+
+
+def test_merged_item_whose_anchor_is_drowned_by_long_neighbors_is_still_credited():
+    short_gold = "Fixed by calling realpath() before the sandbox check runs."
+    long_a, long_b = (" ".join(f"aa{i}" for i in range(80)), " ".join(f"bb{i}" for i in range(80)))
+    corpus, label = _unit([long_a, short_gold, long_b], gold_idx={1}, facts=["realpath()"])
+    index = M.build_unit_index(corpus, label)
+    merged = f"[tool]\n{long_a}\n\n[assistant]\n{short_gold}\n\n[tool]\n{long_b}"
+    assert M.attribute(merged, index)[0] is None, "第一阶段口径: 锚点被两条长日志淹没, 无法归因"
+    assert M.attribute_sources(merged, index)[1] == 1.0
+    ev = M.evaluate_unit([{"id": "m", "content": merged}], index, label)
+    assert ev["recall@1"] == 1.0 and ev["mrr@10"] == 1.0 and ev["merged_items"] == 1
+
+
+def test_fact_text_in_a_non_gold_message_is_not_credited():
+    echo = "The on-call note says the fix involved SANDBOX_ROOT somewhere, details unknown to the reporter here."
+    corpus, label = _unit([echo, _FIX], gold_idx={1}, facts=_FACTS)
+    index = M.build_unit_index(corpus, label)
+    ev = M.evaluate_unit([{"id": "a", "content": echo}], index, label)
+    assert ev["recall@100"] == 0.0 and ev["fact_recall@100"] == 0.0
+    ev = M.evaluate_unit([{"id": "b", "content": echo}, {"id": "c", "content": _FIX}], index, label)
+    assert ev["recall@10"] == 1.0 and ev["gold_items"] == 1
+
+
+def test_duplicate_evidence_is_credited_once():
+    corpus, label = _unit([_NOISE, _REPORT, _FIX], gold_idx={2}, facts=_FACTS)
+    index = M.build_unit_index(corpus, label)
+    dup = M.evaluate_unit([{"id": "a", "content": _NOISE}, {"id": "b", "content": _FIX},
+                           {"id": "c", "content": _FIX}, {"id": "d", "content": _FIX[:80]}], index, label)
+    ref = M.evaluate_unit([{"id": "a", "content": _NOISE}, {"id": "b", "content": _FIX}], index, label)
+    assert dup["grade_counts"] == {"gold_with_fact": 1, "other": 3} and dup["duplicate_items"] == 2
+    for key in ("ndcg@10", "precision@5", "mrr@10", "recall@10", "gold_items"):
+        assert dup[key] == ref[key], key
+    assert dup["returned_tokens"] > ref["returned_tokens"], "重复内容仍然占 token, 只是不再加分"
+    summary = M.summarize([dup])
+    assert summary["gold_items_per_1k_tokens"] is not None and summary["facts_per_1k_tokens"] is not None
+
+
+def test_benchmark_rankings_do_not_depend_on_the_hash_seed(tmp_path):
+    """回归: A / B 两个参照方案的打分曾经对查询词集合按哈希序做浮点累加, PYTHONHASHSEED 一变,
+    近似同分的并列就排出不同顺序 (第二阶段冻结对照时在真实语料上复现过)。"""
+    import subprocess
+    import run_bench  # noqa: F401  (确保被测模块可导入)
+    script = tmp_path / "_hash_probe.py"
+    script.write_text(
+        "import json, random, sys\n"
+        f"sys.path.insert(0, {str(BENCH)!r})\n"
+        "import run_bench\n"
+        "rng = random.Random(7)\n"
+        "vocab = [f'w{i:02d}' for i in range(60)]\n"
+        "docs = [' '.join(rng.choice(vocab) for _ in range(rng.randint(4, 14))) for _ in range(600)]\n"
+        "out = []\n"
+        "for system in (run_bench.KeywordSystem, run_bench.BM25System):\n"
+        "    s = system()\n"
+        "    s.open_unit(None)\n"
+        "    for d in docs:\n"
+        "        s.idx.add({'messages': [{'content': d, 'timestamp': 1}]})\n"
+        "    for _ in range(12):\n"
+        "        out.append([i['id'] for i in s.search(' '.join(rng.sample(vocab, 5)), 40)])\n"
+        "print(json.dumps(out))\n", encoding="utf-8")
+    outs = set()
+    for seed in ("0", "1", "2", "3", "4", "5"):
+        proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=120,
+                              env={**os.environ, "PYTHONHASHSEED": seed})
+        assert proc.returncode == 0, proc.stderr[-400:]
+        outs.add(proc.stdout)
+    assert len(outs) == 1, "参照方案的排序必须与 PYTHONHASHSEED 无关"
+
+
+def test_harness_budget_keeps_a_prefix_and_trims_the_first_item():
+    import run_bench
+    items = [{"id": f"i{n}", "content": "word " * n} for n in (5, 9, 13)]      # 估算 7 / 12 / 17 token
+    kept, trimmed = run_bench.harness_budget(items, 20)
+    assert [i["id"] for i in kept] == ["i5", "i9"] and trimmed is True
+    kept, trimmed = run_bench.harness_budget(items, 4)
+    assert [i["id"] for i in kept] == ["i5"] and trimmed is True
+    assert kept[0]["content"].startswith("word") and M.estimate_tokens(kept[0]["content"]) <= 4
+    assert run_bench.parse_variant("cv-ev-budget@2048") == ("cv-ev-budget", 2048)
+    assert run_bench.parse_variant("keyword") == ("keyword", None)
+    with pytest.raises(SystemExit):
+        run_bench.parse_variant("cv-ev-budget@lots")
+    for name in run_bench.VARIANTS:
+        assert run_bench.variant_doc(name)
