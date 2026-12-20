@@ -64,7 +64,7 @@ DEFAULT_VARIANTS = ("keyword", "bm25", "cv-default", "cv-aml")
 CV_ENV_KEYS = ("CV_EMBEDDINGS_URL", "CV_EMBEDDINGS_MODEL", "CV_EMBEDDINGS_KEY", "CV_LLM_URL", "CV_LLM_MODEL",
                "CV_LLM_KEY", "CV_REDACT_SECRETS", "CV_MEMORY_ENGINE", "CV_DECAY_HALF_LIFE_DAYS", "CV_DECAY_FLOOR")
 META_KEYS = ("unit_id", "task_id", "split", "language", "scenario", "task_type", "difficulty", "condition",
-             "noise_level", "default_noise_level", "is_default_unit")
+             "noise_level", "default_noise_level", "is_default_unit", "difficulty_tags")
 
 
 def _iso(ms: int) -> str:
@@ -569,8 +569,8 @@ def run_meta(args, manifest, n_units):
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
                                 timeout=10).stdout.strip()
-        dirty = bool(subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True,
-                                    timeout=10).stdout.strip())
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=10).stdout.strip())
     except (OSError, subprocess.SubprocessError):
         pass
     import cv
@@ -620,7 +620,8 @@ def render_report(res: dict) -> str:
           f"- 语料: `{meta['corpus']['generator']}` seed={meta['corpus']['seed']}, 分块 `{meta['corpus']['chunk_policy']}`, "
           f"指纹 `{meta['corpus']['fingerprints']['corpus_sha256'][:16]}…`; "
           f"{meta['corpus']['repos']} 仓库 / {meta['corpus']['tasks']} 任务 / {meta['corpus']['units']} 单元 "
-          f"(默认单元 {meta['corpus']['default_units']}); 本次评估 {meta['units_evaluated']} 单元, top_k={meta['top_k']}",
+          f"(默认单元 {meta['corpus']['default_units']}); 本次评估 {meta['units_evaluated']} 单元, top_k={meta['top_k']}; "
+          f"有金标单元平均 {summary[next(iter(summary))]['all'].get('mean_groups_per_unit')} 个证据组",
           f"- 峰值常驻内存: {meta['peak_rss_mb']} MiB", ""]
     L += ["## 检索方案", ""]
     for v, doc in res["variants_doc"].items():
@@ -634,7 +635,8 @@ def render_report(res: dict) -> str:
         a = s["all"]
         rows.append([v, a["gold_units"], *(_fmt(a.get(k)) for k, _c in COLS)])
     L.append(table(["方案", "有金标单元", *[c for _k, c in COLS]], rows))
-    L += ["", "> 数值为百分比。R@k = Recall@k (证据组全部关键事实都被送达); MsgRec / SessRec 为更宽松的 L2 / L1 口径, 只作诊断。", ""]
+    L += ["", "> 数值为百分比。R@k = Recall@k (证据组全部关键事实都被送达); MsgRec / SessRec 为更宽松的 L2 / L1 口径, 只作诊断。"
+          "绝大多数任务含 2 个证据组, 因此 R@1 的上限只有 50% —— 排序质量请看 R@5 / R@10 与 MRR@10。", ""]
     L += ["## Relevant vs Noisy", ""]
     rows = []
     for v, s in summary.items():
@@ -672,7 +674,17 @@ def render_report(res: dict) -> str:
                              _fmt(g.get("fact_recall@100")), "—", "—"])
         L.append(table(["场景", "单元", "R@10", "R@100", "FactRec@100", "误导进前5", "空返回"], rows))
         L.append("")
-    L += ["## 语言 / 难度", ""]
+    L += ["## 按困难标签 (R@100 / MRR@10 / 有金标单元)", ""]
+    tags_all = sorted({t for s in summary.values() for t in s.get("by_tag", {})})
+    rows = []
+    for v, s in summary.items():
+        row = [v]
+        for t in tags_all:
+            g = s.get("by_tag", {}).get(t)
+            row.append(f"{_fmt(g.get('recall@100'))} / {_fmt(g.get('mrr@10'))} / {g.get('gold_units')}" if g else "—")
+        rows.append(row)
+    L.append(table(["方案", *tags_all], rows))
+    L += ["", "## 语言 / 难度", ""]
     rows = []
     for v, s in summary.items():
         for key in ("language", "difficulty"):

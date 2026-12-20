@@ -236,6 +236,8 @@ def test_validator_requires_a_gold_only_delta_fact(tmp_path):
 def test_run_bench_smoke_on_exemplars(tmp_path):
     import run_bench
     results = tmp_path / "results"
+    real_ledger = BENCH / "results" / "holdout_runs.jsonl"
+    ledger_before = real_ledger.read_bytes() if real_ledger.is_file() else None
     argv = ["--scenarios", str(EXAMPLES), "--split", "holdout", "--limit", "4", "--results-dir", str(results),
             "--variants", "keyword", "bm25", "cv-default", "cv-aml"]
     assert run_bench.main(argv) == 0
@@ -247,10 +249,12 @@ def test_run_bench_smoke_on_exemplars(tmp_path):
     assert res["attribution_parity"]["cv-aml"]["agreement_rate"] == 1.0
     assert res["attribution_parity"]["cv-aml-restart"]["restart_parity_rate"] == 1.0
     assert res["summary"]["keyword"]["all"]["recall@100"] == 1.0
+    assert res["summary"]["keyword"]["by_tag"], "逐单元记录必须带困难标签, 否则按标签分项为空"
     for key in ("CV_EMBEDDINGS_URL", "CV_EMBEDDINGS_MODEL", "CV_EMBEDDINGS_KEY"):
         assert key not in os.environ, "运行器结束后不得残留 Embedding 环境变量"
     assert (results / "holdout_runs.jsonl").is_file(), "评估 holdout 必须留痕"
-    assert not (BENCH / "results" / "holdout_runs.jsonl").exists(), "冒烟 / 自测不得污染真实 holdout 账本"
+    ledger_after = real_ledger.read_bytes() if real_ledger.is_file() else None
+    assert ledger_after == ledger_before, "冒烟 / 自测不得改动真实 holdout 账本"
 
 
 def test_engine_never_references_benchmark_identifiers():

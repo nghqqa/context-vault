@@ -370,9 +370,10 @@ def main(argv=None) -> int:
     ap.add_argument("--all-noise-levels", action="store_true", help="每个任务生成全部 4 档 Noisy 单元 (默认只生成指派档位)")
     ap.add_argument("--holdout-repos", type=int, default=8, help="保留测试集的仓库数 (默认 8 / 32)")
     ap.add_argument("--chunk-policy", choices=("official", "session"), default="official")
-    ap.add_argument("--out", default=str(FIXTURES))
+    ap.add_argument("--out", default=None, help="输出目录 (缺省: fixtures/; 带 --all-noise-levels 时为 fixtures_all/)")
     args = ap.parse_args(argv)
-    build(args.seed, args.all_noise_levels, args.holdout_repos, args.chunk_policy, Path(args.out))
+    out = Path(args.out) if args.out else (FIXTURES_ALL if args.all_noise_levels else FIXTURES)
+    build(args.seed, args.all_noise_levels, args.holdout_repos, args.chunk_policy, out)
     return 0
 
 
