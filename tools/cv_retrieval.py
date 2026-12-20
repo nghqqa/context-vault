@@ -214,11 +214,14 @@ def coverage_features(matched_terms, units) -> dict:
     strict = [u.text for u in units if matched.intersection(u.strict)]
     idents = [u for u in units if u.kind == "code"]
     ident_hit = [u.text for u in idents if matched.intersection(u.strict)]
+    ident_loose = [u for u in idents if matched.intersection(u.terms)]
     return {
         "n_units": n,
         "coverage": round(len(loose) / n, 4) if n else 0.0,
         "coverage_strict": round(len(strict) / n, 4) if n else 0.0,
         "ident_coverage": round(len(ident_hit) / len(idents), 4) if idents else None,
+        # 代码符号的宽松命中 (子词算): PathCodec 对上 path / codec 也算 — 严格口径下它会是 0
+        "ident_coverage_loose": round(len(ident_loose) / len(idents), 4) if idents else None,
         "matched_units": loose,
     }
 

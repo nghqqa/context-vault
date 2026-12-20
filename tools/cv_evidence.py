@@ -20,7 +20,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields as dc_fields
+from dataclasses import MISSING, dataclass, field, fields as dc_fields
 import os
 import re
 
@@ -70,7 +70,7 @@ class EvidenceConfig:
     memory: str = "boost"          # 规则记忆的用法: off | boost (为来源消息投票) | items (单独成条)
     index_text: str = "default"    # 索引文本: default (tool 前 500 字符 / 叙述前 180 词) | full (全文)
     govern: bool = False           # 错误证据治理 (过期 / 失败 / 验证线索)
-    abstain: bool = False          # 证据不足时返回空数组
+    abstain: str = "off"           # 证据不足时的处理: off | observe (只上报置信特征, 不丢弃) | on (返回空数组)
     thresholds: dict = field(default_factory=dict)   # 弃答阈值 (见 cv_governance.AbstainThresholds)
 
     @classmethod
@@ -81,17 +81,19 @@ class EvidenceConfig:
         for name, f in names.items():
             raw = env.get(_ENV_PREFIX + name.upper())    # 环境变量名一律大写 (Linux 区分大小写)
             if raw is not None and str(raw) != "":
-                vals[name] = _coerce(name, raw, f.default)
+                vals[name] = _coerce(name, raw, _default_of(f))
         for name, raw in (overrides or {}).items():
             if name not in names:
                 raise ValueError(f"未知的证据配置项: {name}")
-            vals[name] = _coerce(name, raw, names[name].default)
+            vals[name] = _coerce(name, raw, _default_of(names[name]))
         cfg = cls(**vals)
         bad = []
         if cfg.strategy not in ("message", "evidence"):
             bad.append(f"strategy 必须是 message / evidence, 得到 {cfg.strategy!r}")
         if cfg.memory not in ("off", "boost", "items"):
             bad.append(f"memory 必须是 off / boost / items, 得到 {cfg.memory!r}")
+        if cfg.abstain not in ("off", "observe", "on"):
+            bad.append(f"abstain 必须是 off / observe / on, 得到 {cfg.abstain!r}")
         if cfg.index_text not in ("default", "full"):
             bad.append(f"index_text 必须是 default / full, 得到 {cfg.index_text!r}")
         for name in ("pool", "neighbors", "lookback", "answer_blocks", "item_budget", "context_budget",
@@ -103,6 +105,13 @@ class EvidenceConfig:
         if bad:
             raise ValueError("证据配置不合法: " + "; ".join(bad))
         return cfg
+
+
+def _default_of(f):
+    """字段的默认值 (带 default_factory 的字段取工厂产物, 用来判断该按什么类型解析)。"""
+    if f.default_factory is not MISSING:          # dataclass: 未设置 default_factory 时它是 MISSING 而不是 None
+        return f.default_factory()
+    return f.default
 
 
 def _coerce(name: str, raw, default):
@@ -624,21 +633,26 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
             mems = cv_memory.memory_search_api(adapter.vault, query, limit=min(top_k, 50),
                                                include_history=include_history, track_hits=False)
     info = {"strategy": strategy, **stats, "memory_hits": len(mems)}
-    if not cands and cfg.memory != "items":
+    if cands or cfg.memory == "items":
+        cands, outside = _fuse_memory(cands, mems, cfg, profile)
+        info["memory_outside_pool"] = outside
+    else:
         info["memory_outside_pool"] = len(mems)
-        return {"query": query, "total": 0, "trimmed": False, "results": [], "evidence": info}
-    cands, outside = _fuse_memory(cands, mems, cfg, profile)
-    info["memory_outside_pool"] = outside
 
-    if cfg.govern:
+    if cfg.govern and cands:
         cands = _governance_module().govern(cands, adapter, profile, cfg)
-    if cfg.abstain:
+    info["abstained"] = False
+    if cfg.abstain != "off":
         decision = _governance_module().abstain(cands, profile, stats, cfg)
-        info["abstained"] = decision["abstained"]
         info["abstain_reason"] = decision["reason"]
-        info["confidence"] = decision.get("confidence")
-        if decision["abstained"]:
+        info["confidence"] = decision["confidence"]
+        info["abstain_features"] = decision["features"]
+        info["abstain_thresholds"] = decision["thresholds"]
+        if cfg.abstain == "on" and decision["abstained"]:
+            info["abstained"] = True
             return {"query": query, "total": 0, "trimmed": False, "results": [], "evidence": info}
+    if not cands:
+        return {"query": query, "total": 0, "trimmed": False, "results": [], "evidence": info}
 
     limit = min(cfg.max_items, top_k) if cfg.max_items else top_k
     session_used: dict = {}
@@ -688,6 +702,8 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
             "blocks": _ranges(blocks_for_render), "spans": spans, "truncated": trunc,
             "context_blocks": len(blocks_for_render) - 1, "_view": view,
         }
+        if cfg.govern and ev.features.get("flags"):
+            ev.provenance["flags"] = list(ev.features["flags"])
         covered.update((ev.snapshot_id, i) for i in blocks_for_render)
         session_used[ev.session_id] = session_used.get(ev.session_id, 0) + ev.token_estimate
         assembled.append(ev)

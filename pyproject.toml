@@ -58,6 +58,7 @@ py-modules = [
   "aml_profile",
   "cv_retrieval",
   "cv_evidence",
+  "cv_governance",
   "antigravity_batch",
 ]
 packages = ["ui"]

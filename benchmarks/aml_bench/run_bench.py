@@ -80,6 +80,10 @@ VARIANTS = {
                     "strategy": "evidence", "env": {"MEMORY": "off", "ITEM_BUDGET": "0", "CONTEXT_BUDGET": "0"}},
     "cv-ev-budget": {"kind": "http", "doc": "B4 消息级 + 预算约束证据组装 (单条 1024 / 相邻 512; 总预算见 @N; 记忆关闭)",
                      "strategy": "evidence", "env": {"MEMORY": "off"}},
+    "cv-ev-gov-only": {"kind": "http", "doc": "B4 + 错误证据治理 (只调排序, 不弃答; 记忆关闭)",
+                       "strategy": "evidence", "env": {"MEMORY": "off", "GOVERN": "on"}},
+    "cv-ev-abstain-observe": {"kind": "http", "doc": "B4 + 治理 + 弃答 observe (只上报置信特征, 不丢弃; 阈值曲线用)",
+                              "strategy": "evidence", "env": {"MEMORY": "off", "GOVERN": "on", "ABSTAIN": "observe"}},
     "cv-ev-gov": {"kind": "http", "doc": "B5 消息级 + 预算 + 错误证据治理与弃答 (记忆关闭)",
                   "strategy": "evidence", "env": {"MEMORY": "off", "GOVERN": "on", "ABSTAIN": "on"}},
     "cv-ev-msg-mem": {"kind": "http", "doc": "B1 + 规则记忆投票 (memory=boost)", "strategy": "message",
@@ -261,7 +265,7 @@ class CvInProcessSystem:
         import aml_adapter
         self.unit_id = unit["unit_id"]
         self.ad = aml_adapter.AMLMemoryAdapter(self.root / self.unit_id, strategy=self.strategy,
-                                               config={"memory": "off", "abstain": False, "govern": False})
+                                               config={"memory": "off", "abstain": "off", "govern": False})
 
     def add(self, req):
         return self.ad.add(req["messages"], session_id=req["session_id"], request_id=req["request_id"],
@@ -433,6 +437,7 @@ def run_units(system, units, variant, top_k, *, http=False, disk_path_fn=None, h
         if http:
             status, data = system.search(corpus_unit["user_id"], label["query"], top_k)
             items = data.get("data", []) if status == 200 else []
+            data = data if isinstance(data, dict) else {}
         else:
             items = system.search(label["query"], top_k)
         if harness_budget_tokens:
@@ -458,6 +463,8 @@ def run_units(system, units, variant, top_k, *, http=False, disk_path_fn=None, h
             "ids": [i["id"] for i in items],
             "top_items": [{"id": i["id"], "content": (i.get("content") or "")[:240],
                            "source": i.get("source", "")} for i in items[:5]],
+            "abstain": (data.get("evidence") if http and isinstance(data, dict) else None) or None,
+            "flags": sorted({f for i in items for f in (i.get("metadata") or {}).get("flags") or []}),
         })
         snap_of_req_all[label["unit_id"]] = snap_of_req
     return rows, {"attributed": agree[1], "agreed": agree[0],
@@ -604,6 +611,7 @@ def run(args) -> dict:
     meta = run_meta(args, manifest, len(units_all))
     return {"meta": meta, "summary": summary, "performance": perf, "attribution_parity": parity,
             "not_run": not_run, "failures": failures, "primary": primary, "diagnostics": diag, "rows": rows_all,
+            "abstain_curve": abstain_curve(rows_all),
             "variants_doc": {v: variant_doc(v) for v in args.variants}}
 
 
@@ -694,6 +702,43 @@ def collect_failures(rows, primary, limit=150):
         seen[key] += 1
         picked.append(f)
     return picked[:limit]
+
+
+def abstain_curve(rows: list, step: float = 0.02) -> dict:
+    """弃答阈值曲线: 用 observe 方案记录下来的 top-1 置信特征, 离线对一组阈值重放判定 (不重跑被测系统)。
+
+    对每个 min_union_coverage: 有金标单元里被弃答的比例 (误弃答率)、无金标单元里返回空的比例 (真负例空返回率)、
+    无金标单元里仍返回内容的比例 (误返回率)。判定函数就是引擎里的那一个 (cv_governance.decide)。
+    """
+    observe = [r for r in rows if isinstance(r.get("abstain"), dict) and r["abstain"].get("abstain_features") is not None]
+    if not observe:
+        return {}
+    import cv_governance
+    gold = [r for r in observe if not r.get("no_gold")]
+    nogold = [r for r in observe if r.get("no_gold")]
+
+    def run(th):
+        fa = [r for r in gold if cv_governance.decide(r["abstain"]["abstain_features"], th, True, True)]
+        te = [r for r in nogold if cv_governance.decide(r["abstain"]["abstain_features"], th, True, True)]
+        return fa, te
+
+    table = []
+    x = 0.0
+    while x <= 1.0001:
+        th = cv_governance.AbstainThresholds(min_union_coverage=round(x, 2))
+        fa, te = run(th)
+        table.append({"min_union_coverage": round(x, 2),
+                      "false_abstention_rate": round(len(fa) / len(gold), 4) if gold else None,
+                      "true_negative_empty_rate": round(len(te) / len(nogold), 4) if nogold else None,
+                      "false_positive_retrieval_rate": round(1 - len(te) / len(nogold), 4) if nogold else None,
+                      "false_abstentions": len(fa), "true_negatives": len(nogold), "gold_units": len(gold)})
+        x += step
+    zero_fa = [t for t in table if t["false_abstention_rate"] == 0.0]
+    return {"variant": observe[0]["variant"], "gold_units": len(gold), "no_gold_units": len(nogold),
+            "defaults": cv_governance.AbstainThresholds().as_dict(),
+            "best_true_negative_empty_at_zero_false_abstention": (max(t["true_negative_empty_rate"] or 0 for t in zero_fa)
+                                                                  if zero_fa else None),
+            "table": table}
 
 
 def run_meta(args, manifest, n_units):
@@ -874,6 +919,15 @@ def render_report(res: dict) -> str:
             L += ["", f"{v} 服务重启后重新打开租户 (加载索引 + 记忆表): p50 {round(rl['p50'], 1)} ms, "
                   f"p95 {round(rl['p95'], 1)} ms; 热 / 冷结果 ID 序列一致率 "
                   f"{_fmt((res['attribution_parity'].get(v + '-restart') or {}).get('restart_parity_rate'))}%。"]
+    if res.get("abstain_curve"):
+        L += ["", "## 弃答阈值曲线 (observe 方案: " + str(res["abstain_curve"]["variant"]) + ")", ""]
+        L.append("对记录下来的置信特征离线重放弃答判定。误弃答 = 有相关证据却返回空 (代价最高); "
+                 "真负例空返回 = 无相关历史的查询返回空 (期望的行为)。")
+        L.append("")
+        rows = [[f"{t['min_union_coverage']:.2f}", _fmt(t["false_abstention_rate"]), _fmt(t["true_negative_empty_rate"]),
+                 _fmt(t["false_positive_retrieval_rate"])] for t in res["abstain_curve"]["table"][::5]]
+        L.append(table(["min_union_coverage", "误弃答率 (有金标)", "真负例空返回率 (无金标)", "误返回率 (无金标)"], rows))
+        L.append("")
     L += ["", "## 诊断实验", ""]
     if res.get("diagnostics"):
         L += render_diagnostics(res["diagnostics"])

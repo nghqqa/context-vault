@@ -298,6 +298,10 @@ def summarize(rows: list[dict]) -> dict:
         out["gold_hit_but_no_fact_rate"] = round(sum(
             1 for r in gold_rows if r.get("message_recall@100", 0) > 0 and r.get("fact_recall@100", 0) == 0
         ) / len(gold_rows), 6)
+        # 弃答口径: 有金标却返回空 = 误弃答 (false abstention); 相关查询覆盖率 = 1 - 误弃答率
+        out["false_abstention_rate"] = _mean(1.0 if not r.get("n_items") else 0.0 for r in gold_rows)
+        out["relevant_query_coverage"] = (round(1.0 - out["false_abstention_rate"], 6)
+                                          if out["false_abstention_rate"] is not None else None)
         out["units_with_gold_message_attributed"] = sum(1 for r in gold_rows if r["gold_message_ranks"])
         out["units_with_zero_fact"] = sum(1 for r in gold_rows if r.get("fact_recall@100", 0) == 0)
         # Token 效率 (聚合比值, 不是逐单元均值): 每千返回 token 里有几条"带关键事实的证据" / 送达了几条关键事实

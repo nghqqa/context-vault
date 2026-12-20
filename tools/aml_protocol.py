@@ -378,12 +378,18 @@ def search_response(internal: dict) -> dict:
             if key in item:
                 entry[key] = item[key]
         data.append(entry)
-    return {
+    out = {
         "data": data,
         "query": internal.get("query", ""),
         "total": len(data),
         "trimmed": bool(internal.get("trimmed")),
     }
+    # 证据路径开启了弃答 (observe / on) 时, 把置信度与弃答原因附在响应里 (非官方字段, 供调用方与评测分析)
+    extra = internal.get("evidence")
+    if isinstance(extra, dict) and "confidence" in extra:
+        out["evidence"] = {k: extra[k] for k in ("confidence", "abstained", "abstain_reason", "abstain_features",
+                                                 "abstain_thresholds") if k in extra}
+    return out
 
 
 # ================================================================ 官方口径复核 (测试 / 自检)
