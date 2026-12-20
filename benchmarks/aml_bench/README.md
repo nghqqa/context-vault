@@ -15,9 +15,9 @@ python benchmarks/aml_bench/run_bench.py --diagnostics           # 附带 7 个�
 python benchmarks/aml_bench/run_bench.py --variants cv-aml-dense --embed-url <openai 兼容端点> --embed-model <模型>
 ```
 
-结果写到 `benchmarks/aml_bench/results/<时间戳>/`：`report.md`（人读）、`results.json`（全量）、`metrics.csv`
-（方案 × 范围 × 指标）、`units.csv`（逐单元）。首次运行会按 `scenarios/` + 种子自动构建语料；派生产物
-`fixtures/` 不入库。
+结果写到 `benchmarks/aml_bench/results/<时间戳>/`：`report.md`（人读）、`summary.json`（机器可读，不含逐单元行）、
+`metrics.csv`（方案 × 范围 × 指标）、`units.csv`（逐单元）；完整的 `results.json` 体积大，只留本地（已忽略），可由种子确定性重建。
+首次运行会按 `scenarios/` + 种子自动构建语料；派生产物 `fixtures/`、`fixtures_all/` 不入库。第一阶段基线见 `docs/aml/baseline-report.md`。
 
 ## 语料
 
@@ -85,7 +85,8 @@ Stale Evidence Rate、Failed Solution Retrieval Rate、无金标查询单独统�
 | D | `cv-aml` | Context Vault AML 完整路径（HTTP `/add` → `/search`，含记忆抽取与融合） |
 | E | `cv-aml-dense` | Context Vault 语义路径（BM25 候选池上的稠密 RRF 重排）——需显式提供 Embedding 端点，否则 NOT RUN |
 
-诊断用附加方案（不进主表）：`cv-context-fullblock`（C 的排序 + 返回整条消息）、`cv-aml-nomem`（D 关闭记忆融合）。
+诊断用附加方案（不进主表）：`cv-context-fullblock`（C 的排序 + 返回整条消息）、`cv-block-bm25`（Context Vault 自己的块级
+打分器对所有块排序、按消息粒度返回，用来隔离"结果组装"造成的损失）、`cv-aml-nomem`（D 关闭记忆融合）。
 运行器在开始前清空 `CV_EMBEDDINGS_*` / `CV_LLM_*` 等环境变量，除 E 之外任何方案都不会"顺手"接上外部端点。
 
 ## 工具
