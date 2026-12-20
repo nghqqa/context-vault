@@ -653,7 +653,23 @@ def render_report(res: dict) -> str:
                 if g.get("gold_units"):
                     rows.append([v, key, name, g["gold_units"], _fmt(g.get("recall@10")), _fmt(g.get("fact_recall@100"))])
     L.append(table(["方案", "维度", "取值", "单元", "R@10", "FactRec@100"], rows))
-    L += ["", "## 工程性能", ""]
+    L += ["## 工程记忆能力", ""]
+    rows = []
+    for v, s in summary.items():
+        a = s["all"]
+        rows.append([v, a.get("multi_evidence_units"), _fmt(a.get("multi_evidence_recall@10")),
+                     _fmt(a.get("multi_evidence_fact_recall@100")),
+                     _fmt(s["paired_noise"].get("robustness_ratio")),
+                     f"{_fmt(a.get('stale_evidence_top5_rate'))} / {_fmt(a.get('stale_outranks_gold_rate'))}",
+                     f"{_fmt(a.get('failed_solution_top5_rate'))} / {_fmt(a.get('failed_outranks_gold_rate'))}",
+                     _fmt(a.get("no_gold_empty_return_rate")), _fmt(a.get("no_gold_misleading_top5_rate")),
+                     _fmt(a.get("no_gold_returned_tokens"), False)])
+    L.append(table(["方案", "多证据单元", "多证据 R@10", "多证据 FactRec@100", "噪声鲁棒性",
+                    "过期证据 前5% / 压过有效证据%", "已证伪方案 前5% / 压过有效证据%",
+                    "无金标: 空返回%", "无金标: 误导进前5%", "无金标: 返回 token"], rows))
+    L += ["", "> 「压过有效证据」= 该类干扰条目的位次早于第一条带关键事实的金标条目; 只在两者都出现的单元上统计。"
+          "无金标列为 `no_relevant_history` 任务 (未评估时为 —)。", ""]
+    L += ["## 工程性能", ""]
     rows = []
     for v, p in res["performance"].items():
         a, s = p.get("add") or {k: None for k in ("p50", "p95", "p99")}, p["search"]
@@ -730,10 +746,12 @@ def write_outputs(res: dict, out_dir: Path):
     # 指标表: 方案 × 范围 (全部 / 划分 / 条件 / 噪声档 / 场景 / 语言 / 难度 / 标签)
     with open(out_dir / "metrics.csv", "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
-        keys = ["units", "gold_units"] + list(M.METRIC_KEYS) + ["all_groups_delivered@10", "all_groups_delivered@100",
-                                                                "gold_hit_but_no_fact_rate", "stale_evidence_top5_rate",
-                                                                "failed_solution_top5_rate", "no_gold_empty_return_rate",
-                                                                "no_gold_misleading_top5_rate"]
+        keys = ["units", "gold_units"] + list(M.METRIC_KEYS) + [
+            "all_groups_delivered@10", "all_groups_delivered@100", "gold_hit_but_no_fact_rate",
+            "multi_evidence_units", "multi_evidence_recall@10", "multi_evidence_fact_recall@100",
+            "mean_groups_per_unit", "has_stale_units", "stale_evidence_top5_rate", "stale_outranks_gold_rate",
+            "stale_message_share", "has_failed_units", "failed_solution_top5_rate", "failed_outranks_gold_rate",
+            "no_gold_empty_return_rate", "no_gold_misleading_top5_rate", "no_gold_returned_tokens"]
         w.writerow(["variant", "scope", *keys])
         for v, s in res["summary"].items():
             scopes = [("all", s["all"])] + [(f"{k}:{name}", g) for k in ("split", "condition", "noise_level",

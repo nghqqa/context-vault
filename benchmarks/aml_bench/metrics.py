@@ -157,9 +157,17 @@ def evaluate_unit(items: list[dict], index: dict, label: dict, ks=(1, 5, 10, 20,
         out[f"session_recall@{k}"] = 1.0 if (session_hit_rank is not None and session_hit_rank <= k) else 0.0
         out[f"precision@{k}"] = sum(1 for g in top if g == 2) / k
     out["mrr@10"] = next((1.0 / r for r, g in enumerate(grades[:10], start=1) if g == 2), 0.0)
+    first_fact_rank = next((r for r, g in enumerate(grades, start=1) if g == 2), None)
     dcg = sum((2 ** g - 1) / math.log2(r + 1) for r, g in enumerate(grades[:10], start=1))
     idcg = sum(3.0 / math.log2(j + 1) for j in range(1, n_groups + 1))
     out["ndcg@10"] = dcg / idcg if idcg else None
+    # 过期 / 已证伪证据是否排在第一条有效证据之前 (比"是否进入前 5"更有意义: 小单元里前 5 条几乎覆盖全部会话)
+    out["first_fact_rank"] = first_fact_rank
+    out["stale_outranks_gold"] = (stale_rank < first_fact_rank) if (stale_rank and first_fact_rank) else None
+    out["failed_outranks_gold"] = (failed_rank < first_fact_rank) if (failed_rank and first_fact_rank) else None
+    out["stale_message_share"] = round(
+        sum(o["chars"] for o in label["oracle"] if o.get("dkind") == "superseded_solution")
+        / max(1, sum(o["chars"] for o in label["oracle"])), 4)
     # 逐条关键事实的首次送达位次 (失败分析用; None = 未送达)
     out["fact_delivery"] = [{"evidence": g["evidence_id"], "fact": f, "rank": fact_rank.get((g["evidence_id"], f))}
                             for g in gold_groups for f in g["key_facts"]]
@@ -214,10 +222,22 @@ def summarize(rows: list[dict]) -> dict:
     if stale_units:
         out["has_stale_units"] = len(stale_units)
         out["stale_evidence_top5_rate"] = _mean(1.0 if (r.get("stale_rank") or 10 ** 9) <= 5 else 0.0 for r in stale_units)
+        out["stale_message_share"] = _mean(r.get("stale_message_share") for r in stale_units)
+        judged = [r for r in stale_units if r.get("stale_outranks_gold") is not None]
+        out["stale_outranks_gold_rate"] = _mean(1.0 if r["stale_outranks_gold"] else 0.0 for r in judged) if judged else None
+        out["stale_outranks_gold_units"] = len(judged)
     failed_units = [r for r in rows if r.get("has_failed")]
     if failed_units:
         out["has_failed_units"] = len(failed_units)
         out["failed_solution_top5_rate"] = _mean(1.0 if (r.get("failed_rank") or 10 ** 9) <= 5 else 0.0 for r in failed_units)
+        judged = [r for r in failed_units if r.get("failed_outranks_gold") is not None]
+        out["failed_outranks_gold_rate"] = _mean(1.0 if r["failed_outranks_gold"] else 0.0 for r in judged) if judged else None
+        out["failed_outranks_gold_units"] = len(judged)
+    multi = [r for r in gold_rows if r.get("n_groups", 0) >= 2]
+    out["multi_evidence_units"] = len(multi)
+    out["multi_evidence_recall@10"] = _mean(r.get("recall@10") for r in multi)
+    out["multi_evidence_fact_recall@100"] = _mean(r.get("fact_recall@100") for r in multi)
+    out["mean_groups_per_unit"] = _mean(r.get("n_groups") for r in gold_rows)
     return out
 
 
