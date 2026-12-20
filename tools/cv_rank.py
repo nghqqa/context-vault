@@ -207,6 +207,32 @@ def block_text(b: dict) -> str:
     return ""
 
 
+def make_block_text(tool_result_chars: int = 500, tool_call_chars: int = 200):
+    """按给定上限生成块检索文本函数 (默认值 = block_text 的行为)。
+
+    tool 回显默认只索引前 500 字符: 面向个人 Vault 的日常检索够用, 但对「一条 Add 就是一段
+    工程历史」的场景, 日志尾部的报错与根因会完全无法被召回。需要全文索引的调用方
+    (AML 证据路径) 用本工厂取同一个函数, 冷 / 热两条路径必须传同一个实例才能保持命中集一致。
+    """
+    def _text(b: dict) -> str:
+        bt = b.get("type")
+        if bt in ("text", "agent_message"):
+            return b.get("content", "") or ""
+        if bt == "thinking":
+            return b.get("summary", "") or ""
+        if bt == "tool_call":
+            return (b.get("name") or "") + " " + json.dumps(b.get("arguments", {}), ensure_ascii=False)[:max(0, tool_call_chars)]
+        if bt == "tool_result":
+            return (b.get("content", "") or "")[:max(0, tool_result_chars)]
+        return ""
+
+    # 参数随函数携带: VaultIndex 把它写进配置指纹, 不同上限的索引不会被互相复用
+    _text.is_custom_block_text = {"tool_result_chars": max(0, int(tool_result_chars)),
+                                  "tool_call_chars": max(0, int(tool_call_chars))}
+    _text.block_text_params = dict(_text.is_custom_block_text)
+    return _text
+
+
 def block_role_of(b: dict) -> tuple:
     """(规范化 btype, role) — 权重与展示共用。"""
     bt = str(b.get("type") or "text")
@@ -282,22 +308,51 @@ _EN_STOPWORDS = frozenset(
 _ZH_STOP_BIGRAMS = frozenset(
     "什么 怎么 如何 请问 一下 是否 哪些 为什 可以 这个 那个 我们 你们 他们 时候".split())
 
-def block_index_terms(text: str, bt: str, tokenizer=tokenize, code_aware: bool = True) -> list:
+class TextCaps:
+    """索引词上限 (叙述块 ASCII 词 / 叙述块 CJK bigram / tool 块 CJK bigram)。None = 模块默认。
+
+    面向个人 Vault 的默认值只索引长文本的头部; 需要索引长消息全文的调用方 (AML 证据路径)
+    放宽上限。上限参与 VaultIndex 的配置指纹, 冷回退必须传同一组值, 否则命中集不一致。
+    """
+
+    __slots__ = ("narr_words", "narr_cjk", "tool_cjk")
+
+    def __init__(self, narr_words: int | None = None, narr_cjk: int | None = None, tool_cjk: int | None = None):
+        self.narr_words = None if narr_words is None else max(0, int(narr_words))
+        self.narr_cjk = None if narr_cjk is None else max(0, int(narr_cjk))
+        self.tool_cjk = None if tool_cjk is None else max(0, int(tool_cjk))
+
+    @property
+    def is_default(self) -> bool:
+        return self.narr_words is None and self.narr_cjk is None and self.tool_cjk is None
+
+    def as_dict(self) -> dict:
+        return {k: v for k, v in (("narr_words", self.narr_words), ("narr_cjk", self.narr_cjk),
+                                  ("tool_cjk", self.tool_cjk)) if v is not None}
+
+
+def block_index_terms(text: str, bt: str, tokenizer=tokenize, code_aware: bool = True,
+                      caps: "TextCaps | None" = None) -> list:
     """块索引词集 (热索引与冷回退共用同一实现 — 索引体积与冷热等价的关键闸口)。
     tokenizer/code_aware 必须从索引/排序器实例贯穿传入 (消融 V1 vanilla 才能真实生效):
     - 叙述块 (text/thinking/compaction/agent_message): 分词结果剔除 CJK 单字 (bigram
       承载中文召回; 单字 df 巨大 — 曾占总 postings 近半且贡献趋零);
     - tool 块 (tool_call/tool_result): 标识符锚点 + CJK bigram 头部截断 (报错摘要头)。
-      code_aware=False (vanilla) 时 tool 块退化为纯词切分 (无 ident_set/复合词)。"""
+      code_aware=False (vanilla) 时 tool 块退化为纯词切分 (无 ident_set/复合词)。
+    caps: 可选的索引词上限 (见 TextCaps); 默认 180 词 / 160 bigram / 48 bigram, 长文只索头部。"""
+    caps = caps or TextCaps()
+    words_cap = NARR_WORDS_CAP if caps.narr_words is None else caps.narr_words
+    narr_cjk_cap = NARR_CJK_CAP if caps.narr_cjk is None else caps.narr_cjk
+    tool_cjk_cap = TOOL_CJK_CAP if caps.tool_cjk is None else caps.tool_cjk
     toks = tokenizer(text)
     cjk = [t for t in toks if _is_cjk(t[0]) and (not code_aware or t not in _ZH_STOP_BIGRAMS)]
     if bt in ("tool_call", "tool_result"):
         if code_aware:
-            return sorted(ident_set(text)) + cjk[:TOOL_CJK_CAP]
+            return sorted(ident_set(text)) + cjk[:tool_cjk_cap]
         return [t for t in toks if not _is_cjk(t[0])
-                and t not in _EN_STOPWORDS][:TOOL_CJK_CAP * 2] + cjk[:TOOL_CJK_CAP]
-    words = [t for t in toks if not _is_cjk(t[0]) and t not in _EN_STOPWORDS][:NARR_WORDS_CAP]
-    return words + cjk[:NARR_CJK_CAP]
+                and t not in _EN_STOPWORDS][:tool_cjk_cap * 2] + cjk[:tool_cjk_cap]
+    words = [t for t in toks if not _is_cjk(t[0]) and t not in _EN_STOPWORDS][:words_cap]
+    return words + cjk[:narr_cjk_cap]
 
 
 def bm25_idf(n_docs: int, df: int) -> float:
@@ -616,12 +671,16 @@ class Corpus:
         return (self.total_len / self.n_docs) if self.n_docs else 1.0
 
 
-def rank_blocks(postings: dict, corpus: Corpus, doc_sid, doc_len, doc_w) -> list:
+def rank_blocks(postings: dict, corpus: Corpus, doc_sid, doc_len, doc_w, tie_key=None) -> list:
     """块级 BM25 评分 (冷热共用同一实现)。postings: {term: (docs_seq, tfs_seq|None)}
     — tfs=None 表示全 1 tf 词项 (存储省 2B/posting); docs_seq 支持数组/字典 items 等
     有 len 的序列。doc_*: doc → 元数据访问器。返回 [(score, doc)] 按 (score 降序,
     doc 升序) — doc 升序保证并列确定性。df > STOP_DF_FRAC·N 的停用词项整体跳过
-    (构建期已同规则丢弃, 此处兜底; 冷热同规则 → 命中集一致)。"""
+    (构建期已同规则丢弃, 此处兜底; 冷热同规则 → 命中集一致)。
+
+    tie_key(doc): 可选的稳定并列键 (如 (快照ID, 块序号))。doc 序号在热索引里是写入顺序
+    (增量写入 = 到达序, 全量重建 = 文件名序), 冷回退是快照枚举序 — 同分并列时三条路径可能
+    排出不同顺序; 给定与路径无关的键之后并列顺序只取决于数据本身。None = 原行为 (doc 升序)。"""
     if not postings or corpus.n_docs == 0:
         return []
     # 小语料 (含全部单测) 不启用停用词跳过: df_cap=None 视为不设上限
@@ -642,8 +701,12 @@ def rank_blocks(postings: dict, corpus: Corpus, doc_sid, doc_len, doc_w) -> list
                 scores[doc] = scores.get(doc, 0.0) + add
     if not scores:
         return []
-    ranked = sorted(((round(sc, SCORE_DP), doc) for doc, sc in scores.items()),
-                    key=lambda kv: (-kv[0], kv[1]))
+    if tie_key is None:
+        ranked = sorted(((round(sc, SCORE_DP), doc) for doc, sc in scores.items()),
+                        key=lambda kv: (-kv[0], kv[1]))
+    else:
+        ranked = sorted(((round(sc, SCORE_DP), doc) for doc, sc in scores.items()),
+                        key=lambda kv: (-kv[0], tie_key(kv[1])))
     return ranked
 
 
@@ -710,12 +773,14 @@ class ColdRanker:
     def __init__(self, envs: list, query: str, block_text_fn=block_text, tokenizer=tokenize,
                  weights=DEFAULT_WEIGHTS, ident_boost: float = IDENT_BOOST,
                  half_life: float | None = None, now: float | None = None,
-                 fold: bool = True, decay: bool = True, code_aware: bool = True):
+                 fold: bool = True, decay: bool = True, code_aware: bool = True,
+                 text_caps: "TextCaps | None" = None):
         self.envs = envs
         self.query = query
         self.block_text = block_text_fn
         self.tokenizer = tokenizer
         self.code_aware = code_aware
+        self.text_caps = text_caps or TextCaps()
         self.weights = weights
         self.ident_boost = ident_boost  # 已废弃为 no-op, 保留参数兼容
         self.half_life = default_half_life() if half_life is None else half_life
@@ -778,7 +843,7 @@ class ColdRanker:
                 doc_w[doc] = block_weight(bt, role, self.weights)
                 if qset:
                     counts: dict = {}
-                    for t in block_index_terms(text, bt, self.tokenizer, self.code_aware):
+                    for t in block_index_terms(text, bt, self.tokenizer, self.code_aware, self.text_caps):
                         counts[t] = counts.get(t, 0) + 1
                     for t in qset:
                         if t in counts:
@@ -907,6 +972,24 @@ class ColdRanker:
                 r["versions"] = self._chain_sizes.get(self._root_of(r["sid"]), 1)
         return {"query": self.query, "terms": self.terms, "total": len(ranked),
                 "results": results}
+
+    def block_hits(self, limit: int | None = None) -> dict:
+        """消息级候选 (与 VaultIndex.block_hits 同形同序): 块级打分结果直接返回, 每条命中附命中的
+        查询词项与词项文档频率。doc = (env_i, bidx) → sid 取 env["_sid"] (缺省 cv_<序号>)。
+        供「冷回退 ↔ 热索引」消息级候选的一致性核对使用。"""
+        self._scan()
+        hits = []
+        # 并列按 (快照ID, 块序号) 打破: 与热索引无关的稳定键, 增量写入 / 全量重建 / 冷回退三条路径同序
+        ranked = rank_blocks(self._postings, self._corpus, lambda d: d[0], self._doc_len.get, self._doc_w.get,
+                             tie_key=lambda d: (self._sids[d[0]], d[1]))
+        for sc, doc in ranked[:limit]:
+            env = self.envs[doc[0]]
+            sid = env.get("_sid") or f"cv_{doc[0]:08d}"
+            matched = sorted(t for t, (docs, _tfs) in self._postings.items() if doc in docs)
+            hits.append({"score": sc, "sid": sid, "block": doc[1], "matched": matched})
+        return {"query": self.query, "terms": self.terms, "total": len(ranked),
+                "n_docs": self._corpus.n_docs, "df": {t: len(p[0]) for t, p in self._postings.items()},
+                "hits": hits}
 
 
 def score_blocks(env: dict, terms: list, **kw) -> list:

@@ -52,6 +52,8 @@ from cv_rank import (  # noqa: F401
     _DedupSql,
     block_text,
     block_role_of,
+    make_block_text,
+    TextCaps,
     DEFAULT_WEIGHTS,
     UNIFORM,
     IDENT_BOOST,
@@ -185,11 +187,13 @@ class VaultIndex:
     def __init__(self, vault: Path, block_text_fn=block_text, tokenizer=tokenize,
                  weights=DEFAULT_WEIGHTS, ident_boost: float = IDENT_BOOST,
                  half_life: float | None = None, code_aware: bool = True,
-                 config_id: str | None = None, readonly: bool = False):
+                 config_id: str | None = None, readonly: bool = False,
+                 text_caps: TextCaps | None = None):
         self.vault = Path(vault)
         self.block_text = block_text_fn
         self.tokenizer = tokenizer
         self.code_aware = code_aware
+        self.text_caps = text_caps or TextCaps()
         self.weights = weights
         self.ident_boost = IDENT_BOOST if ident_boost is None else ident_boost
         self.half_life = default_half_life() if half_life is None else half_life
@@ -206,6 +210,10 @@ class VaultIndex:
                 "ib": round(float(self.ident_boost), 3),
                 "hl": round(float(self.half_life), 3),
                 "ca": bool(code_aware), "cid": config_id or "", "sv": 2,
+                # 索引词上限与块文本函数只在非默认时入指纹: 默认配置的指纹与历史版本保持一致,
+                # 老用户升级后不会被迫全量重建
+                **({"caps": self.text_caps.as_dict()} if not self.text_caps.is_default else {}),
+                **({"bt": block_text_fn} if getattr(block_text_fn, "is_custom_block_text", False) else {}),
             }, sort_keys=True, default=str)
             self.config_fp = hashlib.sha256(cfg_src.encode("utf-8")).hexdigest()[:16]
         except (TypeError, ValueError):
@@ -538,7 +546,7 @@ class VaultIndex:
             staging["doc_len"].append(min(len(text), LEN_CAP))
             staging["doc_w"].append(block_weight(bt, role, self.weights))
             counts: dict = {}
-            for t in block_index_terms(text, bt, self.tokenizer, self.code_aware):
+            for t in block_index_terms(text, bt, self.tokenizer, self.code_aware, self.text_caps):
                 counts[t] = counts.get(t, 0) + 1
             for t, tf in counts.items():
                 docs, tfs = staging["terms"].setdefault(t, (array(_I), array(_H)))
@@ -994,6 +1002,40 @@ class VaultIndex:
                 root = root_of(r["sid"])
                 r["versions"] = sum(1 for s in sids if root_of(s) == root)
         return {"query": query, "terms": terms, "total": len(ranked), "results": results}
+
+    def block_hits(self, query: str, limit: int | None = None) -> dict:
+        """消息级候选 (AML 证据路径专用): 块级打分结果按 (分数降序, doc 升序) 直接返回 —
+        不折叠演进链、不截摘录、不做时间衰减。每条命中附命中的查询词项 (matched) 与全部查询
+        词项的文档频率 (df), 供证据层计算覆盖率 / 区分度等绝对置信特征。
+
+        与 context() 共用同一套打分 (block_index_terms → _lookup → rank_blocks), 只是出口不同;
+        search / context 的日常语义不受影响。冷回退对应 ColdRanker.block_hits (同形同序)。"""
+        empty = {"query": query, "terms": [], "total": 0, "n_docs": 0, "df": {}, "hits": []}
+        if getattr(self, "_broken", False):
+            return empty
+        terms = block_index_terms(query, "text", self.tokenizer, self.code_aware)
+        empty["terms"] = terms
+        if not terms:
+            return empty
+        st, postings = self._lookup(terms)
+        if not postings:
+            return empty
+        _meta, sids, _parents, doc_sid, doc_bidx, doc_len, doc_w, _tl, _tc, _conn = st
+        # 并列按 (快照ID, 块序号) 打破: doc 序号在增量写入时是到达序、全量重建时是文件名序,
+        # 只有这个键与路径无关, 才能保证「重启 / 重建 / 冷回退」三条路径给出同一顺序
+        ranked = rank_blocks(postings, self._corpus_stats(st), lambda d: doc_sid[d],
+                             doc_len.__getitem__, doc_w.__getitem__,
+                             tie_key=lambda d: (sids[doc_sid[d]], doc_bidx[d]))
+        if not ranked:
+            return empty
+        term_docs = {t: set(p[0]) for t, p in postings.items()}
+        hits = []
+        for sc, doc in ranked[:limit]:
+            matched = sorted(t for t, docs in term_docs.items() if doc in docs)
+            hits.append({"score": sc, "sid": sids[doc_sid[doc]], "block": doc_bidx[doc],
+                         "matched": matched})
+        return {"query": query, "terms": terms, "total": len(ranked), "n_docs": len(doc_sid),
+                "df": {t: len(docs) for t, docs in term_docs.items()}, "hits": hits}
 
 
 # ================================================================ RRF 融合
