@@ -1,0 +1,1569 @@
+{
+ "version": 1,
+ "tasks_total": 160,
+ "by_scenario": {
+  "bug_fix": 10,
+  "feature_impl": 10,
+  "stack_trace_root_cause": 10,
+  "api_compat_change": 10,
+  "dependency_upgrade": 10,
+  "sqlite_migration": 10,
+  "concurrency_lock": 10,
+  "cache_invalidation": 10,
+  "file_path_encoding": 10,
+  "unit_test_regression": 10,
+  "cross_session_experience": 10,
+  "superseded_plan": 10,
+  "falsified_solution": 10,
+  "same_name_different_module": 10,
+  "similar_error_different_root_cause": 10,
+  "no_relevant_history": 10
+ },
+ "by_task_type": {
+  "bug_fix": 110,
+  "feature": 50
+ },
+ "by_tag_required": {
+  "tool_log_buried": 16,
+  "solution_in_later_message": 10,
+  "vocabulary_mismatch": 16,
+  "multi_session_evidence": 10,
+  "stale_stronger_keyword_match": 10,
+  "multiple_candidates_one_verified": 10,
+  "same_name_different_module": 10
+ },
+ "tasks_by_language": {
+  "en": 105,
+  "zh": 55
+ },
+ "repos": [
+  {
+   "repo_id": "harbor-ledger-service",
+   "language": "en",
+   "domain": "billing ledger for a fintech API",
+   "stack": [
+    "Go 1.22",
+    "PostgreSQL 15",
+    "Redis",
+    "gRPC"
+   ],
+   "tasks": [
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "solution_in_later_message"
+     ]
+    },
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "xingtu-message-gateway",
+   "language": "zh",
+   "domain": "物联网设备消息接入网关",
+   "stack": [
+    "Java 17",
+    "Netty",
+    "Kafka",
+    "Protobuf"
+   ],
+   "tasks": [
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "ferry-shipment-tracker",
+   "language": "en",
+   "domain": "parcel shipment tracking with geofencing",
+   "stack": [
+    "TypeScript",
+    "Node 20",
+    "PostGIS",
+    "React"
+   ],
+   "tasks": [
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "multi_session_evidence"
+     ]
+    },
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "stale_stronger_keyword_match"
+     ]
+    },
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "multiple_candidates_one_verified",
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    },
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "spruce-config-center",
+   "language": "zh",
+   "domain": "微服务配置中心",
+   "stack": [
+    "Java 17",
+    "Spring Boot",
+    "MySQL 8",
+    "Nacos 协议"
+   ],
+   "tasks": [
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "solution_in_later_message",
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "beacon-mobile-analytics",
+   "language": "en",
+   "domain": "mobile app event ingestion and dashboards",
+   "stack": [
+    "Kotlin",
+    "ClickHouse",
+    "Kafka",
+    "Python"
+   ],
+   "tasks": [
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "lattice-ml-feature-store",
+   "language": "en",
+   "domain": "ML feature store serving online features",
+   "stack": [
+    "Python 3.11",
+    "Redis",
+    "Parquet",
+    "FastAPI"
+   ],
+   "tasks": [
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "multi_session_evidence"
+     ]
+    },
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "stale_stronger_keyword_match"
+     ]
+    },
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "multiple_candidates_one_verified"
+     ]
+    },
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "qingwu-survey-platform",
+   "language": "zh",
+   "domain": "在线问卷投放与回收平台",
+   "stack": [
+    "Python 3.11",
+    "Django",
+    "PostgreSQL",
+    "Celery"
+   ],
+   "tasks": [
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "solution_in_later_message"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "drift-s3-backup-tool",
+   "language": "en",
+   "domain": "CLI tool backing up directories to S3-compatible storage",
+   "stack": [
+    "Rust",
+    "Tokio",
+    "SQLite"
+   ],
+   "tasks": [
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "ember-video-transcoder",
+   "language": "en",
+   "domain": "video transcoding pipeline for a course platform",
+   "stack": [
+    "Python 3.11",
+    "FFmpeg",
+    "Celery",
+    "Redis"
+   ],
+   "tasks": [
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "multi_session_evidence"
+     ]
+    },
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "stale_stronger_keyword_match",
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "multiple_candidates_one_verified"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "vermilion-risk-engine",
+   "language": "zh",
+   "domain": "支付交易实时风控规则引擎",
+   "stack": [
+    "Go 1.22",
+    "Redis",
+    "gRPC",
+    "Protobuf"
+   ],
+   "tasks": [
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    },
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "oakley-docs-site-generator",
+   "language": "en",
+   "domain": "static documentation site generator",
+   "stack": [
+    "Python 3.11",
+    "Jinja2",
+    "Markdown"
+   ],
+   "tasks": [
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "solution_in_later_message",
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "cedar-firmware-ota",
+   "language": "en",
+   "domain": "OTA firmware update server for embedded devices",
+   "stack": [
+    "C++20",
+    "MQTT",
+    "SQLite",
+    "Python"
+   ],
+   "tasks": [
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "multi_session_evidence"
+     ]
+    },
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "stale_stronger_keyword_match"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "egret-commerce-search",
+   "language": "zh",
+   "domain": "电商商品搜索与排序服务",
+   "stack": [
+    "Java 17",
+    "Elasticsearch 8",
+    "Redis",
+    "Spring Boot"
+   ],
+   "tasks": [
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "multiple_candidates_one_verified"
+     ]
+    },
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    },
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "copper-robot-scheduler",
+   "language": "en",
+   "domain": "warehouse robot task scheduler",
+   "stack": [
+    "Python 3.11",
+    "PostgreSQL",
+    "asyncio",
+    "ROS 2"
+   ],
+   "tasks": [
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "solution_in_later_message"
+     ]
+    },
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "tidepool-weather-ingest",
+   "language": "en",
+   "domain": "weather station data ingestion and ETL",
+   "stack": [
+    "Python 3.11",
+    "pandas",
+    "PostgreSQL",
+    "cron"
+   ],
+   "tasks": [
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "multi_session_evidence",
+      "tool_log_buried"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "dangan-emr-service",
+   "language": "zh",
+   "domain": "医院电子病历读写服务",
+   "stack": [
+    "C# .NET 8",
+    "SQL Server",
+    "HL7 FHIR",
+    "Redis"
+   ],
+   "tasks": [
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "stale_stronger_keyword_match",
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "multiple_candidates_one_verified"
+     ]
+    },
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    },
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "kestrel-log-agent",
+   "language": "en",
+   "domain": "log shipping agent for Kubernetes nodes",
+   "stack": [
+    "Go 1.22",
+    "Filebeat",
+    "Kafka",
+    "systemd"
+   ],
+   "tasks": [
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "solution_in_later_message"
+     ]
+    },
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "switchyard-identity-broker",
+   "language": "en",
+   "domain": "SSO identity broker for internal apps",
+   "stack": [
+    "Python 3.11",
+    "FastAPI",
+    "OIDC",
+    "PostgreSQL"
+   ],
+   "tasks": [
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "xuanwu-archive-backup",
+   "language": "zh",
+   "domain": "数据库归档与备份工具",
+   "stack": [
+    "Python 3.11",
+    "MySQL 8",
+    "minio",
+    "APScheduler"
+   ],
+   "tasks": [
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "multi_session_evidence"
+     ]
+    },
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "stale_stronger_keyword_match"
+     ]
+    },
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "multiple_candidates_one_verified"
+     ]
+    },
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "same_name_different_module",
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "mallard-price-poller",
+   "language": "en",
+   "domain": "flight and hotel price polling service",
+   "stack": [
+    "Python 3.11",
+    "httpx",
+    "PostgreSQL",
+    "Redis"
+   ],
+   "tasks": [
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "solution_in_later_message"
+     ]
+    },
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "granary-graphql-bff",
+   "language": "en",
+   "domain": "GraphQL backend-for-frontend for a retail app",
+   "stack": [
+    "TypeScript",
+    "Node 20",
+    "GraphQL",
+    "Redis"
+   ],
+   "tasks": [
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "zichen-content-moderation",
+   "language": "zh",
+   "domain": "UGC 内容审核服务",
+   "stack": [
+    "Python 3.11",
+    "FastAPI",
+    "Redis",
+    "ONNX Runtime"
+   ],
+   "tasks": [
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "multi_session_evidence",
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "stale_stronger_keyword_match"
+     ]
+    },
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "multiple_candidates_one_verified"
+     ]
+    },
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "halcyon-image-portfolio",
+   "language": "en",
+   "domain": "photographer portfolio and print ordering web app",
+   "stack": [
+    "Ruby 3.2",
+    "Rails 7",
+    "PostgreSQL",
+    "Sidekiq"
+   ],
+   "tasks": [
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "solution_in_later_message"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "aqueduct-ci-runner",
+   "language": "en",
+   "domain": "self-hosted CI job runner",
+   "stack": [
+    "Go 1.22",
+    "Docker API",
+    "gRPC",
+    "SQLite"
+   ],
+   "tasks": [
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "weian-notes-app",
+   "language": "zh",
+   "domain": "跨端笔记同步应用",
+   "stack": [
+    "TypeScript",
+    "React Native",
+    "Node 20",
+    "SQLite"
+   ],
+   "tasks": [
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "multi_session_evidence"
+     ]
+    },
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "stale_stronger_keyword_match"
+     ]
+    },
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "multiple_candidates_one_verified",
+      "tool_log_buried"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "skylark-email-delivery",
+   "language": "en",
+   "domain": "transactional email delivery service",
+   "stack": [
+    "Python 3.11",
+    "SMTP",
+    "PostgreSQL",
+    "Celery"
+   ],
+   "tasks": [
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    },
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "bastion-secrets-broker",
+   "language": "en",
+   "domain": "secrets broker with lease and audit",
+   "stack": [
+    "Go 1.22",
+    "SQLite",
+    "gRPC",
+    "Vault API"
+   ],
+   "tasks": [
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "solution_in_later_message"
+     ]
+    },
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    }
+   ]
+  },
+  {
+   "repo_id": "maidong-alert-platform",
+   "language": "zh",
+   "domain": "监控告警与值班平台",
+   "stack": [
+    "Go 1.22",
+    "Prometheus",
+    "Alertmanager",
+    "React"
+   ],
+   "tasks": [
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "multi_session_evidence"
+     ]
+    },
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "stale_stronger_keyword_match"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "dunlin-tile-server",
+   "language": "en",
+   "domain": "map tile server for a cycling app",
+   "stack": [
+    "Go 1.22",
+    "Protobuf",
+    "S3",
+    "PostGIS"
+   ],
+   "tasks": [
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "multiple_candidates_one_verified"
+     ]
+    },
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    },
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "bug_fix",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "rivulet-data-quality",
+   "language": "en",
+   "domain": "data quality check framework for warehouses",
+   "stack": [
+    "Python 3.11",
+    "SQL",
+    "DuckDB",
+    "YAML"
+   ],
+   "tasks": [
+    {
+     "scenario": "feature_impl",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "stack_trace_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "solution_in_later_message"
+     ]
+    },
+    {
+     "scenario": "api_compat_change",
+     "task_type": "feature",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "dependency_upgrade",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "sqlite_migration",
+     "task_type": "feature",
+     "difficulty": "easy",
+     "required_tags": [
+      "vocabulary_mismatch"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "lighthouse-ticketing",
+   "language": "zh",
+   "domain": "客服工单系统",
+   "stack": [
+    "Python 3.11",
+    "Django",
+    "MySQL 8",
+    "Redis"
+   ],
+   "tasks": [
+    {
+     "scenario": "concurrency_lock",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "tool_log_buried"
+     ]
+    },
+    {
+     "scenario": "cache_invalidation",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "file_path_encoding",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": []
+    },
+    {
+     "scenario": "unit_test_regression",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": []
+    },
+    {
+     "scenario": "cross_session_experience",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "multi_session_evidence"
+     ]
+    }
+   ]
+  },
+  {
+   "repo_id": "onyx-matchmaker",
+   "language": "en",
+   "domain": "online game matchmaking service",
+   "stack": [
+    "Go 1.22",
+    "Redis",
+    "NATS",
+    "gRPC"
+   ],
+   "tasks": [
+    {
+     "scenario": "superseded_plan",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": [
+      "stale_stronger_keyword_match"
+     ]
+    },
+    {
+     "scenario": "falsified_solution",
+     "task_type": "bug_fix",
+     "difficulty": "hard",
+     "required_tags": [
+      "multiple_candidates_one_verified",
+      "vocabulary_mismatch"
+     ]
+    },
+    {
+     "scenario": "same_name_different_module",
+     "task_type": "bug_fix",
+     "difficulty": "easy",
+     "required_tags": [
+      "same_name_different_module"
+     ]
+    },
+    {
+     "scenario": "similar_error_different_root_cause",
+     "task_type": "bug_fix",
+     "difficulty": "medium",
+     "required_tags": []
+    },
+    {
+     "scenario": "no_relevant_history",
+     "task_type": "feature",
+     "difficulty": "hard",
+     "required_tags": []
+    }
+   ]
+  }
+ ]
+}
