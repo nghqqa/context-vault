@@ -780,6 +780,9 @@ def write_outputs(res: dict, out_dir: Path):
     out_dir.mkdir(parents=True, exist_ok=True)
     with open(out_dir / "results.json", "w", encoding="utf-8", newline="\n") as fh:
         json.dump(res, fh, ensure_ascii=False, indent=1)
+    # summary.json = 除逐单元 rows 外的全部内容 (入库用; 完整 results.json 体积大, 只留本地, 可由种子重建)
+    with open(out_dir / "summary.json", "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({k: v for k, v in res.items() if k != "rows"}, fh, ensure_ascii=False, indent=1)
     with open(out_dir / "report.md", "w", encoding="utf-8", newline="\n") as fh:
         fh.write(render_report(res))
     # 指标表: 方案 × 范围 (全部 / 划分 / 条件 / 噪声档 / 场景 / 语言 / 难度 / 标签)

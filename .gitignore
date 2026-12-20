@@ -31,3 +31,6 @@ competition/aml/work/
 benchmarks/aml_bench/fixtures/
 benchmarks/aml_bench/fixtures_all/
 benchmarks/aml_bench/__pycache__/
+
+# AML 代理评测的完整逐单元结果 (每个 9MB+, 由种子 + 引擎确定性重建; 入库 summary.json / report / csv)
+benchmarks/aml_bench/results/*/results.json
