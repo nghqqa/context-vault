@@ -213,3 +213,48 @@ def test_invalid_environment_strategy_fails_fast(tmp_path, monkeypatch):
     monkeypatch.setenv("CV_AML_STRATEGY", "turbo")
     with pytest.raises(ValueError, match="strategy"):
         aml_adapter.TenantRouter(tmp_path / "vault")
+
+
+# ================================================================ 5. legacy 路径: 稠密重排的顺序必须被最终排序采用
+
+def _dense_vec(text: str) -> list:
+    low = text.lower()
+    for key, vec in (("alpha", [0.0, 1.0]), ("beta", [0.3, 0.95]), ("gamma", [0.9, 0.436]), ("delta", [0.8, 0.6])):
+        if key in low:
+            return vec
+    return [1.0, 0.0]          # 查询向量
+
+
+class _FakeDense:
+    """确定性的假 Embedding 服务: 只用于验证融合排序的逻辑正确性, 不代表任何真实模型的语义质量。"""
+    available = True
+
+    def __init__(self, url=None, model=None, key=None, vault=None):
+        self.model = "fake-deterministic"
+
+    def embed(self, texts):
+        return [_dense_vec(t) for t in texts]
+
+
+def test_legacy_path_keeps_the_fused_order_when_dense_reranking_is_active(tmp_path, monkeypatch):
+    import cv_semantic
+    assert aml_adapter.HYBRID_K_CONST == cv_semantic.HYBRID_K
+    ad = aml_adapter.AMLMemoryAdapter(tmp_path / "v", strategy="legacy", config={"memory": "off"})
+    docs = [("alpha", "alpha w1 w2 w3 w4"), ("beta", "beta w1 w2 w3 pad"),
+            ("gamma", "gamma w1 w2 pad pad"), ("delta", "delta w1 pad pad pad pad")]
+    try:
+        for i, (_key, text) in enumerate(docs):
+            ad.add([{"role": "user", "timestamp": T0 + i * MIN, "content": text}], session_id=f"s{i}")
+        by_text = {r["content"]: r for r in ad.search("w1 w2 w3 w4", top_k=10, include_memories=False)["results"]}
+        lexical = [r["content"].split()[0] for r in sorted(by_text.values(), key=lambda r: -r["score"])]
+        assert lexical == ["alpha", "beta", "gamma", "delta"], "词法序: 命中的查询词越多越靠前"
+        monkeypatch.setattr(cv_semantic, "DenseProvider", _FakeDense)
+        fused = ad.search("w1 w2 w3 w4", top_k=10, include_memories=False)["results"]
+        order = [r["content"].split()[0] for r in fused]
+        # RRF: gamma (词法 3 / 稠密 1) 升到第一; alpha (词法 1 / 稠密 4) 跌出首位
+        assert order[0] == "gamma" and order[-1] in ("alpha", "delta"), order
+        scores = [r["score"] for r in fused]
+        assert scores == sorted(scores, reverse=True) and scores[0] == 1.0
+        assert all(0.0 < s <= 1.0 for s in scores)
+    finally:
+        ad.close()

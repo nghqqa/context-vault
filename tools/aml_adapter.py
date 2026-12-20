@@ -81,6 +81,7 @@ from cv_rank import TextCaps  # noqa: E402
 MAX_HTTP_BODY_BYTES = 64 * 1024 * 1024  # 请求体上限 64 MiB (超限 413 不重试, 上限须容纳单次长轨迹 Add)
 DEFAULT_MAX_TENANTS = 64                # 租户适配器 LRU 上限 (防 SQLite 句柄泄漏)
 MAX_TIMESTAMP_MS = 4102444800000        # 2100-01-01T00:00:00Z, 超出视为非法时间戳
+HYBRID_K_CONST = 60                    # 与 cv_semantic.HYBRID_K 同值 (模块级常量, 避免为它多一层导入)
 # 索引文本 full 档: tool 回显与长消息全文进索引 (默认档只索引 tool 前 500 字符 / 叙述前 180 词,
 # 日志尾部的报错与根因无法被词法召回)。上限仍然有界, 只是抬到能覆盖一次官方分块的规模。
 FULL_TEXT_TOOL_CHARS = 32768
@@ -575,17 +576,21 @@ class AMLMemoryAdapter:
                     })
             ctx = self._idx.context(query, limit=top_k)
             ctx_results = list(ctx.get("results", []))
-            # 若显式配置了 CV_EMBEDDINGS_URL, 自动用稠密向量 RRF 语义重排快照候选 (零配置零开销)
+            # 若显式配置了 CV_EMBEDDINGS_URL, 用稠密向量 RRF 重排快照候选 (零配置零开销)。
+            # 融合后的位次必须被下面的最终排序采用: 此前这里只把 ctx_results 排了一遍, 随后合并阶段又按
+            # 归一化的原始 BM25 分重排, RRF 的顺序被整个覆盖 (第二阶段实测最终顺序与原始 BM25 的
+            # Kendall tau = 1.000)。所以把融合位次换成 (0, 1] 的排序键一路带到合并阶段。
+            hybrid_rank: dict = {}
             try:
-                from cv_semantic import DenseProvider, hybrid_search
+                from cv_semantic import HYBRID_K, DenseProvider, hybrid_search
                 prov = DenseProvider(vault=self.vault)
                 if prov.available and ctx_results:
                     hyb = hybrid_search(self._idx, self.vault, query, top_k, provider=prov)
-                    rank_map = {h["sid"]: i for i, h in enumerate(hyb.get("hits", []))}
-                    if rank_map:
-                        ctx_results.sort(key=lambda r: rank_map.get(r.get("sid", ""), len(rank_map)))
+                    hybrid_rank = {h["sid"]: i for i, h in enumerate(hyb.get("hits", [])) if h.get("hybrid_rank") is not None}
+                    if hybrid_rank:
+                        ctx_results.sort(key=lambda r: hybrid_rank.get(r.get("sid", ""), len(hybrid_rank)))
             except Exception:
-                pass
+                hybrid_rank = {}
             for r in ctx_results:
                 sid = r.get("sid", "")
                 raw_score = float(r.get("score") or 0.0)
@@ -617,8 +622,13 @@ class AMLMemoryAdapter:
             merged.append(c)
         for idx_i, c in enumerate(snap_candidates):
             norm = (c["_raw_score"] / max_snap) if max_snap > 0 else 0.0
+            if hybrid_rank:
+                # 稠密重排生效: 快照路的排序分 = 融合位次的倒数 (位次 0 → 1.0, 单调递减),
+                # 与记忆路的归一化分同在 (0, 1]; 原始 BM25 分留在 metadata.raw_score
+                rank = hybrid_rank.get(c["sid"])
+                norm = round((HYBRID_K_CONST + 1.0) / (HYBRID_K_CONST + 1.0 + (rank if rank is not None else len(hybrid_rank))), 6)
             c["score"] = round(norm, 4)
-            c["_rank_key"] = (norm, 0, -idx_i)
+            c["_rank_key"] = (norm, 0, -(hybrid_rank.get(c["sid"], len(hybrid_rank)) if hybrid_rank else idx_i), -idx_i)
             merged.append(c)
 
         merged.sort(key=lambda x: x["_rank_key"], reverse=True)
