@@ -1,0 +1,61 @@
+{
+  "profile": "coding",
+  "version": 1,
+  "description": "Coding Memory 开源方法榜竞赛档: 独立竞赛 Vault、强制鉴权、独立容量设置。可选语义组件 (Embedding / LLM / Reranker) 只预留环境变量名, 全部默认关闭 — 不会被自动启用, 也不会读取个人生产 Vault 或个人语义配置。",
+  "rules_baseline": "AML Cycle 2 (2026-09-20 ~ 2026-11-19) 暂定开发基准; 第三届规则截至 2026-12-20 未公布, 公布后须重新核对",
+  "isolation": {
+    "vault_dir": "vault-coding",
+    "reject_default_vault": true
+  },
+  "service": {
+    "host": "127.0.0.1",
+    "port": 8794,
+    "auth": {
+      "token_env": "CV_AML_TOKEN",
+      "required": true
+    },
+    "max_body_mb": 64,
+    "max_tenants": 128
+  },
+  "retrieval": {
+    "mode": "lexical",
+    "memory_fusion": true,
+    "dense": {
+      "enabled": false,
+      "url_env": "CV_AML_EMBED_URL",
+      "model_env": "CV_AML_EMBED_MODEL",
+      "key_env": "CV_AML_EMBED_KEY",
+      "rules_required_model": "text-embedding-v4"
+    },
+    "llm": {
+      "enabled": false,
+      "url_env": "CV_AML_LLM_URL",
+      "model_env": "CV_AML_LLM_MODEL",
+      "key_env": "CV_AML_LLM_KEY",
+      "rules_required_model": "gpt-4o-mini"
+    },
+    "reranker": {
+      "enabled": false,
+      "url_env": "CV_AML_RERANK_URL",
+      "model_env": "CV_AML_RERANK_MODEL",
+      "key_env": "CV_AML_RERANK_KEY",
+      "rules_required_model": null
+    }
+  },
+  "components": {
+    "implemented": [
+      "Add / Search 同步契约 (aml-sync-v1): 必填校验、幂等重放、409 冲突、Token / Bearer / X-Api-Key 鉴权",
+      "user_id 租户隔离 (每租户独立 Vault 目录、索引与记忆表)",
+      "代码感知分词 + 角色加权 BM25 (块级) 与快照演进链折叠",
+      "规则记忆抽取 v2 (中英标记词) 与记忆 / 快照双路融合排序",
+      "消息时间戳保留 (块级 ts) 与 created_at 回溯"
+    ],
+    "not_implemented": [
+      "独立稠密向量召回 (现有 dense 仅在 BM25 候选池上做 RRF 重排; 本档默认关闭, 需显式改 enabled 并注入环境变量)",
+      "LLM 记忆抽取 / 查询改写 (第二届规则限定 gpt-4o-mini; 配置已预留, 代码未实现)",
+      "Reranker 重排 (第二届规则不限模型; 配置已预留, 代码未实现)",
+      "消息级 chunk 检索与相邻证据组装",
+      "Token 预算自适应的证据裁剪 (top_k 固定 100 条 400 字符摘录)"
+    ]
+  }
+}

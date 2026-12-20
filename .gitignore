@@ -23,3 +23,6 @@ docs/HANDOFF.md
 # impeccable 设计评审快照 (本地 backlog, 工具产物)
 .impeccable/
 .zcode/
+
+# AML 竞赛配置档的默认工作目录 (独立竞赛 Vault — 评测数据, 永不入库)
+competition/aml/work/
