@@ -157,25 +157,45 @@ def test_block_hits_hot_equals_cold_ranker(tmp_path, index_text):
 
 
 def test_duplicate_blocks_across_snapshots_stay_equal_by_content(tmp_path):
-    """已知限制 (记录在案): 完全相同的块跨快照重复时只索引一份。增量路径把归属记给先到的快照, 全量重建 /
-    冷回退记给 sid 排序靠前的快照 — 两边返回的 (块正文, 分数) 序列一致, 但被引用的快照 ID 可能不同。
-    V1 语料 320 个默认单元里只有 1 个单元存在这种重复 (见 docs/aml/phase2-architecture.md)。"""
+    """完全相同的块跨快照重复时只索引一份, 归属 = 链走序里最先出现的快照 (全量重建 / 冷回退的首见规则;
+    这里的快照都是链根, 所以就是 ID 最小的那个)。快照 ID 是内容哈希, 到达顺序与 ID 顺序无关 —
+    增量路径在后排到的快照排在既有归属之前时把归属迁过去, 所以热索引、冷回退、强制全量重建、重启
+    四者在每一步都返回同一个证据 ID。(此前增量路径把归属记给先到的快照, 重建后证据 ID 会变。)"""
     from cv_rank import ColdRanker
-    a = aml_adapter.AMLMemoryAdapter(tmp_path / "v", config={"memory": "off"})
+    vault = tmp_path / "v"
+    msg = [{"role": "assistant", "timestamp": T0, "content": "重复的结论: ledger rebased onto quartz_v2."}]
+    moved = 0
+
+    def hot_ids(ad):
+        return [(h["sid"], h["block"], h["score"]) for h in ad._idx.block_hits("quartz_v2", limit=10)["hits"]]
+
+    a = aml_adapter.AMLMemoryAdapter(vault, config={"memory": "off"})
     try:
-        msg = [{"role": "assistant", "timestamp": T0, "content": "重复的结论: ledger rebased onto quartz_v2."}]
-        a.add(msg, session_id="z-first-arrival", extract_memory=False)
-        a.add(msg, session_id="a-second-arrival", extract_memory=False)
-        hot = a._idx.block_hits("quartz_v2", limit=10)["hits"]
-        envs = [a._idx.load_env(s) for s in sorted(a._idx.sids)]
-        cold = ColdRanker(envs, "quartz_v2", block_text_fn=a._idx.block_text, text_caps=a._idx.text_caps,
-                          fold=False, decay=False).block_hits(10)["hits"]
-        assert len(hot) == 1 and len(cold) == 1
-        assert hot[0]["score"] == cold[0]["score"]
-        text = lambda h: a._idx.load_env(h["sid"])["conversation"][h["block"]]["content"]  # noqa: E731
-        assert text(hot[0]) == text(cold[0])
+        for n in range(6):
+            before = hot_ids(a)
+            a.add(msg, session_id=f"copy-{n}", extract_memory=False)
+            owner = min(a._idx.sids)
+            if before and hot_ids(a)[0][0] != before[0][0]:
+                moved += 1
+            assert [h[0] for h in hot_ids(a)] == [owner], "第 %d 个副本到达后归属应为链走序最前的快照" % n
+            cold = ColdRanker([a._idx.load_env(s) for s in sorted(a._idx.sids)], "quartz_v2",
+                              block_text_fn=a._idx.block_text, text_caps=a._idx.text_caps,
+                              fold=False, decay=False).block_hits(10)["hits"]
+            assert [(h["sid"], h["block"], h["score"]) for h in cold] == hot_ids(a)
+        assert moved >= 1, "6 个哈希 ID 的快照按与 ID 无关的顺序到达, 应当至少发生一次归属迁移"
+        expected = hot_ids(a)
+        results = [r["id"] for r in a.search("quartz_v2", top_k=10)["results"]]
+        assert len(expected) == 1 and results == [f"{expected[0][0]}:b{expected[0][1]}"]
+        a._idx.rebuild(force=True)
+        assert hot_ids(a) == expected, "全量重建后证据 ID 变了"
+        assert [r["id"] for r in a.search("quartz_v2", top_k=10)["results"]] == results
     finally:
         a.close()
+    b = aml_adapter.AMLMemoryAdapter(vault, config={"memory": "off"})       # 重启: 从索引库重新装载归属
+    try:
+        assert hot_ids(b) == expected
+    finally:
+        b.close()
 
 
 def test_full_text_index_makes_log_tail_searchable(tmp_path):

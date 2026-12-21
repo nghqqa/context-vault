@@ -287,3 +287,172 @@ def test_index_file_from_the_previous_layout_is_rebuilt(tmp_path):
         idx._close()
 
 
+# ================================================================ 重复块归属: 增量 ≡ 全量重建
+
+SHARED = "重复的结论: ledger rebased onto quartz_v2."
+
+
+def _dup_snapshot(sid: str, extra: str, parent=None, shared: bool = True) -> dict:
+    """extra 的首词是只属于这个快照的词项 (alpha / beta / gamma / delta / child / parent / root / branch)。"""
+    msgs = [{"role": "assistant", "content": extra}]
+    if shared:
+        msgs.append({"role": "assistant", "content": SHARED})
+    return _env(sid, msgs, parent=parent)
+
+
+def _ids(idx: VaultIndex, query: str, limit: int = 10) -> list:
+    return [(h["sid"], h["block"], h["score"]) for h in idx.block_hits(query, limit=limit)["hits"]]
+
+
+def _cold_ids(idx: VaultIndex, query: str, limit: int = 10) -> list:
+    cold = ColdRanker([idx.load_env(s) for s in sorted(idx.sids)], query, block_text_fn=idx.block_text,
+                      text_caps=idx.text_caps, fold=False, decay=False).block_hits(limit)["hits"]
+    return [(h["sid"], h["block"], h["score"]) for h in cold]
+
+
+def _assert_owner_stable(vault: Path, idx: VaultIndex, expected_owner: str) -> None:
+    """热索引 / 冷回退 / 强制全量重建 / 删掉派生库重开: 四处必须是同一个证据 ID (索引最后已关闭)。"""
+    hot = _ids(idx, "quartz_v2")
+    assert [h[0] for h in hot] == [expected_owner]
+    assert _cold_ids(idx, "quartz_v2") == hot, "冷回退与热索引的归属不一致"
+    idx.rebuild(force=True)
+    assert _ids(idx, "quartz_v2") == hot, "全量重建后证据 ID 变了"
+    idx._close()
+    (vault / "search_index.db").unlink()
+    reopened = VaultIndex(vault)
+    try:
+        assert _ids(reopened, "quartz_v2") == hot, "重启后从索引库装载的归属不一致"
+    finally:
+        reopened._close()
+
+
+def test_duplicate_block_ownership_moves_to_the_earlier_chain_position(tmp_path):
+    """完全相同的块跨快照只索引一份, 归属 = 链走序里最先出现的快照 (全量重建 / 冷回退的首见规则)。
+    后到的快照如果排在既有归属之前 (这里: 链根 ID 更靠前), 增量路径把归属迁过来; 排在后面的不动。
+    (此前增量路径一律记给先到的快照, 同一份数据「先写后重建」会改写证据 ID。)"""
+    vault = _vault(tmp_path, "v")
+    idx = VaultIndex(vault)
+    try:
+        for env in (_dup_snapshot("cv_c3", "gamma note about shard rebalance"),
+                    _dup_snapshot("cv_b2", "beta note about token refresh")):
+            _write(vault, env)
+        idx.rebuild()
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_b2", "链根序: cv_b2 排在 cv_c3 前面"
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_a1", "alpha note about log rotation")))
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_d4", "delta note about cache warmup")))
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_a1", "cv_a1 排在最前 → 接管; cv_d4 排在最后 → 不动"
+        assert [h[0] for h in _ids(idx, "alpha")] == ["cv_a1"], "接管只动重复块, 各自独有的块不受影响"
+        assert [h[0] for h in _ids(idx, "delta")] == ["cv_d4"]
+        assert len(idx.block_hits("quartz_v2", limit=10)["hits"]) == 1, "重复块仍然只索引一份"
+        _assert_owner_stable(vault, idx, "cv_a1")
+    finally:
+        idx._close()
+
+
+def test_duplicate_block_ownership_follows_chain_order_not_snapshot_id(tmp_path):
+    """链内父快照永远排在子快照前面, 哪怕子快照的 ID 更小: 归属不能按「ID 最小」决定。"""
+    vault = _vault(tmp_path, "child-first")
+    idx = VaultIndex(vault)
+    try:
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_b2", "parent note about quota lease")))
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_9a", "child note about retry budget", parent="cv_b2")))
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_b2"
+        _assert_owner_stable(vault, idx, "cv_b2")
+    finally:
+        idx._close()
+    vault = _vault(tmp_path, "parent-late")
+    idx = VaultIndex(vault)
+    try:
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_9a", "child note about retry budget", parent="cv_b2")))
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_9a", "cv_b2 还不在库里: cv_9a 自己是链根"
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_b2", "parent note about quota lease")))
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_b2", "迟到的父快照: cv_9a 并入它的链, 归属随之迁移"
+        assert _ids(idx, "child")[0][0] == "cv_9a"
+        _assert_owner_stable(vault, idx, "cv_b2")
+    finally:
+        idx._close()
+
+
+def test_forked_chain_moves_ownership_to_the_branch_the_walk_takes(tmp_path):
+    """分叉: 先到的分支 cv_m5 → cv_n6 起初在主链上; 后到的兄弟 cv_d1 (ID 更小) 把主链抢过去,
+    cv_m5 及其后代退到尾部 (chain_walk_order 的走法) → 两条分支共有的块归 cv_d1。"""
+    vault = _vault(tmp_path, "v")
+    idx = VaultIndex(vault)
+    try:
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_p0", "root note about shard rebalance", shared=False)))
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_m5", "first branch note", parent="cv_p0")))
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_n6", "first branch child note", parent="cv_m5")))
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_m5"
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_d1", "second branch note", parent="cv_p0")))
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_d1"
+        assert _ids(idx, "child")[0][0] == "cv_n6", "cv_n6 跟着 cv_m5 退到尾部, 自己独有的块不受影响"
+        _assert_owner_stable(vault, idx, "cv_d1")
+    finally:
+        idx._close()
+
+
+def test_regular_incremental_path_settles_ownership_and_survives_a_failed_file(tmp_path):
+    """常规增量 (目录对账) 与快路径同一套归属规则; 同批里有解析失败的文件时, 链排名里不能留下它的残影。
+    (已知限制: 解析失败的文件如果是另一个快照的父快照, 全量重建仍把它算进链结构而冷回退不算 —
+    第一阶段即如此, 增量路径在这里与冷回退一致。)"""
+    vault = _vault(tmp_path, "v")
+    idx = VaultIndex(vault)
+    try:
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_c3", "gamma note about shard rebalance")))
+        _write(vault, _dup_snapshot("cv_b2", "beta note about token refresh"))
+        (vault / "snapshots" / "cv_zzz.json").write_text("{not json", encoding="utf-8")
+        idx.rebuild()
+        assert idx.stats["full"] == 1 and "cv_zzz" not in idx.sids, "纯新增走增量, 不触发全量重建"
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_b2", "cv_b2 排在 cv_c3 前面 → 接管"
+        assert idx._lineage is None, "解析失败的快照并进了链排名: 结构必须作废, 下次从账本重建"
+        # cv_0a 的父快照不在库里 (磁盘上也没有这个文件) → cv_0a 是链根, 排在最前面 → 接管
+        assert idx.index_path(_write(vault, _dup_snapshot("cv_0a", "alpha note about log rotation", parent="cv_absent")))
+        assert _ids(idx, "quartz_v2")[0][0] == "cv_0a"
+        assert _ids(idx, "beta")[0][0] == "cv_b2"
+        _assert_owner_stable(vault, idx, "cv_0a")
+    finally:
+        idx._close()
+
+
+def _same_lineage(a: tuple, b: tuple) -> bool:
+    return ({k: sorted(v) for k, v in a[0].items()} == {k: sorted(v) for k, v in b[0].items()}
+            and a[1] == b[1] and a[2] == b[2] and a[3] == b[3])
+
+
+def test_chain_rank_matches_chain_walk_order_on_random_lineages(tmp_path):
+    """链排名是 chain_walk_order 的精确复刻 (根 / 孤儿 / 分叉 / 环 / 自环 / 迟到的父快照), 且逐个并入的结果
+    与一次性建出的结构完全相同 — 增量路径据此决定重复块归属, 不必每次走一遍全量链。"""
+    from cv_rank import chain_walk_order
+    rng = random.Random(2026)
+    idx = VaultIndex(_vault(tmp_path, "v"))
+    try:
+        for case in range(80):
+            n = rng.randint(1, 40)
+            sids = [f"cv_{rng.getrandbits(48):012x}" for _ in range(n)]
+            parents = {}
+            for s in sids:
+                kind = rng.random()
+                if kind < 0.55:
+                    parents[s] = rng.choice(sids)            # 库内父快照 (可能是自己 → 自环, 也可能成环)
+                elif kind < 0.7:
+                    parents[s] = f"cv_missing{rng.randint(0, 3)}"   # 父快照不在库里
+            order = chain_walk_order(sorted(sids), parents)
+            idx._lineage = idx._lineage_build(sids, parents)
+            assert sorted(sids, key=idx._chain_rank) == order, f"case {case}: 排名与链走序不一致"
+            # 逐个并入 (随机到达顺序, 含迟到的父快照) == 一次性建出; 每并入一个就当作已提交 (账本 = state)
+            idx._lineage = idx._lineage_build([], {})
+            committed, cparents = [], {}
+            st = idx._state
+            shuffled = sids[:]
+            rng.shuffle(shuffled)
+            for s in shuffled:
+                idx._state = (st[0], list(committed), dict(cparents)) + st[3:]
+                idx._lineage_add([(s, parents.get(s))])
+                committed.append(s)
+                if parents.get(s):
+                    cparents[s] = parents[s]
+                assert _same_lineage(idx._lineage, idx._lineage_build(committed, cparents)), f"case {case}: {s}"
+            idx._state = st
+            assert sorted(sids, key=idx._chain_rank) == order, f"case {case}: 并入后的排名与链走序不一致"
+    finally:
+        idx._close()

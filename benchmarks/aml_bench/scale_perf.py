@@ -132,7 +132,7 @@ def measure(tools_dir=None, checkpoints=(100, 500, 1000, 3000), sample: int = 60
         if "@" in strat:                      # evidence@2048 = evidence 策略 + 单次响应总预算 2048 token
             strat, budget = strat.split("@", 1)
             budget = int(budget)
-        if http:
+        if hasattr(ad_or_client, "call"):   # HTTP 客户端 (重建前后的等价性比对直接用适配器, 不论运行模式)
             body = {"user_id": "u-scale", "query": q, "top_k": top_k}
             if strat != "evidence" and has_strategy:
                 body["strategy"] = strat

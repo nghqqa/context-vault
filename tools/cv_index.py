@@ -257,6 +257,8 @@ class VaultIndex:
         self.tail_min = TAIL_MIN_POSTINGS   # 尾块折回主块的阈值 (只影响存储布局, 不影响查询结果)
         self._mtimes = {}       # 写侧账本: 成功索引文件 → (mtime_ns, size) (读者不读)
         self._dedup_seen = None  # 块指纹去重账本的内存镜像 (写侧专用; None = 下次使用时从 blockhash 表装载)
+        self._dedup_owner = {}    # 指纹 → (归属快照, doc); 与去重镜像一起装载
+        self._lineage = None     # 链走序排名结构 (写侧专用; None = 下次使用时重建; 见 _chain_rank)
         self._fp_keys = None     # 指纹缓存: 按 sid 排序的账本键与 "sid:mtime:size" 片段 (None = 下次使用时重建)
         self._fp_parts = None
         self._dir_stamp = None   # 上次扫描 / 追加之后快照目录的修改时间
@@ -510,7 +512,7 @@ class VaultIndex:
             self._next_doc = len(arrays[0])
             self._mtimes = mtimes
             self._fp_keys = None       # 换代: 账本整体换掉
-            self._dedup_seen = None   # 换代: 旧代的去重镜像作废
+            self._reset_write_cache()   # 换代: 旧代的写侧缓存作废
             self.fingerprint = hdr.get("fp")
             self.stats["cache_load"] += 1
             return True
@@ -543,7 +545,8 @@ class VaultIndex:
                 "sids": {}, "sid_list": [], "sid_rows": {}, "parents": {}, "mtimes": {},
                 "next_doc": 0 if full else self._next_doc}
 
-    def _index_one(self, f: Path, staging: dict, dedup=None, parent: str | None = None) -> bool:
+    def _index_one(self, f: Path, staging: dict, dedup=None, parent: str | None = None,
+                   on_dup=None) -> bool:
         """解析并索引单个快照 → staging。dedup 为全局块指纹去重后端 (_DedupSet/_DedupSql),
         演进链累积副本不入索引 (冷路径同规则 → 冷热等价)。失败返回 False 且不留残迹。"""
         try:
@@ -580,6 +583,8 @@ class VaultIndex:
                 continue
             fp = block_fingerprint(text)
             if dedup is not None and dedup.dup(fp):
+                if on_dup is not None:
+                    on_dup(fp, i, text, block_role_of(b))
                 continue  # 全局重复块: 演进链累积副本不入索引 (冷路径同规则)
             bt, role = block_role_of(b)
             doc = staging["next_doc"]
@@ -748,8 +753,8 @@ class VaultIndex:
                 conn = self._conn()
             try:
                 self._write_staging_txn(conn, staging, arrays, hashes, fingerprint)
-            except sqlite3.OperationalError:
-                self._dedup_seen = None   # 未提交的指纹绝不能留在镜像里: 下次从表里重新装载
+            except sqlite3.Error:
+                self._reset_write_cache()   # 未提交的指纹绝不能留在缓存里: 下次从表里重新装载
                 try:
                     conn.rollback()
                 except sqlite3.Error:
@@ -788,7 +793,7 @@ class VaultIndex:
                            + arrays + (sum(staging["doc_len"]), term_count, mem))
             self._store = mem
             self._mtimes = dict(staging["mtimes"])
-            self._dedup_seen = None
+            self._reset_write_cache()
             self._mem_only = True
             # 指纹刻意不设: 下次 rebuild 必走全量, _commit_staging 将为库文件
             # 新建连接试写, 把派生数据追赶落盘到健康库文件
@@ -820,15 +825,179 @@ class VaultIndex:
         self._fp_parts.insert(i, f"{sid}:{stamp[0]}:{stamp[1]}")
         return hashlib.sha256("|".join(self._fp_parts).encode()).hexdigest()
 
+    def _reset_write_cache(self) -> None:
+        """写侧派生缓存全部作废 (换代 / 提交失败 / 全量重建之后): 下次使用时从库与账本重建。
+        未提交的指纹、归属或链结构绝不能留在缓存里。"""
+        self._dedup_seen = None
+        self._dedup_owner = {}
+        self._lineage = None
+
     def _dedup_cache(self) -> set:
         """去重账本的内存镜像 (须持 _rebuild_lock 的写侧调用)。首次使用 / 失效后从 blockhash 表装载一次,
-        之后随增量提交原地增长。任何提交失败都会把它置空 (见 _commit_staging), 下次重新装载。"""
+        之后随增量提交原地增长。任何提交失败都会作废 (见 _commit_staging), 下次重新装载。
+        同时装载「指纹 → (归属快照, doc)」: 全量重建 / 冷回退按链走序决定重复块归属, 增量路径靠它对齐 (见 _settle_dups)。"""
         if self._dedup_seen is None:
+            self._dedup_owner = {}
             try:
-                self._dedup_seen = {r[0] for r in self._conn().execute("SELECT h FROM blockhash")}
+                rows = self._conn().execute("SELECT h, sid_ord, doc FROM blockhash").fetchall()
+                self._dedup_seen = {r[0] for r in rows}
+                sids = self._state[1]
+                self._dedup_owner = {r[0]: (sids[r[1]], r[2]) for r in rows if r[1] < len(sids)}
             except sqlite3.Error:
                 self._dedup_seen = set()
         return self._dedup_seen
+
+    def _lineage_build(self, sids=None, parents=None) -> tuple:
+        """链走序排名结构 (kids, root, spine, pset), 由账本一次性建出, O(快照数)。
+        root[s] = s 所在链的链根; spine[s] = s 在主链上的深度 (不在主链上的旁支 / 环没有条目);
+        pset = 账本里出现过的全部 parent 值 (用来识别「迟到的父快照」)。"""
+        sids = self._state[1] if sids is None else sids
+        parents = self._state[2] if parents is None else parents
+        kids = {s: [] for s in sids}
+        pset, roots = set(), []
+        for s in sids:
+            p = parents.get(s)
+            if p:
+                pset.add(p)
+            if not p or p not in kids:
+                roots.append(s)             # 链根: 没有父快照, 或父快照不在库内
+            elif p != s:
+                kids[p].append(s)           # 自环: 算不上链根, 也走不到 → 旁支 (与 _lineage_add 一致)
+        root, spine = {}, {}
+        for s in sids:
+            if s in root:
+                continue
+            chain, seen, cur = [], set(), s
+            while True:
+                if cur in root:
+                    r = root[cur]
+                    break
+                if cur in seen:            # 环: 环上成员都是旁支, 记到谁名下不影响排名
+                    r = cur
+                    break
+                seen.add(cur)
+                chain.append(cur)
+                p = parents.get(cur)
+                if not p or p not in kids:
+                    r = cur
+                    break
+                cur = p
+            for x in chain:
+                root[x] = r
+        for r in roots:
+            pos, cur = 0, r
+            while cur is not None:
+                spine[cur] = pos
+                pos += 1
+                k = kids[cur]
+                cur = min(k) if k else None
+        return kids, root, spine, pset
+
+    def _lineage_add(self, new: list) -> None:
+        """把一批尚未提交的新快照并入链排名结构: new = [(sid, parent)], 按链走序给出 (父在子之前)。
+        调用方在提交失败 / 有文件解析失败时必须作废整个结构 (_reset_write_cache), 下次从账本重建。"""
+        L = self._lineage
+        if L is None:
+            L = self._lineage = self._lineage_build()
+        kids, root, spine, pset = L
+        if any(sid in pset for sid, _p in new):
+            # 迟到的父快照: 原本各自为根的子树并入这条链, 已有快照的链根 / 主链深度都会变 → 整体重算
+            sids, parents = self._state[1], self._state[2]
+            self._lineage = self._lineage_build(sids + [s for s, _p in new],
+                                                {**parents, **{s: p for s, p in new if p}})
+            return
+        for sid, parent in new:
+            kids[sid] = []
+            if parent:
+                pset.add(parent)
+            if parent == sid:                # 自环: chain_walk_order 把它当旁支 (永远走不到)
+                root[sid] = sid
+                continue
+            if parent not in kids:
+                root[sid], spine[sid] = sid, 0
+                continue
+            root[sid] = root[parent]
+            sibs = kids[parent]
+            if parent in spine:
+                if not sibs or sid < min(sibs):
+                    if sibs:
+                        self._spine_drop(L, min(sibs))   # 原最小子节点及其后代退到尾部
+                    spine[sid] = spine[parent] + 1
+            sibs.append(sid)
+
+    def _spine_drop(self, L: tuple, top: str) -> None:
+        """top 及其全部后代退出主链 (分叉后主链改走另一个子节点)。"""
+        kids, _root, spine, _pset = L
+        stack = [top]
+        while stack:
+            s = stack.pop()
+            spine.pop(s, None)
+            stack.extend(kids.get(s, ()))
+
+    def _chain_rank(self, sid: str) -> tuple:
+        """快照在链走序 (chain_walk_order) 中的排名键, 与全量重建 / 冷回退的重复块「首见」顺序完全一致:
+        主链 (链根 → 最小子节点 → …) 上的快照按 (链根, 主链深度) 排, 其余 (分叉旁支、环) 按 sid 排在全部主链之后。
+        须持 _rebuild_lock; 结构随增量 O(1) 维护, 失效后从账本 O(快照数) 重建一次。"""
+        L = self._lineage
+        if L is None:
+            L = self._lineage = self._lineage_build()
+        _kids, root, spine, _pset = L
+        return (0, root[sid], spine[sid]) if sid in spine else (1, sid)
+
+    def _dup_collector(self):
+        """给 _index_one 用的重复块回调: 记下新快照里每个重复块 (指纹, 块序号, 长度, 权重), 提交后再定归属。"""
+        found: list = []
+
+        def on_dup(fp: int, bidx: int, text: str, role_of: tuple):
+            bt, role = role_of
+            found.append((fp, bidx, min(len(text), LEN_CAP), block_weight(bt, role, self.weights)))
+
+        return on_dup, found
+
+    def _settle_dups(self, conn, sid: str, rows: list, dups: list) -> None:
+        """提交成功之后 (须持 _store_lock, 紧跟同一事务的 commit): 先把这次新索引的块登记进归属表
+        (同一批内 = 链走序首见), 再看新快照 sid 在链走序中是否排在既有归属之前 — 排在前面就把归属迁过来。
+        全量重建 / 冷回退总是把重复块记给链走序里最先出现的快照; 增量路径原本记给先到的快照,
+        于是同一份数据「先写后重建」会改写证据 ID (第二阶段规模测试 rebuild_equal 6/8 ~ 8/8 的根因)。"""
+        owners = self._dedup_owner
+        sids = self._state[1]
+        for fp, ord_, doc in rows:
+            if fp not in owners:
+                owners[fp] = (sids[ord_], doc)
+        if not dups:
+            return
+        rank = self._chain_rank(sid)
+        move = []
+        for fp, bidx, blen, w in dups:
+            owner = owners.get(fp)
+            if owner is not None and owner[0] != sid and rank < self._chain_rank(owner[0]):
+                move.append((fp, owner[1], bidx, blen, w))
+        if move:
+            self._adopt(conn, sid, move)
+
+    def _adopt(self, conn, sid: str, found: list) -> int:
+        """把 found 里的重复块归属改到快照 sid (须持 _store_lock, 紧跟同一事务的 commit 之后)。
+        读者可见的数组整代复制后一次换装 (不原地修改旧代); 指纹账本表里对应行的归属同步改掉, 重启后仍一致。"""
+        if not found:
+            return 0
+        st = self._state
+        doc_sid, doc_bidx, doc_len, doc_w = array(_I, st[3]), array(_I, st[4]), array(_H, st[5]), array("d", st[6])
+        try:
+            ord_ = st[1].index(sid)
+        except ValueError:
+            return 0
+        total = st[7]
+        for fp, doc, bidx, blen, w in found:
+            total += blen - doc_len[doc]
+            doc_sid[doc] = ord_
+            doc_bidx[doc] = bidx
+            doc_len[doc] = blen
+            doc_w[doc] = w
+            self._dedup_owner[fp] = (sid, doc)
+            conn.execute("UPDATE blockhash SET sid_ord=? WHERE h=? AND sid_ord=? AND doc=?",
+                         (ord_, fp, st[3][doc], doc))
+        self._state = (st[0], st[1], st[2], doc_sid, doc_bidx, doc_len, doc_w, total, st[8], st[9])
+        return len(found)
 
     def index_path(self, path) -> bool:
         """增量快路径: 已经知道一个新快照文件时直接把它追加进索引, 不枚举整个目录。
@@ -858,18 +1027,25 @@ class VaultIndex:
             dedup = _DedupSql(self._conn(), self._store_lock, seen=self._dedup_cache())
             # 只有一个新文件时不需要排演进链序: 去重账本里已经是此前全部已索引块的「首见」归属,
             # 结果与常规增量路径一致 (常规路径排链序是为了同批多个新文件之间分出首见)
-            self._index_one(p, staging, dedup=dedup, parent=_lineage_parent(p))
+            parent = _lineage_parent(p)
+            self._lineage_add([(sid, parent)])
+            on_dup, dups = self._dup_collector()
+            self._index_one(p, staging, dedup=dedup, parent=parent, on_dup=on_dup)
             if not staging["mtimes"]:        # 解析失败: 不计入指纹, 交给常规 rebuild 重试
+                self._lineage = None         # 链排名里已经并入这个快照: 作废, 下次从账本重建
                 return False
             fingerprint = self._fingerprint_with(sid, staging["mtimes"][sid])
-            self._commit_staging(staging, dedup.rows, fingerprint)
+            with self._store_lock:
+                self._commit_staging(staging, dedup.rows, fingerprint)
+                # 与全量重建对齐: 新快照在链走序里排在既有归属之前时, 重复块的归属迁过来 (同一把锁内)
+                self._settle_dups(self._conn(), sid, dedup.rows, dups)
             self._dir_stamp = _dir_mtime(self.vault / "snapshots")   # 这次目录改动是我们自己造成的
             self.stats["incr"] += 1
             self.counters["fast"] += 1
             self._rm_legacy_pkl()
             return True
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
-            self._dedup_seen = None
+            self._reset_write_cache()
             return False
         finally:
             self._rebuild_lock.release()
@@ -911,16 +1087,25 @@ class VaultIndex:
             parents_all[sid] = _lineage_parent(files[sid])
         conn = self._conn()
         dedup = _DedupSql(conn, self._store_lock, seen=self._dedup_cache())
-        for sid in chain_walk_order(sorted(files), parents_all):
-            if sid not in added_ids:
-                continue
-            self._index_one(files[sid], staging, dedup=dedup, parent=parents_all.get(sid))
+        new_order = [sid for sid in chain_walk_order(sorted(files), parents_all) if sid in added_ids]
+        self._lineage_add([(sid, parents_all.get(sid)) for sid in new_order])
+        settle, failed = [], False
+        for sid in new_order:
+            on_dup, dups = self._dup_collector()
+            ok = self._index_one(files[sid], staging, dedup=dedup, parent=parents_all.get(sid), on_dup=on_dup)
+            failed = failed or not ok
+            settle.append((sid, dups if ok else []))   # 没有重复块的文件也要登记归属 (后面的快照可能会重复它的块)
         ok_mtimes = dict(self._mtimes)
         ok_mtimes.update(staging["mtimes"])  # staging 只含成功索引的文件
         try:
             self._commit_staging(staging, dedup.rows, _fp_from(ok_mtimes))
         except sqlite3.OperationalError:
             return  # 他进程持锁: 旧完整代原样保留 (指纹未动), 下次 rebuild 自动重试
+        with self._store_lock:
+            for sid, dups in settle:
+                self._settle_dups(conn, sid, dedup.rows, dups)
+        if failed:
+            self._lineage = None   # 解析失败的快照并进了链排名却没进账本: 作废, 下次从账本重建
         self.stats["incr"] += 1
         self._last_rebuild = time.monotonic()
         self._rm_legacy_pkl()
@@ -950,7 +1135,7 @@ class VaultIndex:
                     return  # 运行期重建撞外部锁: 已有健康旧代, 保留 (指纹未动, 下次再试)
                 # 构造期撞外部锁: 派生索引换装到 :memory: 兜底, 构造不失败、库文件不动
                 self._fallback_memory_install(staging, hashes, fp_ok)
-        self._dedup_seen = None   # 全量重建后表内容整体换掉: 镜像作废, 按需重装
+        self._reset_write_cache()   # 全量重建后表内容整体换掉: 写侧缓存作废, 按需重装
         self.stats["full"] += 1
         self._last_rebuild = time.monotonic()
         self._rm_legacy_pkl()
