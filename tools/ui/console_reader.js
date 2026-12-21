@@ -173,6 +173,7 @@ async function loadDrawerMessages(reset,targetOffset){
           '<div class="msg-meta" id="dw-msg-meta">'+metaTxt+
             (dwMsgQuery?'（筛选「'+esc(dwMsgQuery)+'」）':'')+'</div>'+
         '</div>'+
+        (dwFocusBlock!==null?'<div class="ev-src-banner" role="status">已定位到证据来源块 #'+(dwFocusBlock+1)+((dwFocusEnd!=null&&dwFocusEnd>dwFocusBlock)?('–#'+(dwFocusEnd+1)):'')+' · 关闭抽屉后保留检索结果与勾选状态</div>':'')+
         (dwMsgItems.length?'<div class="msg-list" id="dw-msg-list">'+cardsHtml+'</div>'
           :'<div class="empty"><div>当前范围内没有匹配的消息块</div></div>')+
         '<div class="msg-more" id="dw-msg-more">'+

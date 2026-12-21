@@ -7,17 +7,30 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-> **A local-first asset vault for AI coding sessions** — snapshots you own, migration that's honest, a ledger you can audit, memory that cites its sources.
+> **Switch AI tools without re-solving problems you already fixed.** A local-first AI memory & context asset vault — snapshots you own, deep engineering evidence search, honest migration, auditable ledger, memory that cites its sources.
 
-Your AI coding sessions are your most valuable work asset — yet they're locked inside each agent's private format. Switch models, switch relays, switch tools, and the context resets to zero. Context Vault turns it into a **neutral asset on your own machine**. Agents come and go; the vault stays.
+Your AI coding sessions are your most valuable engineering asset — yet they're locked inside each agent's private format. Switch models, switch relays, switch tools, and you end up re-explaining the whole project and re-debugging the same issues. Context Vault turns history into a **reusable local asset on your own machine**. Agents come and go; the vault stays.
 
+| Scenario | What Context Vault does |
+|---|---|
+| **A. Switch AI coding tools** | Continue previous tasks across Claude Code, Codex, Antigravity, DeepSeek Harness, ZCode, and 18 bridged formats |
+| **B. Find a bug you solved weeks ago** | Use **Deep Search** (`cv evidence` / Web Console / MCP `vault_evidence`) to recover the error log, root cause, fix, and source snapshot |
+| **C. Hand off across multiple sessions** | Select evidence items and generate a budgeted Markdown handoff brief with optional regex redaction |
+
+- **Zero setup friction**: Ready-to-run Windows `.exe` (`17.68 MiB`, no Python needed) or pure Python 3.9+ stdlib (`44` modules, zero third-party deps).
+- **100% local & free**: No API keys, no cloud account, no telemetry. MIT licensed.
 - 79.7% of developers use two or more AI coding tools every week (Stack Overflow 2026) — context scattered across vendors.
 - Every migration tool on the market is a one-shot **porter**. None of them is an **asset vault** (persistent store, content addressing, lineage, ledger, audit trail).
-- Lock-in is not going to fix itself: vendors benefit from it.
 
-## 🖥️ Console Preview
+## 🖥️ Product Demo & Console Preview
 
 > Loopback-only `http://127.0.0.1:8791/` · Swiss International Style · Light / Dark / System · **Parallel SWR first-load (< 100ms)**
+
+- **Live interactive demo videos** (local H.264 MP4 deliverables generated from an isolated synthetic vault; not committed to Git to keep the repo lean):
+  - `context-vault-promo-30s.mp4` — 30-second overview (switch AI → deep search → evidence → handoff)
+  - `context-vault-demo-80s.mp4` — 80-second website walkthrough (end-to-end search, source jump, redacted handoff, CLI & 9-tool MCP)
+  - `context-vault-tutorial-3m.mp4` — 3-minute quickstart tutorial (install → first launch → sync → deep search → handoff → MCP)
+  - See [Product Demo & Website Preview](https://vault.nghqqa.cn/#demo) for screenshots and walkthrough notes, or run `python scripts/build_demo_videos.py` locally to regenerate all videos, posters, and `.srt` subtitles from synthetic data.
 
 <p>
   <img src="docs/assets/console-overview-dark.png" alt="Context Vault Overview and Quota Capsules (Dark Theme)" width="100%" />
@@ -47,7 +60,9 @@ Your AI coding sessions are your most valuable work asset — yet they're locked
 
 ## 🚀 Quick Start
 
-> **Windows ready-to-run tray app (no Python required, 17.6 MiB single binary)**: Download [ContextVault.exe (v0.18.0)](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe) ([Release notes & SHA256](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0)) and double-click to launch the resident Web Console (`127.0.0.1:8791`), **built-in zero-Python MCP server (`--mcp`)**, periodic sync, daily backups, and SHA-256 self-update checks.
+> **Windows ready-to-run tray app (no Python required, 17.68 MiB / 18.54 MB single binary)**: Download [ContextVault.exe (v0.18.0)](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe) (`SHA-256: b71bddcdc33360eb49f9e408743d4c7615ab44951a63365c5f9218f7b0287bc3`) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0). Double-click to launch the resident Web Console (`127.0.0.1:8791`), **built-in zero-Python MCP server (`--mcp`, 9 tools)**, periodic sync, daily backups, and SHA-256 self-update checks.
+>
+> **Python Wheel (not yet published to PyPI — local install only, 554.6 KiB)**: Download [context_vault-0.18.0-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/context_vault-0.18.0-py3-none-any.whl) (`SHA-256: 54ef69e7332793f78af9e66803a53e91a5d9cc6478a7aa6267d930697aa35c32`) and install locally with `pip install --no-deps ./context_vault-0.18.0-py3-none-any.whl`. Verify either download with `Get-FileHash <file> -Algorithm SHA256` against [SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/SHA256SUMS.txt).
 
 ## What's New in v0.18.0 — Find the fix, not just the conversation
 
@@ -120,13 +135,14 @@ Honesty first — this is the whole table, not a highlight reel:
 | Sub-agent transcripts · images | ❌ not yet | |
 | env / hooks / MCP config / permissions | ❌ stays with source | cannot and should not be moved |
 
-## 🧠 Memory backend — API at a glance
+## 🧠 Memory backend — API at a glance (9 MCP tools)
 
 | MCP tool | Purpose |
 |---|---|
+| `vault_evidence(query[, project, agent, since, limit, budget_tokens, include_memories, include_history, redact])` | message-level engineering evidence (error logs, root cause, fix, verification, and source snapshot blocks) |
 | `vault_remember(query[, kind, project, since, include_history])` | long-term memory with `#id` and snapshot/time provenance (superseded-chain aware) |
 | `vault_memorize(content[, kind, project, pinned, supersedes])` | persist a new decision, constraint, pitfall, or preference directly to `memory_items` (snapshots stay immutable) |
-| `vault_handoff([id, project, budget_tokens, include_memories])` | budgeted five-slot cross-tool handoff brief with active project memories |
+| `vault_handoff([id, query, project, agent, since, limit, budget_tokens, include_memories, redact])` | budgeted cross-tool handoff brief (`id` for single-snapshot 5-slot brief, or `query` for task-scoped handoff; mutually exclusive) |
 | `vault_context(query[, project, agent, since, no_decay, budget_tokens])` | relevant excerpts from history for the task at hand |
 | `vault_search(query[, project, agent, since, no_decay, budget_tokens])` | full-text search over all snapshots (hot index & cold scan equivalent) |
 | `vault_recent(limit)` | recent snapshots |

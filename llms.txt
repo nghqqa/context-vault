@@ -1,6 +1,6 @@
 # Context Vault
 
-> Local-first asset vault for AI coding sessions: immutable content-addressed snapshots, honest bidirectional Codex⇄Claude Code migration, native Antigravity `.db`/WAL reader, token ledger & real-time quota monitor, code-aware weighted BM25 + optional dense RRF retrieval with lineage folding (-87% index size, O(1) incremental dedup), temporal memory with manual CRUD/pinning and conflict superseding (stale-memory intrusion 0.0), budgeted five-slot handoff brief, MCP backend (with `budget_tokens`), AML Add/Search adapter (tenant isolation + `request_id`/409 idempotency + `Dockerfile.aml`), optional Ollama/LLM semantic refinement, and a reproducible 162-query ablation benchmark. Pure Python stdlib, zero dependencies, all data stays on the machine.
+> Local-first asset vault and AI engineering memory system (v0.18.0): switch AI tools without re-solving problems you already fixed. Immutable content-addressed snapshots, universal message-level evidence retrieval (`cv evidence` / Web Deep Search / MCP `vault_evidence`), task-scoped handoff briefs (`cv handoff --query` / `vault_handoff`), honest bidirectional migration (native 5 + bridged 18), cross-agent Skill asset library & audit, token ledger & real-time quota monitor, code-aware weighted BM25 + optional dense RRF retrieval with lineage folding (-87% index size, `INDEX_VER 7` incremental `term_tail`), temporal memory with conflict superseding (stale-memory intrusion 0.0), 9-tool MCP backend, AML Add/Search adapter (strict `user_id` isolation / `422` when missing, `request_id`/409 idempotency, `Dockerfile.aml`), optional Ollama/LLM semantic refinement, and reproducible local benchmarks. Pure Python 3.9+ stdlib (44 modules, zero third-party deps), all data stays on the machine.
 
 Rules for agents using this tool: never modify source session files (read-only); migration is dry-run by default — write to real session dirs only with explicit `--apply` after showing the user the diff; every memory cites its source snapshot — verify important decisions by re-reading the snapshot; the resident service on 127.0.0.1:8791 is an accelerator only, file-scan fallback returns identical results.
 
@@ -18,6 +18,7 @@ Rules for agents using this tool: never modify source session files (read-only);
 - `cv migrate <file> --target codex|claude|antigravity|dsh|markdown` / `cv import --agent <src> --target <tgt> [--valid-projects-only] [--group-by-project] [--no-skip-migrated] [--apply]` — single-session or full-harness batch migration with honest diff, Codex / ChatGPT Desktop project-preserving direct write (auto-detected `state_5.sqlite` + pre-write backup, or pure CLI fallback), grouped-by-project Markdown folders + `_INDEX.md`, same-origin & `migrations.jsonl` dedup, and per-item fault isolation (dry-run by default; `--apply` writes real dirs)
 - `cv skills list|inspect|migrate|remove|backups|rollback` — cross-agent `SKILL.md` inventory, unified-diff preview, bulk migration, auto-backed removal & verified rollback across ZCode / Claude Code / Codex / Antigravity / Cursor / DeepSeek Harness (Web Console enforces `connected_only=1` aligned with MCP connections)
 - `cv ingest <file> [--format X]` / `cv export-harness <sid> --to X` — bridged read/write via `session-migrate` (18 formats)
+- `cv evidence <query> [--project X] [--agent Y] [--since 30d] [--format text|markdown|json] [--redact]` / `cv handoff --query "..." [--budget-tokens 4000]` — universal message-level engineering evidence search & task-scoped cross-session handoff briefs (CLI, no resident server required)
 - `cv memory extract|search|list|dedup|compile-rules` — temporal memory (decisions/preferences/pitfalls/constraints; active-only by default, `--history` traces superseded chains, `--project`/`--since`/`--kind` filtering, `compile-rules` builds sentinel-protected `AGENTS.md`/`CLAUDE.md`/`.cursorrules`)
 - `cv semantic status|setup|refine|titles` — optional Ollama / OpenAI-compatible embeddings (`vault/ai_config.json`), LLM memory refinement & session title cleanup
 - `cv ledger sync [--recompute]` / `cv ledger quota [--window 5h|24h|7d|30d]` / `cv ledger export --format csv|markdown --window all` / `cv ledger stats` — local multi-client token ledger (including DeepSeek V4/Flash pricing), 5h cooldown ETA, real-time IDE/provider quotas & CSV/Markdown export
@@ -26,20 +27,22 @@ Rules for agents using this tool: never modify source session files (read-only);
 - `cv-aml --serve` — standalone AML Add/Search HTTP server (or `Dockerfile.aml` on `0.0.0.0:8000`)
 - `python benchmarks/run_bench.py` — reproducible 162-query ablation + noisy & streaming panels (CodingVault-Bench)
 
-## MCP tools
+## MCP tools (9)
 
+- `vault_evidence(query[, project, agent, since, limit, budget_tokens, include_memories, include_history, redact])` — message-level engineering evidence (error logs, root cause, fix, verification, and source snapshot blocks; refuses silent fallback on 401/403 auth errors)
 - `vault_remember(query[, limit, kind, project, since, include_history, budget_tokens])` — long-term memory with `#id` and snapshot/time provenance (pinned-first, active-only by default)
 - `vault_memorize(content[, kind, project, pinned, supersedes])` — persist a decision/constraint/pitfall/preference directly into `memory_items` (snapshots stay immutable)
-- `vault_handoff([id, project, budget_tokens, include_memories])` — budgeted five-slot handoff brief bundled with active project memories
+- `vault_handoff([id, query, project, agent, since, limit, budget_tokens, include_memories, redact])` — budgeted cross-tool handoff brief (`id` for 5-slot single-snapshot brief, `query` for task-scoped cross-session brief; mutually exclusive)
 - `vault_context(query[, limit, project, agent, since, no_decay, budget_tokens])` — relevant history excerpts for the current task (bounded decay by default, `no_decay=true` to disable)
 - `vault_search(query[, limit, project, agent, since, no_decay, budget_tokens])` — full-text search over all snapshots (bounded decay + `no_decay`)
 - `vault_recent(limit)` / `vault_snapshot(id)` / `vault_stats()`
 
 ## Docs
 
-- [User Manual (ZH)](https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md): Full Chinese manual — 17.8 MiB Windows `.exe` zero-Python guide, 3-minute onboarding, DeepSeek Harness, Web Console Settings & Ops, MCP, Skills, Ledger, AML, Semantic layer, FAQ
-- [User Guide (EN)](https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md): Concise English user guide — Windows `.exe` (`--mcp`), CLI quick start, Web Console, playbooks & env vars
+- [User Manual (ZH)](https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md): Full Chinese manual — 17.68 MiB Windows `.exe` zero-Python guide, local `.whl` install, 3-minute onboarding, DeepSeek Harness, Web Console Deep Search & Ops, MCP (9 tools), Skills, Ledger, AML, Semantic layer, FAQ
+- [User Guide (EN)](https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md): Concise English user guide — Windows `.exe` (`--mcp`), local `.whl` install, Normal vs Deep Search map, CLI quick start, Web Console, playbooks & env vars
 - [Snapshot format spec v0.1](https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md): vendor-neutral envelope, block types, what migrates and what cannot
-- [README](https://github.com/nghqqa/context-vault/blob/main/README.md): fidelity table ("what survives"), comparison with porters/memory layers, dependency boundary
-- [BENCHMARK](https://github.com/nghqqa/context-vault/blob/main/docs/BENCHMARK.md): CodingVault-Bench — 162 gold queries, 5 dimensions + noisy/streaming panels (`Ours` Recall@1 0.9298, Recall@5 1.0; 292 unit tests in CI, 27 pure-stdlib modules)
-- [Releases](https://github.com/nghqqa/context-vault/releases): verification receipts (tests, real-machine checks)
+- [README](https://github.com/nghqqa/context-vault/blob/main/README.md): product scenarios, fidelity table ("what survives"), comparison with porters/memory layers, dependency boundary
+- [BENCHMARK](https://github.com/nghqqa/context-vault/blob/main/docs/BENCHMARK.md): CodingVault-Bench — 162 gold queries, 5 dimensions + noisy/streaming panels (`Ours` Recall@1 0.9298, Recall@5 1.0)
+- [Release Notes v0.18.0](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.18.0.md): v0.18.0 release notes (576 passed tests, 44 pure-stdlib modules, local synthetic proxy benchmarks — not official AML/CAMBench scores)
+- [Releases](https://github.com/nghqqa/context-vault/releases): downloads (`ContextVault.exe` 17.68 MiB, `.whl` 554.6 KiB, `SHA256SUMS.txt`) and verification receipts

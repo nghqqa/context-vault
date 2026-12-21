@@ -60,14 +60,14 @@ async function loadOv(){
           '<button type="button" class="btn xs" onclick="dismissOnboard()">暂不提示</button></span></div>'+
           '<div class="onboard-steps">'+
           '<div class="onboard-step"><div class="os-t">① 同步本机全部会话</div>'+
-          '<div class="os-d">只读扫描 Claude Code / Codex / ZCode / Antigravity / DeepSeek Harness 历史会话与跨会话记忆。</div>'+
+          '<div class="os-d">只读扫描 Claude Code / Codex / ZCode / Antigravity / DeepSeek Harness 历史会话，不修改源文件，无需 API Key。</div>'+
           '<button class="btn sm primary" onclick="syncVaultNow()">立即同步入库</button></div>'+
-          '<div class="onboard-step"><div class="os-t">② 接入 AI 客户端 MCP</div>'+
-          '<div class="os-d">让你的 AI 编程工具在任意新对话里直接检索本机历史决策与踩坑记录。</div>'+
+          '<div class="onboard-step"><div class="os-t">② 深度检索与交接经验</div>'+
+          '<div class="os-d">进入「快照资产 → 深度检索」，按报错或根因找回历史方案并一键打包交给另一个 AI。</div>'+
+          '<button class="btn sm" onclick="setTab(\'snap\');setSnapSearchMode(\'deep\')">试试深度检索 →</button></div>'+
+          '<div class="onboard-step"><div class="os-t">③ 接入 MCP 或同步账本</div>'+
+          '<div class="os-d">让 AI 客户端自动检索历史（9 工具 MCP），或离线统计 5h 滚动额度与缓存命中率。</div>'+
           '<button class="btn sm" onclick="setTab(\'ops\')">选择接入 MCP →</button></div>'+
-          '<div class="onboard-step"><div class="os-t">③ 同步多端 Token 账本</div>'+
-          '<div class="os-d">离线统计 5h 滚动额度、冷却倒计时、缓存命中率与可选本地 Ollama 语义增强。</div>'+
-          '<button class="btn sm" onclick="opsLedgerSync(true)">同步账本并查看 →</button></div>'+
           '</div></div>';
       }else{ob.hidden=true;ob.innerHTML="";}
     }

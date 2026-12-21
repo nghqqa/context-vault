@@ -133,14 +133,32 @@ function clearEvidenceSearch(){
   evQuery="";evData=null;evSelected=new Set();evExpandedAll=false;
   renderEvidenceIdle();
 }
+function applyEvidenceExample(q){
+  const qEl=$("#snap-q");
+  if(qEl)qEl.value=String(q||"");
+  if(!evMode){setSnapSearchMode("deep");return;}
+  runEvidenceSearch();
+}
+function switchToNormalSearchKeepQuery(){
+  setSnapSearchMode("normal");
+}
 function renderEvidenceIdle(){
   const meta=$("#snap-meta"),list=$("#snap-list");
   if(meta)meta.textContent="深度证据检索 · 返回带来源定位的原始对话片段";
   if(!list)return;
   list.innerHTML=
     '<div class="ev-idle card">'+
-      '<div class="ev-idle-t">输入报错信息、文件名、决策关键词或问题描述，按回车开始深度检索</div>'+
-      '<div class="ev-idle-d">将跨历史会话召回带消息序号、项目与来源标记的原文片段，支持勾选复制、导出 Markdown 与生成任务交接包。</div>'+
+      '<div class="ev-idle-t">找回报错、根因与修复过程，而不只是找到哪段对话</div>'+
+      '<div class="ev-idle-d">输入报错信息、文件名、决策关键词或问题描述，按回车开始深度检索。</div>'+
+      '<div class="ev-diff-grid">'+
+        '<div class="ev-diff-box"><b>普通搜索</b><span>按关键词列出匹配的会话，适合快速找回某段聊天</span></div>'+
+        '<div class="ev-diff-box deep"><b>深度检索</b><span>跨会话提取消息级证据（报错 / 根因 / 修复 / 验证），可溯源并打包交接给另一个 AI</span></div>'+
+      '</div>'+
+      '<div class="ev-ex-row"><span class="ev-ex-lbl">示例检索：</span>'+
+        '<button type="button" class="pill-btn" onclick="applyEvidenceExample(\'SQLite 并发写入锁冲突\')">SQLite 并发写入锁冲突</button>'+
+        '<button type="button" class="pill-btn" onclick="applyEvidenceExample(\'WinError 32\')">WinError 32</button>'+
+        '<button type="button" class="pill-btn" onclick="applyEvidenceExample(\'回调幂等性\')">回调幂等性</button>'+
+      '</div>'+
     '</div>';
 }
 
@@ -223,8 +241,11 @@ function renderEvidenceResults(d){
   if(!items.length){
     list.innerHTML=
       '<div class="empty">'+WARN+
-      '<div>未找到与「'+esc(q)+'」相关的证据片段 — 可放宽项目/时间筛选或开启「含记忆」重试</div>'+
-      '<button type="button" class="btn sm" onclick="clearEvidenceSearch()">清空筛选条件</button></div>';
+      '<div>未找到与「'+esc(q)+'」相关的证据片段 — 可放宽项目/时间筛选、开启「含记忆」，或切回普通搜索扩大范围</div>'+
+      '<div class="ev-empty-acts">'+
+        '<button type="button" class="btn sm" onclick="switchToNormalSearchKeepQuery()">切到普通搜索试试</button>'+
+        '<button type="button" class="btn sm" onclick="clearEvidenceSearch()">清空筛选条件</button>'+
+      '</div></div>';
     return;
   }
   const summaryHtml=
@@ -325,10 +346,14 @@ function toggleEvidenceAllFolds(){
 function viewEvidenceSource(id){
   const it=_evFind(id);
   if(!it||!it.snapshot_id){toast("该条证据未关联快照",1);return;}
+  const bs=it.block_start!=null?Number(it.block_start):0;
+  const be=it.block_end!=null?Number(it.block_end):bs;
+  const rng=be>bs?("#"+(bs+1)+"–#"+(be+1)):("#"+(bs+1));
+  toast("已定位到来源块 "+rng+" · 关闭抽屉后保留检索与勾选");
   snapDetail(it.snapshot_id,it.timestamp||"",{
     view:"msg",
-    focusBlock:it.block_start!=null?Number(it.block_start):0,
-    focusEnd:it.block_end!=null?Number(it.block_end):(it.block_start!=null?Number(it.block_start):0),
+    focusBlock:bs,
+    focusEnd:be,
     focusQuery:evQuery||""
   });
 }
