@@ -917,7 +917,22 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _force_utf8_stdio():
+    """在英文 Windows (CP1252) / 中文 Windows (GBK) 等窄字符集控制台下, 避免中文日志与报错崩溃或转义。"""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        reconfigure = getattr(stream, "reconfigure", None)
+        if not callable(reconfigure):
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass  # 流已被接管 / 已关闭 / 不支持重配置: 保底原样
+
+
 def main(argv=None):
+    _force_utf8_stdio()
     ap = _build_arg_parser()
     args = ap.parse_args(argv)
     if not args.serve:

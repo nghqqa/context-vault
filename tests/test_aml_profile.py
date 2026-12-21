@@ -343,3 +343,49 @@ def test_profile_rejects_invalid_retrieval_settings(tmp_path, mutate, needle):
     with pytest.raises(ValueError) as e:
         load_profile(path)
     assert needle in str(e.value)
+
+
+# ================================================================ 窄字符集控制台兼容 (英文 Windows CP1252)
+
+def test_force_utf8_stdio_handles_missing_and_non_reconfigurable_streams(monkeypatch):
+    import aml_adapter
+
+    class PlainStream:
+        pass
+
+    class FailingStream:
+        def reconfigure(self, **_kw):
+            raise ValueError("I/O operation on closed file")
+
+    monkeypatch.setattr(sys, "stdin", None)
+    monkeypatch.setattr(sys, "stdout", PlainStream())
+    monkeypatch.setattr(sys, "stderr", FailingStream())
+    aml_adapter._force_utf8_stdio()  # 不得抛出任何异常
+
+
+def test_real_process_handles_cp1252_stdio_without_crash_or_escape(tmp_path):
+    cp1252_env = {**CLEAN_ENV, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+    # 1. 拒绝启动时的中文 stderr 必须为真 UTF-8 而非 \uXXXX 转义
+    real = tmp_path / "daily"
+    real.mkdir()
+    (real / "vault.db").write_bytes(b"marker")
+    proc_err = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "aml_adapter.py"), "--serve", "--vault", str(real), "--port", "0"],
+        cwd=str(ROOT), env=cp1252_env, capture_output=True, text=True, timeout=30,
+        encoding="utf-8", errors="replace",
+    )
+    assert proc_err.returncode == 2
+    assert "真实 Vault" in proc_err.stderr
+    assert "\\u771f\\u5b9e" not in proc_err.stderr
+
+    # 2. 按配置档启动时打印中文报告不得触发 UnicodeEncodeError
+    proc, port, lines = _start_with_profile(PROFILE_DIR / "local.json", tmp_path / "work", cp1252_env)
+    try:
+        assert any("dense: 关闭" in line for line in lines), lines
+        assert _call(port, "GET", "/health")[0] == 200
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
