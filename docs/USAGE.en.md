@@ -111,7 +111,7 @@ cv ledger limit --list               # optional custom quota caps in vault/accou
 ```
 
 ### AML Add/Search Contract & Docker
-Context Vault implements the AML **synchronous Add / Search contract** ([official API guide](https://agentmemoryleaderboard.ai/api-guide), verified 2026-12-20; rules baseline: Cycle 2 — re-check once Cycle 3 rules are published). One protocol implementation (`tools/aml_protocol.py`) serves every entry point: `request_id` / `messages` / `user_id` / `session_id` are required on Add (`200 {"success": true, ...}` with all three IDs echoed byte for byte only after the write is searchable); same `request_id` + same payload replays idempotently across restarts while a different payload returns `409`; Search returns `{"data": [{"id", "content", "score", "created_at"}]}` ranked by relevance within `top_k` (empty -> `{"data": []}`). `user_id` is the only retrieval boundary (per-tenant vault / index / memory; missing -> `422`, so AML traffic never touches your personal vault). Auth accepts `Token` / `Bearer` / `X-Api-Key`; `GET /health` is public.
+Context Vault implements the AML **synchronous Add / Search contract** ([official API guide](https://agentmemoryleaderboard.ai/api-guide), verified 2026-12-20; rules baseline: Cycle 2 — re-check once Cycle 3 rules are published). One protocol implementation (`tools/aml_protocol.py`) serves every entry point: `request_id` / `messages` / `user_id` / `session_id` are required on Add (`200 {"success": true, ...}` with all three IDs echoed byte for byte only after the write is searchable); same `request_id` + same payload replays idempotently across restarts while a different payload returns `409`; Search returns `{"data": [{"id", "content", "score", "created_at"}]}` ranked by relevance within `top_k` (empty -> `{"data": []}`). By default, Search uses the **message-level evidence path** (`strategy="evidence"`): full matched messages with turn-local neighbor assembly, line-boundary truncation keeping log tails, and token budgets (unofficial optional request fields: `strategy` in `evidence` / `message` / `legacy`, `budget_tokens`; unofficial `metadata` on items). `user_id` is the only retrieval boundary (per-tenant vault / index / memory; missing -> `422`, so AML traffic never touches your personal vault). Auth accepts `Token` / `Bearer` / `X-Api-Key`; `GET /health` is public. See [docs/aml/evidence-engine.md](aml/evidence-engine.md) and [competition/aml/README.md](../competition/aml/README.md).
 ```bash
 cv-aml --serve --vault ./aml-vault --port 8792          # token from CV_AML_TOKEN or --token
 python competition/aml/deployment/smoke_check.py --url http://127.0.0.1:8792   # official-style pre-submit check
@@ -150,10 +150,17 @@ cv doctor                            # inspect Python, local agent dirs, DSH Zst
 
 | Variable | Purpose |
 |---|---|
-| `CV_VAULT` | Default vault directory path |
+| `CV_VAULT_SVC` | Explicitly override resident console URL (defaults to `vault/serve.json`; CLI selects vault with `--vault <dir>`) |
 | `CV_SERVE_TOKEN` | Enable auth token for `cv serve` & Web Console |
 | `CV_REDACT_SECRETS=1` | Automatically redact API keys / tokens / PEM blocks on export |
-| `CV_EMBEDDINGS_URL` / `CV_EMBEDDINGS_MODEL` | Optional OpenAI-compatible embeddings endpoint for hybrid reranking |
+| `CV_EMBEDDINGS_URL` / `CV_EMBEDDINGS_MODEL` | Optional OpenAI-compatible embeddings endpoint for hybrid reranking (AML Search only uses it with `strategy=legacy`; default `evidence` is pure lexical) |
+| `CV_AML_TOKEN` | Auth token for standalone `cv-aml` (`Authorization: Token`/`Bearer` or `X-Api-Key`) |
+| `CV_AML_MAX_BODY_MB` | AML request body limit in MiB (default `64`, range `1–1024`, returns `413`) |
+| `CV_AML_MAX_TENANTS` | LRU cache limit for tenant adapters (default `64`) |
+| `CV_AML_LOG_LEVEL` | AML service log level (default `INFO`; hashes tenant IDs only) |
+| `CV_AML_WORKDIR` | Working directory for profile-declared isolated AML vaults |
+| `CV_AML_STRATEGY` | Default AML Search strategy: `evidence` (default), `message`, or `legacy` |
+| `CV_AML_EVIDENCE_<PARAM>` | Evidence engine overrides (e.g. `TOTAL_BUDGET=2048`, `ITEM_BUDGET`, `CONTEXT_BUDGET`, `MEMORY`, `GOVERN`, `ABSTAIN`, `INDEX_TEXT`) |
 | `CV_LLM_URL` / `CV_LLM_MODEL` | Optional OpenAI-compatible LLM endpoint for memory refinement & titles |
 | `CV_PLAN_TOKEN` | Optional Coding Plan token for live remote quota bars |
 | `CV_DECAY_FLOOR` | Optional floor for search decay (`0.65` default; identifiers auto-lift to `0.80`) |

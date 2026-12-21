@@ -135,7 +135,10 @@ def test_authoring_scripts_reproduce_the_committed_task_files(tmp_path, monkeypa
     files = sorted(p.relative_to(committed) for p in committed.rglob("*.json"))
     assert len(files) == 48       # 8 个 repo.json + 40 个任务
     for rel in files:
-        assert filecmp.cmp(committed / rel, out / rel, shallow=False), f"{rel} 与编写脚本的输出不一致"
+        # 兼容 Windows core.autocrlf=true 检出产生的 CRLF 行尾差异 (Git 索引内仍为 LF)
+        got = (committed / rel).read_bytes().replace(b"\r\n", b"\n")
+        exp = (out / rel).read_bytes().replace(b"\r\n", b"\n")
+        assert got == exp, f"{rel} 与编写脚本的输出不一致"
 
 
 def test_v1_corpus_output_is_unchanged_by_the_v2_hooks(tmp_path):
