@@ -98,7 +98,8 @@ def run_experiment(name: str, argv: list, out_root: Path) -> dict:
         t0 = time.perf_counter()
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            code = run_bench.main([*argv, "--results-dir", str(out), "--primary",
+            extra = ["--ledger-dir", str(RESULTS)]   # 正式评估的 holdout 账本登记在 results/ 下的规范位置
+            code = run_bench.main([*argv, "--results-dir", str(out), *extra, "--primary",
                                    "cv-ev-budget" if "cv-ev-budget" in argv else argv[argv.index("--variants") + 1]])
         if code != 0:
             raise RuntimeError(f"{name}: run_bench 退出码 {code}\n{buf.getvalue()[-2000:]}")

@@ -1085,10 +1085,14 @@ def main(argv=None) -> int:
                     help="v1 = 第一阶段冻结语料 (默认); v2 = 第二阶段高难任务; scale = 规模压力套件 (与 --scale-size 搭配)")
     ap.add_argument("--scale-size", type=int, default=10, help="规模套件每个单元的历史会话数 (10 / 50 / 100 / 500)")
     ap.add_argument("--results-dir", default=str(RESULTS), help=argparse.SUPPRESS)
+    ap.add_argument("--ledger-dir", default=None,
+                    help=argparse.SUPPRESS)  # holdout 账本目录 (缺省与 --results-dir 同目录)
     args = ap.parse_args(argv)
     res = run(args)
-    # holdout 账本永远登记在 results/ 下的规范位置, 与 --results-dir 无关 (否则换一个输出目录就绕过了累计计数)
-    ledger = HOLDOUT_LEDGER.parent / ("holdout_runs_v2.jsonl" if args.suite == "v2" else HOLDOUT_LEDGER.name)
+    # holdout 账本: 缺省与结果同目录 (自测 / 冒烟因此只写自己的临时目录); 正式评估由编排器用 --ledger-dir 指到
+    # results/ 下的规范位置, 换一个输出目录不会绕过累计计数
+    ledger = Path(args.ledger_dir or args.results_dir) / (
+        "holdout_runs_v2.jsonl" if args.suite == "v2" else HOLDOUT_LEDGER.name)
     prior = ledger_holdout(res, ledger)
     name = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{args.tag}" if args.tag else "")
     out_dir = Path(args.results_dir) / name
