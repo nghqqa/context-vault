@@ -26,10 +26,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
 import sys
+import uuid
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -48,6 +50,7 @@ from validate_scenarios import (  # noqa: E402
 )
 
 GENERATOR_VERSION = "aml-proxy-corpus/1"
+CORPUS_SCHEMA_VERSION = 1
 FIXTURES = HERE / "fixtures"            # 默认单元 (Relevant + 指派档位 Noisy)
 FIXTURES_ALL = HERE / "fixtures_all"    # 全部四档 Noisy (噪声曲线用, 建议只在 dev 上评估)
 BASE_TS = 1735689600000          # 2025-01-01T00:00:00Z, 缺 started_ts 时的基准时间
@@ -266,6 +269,60 @@ def build_unit(task: dict, repo: dict, level: int, split: str, default_level: in
 
 # ================================================================ 主流程
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """同目录临时文件 + os.replace 原子写入 (避免构建中断留下半截文件)。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    atomic_write_bytes(path, text.encode("utf-8"))
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def source_fingerprint(repos_dir: Path | None) -> str:
+    """计算原始场景源文件的确定性指纹 (规范化 CRLF → LF, 忽略 __pycache__ 与非 JSON)。"""
+    if repos_dir is None:
+        return ""
+    base = Path(repos_dir)
+    if not base.is_dir():
+        return ""
+    h = hashlib.sha256()
+    files = []
+    for repo_dir in iter_repos(base):
+        for p in sorted(repo_dir.glob("*.json")):
+            if p.is_file():
+                files.append(p)
+    files.sort(key=lambda p: p.relative_to(base).as_posix())
+    for p in files:
+        rel = p.relative_to(base).as_posix().encode("utf-8")
+        data = p.read_bytes().replace(b"\r\n", b"\n")
+        h.update(rel + b"\0" + str(len(data)).encode("ascii") + b"\0" + data + b"\n")
+    return h.hexdigest()
+
+
 def build(seed: int = 20261220, all_noise_levels: bool = False, holdout_repos: int = 8,
           policy: str = "official", out_dir: Path = FIXTURES, quiet: bool = False,
           repos_dir: Path | None = None, preloaded: list | None = None,
@@ -324,14 +381,11 @@ def build(seed: int = 20261220, all_noise_levels: bool = False, holdout_repos: i
 
     out_dir.mkdir(parents=True, exist_ok=True)
     corpus_path, labels_path = out_dir / "corpus.jsonl", out_dir / "labels.jsonl"
-    with open(corpus_path, "w", encoding="utf-8", newline="\n") as fh:
-        for row in corpus_rows:
-            fh.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
-    with open(labels_path, "w", encoding="utf-8", newline="\n") as fh:
-        for row in label_rows:
-            fh.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
-    corpus_fp = hashlib.sha256(corpus_path.read_bytes()).hexdigest()
-    labels_fp = hashlib.sha256(labels_path.read_bytes()).hexdigest()
+    corpus_bytes = "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in corpus_rows).encode("utf-8")
+    labels_bytes = "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in label_rows).encode("utf-8")
+    corpus_fp = hashlib.sha256(corpus_bytes).hexdigest()
+    labels_fp = hashlib.sha256(labels_bytes).hexdigest()
+    src_fp = source_fingerprint(repos_dir)
 
     def dist(field, rows):
         return dict(sorted(Counter(str(r[field]) for r in rows).items()))
@@ -339,9 +393,11 @@ def build(seed: int = 20261220, all_noise_levels: bool = False, holdout_repos: i
     tasks_by_split = Counter(split_of[t["repo"]["repo_id"]] for t in flat)
     manifest = {
         "generator": GENERATOR_VERSION,
+        "corpus_schema_version": CORPUS_SCHEMA_VERSION,
         "seed": seed,
         "all_noise_levels": all_noise_levels,
         "chunk_policy": policy,
+        "source_fingerprint": src_fp,
         "fingerprints": {"corpus_sha256": corpus_fp, "labels_sha256": labels_fp},
         "repos": len(repos),
         "tasks": len(flat),
@@ -364,8 +420,10 @@ def build(seed: int = 20261220, all_noise_levels: bool = False, holdout_repos: i
         "no_gold_units": sum(1 for r in label_rows if not r["gold"]),
         "multi_evidence_units": sum(1 for r in label_rows if len(r["gold"]) >= 2),
     }
-    with open(out_dir / "manifest.json", "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n")
+    # 原子替换: 先写 corpus / labels, 最后替换 manifest.json; 中断后校验必能识别不一致
+    atomic_write_bytes(corpus_path, corpus_bytes)
+    atomic_write_bytes(labels_path, labels_bytes)
+    atomic_write_text(out_dir / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1) + "\n")
     if not quiet:
         print(json.dumps({k: manifest[k] for k in ("units", "units_by_split", "units_by_noise_level", "default_units",
                                                     "messages_total", "words_per_unit", "requests_per_unit")},

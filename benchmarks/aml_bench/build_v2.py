@@ -32,12 +32,23 @@ import validate_scenarios as V  # noqa: E402
 import validate_v2 as V2  # noqa: E402
 from textutil import norm_key  # noqa: E402
 
+GENERATOR_V2_VERSION = "aml-proxy-corpus/2 (V2 hard tasks)"
+GENERATOR_SCALE_VERSION = "aml-proxy-scale/1"
 SCENARIOS_V2 = V2.SCENARIOS_V2
 FIXTURES_V2 = HERE / "fixtures_v2"
 FIXTURES_SCALE = HERE / "fixtures_scale"
 SCALE_SIZES = (10, 50, 100, 500)
 SCALE_NEEDLES = 8
 V2_SEED = 20261221
+
+
+def scale_source_fingerprint() -> str:
+    """规模套件同时使用 V2 针与 V1 背景池, 指纹合并两侧场景源。"""
+    h = hashlib.sha256()
+    h.update(build_corpus.source_fingerprint(SCENARIOS_V2).encode("ascii"))
+    h.update(b"|")
+    h.update(build_corpus.source_fingerprint(HERE / "scenarios" / "repos").encode("ascii"))
+    return h.hexdigest()
 # dev / holdout 按仓库划分, 人工指定而不是按种子抽取, 目的: dev 覆盖全部 15 个困难族 (调参用),
 # holdout 取中英文各一个仓库、共 10 个任务 20 个单元, 只在最终配置确定后跑一次。两边的仓库没有任何交集。
 V2_SPLIT = {
@@ -67,7 +78,8 @@ def build_v2(seed: int = V2_SEED, all_noise_levels: bool = False, policy: str = 
                                   quiet=True, repos_dir=SCENARIOS_V2, preloaded=loaded, split_map=V2_SPLIT)
     labels = [json.loads(l) for l in (out_dir / "labels.jsonl").read_text(encoding="utf-8").splitlines() if l]
     manifest = dict(manifest)
-    manifest["generator"] = "aml-proxy-corpus/2 (V2 hard tasks)"
+    manifest["generator"] = GENERATOR_V2_VERSION
+    manifest["corpus_schema_version"] = build_corpus.CORPUS_SCHEMA_VERSION
     manifest["suite"] = "v2"
     manifest["holdout_repos_n"] = len(V2_HOLDOUT_REPOS)
     by_split = {}
@@ -78,8 +90,7 @@ def build_v2(seed: int = V2_SEED, all_noise_levels: bool = False, policy: str = 
                           "no_answer_types": dict(Counter(r.get("no_answer_type") for r in rows if r.get("no_answer_type"))),
                           "languages": dict(Counter(r["language"] for r in rows))}
     manifest["by_split_detail"] = by_split
-    with open(out_dir / "manifest.json", "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n")
+    build_corpus.atomic_write_text(out_dir / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1) + "\n")
     if not quiet:
         print(json.dumps({k: manifest[k] for k in ("units", "units_by_split", "default_units", "words_per_unit",
                                                    "holdout_repos")}, ensure_ascii=False, indent=1))
@@ -207,10 +218,25 @@ def build_scale(seed: int = V2_SEED, sizes=SCALE_SIZES, needles: int = SCALE_NEE
     # 同名会话 (s1 / d1 …) 太多: 统一改成带序号的唯一会话号, 避免不同任务的会话在标签里撞名
     for i, s in enumerate(pool):
         s["session_id"] = f"b{i:05d}"
-    manifest = {"generator": "aml-proxy-scale/1", "suite": "scale", "seed": seed, "chunk_policy": policy,
+    src_fp = scale_source_fingerprint()
+    manifest = {"generator": GENERATOR_SCALE_VERSION, "corpus_schema_version": build_corpus.CORPUS_SCHEMA_VERSION,
+                "suite": "scale", "seed": seed, "chunk_policy": policy, "source_fingerprint": src_fp,
                 "sizes": list(sizes), "needles": [{"repo": r["repo_id"], "task": t["task_slug"], "family": t["family"]}
                                                   for r, t in picked],
                 "pool_sessions": len(pool), "units": {}}
+    # 合并顶层 manifest 中其它规模档位的信息, 避免重建单个 size 抹掉其它档位记录
+    top_manifest_path = out_dir / "manifest.json"
+    existing_units = {}
+    if top_manifest_path.is_file():
+        try:
+            old_top = json.loads(top_manifest_path.read_text(encoding="utf-8"))
+            if (isinstance(old_top, dict) and old_top.get("seed") == seed
+                    and old_top.get("chunk_policy") == policy
+                    and old_top.get("source_fingerprint") == src_fp):
+                existing_units = dict(old_top.get("units") or {})
+        except (OSError, ValueError):
+            existing_units = {}
+    manifest["units"] = existing_units
     for n in sizes:
         rows_c, rows_l = [], []
         for repo, task in picked:
@@ -219,23 +245,34 @@ def build_scale(seed: int = V2_SEED, sizes=SCALE_SIZES, needles: int = SCALE_NEE
             rows_l.append(l)
         d = out_dir / f"sessions_{n}"
         d.mkdir(parents=True, exist_ok=True)
-        with open(d / "corpus.jsonl", "w", encoding="utf-8", newline="\n") as fh:
-            for row in rows_c:
-                fh.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
-        with open(d / "labels.jsonl", "w", encoding="utf-8", newline="\n") as fh:
-            for row in rows_l:
-                fh.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+        corpus_bytes = "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in rows_c).encode("utf-8")
+        labels_bytes = "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in rows_l).encode("utf-8")
+        fps = {
+            "corpus_sha256": hashlib.sha256(corpus_bytes).hexdigest(),
+            "labels_sha256": hashlib.sha256(labels_bytes).hexdigest(),
+        }
         info = {"units": len(rows_l), "sessions": n,
                 "requests_per_unit_mean": round(sum(r["n_requests"] for r in rows_l) / max(len(rows_l), 1), 1),
                 "words_per_unit_mean": round(sum(r["words"] for r in rows_l) / max(len(rows_l), 1), 1),
                 "messages_per_unit_mean": round(sum(r["n_messages"] for r in rows_l) / max(len(rows_l), 1), 1),
                 "families": [r["family"] for r in rows_l]}
-        with open(d / "manifest.json", "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps({"generator": manifest["generator"], "seed": seed, "suite": "scale", **info},
-                                ensure_ascii=False, indent=1) + "\n")
+        size_manifest = {
+            "generator": GENERATOR_SCALE_VERSION,
+            "corpus_schema_version": build_corpus.CORPUS_SCHEMA_VERSION,
+            "seed": seed,
+            "suite": "scale",
+            "chunk_policy": policy,
+            "source_fingerprint": src_fp,
+            "needles": len(picked),
+            "fingerprints": fps,
+            **info,
+        }
+        build_corpus.atomic_write_bytes(d / "corpus.jsonl", corpus_bytes)
+        build_corpus.atomic_write_bytes(d / "labels.jsonl", labels_bytes)
+        build_corpus.atomic_write_text(d / "manifest.json", json.dumps(size_manifest, ensure_ascii=False, indent=1) + "\n")
         manifest["units"][str(n)] = info
-    with open(out_dir / "manifest.json", "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n")
+    manifest["sizes"] = sorted({int(k) for k in manifest["units"]})
+    build_corpus.atomic_write_text(top_manifest_path, json.dumps(manifest, ensure_ascii=False, indent=1) + "\n")
     if not quiet:
         print(json.dumps(manifest["units"], ensure_ascii=False, indent=1))
     return manifest
@@ -245,6 +282,9 @@ def load_scale(out_dir: Path = FIXTURES_SCALE, n: int = 10) -> tuple:
     d = out_dir / f"sessions_{n}"
     corpus = [json.loads(l) for l in (d / "corpus.jsonl").read_text(encoding="utf-8").splitlines() if l]
     labels = [json.loads(l) for l in (d / "labels.jsonl").read_text(encoding="utf-8").splitlines() if l]
+    per_size_manifest = d / "manifest.json"
+    if per_size_manifest.is_file():
+        return corpus, labels, json.loads(per_size_manifest.read_text(encoding="utf-8"))
     return corpus, labels, json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
 
 

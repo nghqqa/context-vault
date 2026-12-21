@@ -527,7 +527,7 @@ def run(args) -> dict:
     for key in CV_ENV_KEYS:   # E 之外不得有任何外部端点 / 引擎开关渗入
         os.environ.pop(key, None)
     os.environ.setdefault("CV_AML_LOG_LEVEL", "WARNING")
-    corpus, labels, manifest = ensure_fixtures(args)
+    corpus, labels, manifest, cache_info = ensure_fixtures(args)
     units_all = list(zip(corpus, labels))
     if args.split != "all":
         units_all = [u for u in units_all if u[1]["split"] == args.split]
@@ -617,7 +617,7 @@ def run(args) -> dict:
     if args.diagnostics:
         import diagnostics
         diag = diagnostics.run_all(units_all, rows_all)
-    meta = run_meta(args, manifest, len(units_all))
+    meta = run_meta(args, manifest, len(units_all), cache_info=cache_info)
     return {"meta": meta, "summary": summary, "performance": perf, "attribution_parity": parity,
             "not_run": not_run, "failures": failures, "primary": primary, "diagnostics": diag, "rows": rows_all,
             "abstain_curve": abstain_curve(rows_all),
@@ -629,32 +629,129 @@ def aml_adapter_safe_tenant(user_id: str) -> str:
     return aml_adapter._safe_tenant_id(user_id)
 
 
+def _validate_fixture_cache(out_dir: Path, expected: dict) -> list[str]:
+    """校验缓存语料与当前请求参数/源文件是否完全一致; 返回不匹配原因列表 (空 = 命中)。"""
+    manifest_path = out_dir / "manifest.json"
+    if not manifest_path.is_file():
+        return ["manifest_missing"]
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["manifest_corrupt"]
+    if not isinstance(manifest, dict):
+        return ["manifest_corrupt"]
+    reasons: list[str] = []
+    for fname in ("corpus.jsonl", "labels.jsonl"):
+        p = out_dir / fname
+        if not p.is_file() or p.stat().st_size == 0:
+            reasons.append(f"missing_file:{fname}")
+    for key, exp_val in expected.items():
+        if exp_val is None or exp_val == "":
+            continue
+        act_val = manifest.get(key)
+        if act_val != exp_val:
+            reasons.append(f"{key}:{act_val!r}!={exp_val!r}")
+    fps = manifest.get("fingerprints")
+    if not isinstance(fps, dict):
+        reasons.append("fingerprints_missing")
+    else:
+        for fname, fp_key in (("corpus.jsonl", "corpus_sha256"), ("labels.jsonl", "labels_sha256")):
+            p = out_dir / fname
+            exp_fp = fps.get(fp_key)
+            if not exp_fp:
+                reasons.append(f"fingerprint_missing:{fp_key}")
+            elif p.is_file() and p.stat().st_size > 0:
+                act_fp = build_corpus.sha256_file(p)
+                if act_fp != exp_fp:
+                    reasons.append(f"fingerprint_mismatch:{fname}")
+    return reasons
+
+
 def ensure_fixtures(args):
+    """加载或按配置指纹安全重建评测语料, 杜绝静默复用错配缓存。
+
+    返回 ``(corpus, labels, manifest, cache_info)``。
+    """
     suite = getattr(args, "suite", "v1") or "v1"
+    policy = getattr(args, "chunk_policy", None) or "official"
+    custom_dir = getattr(args, "fixtures_dir", None)
+    force_rebuild = bool(getattr(args, "rebuild", False))
+
     if suite == "v2":
         import build_v2
-        out = build_v2.FIXTURES_V2
-        if args.rebuild or not (out / "manifest.json").is_file():
-            build_v2.build_v2(seed=args.seed, all_noise_levels=(args.noise == "all"), quiet=True)
-        return build_corpus.load_fixtures(out)
+        out = Path(custom_dir) if custom_dir else build_v2.FIXTURES_V2
+        all_levels = args.noise == "all"
+        expected = {
+            "suite": "v2",
+            "generator": build_v2.GENERATOR_V2_VERSION,
+            "corpus_schema_version": build_corpus.CORPUS_SCHEMA_VERSION,
+            "seed": args.seed,
+            "all_noise_levels": all_levels,
+            "chunk_policy": policy,
+            "source_fingerprint": build_corpus.source_fingerprint(build_v2.SCENARIOS_V2),
+        }
+        reasons = ["forced_rebuild"] if force_rebuild else _validate_fixture_cache(out, expected)
+        if reasons:
+            print(f"[aml_bench] 缓存重建 (suite=v2, dir={out}): {', '.join(reasons)}", file=sys.stderr)
+            build_v2.build_v2(seed=args.seed, all_noise_levels=all_levels, policy=policy, out_dir=out, quiet=True)
+            cache_info = {"cache_hit": False, "cache_rebuilt": True, "rebuild_reason": reasons}
+        else:
+            cache_info = {"cache_hit": True, "cache_rebuilt": False, "rebuild_reason": []}
+        corpus, labels, manifest = build_corpus.load_fixtures(out)
+        return corpus, labels, manifest, cache_info
+
     if suite == "scale":
         import build_v2
-        out = build_v2.FIXTURES_SCALE
+        out = Path(custom_dir) if custom_dir else build_v2.FIXTURES_SCALE
         size = int(getattr(args, "scale_size", 0) or 10)
         if size not in build_v2.SCALE_SIZES:
             raise SystemExit(f"规模套件的会话数只能是 {build_v2.SCALE_SIZES} 之一")
-        if args.rebuild or not (out / f"sessions_{size}" / "corpus.jsonl").is_file():
-            build_v2.build_scale(seed=args.seed, quiet=True)
-        return build_v2.load_scale(out, size)
+        size_dir = out / f"sessions_{size}"
+        expected = {
+            "suite": "scale",
+            "generator": build_v2.GENERATOR_SCALE_VERSION,
+            "corpus_schema_version": build_corpus.CORPUS_SCHEMA_VERSION,
+            "seed": args.seed,
+            "chunk_policy": policy,
+            "sessions": size,
+            "source_fingerprint": build_v2.scale_source_fingerprint(),
+        }
+        reasons = ["forced_rebuild"] if force_rebuild else _validate_fixture_cache(size_dir, expected)
+        if reasons:
+            print(f"[aml_bench] 缓存重建 (suite=scale, size={size}, dir={size_dir}): {', '.join(reasons)}", file=sys.stderr)
+            build_v2.build_scale(seed=args.seed, sizes=(size,), policy=policy, out_dir=out, quiet=True)
+            cache_info = {"cache_hit": False, "cache_rebuilt": True, "rebuild_reason": reasons}
+        else:
+            cache_info = {"cache_hit": True, "cache_rebuilt": False, "rebuild_reason": []}
+        corpus, labels, manifest = build_v2.load_scale(out, size)
+        return corpus, labels, manifest, cache_info
+
     all_levels = args.noise == "all"
-    out = build_corpus.FIXTURES_ALL if all_levels else build_corpus.FIXTURES
-    kwargs = {}
-    if getattr(args, "scenarios", None):      # 冒烟 / 自测: 指定其它场景目录, 语料落在临时目录
+    repos_dir = Path(getattr(args, "scenarios", None)) if getattr(args, "scenarios", None) else (HERE / "scenarios")
+    if custom_dir:
+        out = Path(custom_dir)
+    elif getattr(args, "scenarios", None):      # 冒烟 / 自测: 指定其它场景目录, 语料落在临时目录
         out = Path(tempfile.mkdtemp(prefix="aml_fixtures_"))
-        kwargs = {"repos_dir": Path(args.scenarios)}
-    if kwargs or args.rebuild or not (out / "manifest.json").is_file():
-        build_corpus.build(seed=args.seed, all_noise_levels=all_levels, out_dir=out, quiet=True, **kwargs)
-    return build_corpus.load_fixtures(out)
+    else:
+        out = build_corpus.FIXTURES_ALL if all_levels else build_corpus.FIXTURES
+    expected = {
+        "generator": build_corpus.GENERATOR_VERSION,
+        "corpus_schema_version": build_corpus.CORPUS_SCHEMA_VERSION,
+        "seed": args.seed,
+        "all_noise_levels": all_levels,
+        "chunk_policy": policy,
+        "source_fingerprint": build_corpus.source_fingerprint(repos_dir),
+    }
+    reasons = ["forced_rebuild"] if force_rebuild else _validate_fixture_cache(out, expected)
+    if reasons:
+        print(f"[aml_bench] 缓存重建 (suite=v1, dir={out}): {', '.join(reasons)}", file=sys.stderr)
+        build_corpus.build(seed=args.seed, all_noise_levels=all_levels, policy=policy,
+                           out_dir=out, quiet=True, repos_dir=repos_dir)
+        cache_info = {"cache_hit": False, "cache_rebuilt": True, "rebuild_reason": reasons}
+    else:
+        cache_info = {"cache_hit": True, "cache_rebuilt": False, "rebuild_reason": []}
+    corpus, labels, manifest = build_corpus.load_fixtures(out)
+    return corpus, labels, manifest, cache_info
 
 
 def performance(rows, wall_s) -> dict:
@@ -766,7 +863,7 @@ def abstain_curve(rows: list, step: float = 0.02) -> dict:
             "table": table}
 
 
-def run_meta(args, manifest, n_units):
+def run_meta(args, manifest, n_units, cache_info=None):
     commit, dirty = None, None
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
@@ -776,6 +873,7 @@ def run_meta(args, manifest, n_units):
     except (OSError, subprocess.SubprocessError):
         pass
     import cv
+    ci = cache_info or {"cache_hit": None, "cache_rebuilt": None, "rebuild_reason": []}
     return {
         "benchmark": "AML-inspired Coding Memory Proxy Benchmark",
         "disclaimer": "自建代理评测, 不是官方 CAMBench, 不等价于任何 AML 官方成绩。",
@@ -783,10 +881,19 @@ def run_meta(args, manifest, n_units):
         "git_commit": commit, "git_dirty": dirty, "cv_version": getattr(cv, "VERSION", ""),
         "python": sys.version.split()[0], "platform": platform.platform(),
         "cpu_count": os.cpu_count(), "peak_rss_mb": peak_rss_mb(),
-        "seed": args.seed, "top_k": args.top_k, "split": args.split, "noise": args.noise,
+        "seed": args.seed, "requested_seed": args.seed,
+        "actual_corpus_seed": manifest.get("seed"),
+        "corpus_fingerprint": (manifest.get("fingerprints") or {}).get("corpus_sha256"),
+        "generator_version": manifest.get("generator"),
+        "cache_hit": ci.get("cache_hit"),
+        "cache_rebuilt": ci.get("cache_rebuilt"),
+        "rebuild_reason": list(ci.get("rebuild_reason") or []),
+        "top_k": args.top_k, "split": args.split, "noise": args.noise,
+        "chunk_policy": getattr(args, "chunk_policy", None) or "official",
         "suite": getattr(args, "suite", "v1") or "v1", "scale_size": getattr(args, "scale_size", None),
         "variants": list(args.variants), "units_evaluated": n_units, "primary": args.primary,
-        "corpus": {k: manifest[k] for k in ("generator", "seed", "all_noise_levels", "chunk_policy", "fingerprints",
+        "corpus": {k: manifest[k] for k in ("generator", "corpus_schema_version", "seed", "all_noise_levels",
+                                            "chunk_policy", "source_fingerprint", "fingerprints",
                                             "repos", "tasks", "tasks_by_split", "units", "units_by_split",
                                             "units_by_condition", "units_by_noise_level", "default_units",
                                             "messages_total", "words_per_unit", "requests_per_unit", "holdout_repos",
@@ -824,7 +931,11 @@ def render_report(res: dict) -> str:
     L += ["## 运行信息", ""]
     L += [f"- Git commit: `{meta['git_commit']}`{' (工作树有未提交改动)' if meta['git_dirty'] else ''}; "
           f"Context Vault `{meta['cv_version']}`; Python {meta['python']}; {meta['platform']}",
-          f"- 语料: `{meta['corpus']['generator']}` seed={meta['corpus']['seed']}, 分块 `{meta['corpus']['chunk_policy']}`, "
+          f"- 语料: `{meta['corpus']['generator']}` requested_seed={meta.get('requested_seed', meta['seed'])}, "
+          f"actual_corpus_seed={meta.get('actual_corpus_seed', meta['corpus']['seed'])}, "
+          f"cache={'hit' if meta.get('cache_hit') else 'rebuilt'}"
+          + (f" ({','.join(meta['rebuild_reason'])})" if meta.get("rebuild_reason") else "")
+          + f", 分块 `{meta['corpus']['chunk_policy']}`, "
           + (f"指纹 `{meta['corpus']['fingerprints']['corpus_sha256'][:16]}…`; " if meta['corpus'].get("fingerprints") else "")
           + " "
           + f"{meta['corpus'].get('repos', '—')} 仓库 / {meta['corpus'].get('tasks', '—')} 任务 / {meta['corpus'].get('units', '—')} 单元 "
@@ -1072,6 +1183,9 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=20261220)
     ap.add_argument("--top-k", type=int, default=100)
     ap.add_argument("--rebuild", action="store_true", help="强制重建语料")
+    ap.add_argument("--chunk-policy", choices=("official", "session"), default="official",
+                    help="分块策略 (official = 官方默认消息边界分块, session = 整会话一次 Add)")
+    ap.add_argument("--fixtures-dir", default=None, help=argparse.SUPPRESS)  # 自测: 隔离语料缓存目录
     ap.add_argument("--diagnostics", action="store_true", help="运行 7 个已知问题的诊断实验")
     ap.add_argument("--limit", type=int, default=0, help="只跑前 N 个单元 (冒烟)")
     ap.add_argument("--tag", default="", help="结果目录名后缀")
