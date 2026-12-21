@@ -84,8 +84,10 @@ VARIANTS = {
                      "strategy": "evidence", "env": {"MEMORY": "off"}},
     "cv-ev-budget-l": {"kind": "http", "doc": "B4 的宽档 (单条 2048 / 相邻 1024; 记忆关闭)",
                        "strategy": "evidence", "env": {"MEMORY": "off", "ITEM_BUDGET": "2048", "CONTEXT_BUDGET": "1024"}},
-    "cv-ev-final": {"kind": "http", "doc": "终版配置: B4 + 规则记忆投票 + 治理重排 (不弃答); 总预算见 @N",
-                    "strategy": "evidence", "env": {"MEMORY": "boost", "GOVERN": "on", "ABSTAIN": "off"}},
+    "cv-ev-final": {"kind": "http", "doc": "终版配置: B4 + 总预算 2048 (不含记忆投票、治理、弃答); 即 cv-ev-budget@2048 的别名",
+                    "strategy": "evidence", "env": {"MEMORY": "off", "GOVERN": "off", "ABSTAIN": "off"}},
+    "cv-ev-mem-gov": {"kind": "http", "doc": "可选组合: B4 + 规则记忆投票 + 治理重排 (不弃答); 总预算见 @N",
+                      "strategy": "evidence", "env": {"MEMORY": "boost", "GOVERN": "on", "ABSTAIN": "off"}},
     "cv-ev-gov-only": {"kind": "http", "doc": "B4 + 错误证据治理 (只调排序, 不弃答; 记忆关闭)",
                        "strategy": "evidence", "env": {"MEMORY": "off", "GOVERN": "on"}},
     "cv-ev-abstain-observe": {"kind": "http", "doc": "B4 + 治理 + 弃答 observe (只上报置信特征, 不丢弃; 阈值曲线用)",
@@ -1032,10 +1034,11 @@ def write_outputs(res: dict, out_dir: Path):
                 w.writerow([v, name, *[g.get(k) for k in keys]])
     with open(out_dir / "units.csv", "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
-        cols = ["variant", *META_KEYS, "n_items", "recall@1", "recall@5", "recall@10", "recall@20", "recall@100",
-                "mrr@10", "ndcg@10", "precision@5", "fact_recall@100", "message_recall@100", "session_recall@100",
-                "returned_chars", "returned_tokens", "search_latency_ms", "stale_rank", "failed_rank", "misleading_rank",
-                "gold_items", "merged_items"]
+        cols = ["variant", *META_KEYS, "no_gold", "n_groups", "n_items", "recall@1", "recall@5", "recall@10",
+                "recall@20", "recall@100", "mrr@10", "ndcg@10", "precision@5", "fact_recall@100",
+                "message_recall@100", "session_recall@100", "returned_chars", "returned_tokens",
+                "search_latency_ms", "stale_rank", "failed_rank", "misleading_rank", "first_fact_rank",
+                "stale_outranks_gold", "failed_outranks_gold", "gold_items", "merged_items"]
         w.writerow(cols)
         for r in res["rows"]:
             tags = ";".join(_tags(r))

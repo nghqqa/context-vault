@@ -40,34 +40,41 @@ LADDER = ["cv-aml", "cv-ev-msg", "cv-ev-nb", "cv-ev-merge", "cv-ev-budget", "cv-
           "cv-ev-msg-mem", "cv-ev-budget-mem"]
 EXPERIMENTS = {
     "v1-dev-ladder": ["--suite", "v1", "--split", "dev", "--noise", "default",
-                      "--variants", *LADDER, "cv-ev-abstain-observe", "cv-ev-final@2048", "cv-block-bm25",
-                      "keyword", "bm25"],
+                      "--variants", *LADDER, "cv-ev-abstain-observe", "cv-block-bm25", "keyword", "bm25"],
     "v1-dev-budget": ["--suite", "v1", "--split", "dev", "--noise", "default",
                       "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-budget-mem@1024",
                       "cv-ev-budget-mem@2048", "cv-ev-budget-mem@4096", "cv-ev-gov-only@2048", "cv-ev-full@2048",
-                      "cv-ev-budget-l@2048", "cv-ev-budget-l@4096", "cv-ev-final@1024", "cv-ev-final@2048",
-                      "cv-ev-final@4096", "keyword@2048", "bm25@2048"],
+                      "cv-ev-budget-l@2048", "cv-ev-budget-l@4096", "keyword@2048", "bm25@2048"],
     "v1-dev-fulltext": ["--suite", "v1", "--split", "dev", "--noise", "default",
                         "--variants", "cv-ev-budget", "cv-ev-full", "cv-ev-full@2048"],
     "v1-dev-noise": ["--suite", "v1", "--split", "dev", "--noise", "all",
-                     "--variants", "cv-aml", "cv-ev-budget", "cv-ev-budget@2048", "cv-ev-final@2048", "keyword",
-                     "bm25"],
+                     "--variants", "cv-aml", "cv-ev-budget", "cv-ev-budget@2048", "keyword", "bm25"],
     "v2-dev-ladder": ["--suite", "v2", "--split", "dev", "--noise", "default",
                       "--variants", "cv-aml", "cv-ev-msg", "cv-ev-nb", "cv-ev-merge", "cv-ev-budget", "cv-ev-full",
-                      "cv-ev-gov-only", "cv-ev-abstain-observe", "cv-ev-final@2048", "cv-block-bm25", "keyword",
-                      "bm25"],
+                      "cv-ev-gov-only", "cv-ev-abstain-observe", "cv-block-bm25", "keyword", "bm25"],
     "v2-dev-budget": ["--suite", "v2", "--split", "dev", "--noise", "default",
                       "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-budget-mem@2048",
-                      "cv-ev-gov-only@2048", "cv-ev-full@2048", "cv-ev-budget-l@2048", "cv-ev-budget-l@4096",
-                      "cv-ev-final@1024", "cv-ev-final@2048", "cv-ev-final@4096", "keyword@2048", "bm25@2048"],
+                      "cv-ev-gov-only@2048", "cv-ev-full@2048", "cv-ev-budget-l@2048", "cv-ev-budget-l@4096", "keyword@2048", "bm25@2048"],
 }
 for _n in (10, 50, 100, 500):
     # 规模套件没有 dev / holdout 之分, 也不登记 holdout 账本; --split dev 只是为了不触发账本逻辑
     EXPERIMENTS[f"scale-{_n}"] = ["--suite", "scale", "--split", "dev", "--scale-size", str(_n),
-                                  "--variants", "cv-aml", "cv-ev-msg", "cv-ev-budget", "cv-ev-budget@2048",
-                                  "cv-ev-final@2048", "keyword", "bm25"]
+                                  "--variants", "cv-aml", "cv-ev-msg", "cv-ev-budget", "cv-ev-budget@2048", "keyword", "bm25"]
+# 规模套件上的组件拆解: 记忆投票 / 治理重排 各自在候选变多之后是帮忙还是添乱
+for _n in (100, 500):
+    EXPERIMENTS[f"scale-{_n}-ab"] = ["--suite", "scale", "--split", "dev", "--scale-size", str(_n),
+                                     "--variants", "cv-ev-budget@2048", "cv-ev-budget-mem@2048",
+                                     "cv-ev-gov-only@2048"]
+# 可选组合 (记忆投票 + 治理) 在修复执行顺序 (治理先于记忆融合, 见 cv_evidence.search_evidence) 之后的数字
+EXPERIMENTS["optin-combo"] = ["--suite", "v1", "--split", "dev", "--noise", "default",
+                              "--variants", "cv-ev-budget@2048", "cv-ev-mem-gov@2048"]
+EXPERIMENTS["optin-combo-v2"] = ["--suite", "v2", "--split", "dev", "--noise", "default",
+                                 "--variants", "cv-ev-budget@2048", "cv-ev-mem-gov@2048"]
+for _n in (100, 500):
+    EXPERIMENTS[f"scale-{_n}-ab2"] = ["--suite", "scale", "--split", "dev", "--scale-size", str(_n),
+                                      "--variants", "cv-ev-budget@2048", "cv-ev-mem-gov@2048"]
 # 配置冻结后的最终确认: 各跑一次, 登记 holdout 账本
-FINAL = ["cv-aml", "cv-ev-budget@2048", "cv-ev-final@2048", "cv-block-bm25", "keyword", "bm25"]
+FINAL = ["cv-aml", "cv-ev-budget", "cv-ev-budget@2048", "cv-block-bm25", "keyword", "bm25"]
 HOLDOUT_FINAL = {
     "v1-holdout-final": ["--suite", "v1", "--split", "holdout", "--noise", "default", "--variants", *FINAL],
     "v2-holdout-final": ["--suite", "v2", "--split", "holdout", "--noise", "default", "--variants", *FINAL],
@@ -137,7 +144,13 @@ def main(argv=None) -> int:
         runs.append(info)
         took = "已有结果, 跳过" if info["seconds"] is None else f"{info['seconds']} s"
         print(f"=== {name}: {info['units']} 单元, {len(info['variants'])} 个方案, {took}  →  {info['dir']}", flush=True)
-    with open(out_root / "index.json", "w", encoding="utf-8", newline="\n") as fh:
+    prior_path = out_root / "index.json"
+    if args.resume and prior_path.is_file():
+        # 续跑: index.json 里既有实验的记录保留, 同名实验以这次为准
+        prior = json.loads(prior_path.read_text(encoding="utf-8")).get("runs", [])
+        fresh = {r["name"] for r in runs}
+        runs = [*[r for r in prior if r["name"] not in fresh], *runs]
+    with open(prior_path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps({"generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                             "seed": args.seed, "runs": runs}, ensure_ascii=False, indent=1) + "\n")
     print(f"\n全部完成: {out_root}")
