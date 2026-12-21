@@ -1344,13 +1344,17 @@ class VaultIndex:
                 r["versions"] = sum(1 for s in sids if root_of(s) == root)
         return {"query": query, "terms": terms, "total": len(ranked), "results": results}
 
-    def block_hits(self, query: str, limit: int | None = None) -> dict:
+    def block_hits(self, query: str, limit: int | None = None, *,
+                   project: str | None = None, agent: str | None = None,
+                   since: str | None = None, now: float | None = None) -> dict:
         """消息级候选 (AML 证据路径专用): 块级打分结果按 (分数降序, doc 升序) 直接返回 —
         不折叠演进链、不截摘录、不做时间衰减。每条命中附命中的查询词项 (matched) 与全部查询
         词项的文档频率 (df), 供证据层计算覆盖率 / 区分度等绝对置信特征。
 
+        支持在候选池截断前按 project/agent/since 过滤, 防止高分无关项目挤出目标项目证据。
         与 context() 共用同一套打分 (block_index_terms → _lookup → rank_blocks), 只是出口不同;
         search / context 的日常语义不受影响。冷回退对应 ColdRanker.block_hits (同形同序)。"""
+        since_iso = normalize_since(since, now)
         empty = {"query": query, "terms": [], "total": 0, "n_docs": 0, "df": {}, "hits": []}
         if getattr(self, "_broken", False):
             return empty
@@ -1361,7 +1365,7 @@ class VaultIndex:
         st, postings = self._lookup(terms)
         if not postings:
             return empty
-        _meta, sids, _parents, doc_sid, doc_bidx, doc_len, doc_w, _tl, _tc, _conn = st
+        meta, sids, _parents, doc_sid, doc_bidx, doc_len, doc_w, _tl, _tc, _conn = st
         # 并列按 (快照ID, 块序号) 打破: doc 序号在增量写入时是到达序、全量重建时是文件名序,
         # 只有这个键与路径无关, 才能保证「重启 / 重建 / 冷回退」三条路径给出同一顺序
         ranked = rank_blocks(postings, self._corpus_stats(st), lambda d: doc_sid[d],
@@ -1369,6 +1373,14 @@ class VaultIndex:
                              tie_key=lambda d: (sids[doc_sid[d]], doc_bidx[d]))
         if not ranked:
             return empty
+        if project or agent or since_iso:
+            ranked = [
+                (sc, doc) for sc, doc in ranked
+                if match_snapshot_scope(meta.get(sids[doc_sid[doc]]), project, agent, since_iso)
+            ]
+            if not ranked:
+                return {**empty, "n_docs": len(doc_sid),
+                        "df": {t: len(p[0]) for t, p in postings.items()}}
         hits = []
         for sc, doc in ranked[:limit]:
             # postings 已升序: 二分查找代替为每个词项构建集合 (大租户上长 posting 的集合构造是纯开销)

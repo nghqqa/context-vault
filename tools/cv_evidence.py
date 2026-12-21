@@ -20,13 +20,23 @@
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import MISSING, dataclass, field, fields as dc_fields
 import os
+from pathlib import Path
 import re
 
+from cv_rank import _ts_ge, match_agent_scope, match_project_scope, normalize_since
 import cv_retrieval as R
 
-__all__ = ["EvidenceConfig", "search_evidence", "fit_text", "collapse_repeats", "RRF_K"]
+__all__ = [
+    "EvidenceConfig",
+    "search_index_evidence",
+    "search_evidence",
+    "fit_text",
+    "collapse_repeats",
+    "RRF_K",
+]
 
 RRF_K = 60                    # 记忆票与词法位次做 RRF 融合的常数
 MEMORY_VOTE_WEIGHT = 0.5      # 记忆路权重: 只能「抬」词法候选, 不足以单独把一条消息顶到最前
@@ -631,7 +641,8 @@ def _fuse_memory(cands: list, mems: list, cfg: EvidenceConfig, profile) -> tuple
             role="memory", content=content, source_timestamp=str(m.get("event_ts") or ""),
             score=float(m.get("score") or 0.0), source_type="memory",
             token_estimate=R.estimate_tokens(content),
-            provenance={"kind": m.get("kind"), "status": m.get("status", "active")},
+            provenance={"kind": m.get("kind"), "status": m.get("status", "active"),
+                        "_project": m.get("project") or ""},
             features={"coverage": profile.text_coverage(content), "memory_rank": rank}))
     msg_rank = {(c.snapshot_id, c.anchor): i for i, c in enumerate(cands)}
     mem_rank = {c.evidence_id: i for i, c in enumerate(out) if c.source_type == "memory"}
@@ -654,34 +665,87 @@ def _governance_module():
 
 # ================================================================ 主流程
 
-def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None,
-                    include_memories: bool = True, include_history: bool = False,
-                    cfg: EvidenceConfig | None = None, strategy: str = "evidence") -> dict:
-    """AML 证据路径的一次 Search (由 aml_adapter.AMLMemoryAdapter.search 调用, 调用方负责校验入参)。
+def _filter_memories_scope(mems: list, idx, *, project: str | None = None,
+                           agent: str | None = None, since_iso: str = "") -> list:
+    """对记忆候选施加与快照一致的严格作用域过滤 (防止跨项目/跨客户端/过期快照元数据泄漏)。"""
+    if not mems or not (project or agent or since_iso):
+        return mems
+    meta_map = getattr(idx, "meta", None) or {}
+    out: list = []
+    for m in mems:
+        sid = str(m.get("snapshot") or "")
+        row = meta_map.get(sid) if sid else None
+        if row is None and sid and hasattr(idx, "load_env"):
+            env = idx.load_env(sid)
+            if env:
+                cap = env.get("capture") or {}
+                row = {"cwd": cap.get("cwd"), "agent": cap.get("agent"),
+                       "created_at": env.get("created_at")}
+        if agent:
+            if not row or not match_agent_scope(row.get("agent"), agent):
+                continue
+        if project:
+            mem_proj = str(m.get("project") or "")
+            if row and row.get("cwd"):
+                if not match_project_scope(row.get("cwd"), project):
+                    continue
+            elif not match_project_scope(mem_proj, project):
+                continue
+        if since_iso:
+            ev_ts = str(m.get("event_ts") or "")
+            if ev_ts:
+                if not _ts_ge(ev_ts, since_iso):
+                    continue
+            elif row and row.get("created_at"):
+                if not _ts_ge(str(row.get("created_at") or ""), since_iso):
+                    continue
+        out.append(m)
+    return out
 
-    返回与 legacy 路径同形的 {query, total, trimmed, results}; 另带 evidence 诊断 (不进官方响应)。
+
+def search_index_evidence(idx, vault, query: str, *, lock=None, top_k: int = 100,
+                          budget_tokens=None, include_memories: bool = True,
+                          include_history: bool = False, cfg: EvidenceConfig | None = None,
+                          strategy: str = "evidence", project: str | None = None,
+                          agent: str | None = None, since: str | None = None,
+                          now: float | None = None, return_selected: bool = False,
+                          govern_ctx=None) -> dict:
+    """与适配器解耦的证据检索主流程 (AML 与通用 Vault 证据服务共用)。
+
+    返回 {query, total, trimmed, results, evidence}; return_selected=True 时额外返回 selected (Evidence 列表)。
     """
     cfg = cfg or EvidenceConfig()
     strategy = strategy if strategy in ("message", "evidence") else "evidence"
     top_k = max(1, min(int(top_k), 1000))
     total_budget = int(budget_tokens) if budget_tokens else cfg.total_budget
-    idx = adapter._idx
+    since_iso = normalize_since(since, now) if since else ""
     profile = R.QueryProfile(query, idx.tokenizer, idx.code_aware)
-    with adapter._lock:
+    guard = lock if lock is not None else nullcontext()
+    with guard:
         pool = top_k if strategy == "message" else max(cfg.pool, top_k)
-        cands, stats = R.message_candidates(idx, query, pool=pool, profile=profile, load=False)
+        cands, stats = R.message_candidates(
+            idx, query, pool=pool, profile=profile, load=False,
+            project=project, agent=agent, since=since, now=now,
+        )
         mems = []
-        if include_memories and cfg.memory != "off":
+        if include_memories and cfg.memory != "off" and (Path(vault) / "vault.db").is_file():
             import cv_memory
             # track_hits=False: hits/last_used 是控制台遥测, 不该让检索路径每次都产生一次持久化写入
-            mems = cv_memory.memory_search_api(adapter.vault, query, limit=min(top_k, 50),
-                                               include_history=include_history, track_hits=False)
+            mems = cv_memory.memory_search_api(
+                vault, query, limit=min(top_k, 50),
+                include_history=include_history,
+                project=project,
+                since=(since_iso or None),
+                track_hits=False,
+            )
+            if mems and (project or agent or since_iso):
+                mems = _filter_memories_scope(mems, idx, project=project, agent=agent, since_iso=since_iso)
     info = {"strategy": strategy, **stats, "memory_hits": len(mems)}
     # 治理先于记忆融合: 治理的固定乘数是按词法分 (绝对量) 标定的; 记忆投票会把分数换成压缩过的 RRF 位次分
     # (第 1 名 0.0164、第 20 名 0.0125), 这时再乘 0.9 就足以把第一名压到十几名之后 — 两个开关一起打开时
     # 规模套件 R@10 从 89.6 塌到 33.3 (第二阶段实测), 所以乘数只作用在融合之前的词法分上。
     if cfg.govern and cands:
-        cands = _governance_module().govern(cands, adapter, profile, cfg)
+        cands = _governance_module().govern(cands, govern_ctx if govern_ctx is not None else idx, profile, cfg)
     if cands or cfg.memory == "items":
         cands, outside = _fuse_memory(cands, mems, cfg, profile)
         info["memory_outside_pool"] = outside
@@ -697,9 +761,15 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
         info["abstain_thresholds"] = decision["thresholds"]
         if cfg.abstain == "on" and decision["abstained"]:
             info["abstained"] = True
-            return {"query": query, "total": 0, "trimmed": False, "results": [], "evidence": info}
+            empty = {"query": query, "total": 0, "trimmed": False, "results": [], "evidence": info}
+            if return_selected:
+                empty["selected"] = []
+            return empty
     if not cands:
-        return {"query": query, "total": 0, "trimmed": False, "results": [], "evidence": info}
+        empty = {"query": query, "total": 0, "trimmed": False, "results": [], "evidence": info}
+        if return_selected:
+            empty["selected"] = []
+        return empty
 
     limit = min(cfg.max_items, top_k) if cfg.max_items else top_k
     session_used: dict = {}
@@ -778,7 +848,30 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
                  "total_budget": total_budget or None})
     top_score = selected[0].score if selected else 1.0
     results = [ev.to_item(score=(ev.score / top_score if top_score else ev.score)) for ev in selected]
-    return {"query": query, "total": len(results), "trimmed": trimmed, "results": results, "evidence": info}
+    out = {"query": query, "total": len(results), "trimmed": trimmed, "results": results, "evidence": info}
+    if return_selected:
+        out["selected"] = selected
+    return out
+
+
+def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None,
+                    include_memories: bool = True, include_history: bool = False,
+                    cfg: EvidenceConfig | None = None, strategy: str = "evidence") -> dict:
+    """AML 证据路径的一次 Search (由 aml_adapter.AMLMemoryAdapter.search 调用, 调用方负责校验入参)。
+
+    返回与 legacy 路径同形的 {query, total, trimmed, results}; 另带 evidence 诊断 (不进官方响应)。
+    """
+    return search_index_evidence(
+        adapter._idx, adapter.vault, query,
+        lock=adapter._lock,
+        top_k=top_k,
+        budget_tokens=budget_tokens,
+        include_memories=include_memories,
+        include_history=include_history,
+        cfg=cfg,
+        strategy=strategy,
+        govern_ctx=adapter,
+    )
 
 
 def _ranges(blocks: list) -> list:

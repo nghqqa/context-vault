@@ -279,13 +279,19 @@ class QueryProfile:
 # ================================================================ 消息级候选
 
 def message_candidates(idx, query: str, *, pool: int = 300,
-                       profile: QueryProfile | None = None, load: bool = True) -> tuple:
+                       profile: QueryProfile | None = None, load: bool = True,
+                       project: str | None = None, agent: str | None = None,
+                       since: str | None = None, now: float | None = None) -> tuple:
     """块级打分 → 一条消息一条 Evidence (按分数降序)。不折叠演进链、不截摘录、不读全部快照正文。
 
     load=False 时只凭索引里的信息建候选 (ID / 分数 / 置信特征), 正文留空, 由上层按需逐条 materialize —
     候选池常有几百条, 而一次检索最终只返回几条; 提前给整个候选池解析快照 JSON 是大租户上检索
-    延迟的大头 (第二阶段实测 3000 快照时 ~80 ms)。返回 (候选列表, 统计)。"""
-    res = idx.block_hits(query, limit=pool)
+    延迟的大头 (第二阶段实测 3000 快照时 ~80 ms)。返回 (候选列表, 统计)。
+    仅在传入任一作用域过滤参数时向 idx.block_hits 透传 kwargs, 保持对旧测试桩的兼容。"""
+    if project or agent or since:
+        res = idx.block_hits(query, limit=pool, project=project, agent=agent, since=since, now=now)
+    else:
+        res = idx.block_hits(query, limit=pool)
     profile = profile or QueryProfile(query, idx.tokenizer, idx.code_aware)
     n_docs = int(res.get("n_docs") or 0)
     df = res.get("df") or {}

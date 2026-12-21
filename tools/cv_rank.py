@@ -519,10 +519,10 @@ def _ts_ge(ts_str: str, since_iso: str) -> bool:
 
 def project_match_rank(stored: str | None, query: str | None) -> int:
     """按路径段边界匹配项目作用域 (3=全路径精确, 2=目录基名精确, 1=路径段边界前缀/后缀, 0=不匹配)."""
-    nq = str(query or "").replace("\\", "/").rstrip("/").lower().strip()
+    nq = str(query or "").strip().replace("\\", "/").rstrip("/").lower()
     if not nq:
         return 3
-    ns = str(stored or "").replace("\\", "/").rstrip("/").lower().strip()
+    ns = str(stored or "").strip().replace("\\", "/").rstrip("/").lower()
     if not ns:
         return 0
     if ns == nq:
@@ -979,15 +979,23 @@ class ColdRanker:
         return {"query": self.query, "terms": self.terms, "total": len(ranked),
                 "results": results}
 
-    def block_hits(self, limit: int | None = None) -> dict:
+    def block_hits(self, limit: int | None = None, *,
+                   project: str | None = None, agent: str | None = None,
+                   since: str | None = None, now: float | None = None) -> dict:
         """消息级候选 (与 VaultIndex.block_hits 同形同序): 块级打分结果直接返回, 每条命中附命中的
         查询词项与词项文档频率。doc = (env_i, bidx) → sid 取 env["_sid"] (缺省 cv_<序号>)。
-        供「冷回退 ↔ 热索引」消息级候选的一致性核对使用。"""
+        支持在候选池截断前按 project/agent/since 过滤, 防止高分无关项目挤出目标项目证据。"""
+        since_iso = normalize_since(since, self.now if now is None else now)
         self._scan()
         hits = []
         # 并列按 (快照ID, 块序号) 打破: 与热索引无关的稳定键, 增量写入 / 全量重建 / 冷回退三条路径同序
         ranked = rank_blocks(self._postings, self._corpus, lambda d: d[0], self._doc_len.get, self._doc_w.get,
                              tie_key=lambda d: (self._sids[d[0]], d[1]))
+        if project or agent or since_iso:
+            ranked = [
+                (sc, doc) for sc, doc in ranked
+                if match_snapshot_scope(self._rows.get(self._sids[doc[0]]), project, agent, since_iso)
+            ]
         for sc, doc in ranked[:limit]:
             env = self.envs[doc[0]]
             sid = env.get("_sid") or f"cv_{doc[0]:08d}"
