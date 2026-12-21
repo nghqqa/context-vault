@@ -10,6 +10,7 @@ from cv_skills_core import (  # noqa: F401
     VALID_TARGETS,
     VALID_CONFLICTS,
     VALID_AGY_MODES,
+    DEFAULT_SKILL_BUDGETS,
     _SKIP_DIR_NAMES,
     _SKIP_FILE_NAMES,
     _FAST_HASH_THRESHOLD,
@@ -35,6 +36,7 @@ from cv_skills_core import (  # noqa: F401
     _scan_dir_manifest,
     _hash_file_entry,
     _dir_digest,
+    _measure_prompt_chars,
     _estimate_prompt_tokens,
     _scan_warnings,
     _source_roots,
@@ -52,6 +54,8 @@ from cv_skills_core import (  # noqa: F401
     _target_existing_names,
     _validate_skill_slug,
     _validate_backup_id,
+    _is_reparse_or_symlink,
+    _remove_dir_or_link,
     _safe_child_dir,
     _make_skill_backup_dir,
     _write_skill_backup_manifest,
@@ -69,4 +73,33 @@ from cv_skills_ops import (  # noqa: F401,E402
     list_skill_backups_api,
     rollback_skill_backup_api,
     cmd_skills,
+)
+
+from cv_skills_store import (  # noqa: F401,E402
+    MANIFEST_SCHEMA_VERSION,
+    skills_vault_root,
+    skills_store_dir,
+    skills_manifest_path,
+    default_skill_manifest,
+    load_skill_manifest,
+    save_skill_manifest,
+    build_skill_matrix_api,
+    adopt_skills_api,
+    pull_skills_api,
+    import_legacy_manifest_api,
+    toggle_manifest_skill_api,
+    sync_skills_api,
+    archive_skills_api,
+    restore_skills_api,
+    inspect_vault_skill_api,
+    _refresh_manifest_after_store_rollback,
+)
+
+from cv_skills_audit import (  # noqa: F401,E402
+    AUDIT_SCOPE_NOTE,
+    budget_report_api,
+    scan_skill_usage,
+    start_usage_scan_async,
+    get_usage_scan_status,
+    usage_audit_api,
 )

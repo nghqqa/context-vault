@@ -64,17 +64,31 @@ cv import --agent claude --target codex                            # full-harnes
 ```
 In the Web Console **Migrate (`3`)** tab, switch between **Single Session** and **Full-Harness Batch** (filter by source harness/project/query or **仅有效项目目录** `valid_projects=1`, auto-skip same-origin & already-migrated sessions recorded in `migrations.jsonl`, automatically preserve project directories when Codex / ChatGPT Desktop is installed, isolate per-session failures, and export all matching sessions beyond the 300-row UI preview limit); selecting **Markdown** lets you choose a token budget (`2K / 4K / 8K / Unlimited`), copy briefs in one click, or group outputs by project folder (`--group-by-project`) for ChatGPT / Claude Web Projects.
 
-### Cross-Agent Skill Workbench (`SKILL.md` Packages)
+### Cross-Agent Skill Asset Library & Audit (`vault/skills/` SSOT)
 ```bash
+# Central SSOT store & multi-harness matrix (real dir copies only; no Windows symlinks/Junctions)
+cv skills import-legacy --apply                                                  # read-only import of ~/.agents/skills_manifest.json & skills_store
+cv skills adopt --from all --apply                                               # ingest local skills into vault/skills/store/ (raw SKILL.md preserved)
+cv skills matrix                                                                 # Skill × Harness matrix, drift direction, symlinks & budget bars
+cv skills pull --slugs qiu-resume --from auto --apply                            # reverse-pull external origin or disk_ahead drift back to Vault (backed up)
+cv skills sync --harness all --apply                                             # align harnesses with manifest (skip conflicts by default; --prune backs up first)
+cv skills archive unused-skill --reason "unused" --apply                         # backup & deactivate across harnesses while keeping store/ body (auto-adopts if needed)
+cv skills restore unused-skill --apply                                           # reactivate archived skill and sync back to prior harnesses
+
+# Context budget redlines, overlap detection & zombie usage audit (based on ingested Vault snapshots)
+cv skills audit --scan --days 30                                                 # incremental scan (chunked pre-filter, noise & lineage dedup) + audit report
+cv skills audit --days 30                                                        # fast SQLite-cached read (no snapshot file I/O)
+
+# Point-to-point migration & rollback (preserved intact)
 cv skills list --source zcode                                                    # inspect local skills & prompt-token cost
 cv skills inspect academic-figure-prompt --source zcode --target antigravity     # inspect normalized SKILL.md, unified diff & file deltas
 cv skills migrate --from zcode --to dsh                                          # dry-run for DeepSeek Harness (~/.dsh/skills/)
 cv skills migrate --from zcode --to antigravity --agy-mode plugin --apply        # bundle as toggleable Antigravity plugin
-cv skills remove --target antigravity --only archify --apply                     # backup to vault/backups/ before safely deleting
-cv skills backups                                                                # list restorable overwrite/removal skill backups
-cv skills rollback skills-20261125-000001-remove --apply                         # restore backed-up skill directory after path verification
+cv skills remove --target antigravity --slugs archify --apply                    # backup to vault/backups/ before safely deleting
+cv skills backups                                                                # list restorable overwrite/removal/archive/store backups
+cv skills rollback skills-20261125-000001-remove --apply                         # restore backed-up skill directory (including vault_store)
 ```
-In the Web Console **Migrate (`3`) → Skill Migration**, source/target availability automatically tracks your connected MCP backends (hiding unconnected clients and 0-skill sources, auto-switching colliding targets); open the per-row **Preview / Diff** drawer before overwriting, manage target skills with automatic backup-before-delete + 1-click rollback, and switch Antigravity output between **Global Skills Dir** and **Reversible Plugin Bundle (`plugin.json`)**.
+Default redlines: Claude `12k / 15k chars` (`claude-code#13099` truncation warning), Codex `6.4k / 8k chars` (default metadata budget), Antigravity / ZCode / Cursor / DSH `3k / 5k tokens`. In the Web Console **Migrate (`3`) → Skill Asset Library**, the default **Matrix** view shows the 6-harness budget bar, drift Diff drawer, and archive/restore actions; **Audit** runs single-flight SWR background scans with noise-filtered zombie rankings (`7 / 30 / 90` days); **Point-to-Point Migration** keeps the legacy A→B flow intact.
 
 ### Cross-Session Temporal Memory & MCP
 ```bash

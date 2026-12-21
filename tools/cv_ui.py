@@ -19,6 +19,7 @@ _CONSOLE_JS_PARTS = (
     "console_reader.js",
     "console_migrate.js",
     "console_skills.js",
+    "console_skills_vault.js",
     "console_ops.js",
 )
 _MIG_TARGETS = (

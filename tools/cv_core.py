@@ -55,6 +55,14 @@ CREATE INDEX IF NOT EXISTS idx_probe_ts ON probe_events(ts);
 CREATE INDEX IF NOT EXISTS idx_ops_ts ON ops_events(ts);
 CREATE INDEX IF NOT EXISTS idx_ops_kind ON ops_events(kind);
 CREATE TABLE IF NOT EXISTS vault_meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS skill_usage_events(
+  snapshot_id TEXT, agent TEXT, occurred_at TEXT, slug TEXT,
+  signal TEXT, confidence REAL,
+  PRIMARY KEY(snapshot_id, slug, signal));
+CREATE INDEX IF NOT EXISTS idx_skill_usage_slug_ts ON skill_usage_events(slug, occurred_at);
+CREATE TABLE IF NOT EXISTS skill_usage_state(
+  snapshot_id TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER,
+  is_noise INTEGER, noise_reason TEXT, distinct_skills INTEGER, scanned_at TEXT);
 """
 
 _SNAP_EXTRA_COLS = (

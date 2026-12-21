@@ -88,7 +88,7 @@ from cv_index import (  # noqa: F401 — re-exported as public engine API
 
 FORMAT_VERSION = "0.1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # noconsole 进程 spawn 控制台程序不弹窗   # context-snapshot 格式版本
-VERSION = "0.16.5"
+VERSION = "0.17.0"
 TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
 HOME = Path.home()
 HEADROOM_DIR = HOME / ".headroom"
@@ -1221,6 +1221,76 @@ def main(argv=None):
     sk_rb.add_argument("--apply", action="store_true", help="执行真实恢复 (默认 dry-run)")
     sk_rb.add_argument("--json", action="store_true")
     sk_rb.set_defaults(func=cmd_skills)
+
+    sk_mx = sksub.add_parser("matrix", help="展示 Vault Skill × Harness 激活矩阵、漂移与各端预算水位")
+    sk_mx.add_argument("--managed-only", action="store_true", help="仅显示已纳管项，隐藏实盘未纳管项")
+    sk_mx.add_argument("--include-archived", action="store_true", help="同时显示已归档项")
+    sk_mx.add_argument("--refresh", action="store_true", help="清空扫描缓存后重扫")
+    sk_mx.add_argument("--json", action="store_true")
+    sk_mx.set_defaults(func=cmd_skills)
+
+    sk_ad = sksub.add_parser("adopt", help="从各端只读纳管 Skill 入库到 Vault 中央库 (默认 dry-run)")
+    sk_ad.add_argument("--from", dest="source", default="all",
+                       choices=["zcode", "claude", "codex", "antigravity", "cursor", "dsh", "all"])
+    sk_ad.add_argument("--only", help="仅纳管指定 Skill (逗号分隔 slug)")
+    sk_ad.add_argument("--overwrite", action="store_true", help="覆盖 Vault 中已有不同版本 (先备份旧 store 副本)")
+    sk_ad.add_argument("--no-enable", action="store_true", help="入库但不自动在源端 manifest 标为启用")
+    sk_ad.add_argument("--apply", action="store_true", help="执行真实入库 (默认 dry-run)")
+    sk_ad.add_argument("--json", action="store_true")
+    sk_ad.set_defaults(func=cmd_skills)
+
+    sk_pl = sksub.add_parser("pull", help="反向回拉: 从 external origin.path 或实盘漂移副本刷新回 Vault")
+    sk_pl.add_argument("--slugs", help="逗号分隔的 Skill slug (默认全部已纳管项)")
+    sk_pl.add_argument("--from", dest="from_source", default="auto",
+                       choices=["auto", "origin", "zcode", "claude", "codex", "antigravity", "cursor", "dsh"])
+    sk_pl.add_argument("--apply", action="store_true", help="执行真实回拉 (默认 dry-run)")
+    sk_pl.add_argument("--json", action="store_true")
+    sk_pl.set_defaults(func=cmd_skills)
+
+    sk_il = sksub.add_parser("import-legacy", help="兼容导入 ~/.agents/skills_manifest.json 与 skills_store")
+    sk_il.add_argument("--manifest", help="自定义 legacy skills_manifest.json 路径")
+    sk_il.add_argument("--overwrite", action="store_true", help="覆盖 Vault 中已有不同版本 (先备份)")
+    sk_il.add_argument("--apply", action="store_true", help="执行真实导入 (默认 dry-run)")
+    sk_il.add_argument("--json", action="store_true")
+    sk_il.set_defaults(func=cmd_skills)
+
+    sk_sy = sksub.add_parser("sync", help="按 Vault manifest.json 将中央库对齐到各端 (真实目录复制 + 备份)")
+    sk_sy.add_argument("--harness", default="all",
+                       choices=["all", "zcode", "claude", "codex", "antigravity", "cursor", "dsh"])
+    sk_sy.add_argument("--only", help="仅对齐指定 Skill (逗号分隔 slug)")
+    sk_sy.add_argument("--conflict", default="skip", choices=["skip", "overwrite"],
+                       help="漂移处理策略: skip(默认安全) | overwrite(覆盖前自动备份)")
+    sk_sy.add_argument("--no-normalize", action="store_true", help="下发时不规范化 frontmatter")
+    sk_sy.add_argument("--prune", action="store_true", help="同时移除未在 manifest 启用的活跃项 (先备份)")
+    sk_sy.add_argument("--apply", action="store_true", help="执行真实同步 (默认 dry-run)")
+    sk_sy.add_argument("--json", action="store_true")
+    sk_sy.set_defaults(func=cmd_skills)
+
+    sk_ar = sksub.add_parser("archive", help="归档停用 Skill (先备份再移出各端活跃目录，保留 Vault 本体)")
+    sk_ar.add_argument("slugs", help="逗号分隔的 Skill slug")
+    sk_ar.add_argument("--reason", default="", help="归档原因备注")
+    sk_ar.add_argument("--apply", action="store_true", help="执行真实归档 (默认 dry-run)")
+    sk_ar.add_argument("--json", action="store_true")
+    sk_ar.set_defaults(func=cmd_skills)
+
+    sk_rs = sksub.add_parser("restore", help="恢复已归档 Skill 并按需同步回各端")
+    sk_rs.add_argument("slugs", help="逗号分隔的 Skill slug")
+    sk_rs.add_argument("--harnesses", help="指定恢复启用的端 (逗号分隔; 默认恢复归档前的端)")
+    sk_rs.add_argument("--no-sync", action="store_true", help="仅修改 manifest，不同步文件")
+    sk_rs.add_argument("--apply", action="store_true", help="执行真实恢复 (默认 dry-run)")
+    sk_rs.add_argument("--json", action="store_true")
+    sk_rs.set_defaults(func=cmd_skills)
+
+    sk_au = sksub.add_parser("audit", help="按 Harness 输出上下文预算红线排行、重叠检测与僵尸 Skill 调用率体检")
+    sk_au.add_argument("--days", type=int, default=30, help="僵尸 Skill 统计窗口天数 (默认 30)")
+    sk_au.add_argument("--top", type=int, default=10, help="每个端展示 Top-N 重型 Skill (默认 10)")
+    sk_au.add_argument("--overlap", type=float, default=0.45, help="描述 Jaccard 重叠告警阈值 (默认 0.45)")
+    sk_au.add_argument("--include-slash", action="store_true", help="将用户消息中的 /<slug> 计入调用信号")
+    sk_au.add_argument("--scan", action="store_true", help="输出前先执行一次增量扫描")
+    sk_au.add_argument("--rescan", action="store_true", help="清空水位并全量重扫后再输出")
+    sk_au.add_argument("--refresh", action="store_true", help="清空扫描缓存后重算")
+    sk_au.add_argument("--json", action="store_true")
+    sk_au.set_defaults(func=cmd_skills)
 
 
     args = ap.parse_args(argv)

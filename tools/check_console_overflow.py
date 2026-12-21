@@ -158,6 +158,16 @@ def main() -> int:
                                   + ("OK" if ok_sk else "OVERFLOW " + "; ".join(r_sk["bad"])))
                             if not ok_sk:
                                 failures.append((w, "mig:sk"))
+                            for sk_sub, sk_lbl in (("#sk-tab-audit", "mig:ska"), ("#sk-tab-migrate", "mig:skm")):
+                                page.click(sk_sub)
+                                page.wait_for_timeout(300)
+                                r_sks = page.evaluate(PROBE)
+                                ok_sks = r_sks["docW"] <= r_sks["vw"] and not r_sks["bad"]
+                                print(f"{w:>5}px {sk_lbl:<8} docW={r_sks['docW']:<5} "
+                                      + ("OK" if ok_sks else "OVERFLOW " + "; ".join(r_sks["bad"])))
+                                if not ok_sks:
+                                    failures.append((w, sk_lbl))
+                            page.click("#sk-tab-matrix")
                             page.click("#mig-scope-single")
                 browser.close()
         finally:

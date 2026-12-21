@@ -26,11 +26,16 @@ function setMigMode(m){
   if(bk){bk.classList.toggle("on",isSk);bk.setAttribute("aria-selected",isSk?"true":"false")}
   const mh=$("#mig-mode-hint");
   if(mh)mh.textContent=isSk
-    ?"批量搬运已接入后端的本地 SKILL.md 技能包（支持目录展平、Frontmatter 规范化与 Antigravity 双模式）"
+    ?"中央 Skill 资产库（SSOT）：多端激活矩阵、漂移检测、上下文预算红线与无损迁移（真实目录复制 + 备份可回滚）"
     :(isBatch
       ?"按整个 Harness 批量盘点并迁出主对话（支持按项目/已迁移/同源自动去重，一键落 outbox 或写入真实目录）"
       :"单条精调可预览活上下文、逐项失真与精确恢复命令");
-  if(isSk&&!skData)loadSkills({refresh:true});
+  if(isSk){
+    if(typeof onEnterSkillsTab==="function")onEnterSkillsTab();
+    else if(!skData)loadSkills({refresh:true});
+  }else if(typeof stopSkmAuditPoll==="function"){
+    stopSkmAuditPoll();
+  }
 }
 function skVisibleList(){
   const all=(skData&&skData.skills)||[];

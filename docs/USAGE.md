@@ -42,7 +42,7 @@ cv serve --open
 |---|---|---|
 | 在浏览器里浏览、检索、管理所有历史会话与配额 | `cv serve --open`（`Ctrl/Cmd+K` 全局联想） | [§2 Web 控制台速查](#2-web-控制台速查) |
 | 把 Claude / Codex / ZCode / Antigravity / DSH 会话互转 | 控制台「迁移」页 或 `cv migrate <文件> --target codex` | [§4 跨工具迁移与交接简报](#4-跨工具迁移与交接简报) |
-| 在各端间批量同步 `SKILL.md` 技能包 | 控制台「迁移 → Skill 技能迁移」或 `cv skills list` | [§4.5 跨工具 Skill 技能迁移](#45-跨工具-skill-技能迁移) |
+| 在各端间集中纳管、对齐同步与审计 `SKILL.md` 技能包 | 控制台「迁移 → Skill 资产库」或 `cv skills matrix` / `audit` | [§4.5 跨工具 Skill 资产库与体检审计](#45-跨工具-skill-资产库与体检审计) |
 | 让 Agent 记住我的决策、踩坑与架构红线 | `cv mcp install --all` / `--client <名>` + 记忆置顶 | [§5 跨会话记忆与 MCP 接入](#5-跨会话记忆与-mcp-接入) |
 | 看 5h 额度窗口、冷却倒计时与各模型真实消耗 | 控制台「概览 → 用量与配额窗口」或 `cv ledger quota` | [§6 本地 Token 账本与额度监控](#6-本地-token-账本与额度监控) |
 | 给第三方 Agent / 评测框架提供标准 Add/Search 接口 | `cv serve` 内置 `/aml/add` `/aml/search` 或 `cv-aml --serve` | [§7 AML 标准接口与容器部署](#7-aml-标准接口与容器部署) |
@@ -201,17 +201,32 @@ cv export-harness cv_xxxxxxxx --to opencode
 cv export-harness --project context-vault --to cursor --limit 5
 ```
 
-### 4.5 跨工具 Skill 技能工作台（预览 Diff / 迁移 / 安全移除 / 一键回滚）
-支持 `zcode`、`claude`、`codex`、`antigravity`、`cursor`、`dsh` 六端（Web 控制台会自动与「设置与运维 → MCP 接入」保持一致，隐藏未接入与 0 Skill 工具）：
+### 4.5 跨工具 Skill 资产库与体检审计（中央 SSOT / 预算红线 / 僵尸体检）
+支持 `zcode`、`claude`、`codex`、`antigravity`、`cursor`、`dsh` 六端，以 `vault/skills/`（`store/` + `manifest.json`）作为唯一权威副本，落盘始终采用真实目录复制 + 哈希增量跳过 + 备份回滚（绝不创建 Windows Symlink/Junction）：
 ```bash
+# 中央资产库与多端矩阵
+cv skills import-legacy --apply                                                  # 兼容只读导入 ~/.agents/skills_manifest.json 与 skills_store
+cv skills adopt --from all --apply                                               # 从各端只读纳管入库到 vault/skills/store/（保留原始 SKILL.md）
+cv skills matrix                                                                 # 查看 Skill × Harness 激活矩阵、漂移、软链与预算水位
+cv skills pull --slugs qiu-resume --from auto --apply                            # 外部源 (origin_ahead) 或实盘漂移反向回拉更新 Vault（自动备份旧版）
+cv skills sync --harness all --apply                                             # 按 manifest 对齐各端（默认 skip 冲突；加 --prune 先备份再清理未启用项）
+cv skills archive unused-skill --reason "unused" --apply                         # 归档停用：未入库项自动先入库保底，备份后移出活跃目录，保留 Vault 本体
+cv skills restore unused-skill --apply                                           # 恢复归档并同步回归档前各端
+
+# 预算红线排行、同领域重叠与僵尸 Skill 调用率体检（统计口径：基于 Vault 已入库快照）
+cv skills audit --scan --days 30                                                 # 增量扫描（1MB 分块预筛跳过 json.loads，过滤噪声与谱系重复）并输出报告
+cv skills audit --days 30                                                        # 直接读取 SQLite 水位与事件缓存（毫秒级）
+
+# 点对点迁移、预览与回滚（原能力完整保留）
 cv skills list --source zcode                                                    # 盘点本地 Skill 与 System Prompt Token 开销
 cv skills inspect academic-figure-prompt --source zcode --target antigravity     # 预览规范化 SKILL.md 与逐行 Diff / 附属文件变更
 cv skills migrate --from zcode --to dsh                                          # dry-run 迁移报告（零改动磁盘）
 cv skills migrate --from zcode --to antigravity --agy-mode plugin --apply        # 打包为可一键停用的 Antigravity 独立插件
-cv skills remove --target antigravity --only archify --apply                     # 移除前自动完整备份到 vault/backups/ 并联动更新 plugin.json
-cv skills backups                                                                # 查看 Skill 覆盖/移除前留存的历史备份清单
-cv skills rollback skills-20261125-000001-remove --apply                         # 校验 manifest 安全路径后一键恢复原目标目录
+cv skills remove --target antigravity --slugs archify --apply                    # 移除前自动完整备份到 vault/backups/ 并联动更新 plugin.json
+cv skills backups                                                                # 查看 Skill 覆盖/移除/归档/回拉留存的历史备份清单
+cv skills rollback skills-20261125-000001-remove --apply                         # 校验 manifest 安全路径后一键恢复原目标目录（支持 vault_store）
 ```
+默认预算红线：Claude `12k / 15k chars`（`claude-code#13099` 隐性截断预警）、Codex `6.4k / 8k chars`（默认元数据预算上限预警）、Antigravity / ZCode / Cursor / DSH `3k / 5k tokens`。
 
 ---
 

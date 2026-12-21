@@ -291,6 +291,7 @@ def build_vault_server(vault: Path, port: int, token: str | None = None):
             try:
                 import cv_skills as _sk
                 _sk.list_skills_api(source="zcode", target="antigravity")
+                _sk.start_usage_scan_async(vault, rescan=False, batch_limit=40, lookback_days=90)
             except Exception:
                 pass
 

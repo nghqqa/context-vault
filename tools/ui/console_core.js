@@ -147,7 +147,11 @@ function setTab(t){
   if(window.scrollTo)window.scrollTo(0,0);
   if(t==="snap"&&booted&&!snapsLoaded){snapsLoaded=true;refreshSnaps();}
   if(t==="mig"&&!$("#mig-sid").dataset.filled)fillMig();
-  if(t==="mig"&&typeof migMode!=="undefined"&&migMode==="skills"&&!skData)loadSkills({refresh:true});
+  if(t!=="mig"&&typeof stopSkmAuditPoll==="function")stopSkmAuditPoll();
+  if(t==="mig"&&typeof migMode!=="undefined"&&migMode==="skills"){
+    if(typeof onEnterSkillsTab==="function")onEnterSkillsTab();
+    else if(!skData)loadSkills({refresh:true});
+  }
   if(t==="ops"){
     if(!$("#ops-mcp-box").dataset.loaded)loadOps(false);
     else refreshOpsStartup();

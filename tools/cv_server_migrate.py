@@ -85,6 +85,81 @@ def _get_skills_backups(h, ctx: _ServerCtx, q: dict):
     h._json({"backups": _sk.list_skill_backups_api(ctx.vault, limit=lim)})
 
 
+def _get_skills_library(h, ctx: _ServerCtx, q: dict):
+    import cv_skills as _sk
+    h._json(_sk.build_skill_matrix_api(
+        ctx.vault,
+        include_unmanaged=(q.get("include_unmanaged", "1") != "0"),
+        include_archived=(q.get("include_archived", "1") != "0"),
+        refresh=(q.get("refresh") == "1"),
+    ))
+
+
+def _get_skills_vault_inspect(h, ctx: _ServerCtx, q: dict):
+    import cv_skills as _sk
+    try:
+        h._json(_sk.inspect_vault_skill_api(
+            ctx.vault,
+            q.get("slug") or q.get("id") or "",
+            target=q.get("target") or "",
+            normalize=(q.get("normalize", "1") != "0"),
+        ))
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _get_skills_budget(h, ctx: _ServerCtx, q: dict):
+    import cv_skills as _sk
+    try:
+        top_n = _parse_int_arg(q.get("top", 10) or 10, "top", lo=1)
+    except ValueError:
+        return h._json({"error": "invalid top: 需要正整数"}, 400)
+    try:
+        raw_ov = q.get("overlap", "0.45")
+        ov = float(raw_ov) if raw_ov not in (None, "") else 0.45
+    except ValueError:
+        return h._json({"error": "invalid overlap: 需要数值"}, 400)
+    try:
+        h._json(_sk.budget_report_api(
+            ctx.vault,
+            refresh=(q.get("refresh") == "1"),
+            top_n=top_n,
+            overlap_threshold=ov,
+        ))
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _get_skills_audit(h, ctx: _ServerCtx, q: dict):
+    import cv_skills as _sk
+    try:
+        days = _parse_int_arg(q.get("days", 30) or 30, "days", lo=1, hi=3650)
+    except ValueError:
+        return h._json({"error": "invalid days: 需要正整数"}, 400)
+    inc_slash = str(q.get("include_slash", "0")).strip().lower() in ("1", "true", "yes")
+    try:
+        h._json(_sk.usage_audit_api(ctx.vault, days=days, include_slash=inc_slash))
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_skills_audit_scan(h, ctx: _ServerCtx, body: dict):
+    import cv_skills as _sk
+    try:
+        lookback = _parse_int_arg(body.get("lookback_days", 90) or 90, "lookback_days", lo=1, hi=3650)
+        batch_sz = _parse_int_arg(body.get("batch_limit", 40) or 40, "batch_limit", lo=1, hi=200)
+    except ValueError as e:
+        return h._json({"error": str(e)}, 400)
+    res = _sk.start_usage_scan_async(
+        ctx.vault,
+        rescan=bool(body.get("rescan")),
+        batch_limit=batch_sz,
+        lookback_days=lookback,
+        include_slash=bool(body.get("include_slash")),
+    )
+    h._json(res)
+
+
 def _get_agy_sync(h, ctx: _ServerCtx, q: dict):
     only_ag = q["only_agent"].strip() or None if "only_agent" in q else "zcode"
     res = _cv().sync_antigravity_archived(
@@ -370,10 +445,161 @@ def _post_skills_rollback(h, ctx: _ServerCtx, body: dict):
         h._json({"error": str(e)}, 400)
 
 
+def _post_skills_adopt(h, ctx: _ServerCtx, body: dict):
+    import cv_skills as _sk
+    sel = body.get("selected")
+    if sel is not None and not isinstance(sel, list):
+        return h._json({"error": "selected 必须为字符串数组"}, 400)
+    try:
+        with ctx._write_lock:
+            res = _sk.adopt_skills_api(
+                ctx.vault,
+                source=str(body.get("source") or "all"),
+                selected=sel,
+                overwrite=bool(body.get("overwrite")),
+                enable_source=bool(body.get("enable_source", True)),
+                apply=bool(body.get("apply")),
+            )
+        if bool(body.get("apply")):
+            c = res.get("counts") or {}
+            _cv().record_ops_event(ctx.vault, "migrate", "skills-adopt", f"{res.get('source')} 入库 {c.get('adopted', 0)}/覆盖 {c.get('overwritten', 0)}")
+        h._json(res)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_skills_pull(h, ctx: _ServerCtx, body: dict):
+    import cv_skills as _sk
+    slugs = body.get("slugs")
+    if slugs is not None and not isinstance(slugs, list):
+        return h._json({"error": "slugs 必须为字符串数组"}, 400)
+    try:
+        with ctx._write_lock:
+            res = _sk.pull_skills_api(
+                ctx.vault,
+                slugs=slugs,
+                from_source=str(body.get("from_source") or "auto"),
+                apply=bool(body.get("apply")),
+            )
+        if bool(body.get("apply")):
+            _cv().record_ops_event(ctx.vault, "migrate", "skills-pull", f"from={res.get('from_source')} 回拉 {(res.get('counts') or {}).get('pulled', 0)} 项")
+        h._json(res)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_skills_import_legacy(h, ctx: _ServerCtx, body: dict):
+    import cv_skills as _sk
+    mp_raw = str(body.get("manifest_path") or "").strip()
+    try:
+        with ctx._write_lock:
+            res = _sk.import_legacy_manifest_api(
+                ctx.vault,
+                manifest_path=Path(mp_raw) if mp_raw else None,
+                overwrite=bool(body.get("overwrite")),
+                apply=bool(body.get("apply")),
+            )
+        if bool(body.get("apply")):
+            c = res.get("counts") or {}
+            _cv().record_ops_event(ctx.vault, "migrate", "skills-import-legacy", f"入库 {c.get('imported', 0)}/覆盖 {c.get('overwritten', 0)}")
+        h._json(res)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_skills_manifest_toggle(h, ctx: _ServerCtx, body: dict):
+    import cv_skills as _sk
+    try:
+        with ctx._write_lock:
+            res = _sk.toggle_manifest_skill_api(
+                ctx.vault,
+                slug=str(body.get("slug") or ""),
+                harness=str(body.get("harness") or ""),
+                enabled=bool(body.get("enabled")),
+                sync_now=bool(body.get("sync_now")),
+            )
+        h._json(res)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_skills_sync(h, ctx: _ServerCtx, body: dict):
+    import cv_skills as _sk
+    sel = body.get("selected")
+    if sel is not None and not isinstance(sel, list):
+        return h._json({"error": "selected 必须为字符串数组"}, 400)
+    try:
+        with ctx._write_lock:
+            res = _sk.sync_skills_api(
+                ctx.vault,
+                harness=str(body.get("harness") or "all"),
+                selected=sel,
+                conflict=str(body.get("conflict") or "skip"),
+                normalize=bool(body.get("normalize", True)),
+                prune=bool(body.get("prune")),
+                apply=bool(body.get("apply")),
+            )
+        if bool(body.get("apply")):
+            c = res.get("counts") or {}
+            _cv().record_ops_event(ctx.vault, "migrate", "skills-sync", f"{res.get('harness')} 同步 {c.get('synced', 0)}/清理 {c.get('pruned', 0)}")
+        h._json(res)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_skills_archive(h, ctx: _ServerCtx, body: dict):
+    import cv_skills as _sk
+    slugs = body.get("slugs")
+    if not isinstance(slugs, list):
+        return h._json({"error": "slugs 必须为字符串数组"}, 400)
+    try:
+        with ctx._write_lock:
+            res = _sk.archive_skills_api(
+                ctx.vault,
+                slugs=slugs,
+                reason=str(body.get("reason") or ""),
+                apply=bool(body.get("apply")),
+            )
+        if bool(body.get("apply")):
+            c = res.get("counts") or {}
+            _cv().record_ops_event(ctx.vault, "migrate", "skills-archive", f"归档 {c.get('archived', 0)}/移出 {c.get('removed_copies', 0)}")
+        h._json(res)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_skills_restore(h, ctx: _ServerCtx, body: dict):
+    import cv_skills as _sk
+    slugs = body.get("slugs")
+    if not isinstance(slugs, list):
+        return h._json({"error": "slugs 必须为字符串数组"}, 400)
+    harnesses = body.get("harnesses")
+    if harnesses is not None and not isinstance(harnesses, list):
+        return h._json({"error": "harnesses 必须为字符串数组"}, 400)
+    try:
+        with ctx._write_lock:
+            res = _sk.restore_skills_api(
+                ctx.vault,
+                slugs=slugs,
+                harnesses=harnesses,
+                sync_files=bool(body.get("sync_files", True)),
+                apply=bool(body.get("apply")),
+            )
+        if bool(body.get("apply")):
+            _cv().record_ops_event(ctx.vault, "migrate", "skills-restore", f"恢复 {len(res.get('items') or [])} 项")
+        h._json(res)
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+
+
 GET_ROUTES = {
     "/skills/list": _get_skills_list,
     "/skills/inspect": _get_skills_inspect,
     "/skills/backups": _get_skills_backups,
+    "/skills/library": _get_skills_library,
+    "/skills/budget": _get_skills_budget,
+    "/skills/audit": _get_skills_audit,
+    "/skills/vault/inspect": _get_skills_vault_inspect,
     "/antigravity/sync": _get_agy_sync,
     "/antigravity/batch": _get_agy_batch,
     "/migrate/batch": _get_migrate_batch,
@@ -389,4 +615,12 @@ POST_ROUTES = {
     "/skills/migrate": _post_skills_migrate,
     "/skills/remove": _post_skills_remove,
     "/skills/rollback": _post_skills_rollback,
+    "/skills/adopt": _post_skills_adopt,
+    "/skills/pull": _post_skills_pull,
+    "/skills/import_legacy": _post_skills_import_legacy,
+    "/skills/manifest/toggle": _post_skills_manifest_toggle,
+    "/skills/sync": _post_skills_sync,
+    "/skills/archive": _post_skills_archive,
+    "/skills/restore": _post_skills_restore,
+    "/skills/audit/scan": _post_skills_audit_scan,
 }

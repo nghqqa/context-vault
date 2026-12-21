@@ -22,8 +22,8 @@ def _sk():
 def _copy_skill_dir(src: Path, dst: Path, *, normalize: bool, target_slug: str) -> list[str]:
     """将单个 Skill 目录只读复制到目标目录 (排除缓存目录); 按需规范化副本的 SKILL.md。"""
     skm = _sk()
-    if dst.exists():
-        shutil.rmtree(dst)
+    if os.path.lexists(dst):
+        skm._remove_dir_or_link(dst)
     dst.mkdir(parents=True, exist_ok=True)
     rewrites: list[str] = []
     for cur, dirs, files in os.walk(src):
@@ -167,7 +167,7 @@ def migrate_skills(
             prompt_tokens_est += sk["prompt_tokens"]
             used_sources.add(sk["source"])
             if apply:
-                if action == "overwrite" and dst.exists() and backup_dir is not None:
+                if action == "overwrite" and os.path.lexists(dst) and backup_dir is not None and (dst / "SKILL.md").is_file():
                     backup_dir.mkdir(parents=True, exist_ok=True)
                     shutil.copytree(dst, backup_dir / target_slug, dirs_exist_ok=True)
                     backed_items.append({"slug": target_slug, "dest_path": str(dst)})
@@ -403,19 +403,20 @@ def remove_skills_api(
 
     for slug in clean_slugs:
         dst = skm._safe_child_dir(dest_root, slug)
-        exists = (dst / "SKILL.md").is_file()
-        if not exists:
+        is_link = skm._is_reparse_or_symlink(dst)
+        has_md = (dst / "SKILL.md").is_file()
+        if not has_md and not is_link:
             missing += 1
             items.append({"slug": slug, "dest_path": str(dst), "action": "not_found"})
             continue
         if apply:
-            if vault is not None:
+            if vault is not None and has_md:
                 if backup_dir is None:
                     backup_dir = skm._make_skill_backup_dir(Path(vault), "remove")
                 backup_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(dst, backup_dir / slug, dirs_exist_ok=True)
                 backed_items.append({"slug": slug, "dest_path": str(dst)})
-            shutil.rmtree(dst)
+            skm._remove_dir_or_link(dst)
             removed += 1
             items.append({"slug": slug, "dest_path": str(dst), "action": "removed"})
         else:
@@ -534,9 +535,13 @@ def rollback_skill_backup_api(vault: Path, backup_id: str, *, apply: bool = Fals
     ws_raw = str(m.get("workspace_dir") or "").strip()
     ws_dir = Path(ws_raw) if ws_raw else None
     source_hint = str(m.get("source") or target)
-    dest_root, plugin_dir, resolved_pname = skm.resolve_target_root(
-        target, agy_mode=agy_mode, plugin_name=plugin_name, source_hint=source_hint, workspace_dir=ws_dir
-    )
+    if target == "vault_store":
+        dest_root = Path(vault) / "skills" / "store"
+        plugin_dir, resolved_pname = None, ""
+    else:
+        dest_root, plugin_dir, resolved_pname = skm.resolve_target_root(
+            target, agy_mode=agy_mode, plugin_name=plugin_name, source_hint=source_hint, workspace_dir=ws_dir
+        )
     if m.get("dest_root") and os.path.normcase(str(Path(m["dest_root"]).resolve())) != os.path.normcase(str(dest_root.resolve())):
         raise ValueError("备份清单目标路径与安全规则校验不一致，已拒绝回滚")
 
@@ -555,8 +560,8 @@ def rollback_skill_backup_api(vault: Path, backup_id: str, *, apply: bool = Fals
             continue
         if apply:
             dest_root.mkdir(parents=True, exist_ok=True)
-            if dst.exists():
-                shutil.rmtree(dst)
+            if os.path.lexists(dst):
+                skm._remove_dir_or_link(dst)
             shutil.copytree(src_bak, dst)
             restored += 1
             items.append({"slug": slug, "dest_path": str(dst), "action": "restored"})
@@ -564,7 +569,11 @@ def rollback_skill_backup_api(vault: Path, backup_id: str, *, apply: bool = Fals
             items.append({"slug": slug, "dest_path": str(dst), "action": "planned_restore"})
 
     if apply and restored > 0:
-        if plugin_dir is not None and dest_root.is_dir():
+        if target == "vault_store":
+            cb = getattr(skm, "_refresh_manifest_after_store_rollback", None)
+            if callable(cb):
+                cb(Path(vault), [it["slug"] for it in items if it["action"] == "restored"])
+        elif plugin_dir is not None and dest_root.is_dir():
             total_in_plugin = sum(1 for d in dest_root.iterdir() if d.is_dir() and (d / "SKILL.md").is_file())
             _write_agy_plugin_manifest(plugin_dir, resolved_pname, {source_hint}, total_in_plugin)
         with skm._CACHE_LOCK:
@@ -735,3 +744,205 @@ def cmd_skills(args):
         print(f"Skill 备份回滚 ({'已恢复' if res['applied'] else 'dry-run'}): {res['backup_id']} -> {res['dest_root']}")
         for it in res["items"]:
             print(f"  [{it['action']}] {it['slug']}")
+        return
+
+    if sub == "matrix":
+        vault = _vault_dir(args)
+        res = skm.build_skill_matrix_api(
+            vault,
+            include_unmanaged=not bool(getattr(args, "managed_only", False)),
+            include_archived=bool(getattr(args, "include_archived", False)),
+            refresh=bool(getattr(args, "refresh", False)),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return
+        c = res["counts"]
+        print(f"Vault Skill 矩阵 (中央库={res['store_dir']} · 清单={'已创建' if res['manifest_exists'] else '未初始化'})")
+        print(f"  统计: 共 {c['total']} (活跃 {c['active']} · 归档 {c['archived']} · 未纳管 {c['unmanaged']} · 漂移 {c['drift']} · 缺失 {c['missing']} · 软链 {c['symlinks']})")
+        print("  各端预算:")
+        for h in res["harnesses"]:
+            b = h["budget"]
+            flag = {"ok": "OK", "warn": "WARN", "over": "OVER"}.get(b["level"], b["level"])
+            conn = "MCP已接" if h["mcp_connected"] else "仅本地"
+            print(f"    {h['agent']:11s} [{flag:4s}] {b['value']:5d}/{b['limit']} {b['unit']:6s} ({b['pct']:5.1f}%) · 已装 {h['installed_count']:2d} · 漂移 {h['drift_count']} · 软链 {h['symlink_count']} · {conn}")
+        sym = {"synced": "✓", "drift": "Δ", "missing": "!", "unmanaged": "+", "off": "·"}
+        ags = [h["agent"] for h in res["harnesses"]]
+        print("  " + f"{'slug':30s} {'stat':8s} " + " ".join(f"{a[:4]:>4s}" for a in ags))
+        for r in res["rows"][:80]:
+            marks = " ".join(
+                f"{(sym.get(r['cells'][a]['state'], '?') + ('L' if r['cells'][a]['is_link'] else '')):^4s}"
+                for a in ags
+            )
+            ext = f" [ext:{r['external_status']}]" if r.get("external_status") and r["external_status"] != "synced" else ""
+            print(f"  {r['slug'][:30]:30s} {r['status'][:8]:8s} {marks}{ext}")
+        if len(res["rows"]) > 80:
+            print(f"  … 其余 {len(res['rows']) - 80} 项省略 (加 --json 查看全部)")
+        return
+
+    if sub == "adopt":
+        vault = _vault_dir(args)
+        sel = [x.strip() for x in args.only.split(",") if x.strip()] if getattr(args, "only", None) else None
+        res = skm.adopt_skills_api(
+            vault,
+            source=args.source,
+            selected=sel,
+            overwrite=bool(args.overwrite),
+            enable_source=not bool(args.no_enable),
+            apply=bool(args.apply),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return
+        c = res["counts"]
+        print(f"Skill 纳管入库 ({'已执行' if res['applied'] else 'dry-run'}): source={res['source']} -> {res['store_dir']}")
+        print(f"  选中 {c['selected']} · 入库 {c['adopted']} · 覆盖 {c['overwritten']} · 已一致 {c['identical']} · 冲突跳过 {c['skipped_conflict']}")
+        if res["backup_id"]:
+            print(f"  旧版 store 备份: {res['backup_id']}")
+        return
+
+    if sub == "pull":
+        vault = _vault_dir(args)
+        slugs = [x.strip() for x in args.slugs.split(",") if x.strip()] if getattr(args, "slugs", None) else None
+        res = skm.pull_skills_api(vault, slugs=slugs, from_source=args.from_source, apply=bool(args.apply))
+        if getattr(args, "json", False):
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return
+        c = res["counts"]
+        print(f"Skill 反向回拉 ({'已执行' if res['applied'] else 'dry-run'}): from={res['from_source']} -> {res['store_dir']}")
+        print(f"  选中 {c['selected']} · 回拉 {c['pulled']} · 已一致 {c['identical']} · 多端分歧跳过 {c['skipped_ambiguous']} · 缺失 {c['missing']}")
+        if res["backup_id"]:
+            print(f"  旧版 store 备份: {res['backup_id']}")
+        for it in res["items"][:40]:
+            print(f"  [{it['action']:18s}] {it['slug']} (from={it.get('from', '-')})")
+        return
+
+    if sub == "import-legacy":
+        vault = _vault_dir(args)
+        mp = Path(args.manifest).expanduser() if getattr(args, "manifest", None) else None
+        res = skm.import_legacy_manifest_api(vault, manifest_path=mp, overwrite=bool(args.overwrite), apply=bool(args.apply))
+        if getattr(args, "json", False):
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return
+        c = res["counts"]
+        print(f"导入 legacy 清单 ({'已执行' if res['applied'] else 'dry-run'}): {res['legacy_manifest']} -> {res['store_dir']}")
+        print(f"  发现 {c['found']} · 入库 {c['imported']} · 覆盖 {c['overwritten']} · 已一致 {c['identical']} · 冲突跳过 {c['skipped_conflict']}")
+        for sh in res["skipped_harnesses"]:
+            print(f"  ⚠ 跳过端 {sh['name']} ({sh['count']} 项): {sh['reason']}")
+        if res["missing_sources"]:
+            print(f"  ⚠ 缺失 external/源路径 {len(res['missing_sources'])} 项")
+        return
+
+    if sub == "sync":
+        vault = _vault_dir(args)
+        sel = [x.strip() for x in args.only.split(",") if x.strip()] if getattr(args, "only", None) else None
+        res = skm.sync_skills_api(
+            vault,
+            harness=args.harness,
+            selected=sel,
+            conflict=args.conflict,
+            normalize=not bool(args.no_normalize),
+            prune=bool(args.prune),
+            apply=bool(args.apply),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return
+        c = res["counts"]
+        print(f"Vault Skill 对齐同步 ({'已执行' if res['applied'] else 'dry-run'}): harness={res['harness']} conflict={res['conflict']} prune={res['prune']}")
+        print(f"  同步 {c['synced']} (含软链转真实 {c['replaced_link']} / 覆盖 {c['overwritten']}) · 已一致跳过 {c['skipped_identical']} · 冲突跳过 {c['skipped_conflict']} · 清理 {c['pruned']} · 库缺失 {c['missing_in_store']}")
+        for ag, bid in res["backups"].items():
+            print(f"  自动备份 ({ag}): {bid}")
+        for it in res["items"][:60]:
+            extra = f" ({it['drift_dir']})" if it.get("drift_dir") else ""
+            print(f"  [{it['action']:16s}] {it['harness']:11s} {it['slug']}{extra}")
+        return
+
+    if sub == "archive":
+        vault = _vault_dir(args)
+        slugs = [x.strip() for x in str(args.slugs).split(",") if x.strip()]
+        res = skm.archive_skills_api(vault, slugs=slugs, reason=getattr(args, "reason", "") or "", apply=bool(args.apply))
+        if getattr(args, "json", False):
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return
+        c = res["counts"]
+        print(f"Skill 归档停用 ({'已执行' if res['applied'] else 'dry-run'}): 归档 {c['archived']} · 移除活跃副本 {c['removed_copies']} · Vault 本体保留 {c['kept_in_vault']}")
+        for ag, bid in res["backups"].items():
+            print(f"  自动备份 ({ag}): {bid}")
+        for it in res["items"]:
+            print(f"  [{it['action']}] {it['slug']} (移除自: {', '.join(it['removed_from']) or '-'})")
+        return
+
+    if sub == "restore":
+        vault = _vault_dir(args)
+        slugs = [x.strip() for x in str(args.slugs).split(",") if x.strip()]
+        h_list = [x.strip() for x in args.harnesses.split(",") if x.strip()] if getattr(args, "harnesses", None) else None
+        res = skm.restore_skills_api(vault, slugs=slugs, harnesses=h_list, sync_files=not bool(args.no_sync), apply=bool(args.apply))
+        if getattr(args, "json", False):
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return
+        print(f"Skill 恢复启用 ({'已执行' if res['applied'] else 'dry-run'}):")
+        for it in res["items"]:
+            print(f"  [{it['action']}] {it['slug']} -> {', '.join(it['harnesses']) or '-'}")
+        return
+
+    if sub == "audit":
+        vault = _vault_dir(args)
+        inc_slash = bool(getattr(args, "include_slash", False))
+        if getattr(args, "rescan", False) or getattr(args, "scan", False):
+            skm.scan_skill_usage(
+                vault,
+                rescan=bool(getattr(args, "rescan", False)),
+                include_slash=inc_slash,
+            )
+        res = skm.budget_report_api(
+            vault,
+            refresh=bool(getattr(args, "refresh", False)),
+            top_n=int(getattr(args, "top", 10) or 10),
+            overlap_threshold=float(getattr(args, "overlap", 0.45) or 0.45),
+        )
+        usage = skm.usage_audit_api(
+            vault,
+            days=int(getattr(args, "days", 30) or 30),
+            include_slash=inc_slash,
+        )
+        if getattr(args, "json", False):
+            print(json.dumps({**res, "usage": usage}, ensure_ascii=False, indent=2))
+            return
+        sm = res["summary"]
+        print(
+            f"Skill 上下文预算审计: 技能 {sm['total_skills']} (活跃 {sm['active']} · 未纳管 {sm['unmanaged']} · 归档 {sm['archived']})"
+            f" · 超红线 {sm['over_count']} 端 · 预警 {sm['warn_count']} 端 · 重叠 {sm['overlap_pairs']} 对"
+        )
+        print("  按红线占比排行:")
+        for h in res["harnesses"]:
+            b = h["budget"]
+            flag = {"ok": "OK", "warn": "WARN", "over": "OVER"}.get(b["level"], b["level"])
+            print(
+                f"    {h['agent']:11s} [{flag:4s}] {b['value']:5,d}/{b['limit']:,d} {b['unit']:6s} ({b['pct']:5.1f}%)"
+                f" · 已装 {h['installed_count']:2d} · 漂移 {h['drift_count']} · 软链 {h['symlink_count']}"
+            )
+            if b.get("warning_msg"):
+                print(f"      ⚠ {b['warning_msg']}")
+            if h["top_heavy"]:
+                top3 = ", ".join(f"{t['slug']}({t['metric_value']})" for t in h["top_heavy"][:3])
+                print(f"      Top重型: {top3}")
+        if res["overlaps"]:
+            print(f"  同领域重叠建议 (Jaccard >= {res['overlap_threshold']}):")
+            for ov in res["overlaps"][:15]:
+                terms = ", ".join(ov["shared_terms"][:5])
+                print(f"    {ov['a']} <-> {ov['b']}  ({ov['score']:.2f})  共同词: {terms}")
+        usm = usage["summary"]
+        print(
+            f"\n  僵尸 Skill 体检（{usage['scope_note']} · 近 {usage['days']} 天 · "
+            f"已过滤噪声会话 {usage['noise_filtered']} 条 · 扫描状态 {usm['scan_status']}）:"
+        )
+        print(
+            f"    检测 {usm['total_checked']} 项 · 活跃使用 {usm['active_used']} · 僵尸 {usm['zombie_count']}"
+            f" (0次实战 {usm['never_used_count']} / 长期未用 {usm['stale_count']}) · 白占底座 ~{usm['wasted_tokens']:,} tok"
+        )
+        for z in usage["zombies"][:20]:
+            lbl = "0次实战" if z["usage_status"] == "never_used" else f"{z['days_since_use']}天未用"
+            ags = ",".join(z["installed_harnesses"]) or "-"
+            print(f"    [{lbl:6s}] {z['slug']:30s} 白占 ~{z['wasted_tokens']:4d} tok · 已装: {ags}")
+        return

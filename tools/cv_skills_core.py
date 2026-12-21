@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -27,6 +28,15 @@ ALL_AGENTS = ("zcode", "claude", "codex", "antigravity", "cursor", "dsh")
 VALID_TARGETS = ("antigravity", "claude", "codex", "cursor", "zcode", "dsh", "workspace")
 VALID_CONFLICTS = ("skip", "overwrite", "rename")
 VALID_AGY_MODES = ("skills", "plugin")
+
+DEFAULT_SKILL_BUDGETS = {
+    "claude": {"unit": "chars", "warn": 12000, "limit": 15000, "note": "claude-code#13099 隐性截断"},
+    "codex": {"unit": "chars", "warn": 6400, "limit": 8000, "note": "默认元数据预算上限(~2%)"},
+    "antigravity": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "精简底座上限"},
+    "zcode": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "精简底座上限"},
+    "cursor": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "精简底座上限"},
+    "dsh": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "精简底座上限"},
+}
 
 _SKIP_DIR_NAMES = frozenset({"__pycache__", ".git", ".svn", "node_modules", ".pytest_cache"})
 _SKIP_FILE_NAMES = frozenset({".DS_Store", "Thumbs.db"})
@@ -337,6 +347,11 @@ def _dir_digest(
     return res
 
 
+def _measure_prompt_chars(name: str, description: str) -> int:
+    """估算该 Skill 在元数据清单中占用的字符数（用于 Claude Code / Codex 截断红线）。"""
+    return len(f"{name}: {description}")
+
+
 def _estimate_prompt_tokens(name: str, description: str) -> int:
     """估算该 Skill 在 Agent progressive disclosure 中常驻 system prompt 的 token 成本。"""
     s = f"{name}: {description}"
@@ -564,6 +579,8 @@ def _inspect_skill_dir(sdir: Path, root: Path, ag: str, scope: str, rel: str) ->
         "size_kb": round(total_bytes / 1024.0, 1),
         "sub_dirs": sub_dirs,
         "prompt_tokens": cached_meta["prompt_tokens"],
+        "prompt_chars": _measure_prompt_chars(dir_slug, cached_meta["description"]),
+        "is_link": _is_reparse_or_symlink(sdir),
         "has_frontmatter": cached_meta["has_frontmatter"],
         "rewrites": cached_meta["rewrites"],
         "warnings": cached_meta["warnings"],
@@ -749,10 +766,48 @@ def _validate_backup_id(backup_id: str) -> str:
     return b
 
 
+def _is_reparse_or_symlink(path: Path) -> bool:
+    """识别 POSIX symlink 与 Windows Junction/MountPoint (兼容 Python 3.9+)。"""
+    try:
+        if os.path.islink(path):
+            return True
+        st = os.lstat(path)
+        tag = getattr(st, "st_reparse_tag", 0)
+        if tag:
+            return tag in (
+                getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C),
+                getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003),
+            )
+        return bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400))
+    except OSError:
+        return False
+
+
+def _remove_dir_or_link(path: Path) -> None:
+    """安全删除目录或 symlink/Junction (联接点仅解绑自身，绝不跟随删除目标源内容)。"""
+    if not os.path.lexists(path):
+        return
+    if _is_reparse_or_symlink(path):
+        try:
+            os.rmdir(path)
+        except OSError:
+            os.unlink(path)
+        return
+    shutil.rmtree(path)
+
+
 def _safe_child_dir(parent: Path, name: str) -> Path:
     parent_res = parent.resolve()
-    child_res = (parent_res / name).resolve()
-    if child_res.parent != parent_res:
+    child_raw = parent_res / name
+    if _is_reparse_or_symlink(child_raw):
+        if not name or name in (".", "..") or "/" in name or "\\" in name or ":" in name:
+            raise ValueError(f"路径越界拒绝: {name!r}")
+        child_lex = Path(os.path.normpath(str(child_raw)))
+        if os.path.normcase(str(child_lex.parent)) != os.path.normcase(str(parent_res)):
+            raise ValueError(f"路径越界拒绝: {name!r}")
+        return child_lex
+    child_res = child_raw.resolve()
+    if os.path.normcase(str(child_res.parent)) != os.path.normcase(str(parent_res)):
         raise ValueError(f"路径越界拒绝: {name!r}")
     return child_res
 
@@ -829,6 +884,11 @@ def _list_target_skills(dest_root: Path, target: str, limit: int = 200) -> list[
             "files": meta["files"],
             "size_kb": meta["size_kb"],
             "path": meta["path"],
+            "digest": meta["digest"],
+            "norm_digest": meta["norm_digest"],
+            "prompt_chars": meta["prompt_chars"],
+            "prompt_tokens": meta["prompt_tokens"],
+            "is_link": meta["is_link"],
         })
     return out
 

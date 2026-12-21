@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "context-vault"
-version = "0.16.5"
+version = "0.17.0"
 description = "Local-first, vendor-neutral context asset vault for AI coding agents (zero third-party deps)"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -33,6 +33,8 @@ py-modules = [
   "cv_skills",
   "cv_skills_core",
   "cv_skills_ops",
+  "cv_skills_store",
+  "cv_skills_audit",
   "cv_migrate",
   "cv_migrate_batch",
   "cv_migrate_brief",
