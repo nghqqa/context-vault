@@ -67,18 +67,35 @@ HOLDOUT_FINAL = {
 }
 
 
+def _summary_of(out: Path):
+    """实验目录下已有的 summary.json (没有则 None)。"""
+    if not out.is_dir():
+        return None
+    for p in out.iterdir():
+        if p.is_dir() and (p / "summary.json").is_file():
+            return p / "summary.json"
+    return None
+
+
 def run_experiment(name: str, argv: list, out_root: Path) -> dict:
     out = out_root / name
-    t0 = time.perf_counter()
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        code = run_bench.main([*argv, "--results-dir", str(out), "--primary", "cv-ev-budget" if "cv-ev-budget" in argv else argv[argv.index("--variants") + 1]])
-    if code != 0:
-        raise RuntimeError(f"{name}: run_bench 退出码 {code}\n{buf.getvalue()[-2000:]}")
-    (out / "run.log").write_text(buf.getvalue(), encoding="utf-8", newline="\n")
-    summary_path = next(p for p in out.iterdir() if p.is_dir()) / "summary.json"
+    summary_path = _summary_of(out)
+    if summary_path is None:
+        t0 = time.perf_counter()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = run_bench.main([*argv, "--results-dir", str(out), "--primary",
+                                   "cv-ev-budget" if "cv-ev-budget" in argv else argv[argv.index("--variants") + 1]])
+        if code != 0:
+            raise RuntimeError(f"{name}: run_bench 退出码 {code}\n{buf.getvalue()[-2000:]}")
+        with open(out / "run.log", "w", encoding="utf-8", newline="\n") as fh:   # Python 3.9: write_text 没有 newline 参数
+            fh.write(buf.getvalue())
+        summary_path = _summary_of(out)
+        seconds = round(time.perf_counter() - t0, 1)
+    else:
+        seconds = None   # 续跑: 结果已在, 不重跑
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    return {"name": name, "argv": argv, "seconds": round(time.perf_counter() - t0, 1),
+    return {"name": name, "argv": argv, "seconds": seconds,
             "dir": str(summary_path.parent.relative_to(out_root.parent)), "units": summary["meta"]["units_evaluated"],
             "variants": list(summary["summary"]), "git_commit": summary["meta"]["git_commit"][:7],
             "git_dirty": summary["meta"]["git_dirty"]}
@@ -91,21 +108,28 @@ def main(argv=None) -> int:
     ap.add_argument("--holdout-final", action="store_true",
                     help="配置冻结之后才用: V1 / V2 的 holdout 各评估一次并登记账本")
     ap.add_argument("--tag", default="phase2")
+    ap.add_argument("--resume", default=None,
+                    help="续跑: 指向已有的 results/<时间戳>-phase2 目录, 已有 summary.json 的实验跳过")
     args = ap.parse_args(argv)
     names = args.only or list(HOLDOUT_FINAL if args.holdout_final else EXPERIMENTS)
     table = HOLDOUT_FINAL if args.holdout_final else EXPERIMENTS
     for n in names:
         if n not in table:
             raise SystemExit(f"实验 {n} 不在 {'--holdout-final' if args.holdout_final else 'dev'} 集合里")
-    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_root = RESULTS / f"{stamp}-{args.tag}"
-    out_root.mkdir(parents=True, exist_ok=True)
+    if args.resume:
+        out_root = Path(args.resume)
+        if not out_root.is_dir():
+            raise SystemExit(f"--resume 目录不存在: {out_root}")
+    else:
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        out_root = RESULTS / f"{stamp}-{args.tag}"
+        out_root.mkdir(parents=True, exist_ok=True)
     runs = []
     for name in names:
-        print(f"=== {name} ...", flush=True)
         info = run_experiment(name, [*table[name], "--seed", str(args.seed)], out_root)
         runs.append(info)
-        print(f"    {info['units']} 单元, {len(info['variants'])} 个方案, {info['seconds']} s  →  {info['dir']}", flush=True)
+        took = "已有结果, 跳过" if info["seconds"] is None else f"{info['seconds']} s"
+        print(f"=== {name}: {info['units']} 单元, {len(info['variants'])} 个方案, {took}  →  {info['dir']}", flush=True)
     with open(out_root / "index.json", "w", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps({"generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                             "seed": args.seed, "runs": runs}, ensure_ascii=False, indent=1) + "\n")
