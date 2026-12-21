@@ -189,35 +189,26 @@ def _refresh_icon_cache(exe_path: Path) -> None:
         pass
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Build standalone ContextVault executable")
-    ap.add_argument("--version", default=None, help="Expected cv.VERSION string to verify before build")
-    ap.add_argument("--no-sha256", action="store_true", help="Skip generating dist/SHA256SUMS.txt")
-    ap.add_argument("--sync-site", action="store_true", help="Sync docs/site/index.html to nginx site after build")
-    args = ap.parse_args()
+def _is_same_path(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return str(a).lower() == str(b).lower()
 
-    sys.path.insert(0, str(ROOT / "tools"))
-    import cv_core as _cc  # noqa: F401
-    import cv as _cv
-    cur_ver = getattr(_cv, "VERSION", "")
-    if args.version and args.version.lstrip("vV") != str(cur_ver).lstrip("vV"):
-        raise SystemExit(f"--version={args.version!r} 与源码 cv.VERSION={cur_ver!r} 不一致，请先对齐源码版本号")
 
-    # 1) 重新生成标准 Win32 多尺寸 DIB+PNG 图标, 确保 EXE PE 资源兼容资源管理器
-    _regenerate_ico()
-
-    # 2) 杀掉运行中的实例 (exe 文件锁会让 PyInstaller PermissionError)
-    subprocess.run(["taskkill", "/IM", "ContextVault.exe", "/F"], capture_output=True)
-
-    pyproject_path = ROOT / "pyproject.toml"
-    py_modules = load_py_modules(pyproject_path)
-    hidden_imports = collect_hidden_imports(pyproject_path)
-    verify_hidden_imports_cover(hidden_imports, py_modules)
-    print(f"[build] py-modules={len(py_modules)}, hidden_imports={len(hidden_imports)}: {', '.join(hidden_imports)}")
-
+def build_pyinstaller_cmd(
+    *,
+    hidden_imports: list[str],
+    distpath: Path,
+    workpath: Path,
+    specpath: Path,
+    icon_path: Path | None = None,
+) -> list[str]:
+    """构建 PyInstaller 命令行 (纯函数, 便于单元测试与隔离构建校验)。"""
+    ico = icon_path if icon_path is not None else (DESKTOP / "assets" / "icon.ico")
     cmd = ["pyinstaller", "--noconfirm", "--onefile", "--noconsole",
            "--name", "ContextVault",
-           "--icon", str(DESKTOP / "assets" / "icon.ico"),
+           "--icon", str(ico),
            "--paths", str(DESKTOP),
            "--paths", str(ROOT / "tools")]
     for mod in hidden_imports:
@@ -234,9 +225,9 @@ def main():
            "--exclude-module", "PIL.ImageQt",
            "--exclude-module", "PIL.ImageTk",
            f"--add-data={ROOT / 'tools' / 'ui'}{';' if sys.platform.startswith('win') else ':'}ui",
-           "--distpath", str(ROOT / "dist"),
-           "--workpath", str(DESKTOP / "build"),
-           "--specpath", str(DESKTOP / "build"),
+           "--distpath", str(distpath),
+           "--workpath", str(workpath),
+           "--specpath", str(specpath),
            str(DESKTOP / "tray_app.py")])
     seen_dlls = set()
     for dll in DLLS:  # 存在才加 (python.org 官方 Python 无需)
@@ -252,20 +243,85 @@ def main():
                     if cand.name.lower() not in seen_dlls:
                         seen_dlls.add(cand.name.lower())
                         cmd.insert(-1, f"--add-binary={cand};.")
+    return cmd
+
+
+def main(argv: list[str] | None = None):
+    ap = argparse.ArgumentParser(description="Build standalone ContextVault executable")
+    ap.add_argument("--version", default=None, help="Expected cv.VERSION string to verify before build")
+    ap.add_argument("--distpath", default=None, help="Output directory for ContextVault.exe (default: dist/)")
+    ap.add_argument("--workpath", default=None, help="PyInstaller work directory (default: desktop/build/)")
+    ap.add_argument("--specpath", default=None, help="PyInstaller spec directory (default: desktop/build/)")
+    ap.add_argument("--no-kill", action="store_true", help="Do not terminate running ContextVault.exe instances")
+    ap.add_argument("--no-regen-ico", action="store_true", help="Reuse existing desktop/assets/icon.ico without regenerating")
+    ap.add_argument("--no-icon-cache", action="store_true", help="Skip refreshing Windows Shell icon cache")
+    ap.add_argument("--no-sha256", action="store_true", help="Skip generating SHA256SUMS.txt in distpath")
+    ap.add_argument("--sync-site", action="store_true", help="Sync docs/site/index.html to nginx site after build")
+    args = ap.parse_args(argv)
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    import cv_core as _cc  # noqa: F401
+    import cv as _cv
+    cur_ver = getattr(_cv, "VERSION", "")
+    if args.version and args.version.lstrip("vV") != str(cur_ver).lstrip("vV"):
+        raise SystemExit(f"--version={args.version!r} 与源码 cv.VERSION={cur_ver!r} 不一致，请先对齐源码版本号")
+
+    default_dist = ROOT / "dist"
+    default_work = DESKTOP / "build"
+    distpath = Path(args.distpath).resolve() if args.distpath else default_dist
+    workpath = Path(args.workpath).resolve() if args.workpath else default_work
+    specpath = Path(args.specpath).resolve() if args.specpath else workpath
+    isolated_out = not _is_same_path(distpath, default_dist)
+    distpath.mkdir(parents=True, exist_ok=True)
+    workpath.mkdir(parents=True, exist_ok=True)
+    specpath.mkdir(parents=True, exist_ok=True)
+
+    # 1) 重新生成标准 Win32 多尺寸 DIB+PNG 图标 (除非显式 --no-regen-ico)
+    ico_path = DESKTOP / "assets" / "icon.ico"
+    if not args.no_regen_ico or not ico_path.is_file():
+        _regenerate_ico()
+    else:
+        print(f"[build] reusing existing icon: {ico_path}")
+
+    # 2) 仅在默认输出目录且未指定 --no-kill 时才清理占用的同名实例; 隔离构建绝不终止生产进程
+    skip_kill = bool(args.no_kill or isolated_out)
+    if skip_kill:
+        print(f"[build] skipping taskkill (no_kill={args.no_kill}, isolated_out={isolated_out})")
+    else:
+        subprocess.run(["taskkill", "/IM", "ContextVault.exe", "/F"], capture_output=True)
+
+    pyproject_path = ROOT / "pyproject.toml"
+    py_modules = load_py_modules(pyproject_path)
+    hidden_imports = collect_hidden_imports(pyproject_path)
+    verify_hidden_imports_cover(hidden_imports, py_modules)
+    print(f"[build] py-modules={len(py_modules)}, hidden_imports={len(hidden_imports)}: {', '.join(hidden_imports)}")
+    print(f"[build] distpath={distpath}, workpath={workpath}, specpath={specpath}")
+
+    cmd = build_pyinstaller_cmd(
+        hidden_imports=hidden_imports,
+        distpath=distpath,
+        workpath=workpath,
+        specpath=specpath,
+        icon_path=ico_path,
+    )
     print(" ".join(cmd))
     r = subprocess.run(cmd)
-    if r.returncode == 0:
-        _refresh_icon_cache(ROOT / "dist" / "ContextVault.exe")
-        if not args.no_sha256:
-            _write_sha256(ROOT / "dist")
-    if r.returncode == 0 and args.sync_site:
+    if r.returncode != 0:
+        if skip_kill and (distpath / "ContextVault.exe").exists():
+            print(f"[build] hint: 产物 {distpath / 'ContextVault.exe'} 若被进程占用，请关闭对应实例或改用独立 --distpath", file=sys.stderr)
+        sys.exit(r.returncode)
+    if not args.no_icon_cache and not isolated_out:
+        _refresh_icon_cache(distpath / "ContextVault.exe")
+    if not args.no_sha256:
+        _write_sha256(distpath)
+    if args.sync_site:
         sync_cmd = [sys.executable, str(DESKTOP / "sync_site.py"), "--skip-pages"]
         if cur_ver:
             sync_cmd.extend(["--expect-version", str(cur_ver).lstrip("vV")])
         sr = subprocess.run(sync_cmd)
         if sr.returncode != 0:
             sys.exit(sr.returncode)
-    sys.exit(r.returncode)
+    sys.exit(0)
 
 
 if __name__ == "__main__":
