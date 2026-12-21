@@ -677,14 +677,17 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
             mems = cv_memory.memory_search_api(adapter.vault, query, limit=min(top_k, 50),
                                                include_history=include_history, track_hits=False)
     info = {"strategy": strategy, **stats, "memory_hits": len(mems)}
+    # 治理先于记忆融合: 治理的固定乘数是按词法分 (绝对量) 标定的; 记忆投票会把分数换成压缩过的 RRF 位次分
+    # (第 1 名 0.0164、第 20 名 0.0125), 这时再乘 0.9 就足以把第一名压到十几名之后 — 两个开关一起打开时
+    # 规模套件 R@10 从 89.6 塌到 33.3 (第二阶段实测), 所以乘数只作用在融合之前的词法分上。
+    if cfg.govern and cands:
+        cands = _governance_module().govern(cands, adapter, profile, cfg)
     if cands or cfg.memory == "items":
         cands, outside = _fuse_memory(cands, mems, cfg, profile)
         info["memory_outside_pool"] = outside
     else:
         info["memory_outside_pool"] = len(mems)
 
-    if cfg.govern and cands:
-        cands = _governance_module().govern(cands, adapter, profile, cfg)
     info["abstained"] = False
     if cfg.abstain != "off":
         decision = _governance_module().abstain(cands, profile, stats, cfg)

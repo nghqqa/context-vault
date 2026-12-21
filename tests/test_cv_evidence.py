@@ -515,3 +515,29 @@ def test_first_item_over_total_budget_keeps_truncated_context(ad):
     assert res["trimmed"] is True and R.estimate_tokens(top["content"]) <= 400
     assert top["metadata"]["context_blocks"] == 1 and "kubectl logs" in top["content"]
     assert R.estimate_tokens(top["content"]) > 300, "截取后的上下文要真的占用预算, 而不是象征性带一行"
+
+
+def test_governance_multipliers_apply_before_memory_fusion(tmp_path):
+    """治理与记忆投票同时开启的回归测试: 治理的固定乘数必须作用在词法分上。记忆投票会把分数换成压缩过的 RRF 位次分
+    (第 1 名 0.0164、第 12 名 0.0139), 之后再乘 0.65 会把第一名直接压到最后 — 规模套件上两个开关一起打开时
+    R@10 从 89.6 塌到 33.3 (第二阶段实测)。"""
+    a = aml_adapter.AMLMemoryAdapter(tmp_path / "v", config={"memory": "boost", "govern": True})
+    try:
+        a.add([{"role": "user", "content": "wal_batch 批量写入一直超时，得定个方案。"},
+               {"role": "assistant", "content": "决定：wal_batch 的批量写入改为分批提交，每批 500 条。"}],
+              session_id="s0", extract_memory=True)
+        # 词法分最高的一条是一次失败的尝试 (治理标记 failed_attempt, ×0.65); 其余各只提到一次查询词, 分数明显更低
+        a.add([{"role": "assistant",
+                "content": "尝试了 wal_batch 批量写入：wal_batch wal_batch wal_batch，没用，先放一放。"}],
+              session_id="s-top", extract_memory=True)
+        for n in range(10):
+            a.add([{"role": "assistant", "content": f"wal_batch 说明第 {n} 条：它是写前日志的批次编号。"}],
+                  session_id=f"s-{n}", extract_memory=True)
+        res = a.search("wal_batch 批量写入", top_k=100)
+        assert res["evidence"]["memory_hits"] >= 1, "记忆投票必须真的生效, 否则测不到两条路径的差别"
+        ids = [i["id"] for i in res["results"]]
+        rank = next(k for k, i in enumerate(res["results"]) if "没用，先放一放" in i["content"])
+        assert 0 < rank <= 3, f"失败尝试被压到了第 {rank + 1} 位 (共 {len(ids)} 条): 乘数作用在了压缩过的 RRF 分数上"
+        assert ids and "每批 500 条" in res["results"][0]["content"], "被记忆投票抬高的结论仍在最前"
+    finally:
+        a.close()
