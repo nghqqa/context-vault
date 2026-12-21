@@ -311,19 +311,26 @@ def _cold_ids(idx: VaultIndex, query: str, limit: int = 10) -> list:
 
 
 def _assert_owner_stable(vault: Path, idx: VaultIndex, expected_owner: str) -> None:
-    """热索引 / 冷回退 / 强制全量重建 / 删掉派生库重开: 四处必须是同一个证据 ID (索引最后已关闭)。"""
+    """热索引 / 冷回退 / 立即重启 (从索引库装载, 不重建) / 强制全量重建 / 删掉派生库重开: 必须是同一个证据 ID。
+    (索引最后已关闭。)"""
     hot = _ids(idx, "quartz_v2")
     assert [h[0] for h in hot] == [expected_owner]
     assert _cold_ids(idx, "quartz_v2") == hot, "冷回退与热索引的归属不一致"
-    idx.rebuild(force=True)
-    assert _ids(idx, "quartz_v2") == hot, "全量重建后证据 ID 变了"
     idx._close()
-    (vault / "search_index.db").unlink()
-    reopened = VaultIndex(vault)
+    reopened = VaultIndex(vault)                   # 增量迁移之后马上重启: 迁移必须已经随提交落盘
     try:
-        assert _ids(reopened, "quartz_v2") == hot, "重启后从索引库装载的归属不一致"
+        assert reopened.stats["full"] == 0 and reopened.stats["cache_load"] == 1, "走的是装载路径, 没有重建"
+        assert _ids(reopened, "quartz_v2") == hot, "增量迁移后立即重启, 证据 ID 变了"
+        reopened.rebuild(force=True)
+        assert _ids(reopened, "quartz_v2") == hot, "全量重建后证据 ID 变了"
     finally:
         reopened._close()
+    (vault / "search_index.db").unlink()
+    fresh = VaultIndex(vault)
+    try:
+        assert _ids(fresh, "quartz_v2") == hot, "删掉派生库重开后证据 ID 变了"
+    finally:
+        fresh._close()
 
 
 def test_duplicate_block_ownership_moves_to_the_earlier_chain_position(tmp_path):

@@ -186,14 +186,16 @@ def test_duplicate_blocks_across_snapshots_stay_equal_by_content(tmp_path):
         expected = hot_ids(a)
         results = [r["id"] for r in a.search("quartz_v2", top_k=10)["results"]]
         assert len(expected) == 1 and results == [f"{expected[0][0]}:b{expected[0][1]}"]
-        a._idx.rebuild(force=True)
-        assert hot_ids(a) == expected, "全量重建后证据 ID 变了"
-        assert [r["id"] for r in a.search("quartz_v2", top_k=10)["results"]] == results
     finally:
         a.close()
-    b = aml_adapter.AMLMemoryAdapter(vault, config={"memory": "off"})       # 重启: 从索引库重新装载归属
+    b = aml_adapter.AMLMemoryAdapter(vault, config={"memory": "off"})       # 重启: 不重建, 从索引库装载
     try:
-        assert hot_ids(b) == expected
+        assert b._idx.stats["full"] == 0, "重启走的是装载路径"
+        assert hot_ids(b) == expected, "增量迁移后立即重启, 证据 ID 变了"
+        assert [r["id"] for r in b.search("quartz_v2", top_k=10)["results"]] == results
+        b._idx.rebuild(force=True)
+        assert hot_ids(b) == expected, "全量重建后证据 ID 变了"
+        assert [r["id"] for r in b.search("quartz_v2", top_k=10)["results"]] == results
     finally:
         b.close()
 

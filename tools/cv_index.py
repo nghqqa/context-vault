@@ -207,6 +207,26 @@ def _is_transient_db_error(exc: BaseException) -> bool:
     return isinstance(exc, (sqlite3.OperationalError, MemoryError))
 
 
+class _OwnerLedger:
+    """_DedupSql 的写侧包装: 新块入账时同时登记归属 (指纹 → (快照, doc))。同一批里后到的文件据此认出
+    「前面的文件刚索引的块」, 与跨批的既有归属走同一条比较规则。doc 在代内不变, 归属迁移只换快照。"""
+    __slots__ = ("dedup", "owners", "sid")
+
+    def __init__(self, dedup, owners: dict):
+        self.dedup, self.owners, self.sid = dedup, owners, None
+
+    def dup(self, fp: int) -> bool:
+        return self.dedup.dup(fp)
+
+    def add(self, fp: int, ord_: int, doc: int):
+        self.dedup.add(fp, ord_, doc)
+        self.owners.setdefault(fp, (self.sid, doc))
+
+    @property
+    def rows(self) -> list:
+        return self.dedup.rows
+
+
 # ================================================================ 热索引
 
 class VaultIndex:
@@ -699,6 +719,8 @@ class VaultIndex:
         conn.executemany("INSERT OR REPLACE INTO sid_mtimes(sid,mtime_ns,size) VALUES(?,?,?)",
                          [(s, int(v[0]), int(v[1])) for s, v in staging["mtimes"].items()])
         if hashes:
+            # sid_ord = 首次入索引时的归属快照, 只作记录; 当前归属以 arrays.doc_sid 为准 (增量路径的重复块
+            # 归属迁移只改 arrays, 不回写本表; 重启时归属表由 doc → doc_sid 重建)
             conn.executemany("INSERT INTO blockhash(h,sid_ord,doc) VALUES(?,?,?)", hashes)
         hdr = json.dumps({"ver": INDEX_VER, "fp": fingerprint, "cfg": self.config_fp,
                           "fts5": fts5_available()}).encode("utf-8")
@@ -722,11 +744,13 @@ class VaultIndex:
         self._next_doc = staging["next_doc"]
         self.fingerprint = fingerprint
 
-    def _commit_staging(self, staging: dict, hashes, fingerprint: str):
+    def _commit_staging(self, staging: dict, hashes, fingerprint: str, adopt=()):
         """写侧原子换装: DB 事务提交与内存换装收拢在同一 _store_lock 临界区 —
         读者在锁内一次取 (整代状态, postings), 因此要么看到完整旧代 (事务未提交),
-        要么看到完整新代 (postings 与内存数组同批生效); 不存在历史上
+        要么看到完整新代 (postings 与 内存数组同批生效); 不存在历史上
         「DB 先提交、内存数组后扩」的 IndexError 窗口, 也不再清空共享态制造空命中窗。
+        adopt = [(新快照的 ord, [(doc, 块序号, 长度, 权重), ...]), ...]: 重复块的归属迁移, 在这里并入新数组 —
+        与本批内容同一个事务落盘 (arrays 快照 blob), 提交后重启得到的归属与提交前一致。
         sqlite3.OperationalError (他进程持锁等) 原样上抛, 由调用方决定回退方式。"""
         with self._store_lock:
             if staging["full"]:
@@ -745,6 +769,15 @@ class VaultIndex:
                 sids = st[1] + staging["sid_list"]
                 parents = {**st[2], **staging["parents"]}
                 total_len = st[7] + sum(staging["doc_len"])
+                if adopt:     # 拼接出的新数组还没有读者, 可以直接改 (旧代数组不动)
+                    doc_sid, doc_bidx, doc_len, doc_w = arrays
+                    for ord_, moves in adopt:
+                        for doc, bidx, blen, w in moves:
+                            total_len += blen - doc_len[doc]
+                            doc_sid[doc] = ord_
+                            doc_bidx[doc] = bidx
+                            doc_len[doc] = blen
+                            doc_w[doc] = w
             if self._mem_only:
                 # 内存兜底代追赶落盘: 为库文件新建连接试写, 读者仍用内存代连接
                 # (零窗口); 成功换装后旧内存连接随旧代由 GC 回收
@@ -835,14 +868,15 @@ class VaultIndex:
     def _dedup_cache(self) -> set:
         """去重账本的内存镜像 (须持 _rebuild_lock 的写侧调用)。首次使用 / 失效后从 blockhash 表装载一次,
         之后随增量提交原地增长。任何提交失败都会作废 (见 _commit_staging), 下次重新装载。
-        同时装载「指纹 → (归属快照, doc)」: 全量重建 / 冷回退按链走序决定重复块归属, 增量路径靠它对齐 (见 _settle_dups)。"""
+        同时装载「指纹 → (归属快照, doc)」: doc 在代内不变, 归属快照取 arrays 里当前值 (增量路径的归属迁移
+        与内容同事务写进 arrays, 见 _commit_staging), 所以重启后与提交前一致。"""
         if self._dedup_seen is None:
             self._dedup_owner = {}
             try:
-                rows = self._conn().execute("SELECT h, sid_ord, doc FROM blockhash").fetchall()
+                rows = self._conn().execute("SELECT h, doc FROM blockhash").fetchall()
                 self._dedup_seen = {r[0] for r in rows}
-                sids = self._state[1]
-                self._dedup_owner = {r[0]: (sids[r[1]], r[2]) for r in rows if r[1] < len(sids)}
+                sids, doc_sid = self._state[1], self._state[3]
+                self._dedup_owner = {r[0]: (sids[doc_sid[r[1]]], r[1]) for r in rows if r[1] < len(doc_sid)}
             except sqlite3.Error:
                 self._dedup_seen = set()
         return self._dedup_seen
@@ -944,60 +978,37 @@ class VaultIndex:
         _kids, root, spine, _pset = L
         return (0, root[sid], spine[sid]) if sid in spine else (1, sid)
 
-    def _dup_collector(self):
-        """给 _index_one 用的重复块回调: 记下新快照里每个重复块 (指纹, 块序号, 长度, 权重), 提交后再定归属。"""
-        found: list = []
+    def _dup_collector(self, sid: str):
+        """给 _index_one 用的重复块回调 (staging 阶段, 须持 _rebuild_lock): 新快照在链走序里排在既有归属之前时,
+        把这个块的归属迁到新快照, 记进 moves, 由 _commit_staging 并入本次提交。
+        全量重建 / 冷回退总是把重复块记给链走序里最先出现的快照; 增量路径原本记给先到的快照 (快照 ID 是内容哈希,
+        到达顺序与链走序无关), 于是同一份数据「先写后重建」会改写证据 ID (规模测试 rebuild_equal 只有 6/8 ~ 8/8)。
+        归属表在这里就原地改写: 提交失败时整个写侧缓存作废 (见 _commit_staging), 不会留下未提交的归属。"""
+        owners = self._dedup_owner
+        moves: list = []
+        undo: list = []       # [(指纹, 迁移前的归属)]: 这个文件解析失败时原样撤回
+        rank = None
 
         def on_dup(fp: int, bidx: int, text: str, role_of: tuple):
-            bt, role = role_of
-            found.append((fp, bidx, min(len(text), LEN_CAP), block_weight(bt, role, self.weights)))
-
-        return on_dup, found
-
-    def _settle_dups(self, conn, sid: str, rows: list, dups: list) -> None:
-        """提交成功之后 (须持 _store_lock, 紧跟同一事务的 commit): 先把这次新索引的块登记进归属表
-        (同一批内 = 链走序首见), 再看新快照 sid 在链走序中是否排在既有归属之前 — 排在前面就把归属迁过来。
-        全量重建 / 冷回退总是把重复块记给链走序里最先出现的快照; 增量路径原本记给先到的快照,
-        于是同一份数据「先写后重建」会改写证据 ID (第二阶段规模测试 rebuild_equal 6/8 ~ 8/8 的根因)。"""
-        owners = self._dedup_owner
-        sids = self._state[1]
-        for fp, ord_, doc in rows:
-            if fp not in owners:
-                owners[fp] = (sids[ord_], doc)
-        if not dups:
-            return
-        rank = self._chain_rank(sid)
-        move = []
-        for fp, bidx, blen, w in dups:
+            nonlocal rank
             owner = owners.get(fp)
-            if owner is not None and owner[0] != sid and rank < self._chain_rank(owner[0]):
-                move.append((fp, owner[1], bidx, blen, w))
-        if move:
-            self._adopt(conn, sid, move)
+            if owner is None or owner[0] == sid:
+                return
+            if rank is None:
+                rank = self._chain_rank(sid)
+            if rank < self._chain_rank(owner[0]):
+                bt, role = role_of
+                moves.append((owner[1], bidx, min(len(text), LEN_CAP), block_weight(bt, role, self.weights)))
+                undo.append((fp, owner))
+                owners[fp] = (sid, owner[1])
 
-    def _adopt(self, conn, sid: str, found: list) -> int:
-        """把 found 里的重复块归属改到快照 sid (须持 _store_lock, 紧跟同一事务的 commit 之后)。
-        读者可见的数组整代复制后一次换装 (不原地修改旧代); 指纹账本表里对应行的归属同步改掉, 重启后仍一致。"""
-        if not found:
-            return 0
-        st = self._state
-        doc_sid, doc_bidx, doc_len, doc_w = array(_I, st[3]), array(_I, st[4]), array(_H, st[5]), array("d", st[6])
-        try:
-            ord_ = st[1].index(sid)
-        except ValueError:
-            return 0
-        total = st[7]
-        for fp, doc, bidx, blen, w in found:
-            total += blen - doc_len[doc]
-            doc_sid[doc] = ord_
-            doc_bidx[doc] = bidx
-            doc_len[doc] = blen
-            doc_w[doc] = w
-            self._dedup_owner[fp] = (sid, doc)
-            conn.execute("UPDATE blockhash SET sid_ord=? WHERE h=? AND sid_ord=? AND doc=?",
-                         (ord_, fp, st[3][doc], doc))
-        self._state = (st[0], st[1], st[2], doc_sid, doc_bidx, doc_len, doc_w, total, st[8], st[9])
-        return len(found)
+        return on_dup, moves, undo
+
+    def _owner_ledger(self, conn, sid: str | None) -> _OwnerLedger:
+        """_DedupSql 的写侧包装 (见 _OwnerLedger); sid = 正在索引的快照。"""
+        ledger = _OwnerLedger(_DedupSql(conn, self._store_lock, seen=self._dedup_cache()), self._dedup_owner)
+        ledger.sid = sid
+        return ledger
 
     def index_path(self, path) -> bool:
         """增量快路径: 已经知道一个新快照文件时直接把它追加进索引, 不枚举整个目录。
@@ -1024,21 +1035,21 @@ class VaultIndex:
             if sid in self._mtimes:          # 拿到锁后再确认一次
                 return False
             staging = self._fresh_staging(full=False)
-            dedup = _DedupSql(self._conn(), self._store_lock, seen=self._dedup_cache())
             # 只有一个新文件时不需要排演进链序: 去重账本里已经是此前全部已索引块的「首见」归属,
             # 结果与常规增量路径一致 (常规路径排链序是为了同批多个新文件之间分出首见)
             parent = _lineage_parent(p)
             self._lineage_add([(sid, parent)])
-            on_dup, dups = self._dup_collector()
-            self._index_one(p, staging, dedup=dedup, parent=parent, on_dup=on_dup)
+            ledger = self._owner_ledger(self._conn(), sid)
+            on_dup, moves, _undo = self._dup_collector(sid)
+            self._index_one(p, staging, dedup=ledger, parent=parent, on_dup=on_dup)
             if not staging["mtimes"]:        # 解析失败: 不计入指纹, 交给常规 rebuild 重试
-                self._lineage = None         # 链排名里已经并入这个快照: 作废, 下次从账本重建
+                self._reset_write_cache()    # 链排名与归属表里已经并入这个快照: 作废, 下次从账本重建
                 return False
             fingerprint = self._fingerprint_with(sid, staging["mtimes"][sid])
+            adopt = [(staging["base_ord"] + len(staging["sid_list"]) - 1, moves)] if moves else []
             with self._store_lock:
-                self._commit_staging(staging, dedup.rows, fingerprint)
-                # 与全量重建对齐: 新快照在链走序里排在既有归属之前时, 重复块的归属迁过来 (同一把锁内)
-                self._settle_dups(self._conn(), sid, dedup.rows, dups)
+                # 与全量重建对齐: 归属迁移与本批内容同一个事务 (见 _commit_staging)
+                self._commit_staging(staging, ledger.rows, fingerprint, adopt)
             self._dir_stamp = _dir_mtime(self.vault / "snapshots")   # 这次目录改动是我们自己造成的
             self.stats["incr"] += 1
             self.counters["fast"] += 1
@@ -1086,24 +1097,27 @@ class VaultIndex:
         for sid in added_ids:
             parents_all[sid] = _lineage_parent(files[sid])
         conn = self._conn()
-        dedup = _DedupSql(conn, self._store_lock, seen=self._dedup_cache())
+        ledger = self._owner_ledger(conn, None)
         new_order = [sid for sid in chain_walk_order(sorted(files), parents_all) if sid in added_ids]
         self._lineage_add([(sid, parents_all.get(sid)) for sid in new_order])
-        settle, failed = [], False
+        adopt, failed = [], False
         for sid in new_order:
-            on_dup, dups = self._dup_collector()
-            ok = self._index_one(files[sid], staging, dedup=dedup, parent=parents_all.get(sid), on_dup=on_dup)
-            failed = failed or not ok
-            settle.append((sid, dups if ok else []))   # 没有重复块的文件也要登记归属 (后面的快照可能会重复它的块)
+            ledger.sid = sid
+            on_dup, moves, undo = self._dup_collector(sid)
+            n_before = len(staging["sid_list"])
+            if self._index_one(files[sid], staging, dedup=ledger, parent=parents_all.get(sid), on_dup=on_dup):
+                if moves:
+                    adopt.append((staging["base_ord"] + n_before, moves))
+            else:                       # 失败的文件不算数: 它触发的归属迁移原样撤回
+                failed = True
+                for fp, prev in undo:
+                    self._dedup_owner[fp] = prev
         ok_mtimes = dict(self._mtimes)
         ok_mtimes.update(staging["mtimes"])  # staging 只含成功索引的文件
         try:
-            self._commit_staging(staging, dedup.rows, _fp_from(ok_mtimes))
+            self._commit_staging(staging, ledger.rows, _fp_from(ok_mtimes), adopt)
         except sqlite3.OperationalError:
             return  # 他进程持锁: 旧完整代原样保留 (指纹未动), 下次 rebuild 自动重试
-        with self._store_lock:
-            for sid, dups in settle:
-                self._settle_dups(conn, sid, dedup.rows, dups)
         if failed:
             self._lineage = None   # 解析失败的快照并进了链排名却没进账本: 作废, 下次从账本重建
         self.stats["incr"] += 1
