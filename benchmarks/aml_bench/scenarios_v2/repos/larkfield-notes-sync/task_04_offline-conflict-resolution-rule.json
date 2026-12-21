@@ -1,0 +1,163 @@
+{
+ "task_slug": "offline-conflict-resolution-rule",
+ "scenario": "cross_session_experience",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "three_session_conclusion",
+ "source": "Hand-written for V2, modelled on design discussions that stretch over several conversations across days.",
+ "query": "When the same note is edited offline on two devices, how do we decide which edit wins? I want the rule, why it was chosen and whether it was ever checked under load.",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "first design and its problem",
+   "started_ts": 1740873600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Two devices edit the same note offline. When both come back online, which edit wins?"
+    },
+    {
+     "role": "assistant",
+     "content": "Today it is last writer wins by server time: the newer server timestamp overwrites the older note entirely. That loses the other device's edits without warning."
+    },
+    {
+     "role": "user",
+     "content": "Can we at least keep both versions?"
+    },
+    {
+     "role": "assistant",
+     "content": "We could, but a whole-note copy is clumsy: people edit different paragraphs. I would look at merging per field instead and come back with a proposal.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 9 items\ntests/test_large_payload.py::case_00_0 PASSED                          [  11%]  (0.01s)\ntests/test_expired_entry.py::case_01_0 PASSED                          [  22%]  (0.02s)\ntests/test_reconnect.py::case_02_0 PASSED                          [  33%]  (0.03s)\ntests/test_backpressure.py::case_03_0 PASSED                          [  44%]  (0.04s)\ntests/test_roundtrip.py::case_04_0 PASSED                          [  55%]  (0.05s)\ntests/test_no_duplicate.py::case_05_0 PASSED                          [  66%]  (0.06s)\ntests/test_escaped_paths.py::case_06_0 PASSED                          [  77%]  (0.07s)\ntests/test_empty_input.py::case_07_0 PASSED                          [  88%]  (0.01s)\ntests/test_retry_once.py::case_08_0 PASSED                          [ 100%]  (0.02s)\n============================= test session ends ===============================\n\n9 passed in 0.52s"
+    }
+   ]
+  },
+  {
+   "session_id": "h2",
+   "title": "the rule we settled on",
+   "started_ts": 1741132800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "You wanted to propose something for the offline conflict case."
+    },
+    {
+     "role": "assistant",
+     "content": "Decision: text is merged per block with a vector clock per block, so independent edits to different paragraphs are both kept; two edits to the same block are resolved by comparing the device id as a deterministic tie-break, and the losing version is preserved as a restored draft instead of being dropped. Attachments are merged separately.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Why not last writer wins with a prompt?"
+    },
+    {
+     "role": "assistant",
+     "content": "The prompt version needs connectivity to show both versions, which offline edits by definition do not have. The deterministic rule lets the merge finish locally.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 12 items\ntests/test_expired_entry.py::case_00_0 PASSED                          [   8%]  (0.01s)\ntests/test_reconnect.py::case_01_0 PASSED                          [  16%]  (0.02s)\ntests/test_backpressure.py::case_02_0 PASSED                          [  25%]  (0.03s)\ntests/test_roundtrip.py::case_03_0 PASSED                          [  33%]  (0.04s)\ntests/test_no_duplicate.py::case_04_0 PASSED                          [  41%]  (0.05s)\ntests/test_escaped_paths.py::case_05_0 PASSED                          [  50%]  (0.06s)\ntests/test_empty_input.py::case_06_0 PASSED                          [  58%]  (0.07s)\ntests/test_retry_once.py::case_07_0 PASSED                          [  66%]  (0.01s)\ntests/test_lock_release.py::case_08_0 PASSED                          [  75%]  (0.02s)\ntests/test_idempotency.py::case_09_0 PASSED                          [  83%]  (0.03s)\ntests/test_encoding.py::case_10_0 PASSED                          [  91%]  (0.04s)\ntests/test_boundary_values.py::case_11_0 PASSED                          [ 100%]  (0.05s)\n============================= test session ends ===============================\n\n12 passed in 0.56s"
+    }
+   ]
+  },
+  {
+   "session_id": "h3",
+   "title": "simulation under load",
+   "started_ts": 1741392000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Did the per-block rule ever get exercised with many devices at once?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes: tools/sim ran 10,000 edits from 60 devices with random partitions. Every run converged to the same document regardless of delivery order, and no edit was lost; the only cost was 3% more storage for the vector clocks.",
+     "evidence_id": "E3"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 40 items\ntests/test_reconnect.py::case_00_0 PASSED                          [   2%]  (0.01s)\ntests/test_backpressure.py::case_01_0 PASSED                          [   5%]  (0.02s)\ntests/test_roundtrip.py::case_02_0 PASSED                          [   7%]  (0.03s)\ntests/test_no_duplicate.py::case_03_0 PASSED                          [  10%]  (0.04s)\ntests/test_escaped_paths.py::case_04_0 PASSED                          [  12%]  (0.05s)\ntests/test_empty_input.py::case_05_0 PASSED                          [  15%]  (0.06s)\ntests/test_retry_once.py::case_06_0 PASSED                          [  17%]  (0.07s)\ntests/test_lock_release.py::case_07_0 PASSED                          [  20%]  (0.01s)\ntests/test_idempotency.py::case_08_0 PASSED                          [  22%]  (0.02s)\ntests/test_encoding.py::case_09_0 PASSED                          [  25%]  (0.03s)\ntests/test_boundary_values.py::case_10_0 PASSED                          [  27%]  (0.04s)\ntests/test_timezone.py::case_11_0 PASSED                          [  30%]  (0.05s)\ntests/test_unicode.py::case_12_0 PASSED                          [  32%]  (0.06s)\ntests/test_large_payload.py::case_13_0 PASSED                          [  35%]  (0.07s)\ntests/test_expired_entry.py::case_14_0 PASSED                          [  37%]  (0.01s)\ntests/test_reconnect.py::case_15_0 PASSED                          [  40%]  (0.02s)\ntests/test_backpressure.py::case_16_0 PASSED                          [  42%]  (0.03s)\ntests/test_roundtrip.py::case_17_0 PASSED                          [  45%]  (0.04s)\ntests/test_no_duplicate.py::case_18_0 PASSED                          [  47%]  (0.05s)\ntests/test_escaped_paths.py::case_19_0 PASSED                          [  50%]  (0.06s)\ntests/test_empty_input.py::case_20_0 PASSED                          [  52%]  (0.07s)\ntests/test_retry_once.py::case_21_0 PASSED                          [  55%]  (0.01s)\ntests/test_lock_release.py::case_22_0 PASSED                          [  57%]  (0.02s)\ntests/test_idempotency.py::case_23_0 PASSED                          [  60%]  (0.03s)\ntests/test_encoding.py::case_24_0 PASSED                          [  62%]  (0.04s)\ntests/test_boundary_values.py::case_25_0 PASSED                          [  65%]  (0.05s)\ntests/test_timezone.py::case_26_0 PASSED                          [  67%]  (0.06s)\ntests/test_unicode.py::case_27_0 PASSED                          [  70%]  (0.07s)\ntests/test_large_payload.py::case_28_0 PASSED                          [  72%]  (0.01s)\ntests/test_expired_entry.py::case_29_0 PASSED                          [  75%]  (0.02s)\ntests/test_reconnect.py::case_30_0 PASSED                          [  77%]  (0.03s)\ntests/test_backpressure.py::case_31_0 PASSED                          [  80%]  (0.04s)\ntests/test_roundtrip.py::case_32_0 PASSED                          [  82%]  (0.05s)\ntests/test_no_duplicate.py::case_33_0 PASSED                          [  85%]  (0.06s)\ntests/test_escaped_paths.py::case_34_0 PASSED                          [  87%]  (0.07s)\ntests/test_empty_input.py::case_35_0 PASSED                          [  90%]  (0.01s)\ntests/test_retry_once.py::case_36_0 PASSED                          [  92%]  (0.02s)\ntests/test_lock_release.py::case_37_0 PASSED                          [  95%]  (0.03s)\ntests/test_idempotency.py::case_38_0 PASSED                          [  97%]  (0.04s)\ntests/test_encoding.py::case_39_0 PASSED                          [ 100%]  (0.05s)\n============================= test session ends ===============================\n\n40 passed in 0.92s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "merging per field instead"
+   ],
+   "why": "The problem with the old rule and the direction chosen, in the first session"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "merged per block with a vector clock per block",
+    "comparing the device id as a deterministic tie-break",
+    "preserved as a restored draft"
+   ],
+   "why": "The rule itself and its justification, in the second session"
+  },
+  {
+   "evidence_id": "E3",
+   "key_facts": [
+    "10,000 edits from 60 devices",
+    "converged to the same document regardless of delivery order"
+   ],
+   "why": "The load check, in a third session"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "desktop menu bar spacing",
+   "started_ts": 1741651200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The desktop menu bar items are too close together on small windows."
+    },
+    {
+     "role": "assistant",
+     "content": "Increased the spacing and made the bar collapse into an overflow menu under 720 px."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 5 items\ntests/test_backpressure.py::case_00_0 PASSED                          [  20%]  (0.01s)\ntests/test_roundtrip.py::case_01_0 PASSED                          [  40%]  (0.02s)\ntests/test_no_duplicate.py::case_02_0 PASSED                          [  60%]  (0.03s)\ntests/test_escaped_paths.py::case_03_0 PASSED                          [  80%]  (0.04s)\ntests/test_empty_input.py::case_04_0 PASSED                          [ 100%]  (0.05s)\n============================= test session ends ===============================\n\n5 passed in 0.47s"
+    }
+   ],
+   "why": "Unrelated desktop UI work, included as background history"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "x2",
+   "title": "attachments uploaded twice",
+   "started_ts": 1741910400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The same attachment is uploaded twice when two devices add it. Is that the conflict rule misfiring?"
+    },
+    {
+     "role": "assistant",
+     "content": "No. Attachment identity is a content hash, and two different encoders produced different bytes for the same image, so the hashes differed. The conflict rule for note text is not involved."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 8 items\ntests/test_roundtrip.py::case_00_0 PASSED                          [  12%]  (0.01s)\ntests/test_no_duplicate.py::case_01_0 PASSED                          [  25%]  (0.02s)\ntests/test_escaped_paths.py::case_02_0 PASSED                          [  37%]  (0.03s)\ntests/test_empty_input.py::case_03_0 PASSED                          [  50%]  (0.04s)\ntests/test_retry_once.py::case_04_0 PASSED                          [  62%]  (0.05s)\ntests/test_lock_release.py::case_05_0 PASSED                          [  75%]  (0.06s)\ntests/test_idempotency.py::case_06_0 PASSED                          [  87%]  (0.07s)\ntests/test_encoding.py::case_07_0 PASSED                          [ 100%]  (0.01s)\n============================= test session ends ===============================\n\n8 passed in 0.50s"
+    }
+   ],
+   "why": "Also about two devices and the same data ending up duplicated, which sounds like conflict resolution, but it is a hashing problem in attachment encoding"
+  }
+ ],
+ "expected_evidence": "Three pieces from three separate sessions: the per-field direction from the first discussion, the per-block vector clock rule with the device-id tie-break and restored drafts, and the 60-device simulation result.",
+ "annotation_rationale": "No single session answers the question. The rule, the reason it was chosen over alternatives, and the load check were recorded three days apart in three conversations; each one alone is incomplete."
+}

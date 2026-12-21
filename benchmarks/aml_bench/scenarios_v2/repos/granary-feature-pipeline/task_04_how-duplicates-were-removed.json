@@ -1,0 +1,92 @@
+{
+ "task_slug": "how-duplicates-were-removed",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "fix_buried_in_tool_output",
+ "source": "Hand-written for V2, modelled on a fix that is documented only by a log and a manifest at the end of a long output.",
+ "query": "The duplicate feature rows are gone since the 20th. What exactly was changed to make that happen?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "publish task log after the fix",
+   "started_ts": 1739664000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The duplicate feature rows are gone since the 20th. What exactly was changed to make that happen? I only have the publish task log."
+    },
+    {
+     "role": "tool",
+     "content": "$ airflow dags show-logs feature_daily --run 2025-01-20T02:00:00 --task publish\n$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 95 items\ntests/test_lock_release.py::case_00_0 PASSED                          [   1%]  (0.01s)\ntests/test_idempotency.py::case_01_0 PASSED                          [   2%]  (0.02s)\ntests/test_encoding.py::case_02_0 PASSED                          [   3%]  (0.03s)\ntests/test_boundary_values.py::case_03_0 PASSED                          [   4%]  (0.04s)\ntests/test_timezone.py::case_04_0 PASSED                          [   5%]  (0.05s)\ntests/test_unicode.py::case_05_0 PASSED                          [   6%]  (0.06s)\ntests/test_large_payload.py::case_06_0 PASSED                          [   7%]  (0.07s)\ntests/test_expired_entry.py::case_07_0 PASSED                          [   8%]  (0.01s)\ntests/test_reconnect.py::case_08_0 PASSED                          [   9%]  (0.02s)\ntests/test_backpressure.py::case_09_0 PASSED                          [  10%]  (0.03s)\ntests/test_roundtrip.py::case_10_0 PASSED                          [  11%]  (0.04s)\ntests/test_no_duplicate.py::case_11_0 PASSED                          [  12%]  (0.05s)\ntests/test_escaped_paths.py::case_12_0 PASSED                          [  13%]  (0.06s)\ntests/test_empty_input.py::case_13_0 PASSED                          [  14%]  (0.07s)\ntests/test_retry_once.py::case_14_0 PASSED                          [  15%]  (0.01s)\ntests/test_lock_release.py::case_15_0 PASSED                          [  16%]  (0.02s)\ntests/test_idempotency.py::case_16_0 PASSED                          [  17%]  (0.03s)\ntests/test_encoding.py::case_17_0 PASSED                          [  18%]  (0.04s)\ntests/test_boundary_values.py::case_18_0 PASSED                          [  20%]  (0.05s)\ntests/test_timezone.py::case_19_0 PASSED                          [  21%]  (0.06s)\ntests/test_unicode.py::case_20_0 PASSED                          [  22%]  (0.07s)\ntests/test_large_payload.py::case_21_0 PASSED                          [  23%]  (0.01s)\ntests/test_expired_entry.py::case_22_0 PASSED                          [  24%]  (0.02s)\ntests/test_reconnect.py::case_23_0 PASSED                          [  25%]  (0.03s)\ntests/test_backpressure.py::case_24_0 PASSED                          [  26%]  (0.04s)\ntests/test_roundtrip.py::case_25_0 PASSED                          [  27%]  (0.05s)\ntests/test_no_duplicate.py::case_26_0 PASSED                          [  28%]  (0.06s)\ntests/test_escaped_paths.py::case_27_0 PASSED                          [  29%]  (0.07s)\ntests/test_empty_input.py::case_28_0 PASSED                          [  30%]  (0.01s)\ntests/test_retry_once.py::case_29_0 PASSED                          [  31%]  (0.02s)\ntests/test_lock_release.py::case_30_0 PASSED                          [  32%]  (0.03s)\ntests/test_idempotency.py::case_31_0 PASSED                          [  33%]  (0.04s)\ntests/test_encoding.py::case_32_0 PASSED                          [  34%]  (0.05s)\ntests/test_boundary_values.py::case_33_0 PASSED                          [  35%]  (0.06s)\ntests/test_timezone.py::case_34_0 PASSED                          [  36%]  (0.07s)\ntests/test_unicode.py::case_35_0 PASSED                          [  37%]  (0.01s)\ntests/test_large_payload.py::case_36_0 PASSED                          [  38%]  (0.02s)\ntests/test_expired_entry.py::case_37_0 PASSED                          [  40%]  (0.03s)\ntests/test_reconnect.py::case_38_0 PASSED                          [  41%]  (0.04s)\ntests/test_backpressure.py::case_39_0 PASSED                          [  42%]  (0.05s)\ntests/test_roundtrip.py::case_40_0 PASSED                          [  43%]  (0.06s)\ntests/test_no_duplicate.py::case_41_0 PASSED                          [  44%]  (0.07s)\ntests/test_escaped_paths.py::case_42_0 PASSED                          [  45%]  (0.01s)\ntests/test_empty_input.py::case_43_0 PASSED                          [  46%]  (0.02s)\ntests/test_retry_once.py::case_44_0 PASSED                          [  47%]  (0.03s)\ntests/test_lock_release.py::case_45_0 PASSED                          [  48%]  (0.04s)\ntests/test_idempotency.py::case_46_0 PASSED                          [  49%]  (0.05s)\ntests/test_encoding.py::case_47_0 PASSED                          [  50%]  (0.06s)\ntests/test_boundary_values.py::case_48_0 PASSED                          [  51%]  (0.07s)\ntests/test_timezone.py::case_49_0 PASSED                          [  52%]  (0.01s)\ntests/test_unicode.py::case_50_0 PASSED                          [  53%]  (0.02s)\ntests/test_large_payload.py::case_51_0 PASSED                          [  54%]  (0.03s)\ntests/test_expired_entry.py::case_52_0 PASSED                          [  55%]  (0.04s)\ntests/test_reconnect.py::case_53_0 PASSED                          [  56%]  (0.05s)\ntests/test_backpressure.py::case_54_0 PASSED                          [  57%]  (0.06s)\ntests/test_roundtrip.py::case_55_0 PASSED                          [  58%]  (0.07s)\ntests/test_no_duplicate.py::case_56_0 PASSED                          [  60%]  (0.01s)\ntests/test_escaped_paths.py::case_57_0 PASSED                          [  61%]  (0.02s)\ntests/test_empty_input.py::case_58_0 PASSED                          [  62%]  (0.03s)\ntests/test_retry_once.py::case_59_0 PASSED                          [  63%]  (0.04s)\ntests/test_lock_release.py::case_60_0 PASSED                          [  64%]  (0.05s)\ntests/test_idempotency.py::case_61_0 PASSED                          [  65%]  (0.06s)\ntests/test_encoding.py::case_62_0 PASSED                          [  66%]  (0.07s)\ntests/test_boundary_values.py::case_63_0 PASSED                          [  67%]  (0.01s)\ntests/test_timezone.py::case_64_0 PASSED                          [  68%]  (0.02s)\ntests/test_unicode.py::case_65_0 PASSED                          [  69%]  (0.03s)\ntests/test_large_payload.py::case_66_0 PASSED                          [  70%]  (0.04s)\ntests/test_expired_entry.py::case_67_0 PASSED                          [  71%]  (0.05s)\ntests/test_reconnect.py::case_68_0 PASSED                          [  72%]  (0.06s)\ntests/test_backpressure.py::case_69_0 PASSED                          [  73%]  (0.07s)\ntests/test_roundtrip.py::case_70_0 PASSED                          [  74%]  (0.01s)\ntests/test_no_duplicate.py::case_71_0 PASSED                          [  75%]  (0.02s)\ntests/test_escaped_paths.py::case_72_0 PASSED                          [  76%]  (0.03s)\ntests/test_empty_input.py::case_73_0 PASSED                          [  77%]  (0.04s)\ntests/test_retry_once.py::case_74_0 PASSED                          [  78%]  (0.05s)\ntests/test_lock_release.py::case_75_0 PASSED                          [  80%]  (0.06s)\ntests/test_idempotency.py::case_76_0 PASSED                          [  81%]  (0.07s)\ntests/test_encoding.py::case_77_0 PASSED                          [  82%]  (0.01s)\ntests/test_boundary_values.py::case_78_0 PASSED                          [  83%]  (0.02s)\ntests/test_timezone.py::case_79_0 PASSED                          [  84%]  (0.03s)\ntests/test_unicode.py::case_80_0 PASSED                          [  85%]  (0.04s)\ntests/test_large_payload.py::case_81_0 PASSED                          [  86%]  (0.05s)\ntests/test_expired_entry.py::case_82_0 PASSED                          [  87%]  (0.06s)\ntests/test_reconnect.py::case_83_0 PASSED                          [  88%]  (0.07s)\ntests/test_backpressure.py::case_84_0 PASSED                          [  89%]  (0.01s)\ntests/test_roundtrip.py::case_85_0 PASSED                          [  90%]  (0.02s)\ntests/test_no_duplicate.py::case_86_0 PASSED                          [  91%]  (0.03s)\ntests/test_escaped_paths.py::case_87_0 PASSED                          [  92%]  (0.04s)\ntests/test_empty_input.py::case_88_0 PASSED                          [  93%]  (0.05s)\ntests/test_retry_once.py::case_89_0 PASSED                          [  94%]  (0.06s)\ntests/test_lock_release.py::case_90_0 PASSED                          [  95%]  (0.07s)\ntests/test_idempotency.py::case_91_0 PASSED                          [  96%]  (0.01s)\ntests/test_encoding.py::case_92_0 PASSED                          [  97%]  (0.02s)\ntests/test_boundary_values.py::case_93_0 PASSED                          [  98%]  (0.03s)\ntests/test_timezone.py::case_94_0 PASSED                          [ 100%]  (0.04s)\n============================= test session ends ===============================\n\n95 passed in 1.63s\n$ cat /opt/airflow/manifests/feature_daily/2025-01-20T02:00:00.json\n{\n \"dag\": \"feature_daily\",\n \"run_id\": \"2025-01-20T02:00:00\",\n \"output\": \"s3://granary-features/clicks/snap_01J8QV4Z/run=2025-01-20T02-00-00/\",\n \"published\": true,\n \"snapshot_id\": \"snap_01J8QV4Z\",\n \"events_snapshot\": \"snap_01J8QV4Z\",\n \"writer\": \"publish/sink.py@9c1d20e\",\n \"write_mode\": \"run_scoped_then_rename\",\n \"append_enabled\": false\n}\n$ grep -n 'write_mode\\|rename' publish/sink.py\n73:    staging = f\"{out_path}/run={run_id}/\"     # every attempt writes to its own run-scoped path\n74:     df.write.mode('overwrite').parquet(staging)\n91:     fs.rename(staging, final)                  # publish is an atomic rename, never an append\n$ airflow dags show-logs feature_daily --run 2025-01-20T02:00:00 --task publish | tail -n 2\n[2025-01-20 02:41:19] Marked task as SUCCESS  attempts=2  (first attempt wrote only the run-scoped staging path)\n",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Ok, that answers it."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "run_scoped_then_rename",
+    "\"append_enabled\": false",
+    "every attempt writes to its own run-scoped path",
+    "publish is an atomic rename, never an append"
+   ],
+   "why": "The change is recorded only in the manifest and source lines at the end of a long log"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "pager routing",
+   "started_ts": 1739923200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Pipeline pages wake up the wrong on-call person."
+    },
+    {
+     "role": "assistant",
+     "content": "notify/pager.py now routes by DAG tag instead of by severity alone."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 30 items\ntests/test_idempotency.py::case_00_0 PASSED                          [   3%]  (0.01s)\ntests/test_encoding.py::case_01_0 PASSED                          [   6%]  (0.02s)\ntests/test_boundary_values.py::case_02_0 PASSED                          [  10%]  (0.03s)\ntests/test_timezone.py::case_03_0 PASSED                          [  13%]  (0.04s)\ntests/test_unicode.py::case_04_0 PASSED                          [  16%]  (0.05s)\ntests/test_large_payload.py::case_05_0 PASSED                          [  20%]  (0.06s)\ntests/test_expired_entry.py::case_06_0 PASSED                          [  23%]  (0.07s)\ntests/test_reconnect.py::case_07_0 PASSED                          [  26%]  (0.01s)\ntests/test_backpressure.py::case_08_0 PASSED                          [  30%]  (0.02s)\ntests/test_roundtrip.py::case_09_0 PASSED                          [  33%]  (0.03s)\ntests/test_no_duplicate.py::case_10_0 PASSED                          [  36%]  (0.04s)\ntests/test_escaped_paths.py::case_11_0 PASSED                          [  40%]  (0.05s)\ntests/test_empty_input.py::case_12_0 PASSED                          [  43%]  (0.06s)\ntests/test_retry_once.py::case_13_0 PASSED                          [  46%]  (0.07s)\ntests/test_lock_release.py::case_14_0 PASSED                          [  50%]  (0.01s)\ntests/test_idempotency.py::case_15_0 PASSED                          [  53%]  (0.02s)\ntests/test_encoding.py::case_16_0 PASSED                          [  56%]  (0.03s)\ntests/test_boundary_values.py::case_17_0 PASSED                          [  60%]  (0.04s)\ntests/test_timezone.py::case_18_0 PASSED                          [  63%]  (0.05s)\ntests/test_unicode.py::case_19_0 PASSED                          [  66%]  (0.06s)\ntests/test_large_payload.py::case_20_0 PASSED                          [  70%]  (0.07s)\ntests/test_expired_entry.py::case_21_0 PASSED                          [  73%]  (0.01s)\ntests/test_reconnect.py::case_22_0 PASSED                          [  76%]  (0.02s)\ntests/test_backpressure.py::case_23_0 PASSED                          [  80%]  (0.03s)\ntests/test_roundtrip.py::case_24_0 PASSED                          [  83%]  (0.04s)\ntests/test_no_duplicate.py::case_25_0 PASSED                          [  86%]  (0.05s)\ntests/test_escaped_paths.py::case_26_0 PASSED                          [  90%]  (0.06s)\ntests/test_empty_input.py::case_27_0 PASSED                          [  93%]  (0.07s)\ntests/test_retry_once.py::case_28_0 PASSED                          [  96%]  (0.01s)\ntests/test_lock_release.py::case_29_0 PASSED                          [ 100%]  (0.02s)\n============================= test session ends ===============================\n\n30 passed in 0.79s"
+    }
+   ],
+   "why": "Unrelated alert-routing change in the same repository, included as background history"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "x2",
+   "title": "window boundary",
+   "started_ts": 1740182400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Late events are still counted twice in the daily window even after the 20th."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a different problem in transforms/window.py: the window closes at midnight but reads up to job start. The duplicate rows fix did not touch windows."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 8 items\ntests/test_encoding.py::case_00_0 PASSED                          [  12%]  (0.01s)\ntests/test_boundary_values.py::case_01_0 PASSED                          [  25%]  (0.02s)\ntests/test_timezone.py::case_02_0 PASSED                          [  37%]  (0.03s)\ntests/test_unicode.py::case_03_0 PASSED                          [  50%]  (0.04s)\ntests/test_large_payload.py::case_04_0 PASSED                          [  62%]  (0.05s)\ntests/test_expired_entry.py::case_05_0 PASSED                          [  75%]  (0.06s)\ntests/test_reconnect.py::case_06_0 PASSED                          [  87%]  (0.07s)\ntests/test_backpressure.py::case_07_0 PASSED                          [ 100%]  (0.01s)\n============================= test session ends ===============================\n\n8 passed in 0.50s"
+    }
+   ],
+   "why": "Also mentions duplicates that survived the change, but it is a window boundary problem, not the write path"
+  }
+ ],
+ "expected_evidence": "The tail of the publish task log: the manifest's write_mode run_scoped_then_rename with append disabled, and the sink lines showing every attempt writes to its own run-scoped path and publish is an atomic rename.",
+ "annotation_rationale": "The only record of the change is at the end of a very long task log, more than a thousand lines of test output later. Nothing in the conversation summarizes it."
+}

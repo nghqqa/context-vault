@@ -1,0 +1,146 @@
+{
+ "task_slug": "partition-naming-rule",
+ "scenario": "feature_impl",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "three_session_conclusion",
+ "source": "Hand-written for V2, modelled on a design change discussed, justified and rolled out in three conversations.",
+ "query": "What is the rule for naming output partitions now that the date suffix is gone? Why was it dropped, and was every downstream reader updated?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "the naming decision",
+   "started_ts": 1737244800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Output partitions are named like features_2025_01_14. Can we drop the date?"
+    },
+    {
+     "role": "assistant",
+     "content": "Decision: partitions are named by feature set and snapshot id only, for example features_clicks@snap_01J8K2; the date is kept as a column inside the parquet files, not in the name.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 14 items\ntests/test_large_payload.py::case_00_0 PASSED                          [   7%]  (0.01s)\ntests/test_expired_entry.py::case_01_0 PASSED                          [  14%]  (0.02s)\ntests/test_reconnect.py::case_02_0 PASSED                          [  21%]  (0.03s)\ntests/test_backpressure.py::case_03_0 PASSED                          [  28%]  (0.04s)\ntests/test_roundtrip.py::case_04_0 PASSED                          [  35%]  (0.05s)\ntests/test_no_duplicate.py::case_05_0 PASSED                          [  42%]  (0.06s)\ntests/test_escaped_paths.py::case_06_0 PASSED                          [  50%]  (0.07s)\ntests/test_empty_input.py::case_07_0 PASSED                          [  57%]  (0.01s)\ntests/test_retry_once.py::case_08_0 PASSED                          [  64%]  (0.02s)\ntests/test_lock_release.py::case_09_0 PASSED                          [  71%]  (0.03s)\ntests/test_idempotency.py::case_10_0 PASSED                          [  78%]  (0.04s)\ntests/test_encoding.py::case_11_0 PASSED                          [  85%]  (0.05s)\ntests/test_boundary_values.py::case_12_0 PASSED                          [  92%]  (0.06s)\ntests/test_timezone.py::case_13_0 PASSED                          [ 100%]  (0.07s)\n============================= test session ends ===============================\n\n14 passed in 0.58s"
+    }
+   ]
+  },
+  {
+   "session_id": "h2",
+   "title": "why the date was dropped",
+   "started_ts": 1737331200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Why drop the date from the partition name? It was convenient."
+    },
+    {
+     "role": "assistant",
+     "content": "The date in the name made two runs for the same day indistinguishable, so a late rerun overwrote a good output and nobody could tell which one the model had trained on. Naming by snapshot id makes every output immutable and traceable to the input.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 10 items\ntests/test_expired_entry.py::case_00_0 PASSED                          [  10%]  (0.01s)\ntests/test_reconnect.py::case_01_0 PASSED                          [  20%]  (0.02s)\ntests/test_backpressure.py::case_02_0 PASSED                          [  30%]  (0.03s)\ntests/test_roundtrip.py::case_03_0 PASSED                          [  40%]  (0.04s)\ntests/test_no_duplicate.py::case_04_0 PASSED                          [  50%]  (0.05s)\ntests/test_escaped_paths.py::case_05_0 PASSED                          [  60%]  (0.06s)\ntests/test_empty_input.py::case_06_0 PASSED                          [  70%]  (0.07s)\ntests/test_retry_once.py::case_07_0 PASSED                          [  80%]  (0.01s)\ntests/test_lock_release.py::case_08_0 PASSED                          [  90%]  (0.02s)\ntests/test_idempotency.py::case_09_0 PASSED                          [ 100%]  (0.03s)\n============================= test session ends ===============================\n\n10 passed in 0.53s"
+    }
+   ]
+  },
+  {
+   "session_id": "h3",
+   "title": "downstream readers",
+   "started_ts": 1737417600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Did every downstream reader move to the new names?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes: the training loader, the monitoring job and the notebook templates were updated; the feature registry maps a date to the snapshot id for anyone who still asks by date. A dry run of the training loader against the new names completed without changes to model metrics.",
+     "evidence_id": "E3"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 48 items\ntests/test_reconnect.py::case_00_0 PASSED                          [   2%]  (0.01s)\ntests/test_backpressure.py::case_01_0 PASSED                          [   4%]  (0.02s)\ntests/test_roundtrip.py::case_02_0 PASSED                          [   6%]  (0.03s)\ntests/test_no_duplicate.py::case_03_0 PASSED                          [   8%]  (0.04s)\ntests/test_escaped_paths.py::case_04_0 PASSED                          [  10%]  (0.05s)\ntests/test_empty_input.py::case_05_0 PASSED                          [  12%]  (0.06s)\ntests/test_retry_once.py::case_06_0 PASSED                          [  14%]  (0.07s)\ntests/test_lock_release.py::case_07_0 PASSED                          [  16%]  (0.01s)\ntests/test_idempotency.py::case_08_0 PASSED                          [  18%]  (0.02s)\ntests/test_encoding.py::case_09_0 PASSED                          [  20%]  (0.03s)\ntests/test_boundary_values.py::case_10_0 PASSED                          [  22%]  (0.04s)\ntests/test_timezone.py::case_11_0 PASSED                          [  25%]  (0.05s)\ntests/test_unicode.py::case_12_0 PASSED                          [  27%]  (0.06s)\ntests/test_large_payload.py::case_13_0 PASSED                          [  29%]  (0.07s)\ntests/test_expired_entry.py::case_14_0 PASSED                          [  31%]  (0.01s)\ntests/test_reconnect.py::case_15_0 PASSED                          [  33%]  (0.02s)\ntests/test_backpressure.py::case_16_0 PASSED                          [  35%]  (0.03s)\ntests/test_roundtrip.py::case_17_0 PASSED                          [  37%]  (0.04s)\ntests/test_no_duplicate.py::case_18_0 PASSED                          [  39%]  (0.05s)\ntests/test_escaped_paths.py::case_19_0 PASSED                          [  41%]  (0.06s)\ntests/test_empty_input.py::case_20_0 PASSED                          [  43%]  (0.07s)\ntests/test_retry_once.py::case_21_0 PASSED                          [  45%]  (0.01s)\ntests/test_lock_release.py::case_22_0 PASSED                          [  47%]  (0.02s)\ntests/test_idempotency.py::case_23_0 PASSED                          [  50%]  (0.03s)\ntests/test_encoding.py::case_24_0 PASSED                          [  52%]  (0.04s)\ntests/test_boundary_values.py::case_25_0 PASSED                          [  54%]  (0.05s)\ntests/test_timezone.py::case_26_0 PASSED                          [  56%]  (0.06s)\ntests/test_unicode.py::case_27_0 PASSED                          [  58%]  (0.07s)\ntests/test_large_payload.py::case_28_0 PASSED                          [  60%]  (0.01s)\ntests/test_expired_entry.py::case_29_0 PASSED                          [  62%]  (0.02s)\ntests/test_reconnect.py::case_30_0 PASSED                          [  64%]  (0.03s)\ntests/test_backpressure.py::case_31_0 PASSED                          [  66%]  (0.04s)\ntests/test_roundtrip.py::case_32_0 PASSED                          [  68%]  (0.05s)\ntests/test_no_duplicate.py::case_33_0 PASSED                          [  70%]  (0.06s)\ntests/test_escaped_paths.py::case_34_0 PASSED                          [  72%]  (0.07s)\ntests/test_empty_input.py::case_35_0 PASSED                          [  75%]  (0.01s)\ntests/test_retry_once.py::case_36_0 PASSED                          [  77%]  (0.02s)\ntests/test_lock_release.py::case_37_0 PASSED                          [  79%]  (0.03s)\ntests/test_idempotency.py::case_38_0 PASSED                          [  81%]  (0.04s)\ntests/test_encoding.py::case_39_0 PASSED                          [  83%]  (0.05s)\ntests/test_boundary_values.py::case_40_0 PASSED                          [  85%]  (0.06s)\ntests/test_timezone.py::case_41_0 PASSED                          [  87%]  (0.07s)\ntests/test_unicode.py::case_42_0 PASSED                          [  89%]  (0.01s)\ntests/test_large_payload.py::case_43_0 PASSED                          [  91%]  (0.02s)\ntests/test_expired_entry.py::case_44_0 PASSED                          [  93%]  (0.03s)\ntests/test_reconnect.py::case_45_0 PASSED                          [  95%]  (0.04s)\ntests/test_backpressure.py::case_46_0 PASSED                          [  97%]  (0.05s)\ntests/test_roundtrip.py::case_47_0 PASSED                          [ 100%]  (0.06s)\n============================= test session ends ===============================\n\n48 passed in 1.02s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "named by feature set and snapshot id only",
+    "the date is kept as a column inside the parquet files"
+   ],
+   "why": "The rule, in the first session"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "two runs for the same day indistinguishable",
+    "Naming by snapshot id makes every output immutable"
+   ],
+   "why": "The reason, in the second session"
+  },
+  {
+   "evidence_id": "E3",
+   "key_facts": [
+    "the training loader, the monitoring job and the notebook templates were updated",
+    "the feature registry maps a date to the snapshot id"
+   ],
+   "why": "The downstream status, in the third session"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "sandbox account quota",
+   "started_ts": 1737676800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The sandbox account runs out of S3 space every Friday."
+    },
+    {
+     "role": "assistant",
+     "content": "Added a lifecycle rule that deletes sandbox outputs older than seven days."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 6 items\ntests/test_backpressure.py::case_00_0 PASSED                          [  16%]  (0.01s)\ntests/test_roundtrip.py::case_01_0 PASSED                          [  33%]  (0.02s)\ntests/test_no_duplicate.py::case_02_0 PASSED                          [  50%]  (0.03s)\ntests/test_escaped_paths.py::case_03_0 PASSED                          [  66%]  (0.04s)\ntests/test_empty_input.py::case_04_0 PASSED                          [  83%]  (0.05s)\ntests/test_retry_once.py::case_05_0 PASSED                          [ 100%]  (0.06s)\n============================= test session ends ===============================\n\n6 passed in 0.48s"
+    }
+   ],
+   "why": "Unrelated housekeeping in the same repository, included as background history"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "x2",
+   "title": "date column format",
+   "started_ts": 1737936000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The date column inside the parquet files is a string in some outputs. Is that the naming change?"
+    },
+    {
+     "role": "assistant",
+     "content": "No, that is a serializer setting: some jobs wrote the date as text. publish/sink.py now casts it to a date type. The partition naming rule is unaffected."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 8 items\ntests/test_roundtrip.py::case_00_0 PASSED                          [  12%]  (0.01s)\ntests/test_no_duplicate.py::case_01_0 PASSED                          [  25%]  (0.02s)\ntests/test_escaped_paths.py::case_02_0 PASSED                          [  37%]  (0.03s)\ntests/test_empty_input.py::case_03_0 PASSED                          [  50%]  (0.04s)\ntests/test_retry_once.py::case_04_0 PASSED                          [  62%]  (0.05s)\ntests/test_lock_release.py::case_05_0 PASSED                          [  75%]  (0.06s)\ntests/test_idempotency.py::case_06_0 PASSED                          [  87%]  (0.07s)\ntests/test_encoding.py::case_07_0 PASSED                          [ 100%]  (0.01s)\n============================= test session ends ===============================\n\n8 passed in 0.50s"
+    }
+   ],
+   "why": "Also about the date after the naming change, but a type problem in the files rather than the naming rule"
+  }
+ ],
+ "expected_evidence": "The rule (name by feature set and snapshot id, date kept as a column), the reason (two runs for one day were indistinguishable), and the downstream status (loader, monitoring, notebooks updated; registry maps dates), each from its own session.",
+ "annotation_rationale": "The question has three parts and the history has three sessions recorded on consecutive days; no session contains more than one part."
+}

@@ -1,0 +1,119 @@
+{
+ "task_slug": "cannot-read-properties-of-undefined-in-nav",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "stack_trace_only",
+ "source": "Hand-written for V2, modelled on pasting a stack trace into chat with no other description.",
+ "query": "Build dies with TypeError: Cannot read properties of undefined (reading 'children') at src/nav.ts:58. Has anyone seen this before?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "a pasted traceback",
+   "started_ts": 1739491200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "TypeError: Cannot read properties of undefined (reading 'children')\n    at buildTree (src/nav.ts:58:43)\n    at build (src/build.ts:97:20)\n    at async main (src/cli.ts:12:1)"
+    },
+    {
+     "role": "tool",
+     "content": "$ cat docs/reference/_meta.md | head -n 5\n---\ntitle: Reference\nparent: /api/\nnav_order: 3\n---\n$ ls docs/api 2>&1\nls: cannot access 'docs/api': No such file or directory"
+    },
+    {
+     "role": "assistant",
+     "content": "The 'children' error at src/nav.ts:58 comes from a page whose parent points at a section that does not exist: docs/reference/_meta.md has parent: /api/ and docs/api is gone. The tree lookup returns undefined and the next line reads .children on it.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "assistant",
+     "content": "Fix: in src/nav.ts, when the parent is missing, attach the page at the root and print a warning with the page path instead of throwing.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/spruce\ncollected 55 items\ntests/test_no_duplicate.py::case_00_0 PASSED                          [   1%]  (0.01s)\ntests/test_escaped_paths.py::case_01_0 PASSED                          [   3%]  (0.02s)\ntests/test_empty_input.py::case_02_0 PASSED                          [   5%]  (0.03s)\ntests/test_retry_once.py::case_03_0 PASSED                          [   7%]  (0.04s)\ntests/test_lock_release.py::case_04_0 PASSED                          [   9%]  (0.05s)\ntests/test_idempotency.py::case_05_0 PASSED                          [  10%]  (0.06s)\ntests/test_encoding.py::case_06_0 PASSED                          [  12%]  (0.07s)\ntests/test_boundary_values.py::case_07_0 PASSED                          [  14%]  (0.01s)\ntests/test_timezone.py::case_08_0 PASSED                          [  16%]  (0.02s)\ntests/test_unicode.py::case_09_0 PASSED                          [  18%]  (0.03s)\ntests/test_large_payload.py::case_10_0 PASSED                          [  20%]  (0.04s)\ntests/test_expired_entry.py::case_11_0 PASSED                          [  21%]  (0.05s)\ntests/test_reconnect.py::case_12_0 PASSED                          [  23%]  (0.06s)\ntests/test_backpressure.py::case_13_0 PASSED                          [  25%]  (0.07s)\ntests/test_roundtrip.py::case_14_0 PASSED                          [  27%]  (0.01s)\ntests/test_no_duplicate.py::case_15_0 PASSED                          [  29%]  (0.02s)\ntests/test_escaped_paths.py::case_16_0 PASSED                          [  30%]  (0.03s)\ntests/test_empty_input.py::case_17_0 PASSED                          [  32%]  (0.04s)\ntests/test_retry_once.py::case_18_0 PASSED                          [  34%]  (0.05s)\ntests/test_lock_release.py::case_19_0 PASSED                          [  36%]  (0.06s)\ntests/test_idempotency.py::case_20_0 PASSED                          [  38%]  (0.07s)\ntests/test_encoding.py::case_21_0 PASSED                          [  40%]  (0.01s)\ntests/test_boundary_values.py::case_22_0 PASSED                          [  41%]  (0.02s)\ntests/test_timezone.py::case_23_0 PASSED                          [  43%]  (0.03s)\ntests/test_unicode.py::case_24_0 PASSED                          [  45%]  (0.04s)\ntests/test_large_payload.py::case_25_0 PASSED                          [  47%]  (0.05s)\ntests/test_expired_entry.py::case_26_0 PASSED                          [  49%]  (0.06s)\ntests/test_reconnect.py::case_27_0 PASSED                          [  50%]  (0.07s)\ntests/test_backpressure.py::case_28_0 PASSED                          [  52%]  (0.01s)\ntests/test_roundtrip.py::case_29_0 PASSED                          [  54%]  (0.02s)\ntests/test_no_duplicate.py::case_30_0 PASSED                          [  56%]  (0.03s)\ntests/test_escaped_paths.py::case_31_0 PASSED                          [  58%]  (0.04s)\ntests/test_empty_input.py::case_32_0 PASSED                          [  60%]  (0.05s)\ntests/test_retry_once.py::case_33_0 PASSED                          [  61%]  (0.06s)\ntests/test_lock_release.py::case_34_0 PASSED                          [  63%]  (0.07s)\ntests/test_idempotency.py::case_35_0 PASSED                          [  65%]  (0.01s)\ntests/test_encoding.py::case_36_0 PASSED                          [  67%]  (0.02s)\ntests/test_boundary_values.py::case_37_0 PASSED                          [  69%]  (0.03s)\ntests/test_timezone.py::case_38_0 PASSED                          [  70%]  (0.04s)\ntests/test_unicode.py::case_39_0 PASSED                          [  72%]  (0.05s)\ntests/test_large_payload.py::case_40_0 PASSED                          [  74%]  (0.06s)\ntests/test_expired_entry.py::case_41_0 PASSED                          [  76%]  (0.07s)\ntests/test_reconnect.py::case_42_0 PASSED                          [  78%]  (0.01s)\ntests/test_backpressure.py::case_43_0 PASSED                          [  80%]  (0.02s)\ntests/test_roundtrip.py::case_44_0 PASSED                          [  81%]  (0.03s)\ntests/test_no_duplicate.py::case_45_0 PASSED                          [  83%]  (0.04s)\ntests/test_escaped_paths.py::case_46_0 PASSED                          [  85%]  (0.05s)\ntests/test_empty_input.py::case_47_0 PASSED                          [  87%]  (0.06s)\ntests/test_retry_once.py::case_48_0 PASSED                          [  89%]  (0.07s)\ntests/test_lock_release.py::case_49_0 PASSED                          [  90%]  (0.01s)\ntests/test_idempotency.py::case_50_0 PASSED                          [  92%]  (0.02s)\ntests/test_encoding.py::case_51_0 PASSED                          [  94%]  (0.03s)\ntests/test_boundary_values.py::case_52_0 PASSED                          [  96%]  (0.04s)\ntests/test_timezone.py::case_53_0 PASSED                          [  98%]  (0.05s)\ntests/test_unicode.py::case_54_0 PASSED                          [ 100%]  (0.06s)\n============================= test session ends ===============================\n\n55 passed in 1.11s"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed: the build now reports the four dangling parent references instead of crashing.",
+     "evidence_id": "E3"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "parent points at a section that does not exist",
+    "docs/reference/_meta.md has parent: /api/"
+   ],
+   "why": "The cause found from the traceback"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "when the parent is missing, attach the page at the root",
+    "print a warning with the page path"
+   ],
+   "why": "The fix in src/nav.ts"
+  },
+  {
+   "evidence_id": "E3",
+   "key_facts": [
+    "reports the four dangling parent references instead of crashing"
+   ],
+   "why": "The confirmation"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "version selector styling",
+   "started_ts": 1739750400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The version selector overlaps the logo on narrow screens."
+    },
+    {
+     "role": "assistant",
+     "content": "Moved the selector into the navigation bar in plugins/versioned-docs.ts below 760 px."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/spruce\ncollected 7 items\ntests/test_escaped_paths.py::case_00_0 PASSED                          [  14%]  (0.01s)\ntests/test_empty_input.py::case_01_0 PASSED                          [  28%]  (0.02s)\ntests/test_retry_once.py::case_02_0 PASSED                          [  42%]  (0.03s)\ntests/test_lock_release.py::case_03_0 PASSED                          [  57%]  (0.04s)\ntests/test_idempotency.py::case_04_0 PASSED                          [  71%]  (0.05s)\ntests/test_encoding.py::case_05_0 PASSED                          [  85%]  (0.06s)\ntests/test_boundary_values.py::case_06_0 PASSED                          [ 100%]  (0.07s)\n============================= test session ends ===============================\n\n7 passed in 0.49s"
+    }
+   ],
+   "why": "Unrelated styling change, included as background history"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "x2",
+   "title": "another undefined children error",
+   "started_ts": 1740009600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Also getting TypeError: Cannot read properties of undefined (reading 'children'), but from src/i18n.ts. Same fix?"
+    },
+    {
+     "role": "assistant",
+     "content": "No. In src/i18n.ts the localized copy of a section is missing, so the lookup by locale returns undefined. The fix there is to fall back to the default locale."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/spruce\ncollected 10 items\ntests/test_empty_input.py::case_00_0 PASSED                          [  10%]  (0.01s)\ntests/test_retry_once.py::case_01_0 PASSED                          [  20%]  (0.02s)\ntests/test_lock_release.py::case_02_0 PASSED                          [  30%]  (0.03s)\ntests/test_idempotency.py::case_03_0 PASSED                          [  40%]  (0.04s)\ntests/test_encoding.py::case_04_0 PASSED                          [  50%]  (0.05s)\ntests/test_boundary_values.py::case_05_0 PASSED                          [  60%]  (0.06s)\ntests/test_timezone.py::case_06_0 PASSED                          [  70%]  (0.07s)\ntests/test_unicode.py::case_07_0 PASSED                          [  80%]  (0.01s)\ntests/test_large_payload.py::case_08_0 PASSED                          [  90%]  (0.02s)\ntests/test_expired_entry.py::case_09_0 PASSED                          [ 100%]  (0.03s)\n============================= test session ends ===============================\n\n10 passed in 0.53s"
+    }
+   ],
+   "why": "The same TypeError text in another file with a different cause and a different fix"
+  }
+ ],
+ "expected_evidence": "The message identifying the dangling parent reference (docs/reference/_meta.md pointing at /api/) and the fix that attaches orphan pages at the root with a warning.",
+ "annotation_rationale": "The query is only a traceback. In the matching session the first message is the same traceback and nobody describes the problem in words; a second file throws the identical error for another reason."
+}

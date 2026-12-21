@@ -1,0 +1,22 @@
+{
+ "repo_id": "spruce-docs-builder",
+ "language": "en",
+ "domain": "Static site generator for product documentation: markdown in, search index and HTML out",
+ "stack": [
+  "Node.js 20",
+  "TypeScript",
+  "Eleventy-style pipeline",
+  "Pagefind",
+  "GitHub Actions"
+ ],
+ "layout": {
+  "src/build.ts": "build orchestration and the incremental cache",
+  "src/links.ts": "internal link checking and shortcodes",
+  "src/search.ts": "search index generation",
+  "src/nav.ts": "navigation tree from front matter",
+  "src/i18n.ts": "localized builds",
+  "scripts/deploy.sh": "deploy pipeline",
+  "plugins/versioned-docs.ts": "version selector plugin"
+ },
+ "conventions": "Pull requests with a preview build on every change. Link checking is part of the build and fails it on broken internal links. Releases are cut from release/ branches. Most discussion happens in the project chat, with decisions recorded only in pull request descriptions."
+}

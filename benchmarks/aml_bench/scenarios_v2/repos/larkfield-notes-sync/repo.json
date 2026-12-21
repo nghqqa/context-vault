@@ -1,0 +1,23 @@
+{
+ "repo_id": "larkfield-notes-sync",
+ "language": "en",
+ "domain": "Cross-platform notes app (iOS, Android, desktop) with an offline-first sync engine",
+ "stack": [
+  "TypeScript 5",
+  "React Native",
+  "SQLite (better-sqlite3)",
+  "CRDT merge",
+  "Fastify"
+ ],
+ "layout": {
+  "sync/engine.ts": "sync loop: pull, merge, push",
+  "sync/merges/note.ts": "merge rules for note bodies",
+  "sync/merges/attachment.ts": "attachment diffing and upload queue",
+  "storage/db.ts": "local SQLite schema and connection pool",
+  "crypto/vault.ts": "encrypted notebooks",
+  "api/client.ts": "typed client for the sync server",
+  "push/notifier.ts": "push notification registration and routing",
+  "platform/android.ts": "Android-specific bridge code"
+ },
+ "conventions": "Changes land through pull requests reviewed by someone from another platform. Sync behaviour changes need a simulation run in tools/sim and a note in the PR body. Tests are colocated as *.test.ts files next to the module. Release branches are named release/x.y; the team records decisions in the chat channel #sync."
+}

@@ -1,0 +1,123 @@
+{
+ "task_slug": "prepared-statement-after-pooler",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "long_failure_chain",
+ "source": "Hand-written for V2, modelled on debugging threads where several confident but wrong fixes precede the real diagnosis; the failed attempts are written the way people actually write them.",
+ "query": "Since the connection pooler went in, the deploy migrations fail with 'prepared statement already exists' about one time in three. What turned out to be the real reason?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "migrations failing behind the pooler",
+   "started_ts": 1739145600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since the connection pooler went in, the deploy migrations fail with 'prepared statement already exists' about one time in three. The pooler is PgBouncer in transaction pooling mode."
+    },
+    {
+     "role": "tool",
+     "content": "$ tail -n 40 deploy.log\npsycopg.errors.DuplicatePreparedStatement: prepared statement \"_pgbc_1\" already exists\nCONTEXT: PL/pgSQL function apply_migration(line 12)\nretry 1/3 ... failed\nretry 2/3 ... failed"
+    },
+    {
+     "role": "assistant",
+     "content": "First guess: the migration runner keeps a cached prepared statement across its retries. I removed the statement cache in the runner, but it didn't work: the error still came back on the next deploy."
+    },
+    {
+     "role": "assistant",
+     "content": "Second attempt: added jittered retry with backoff around each migration step. Still failed with the same error, so retries are not the answer."
+    },
+    {
+     "role": "assistant",
+     "content": "Third attempt: switched the runner to a fresh connection per step, in case a connection carried state over. No effect either; the pooler hands back a server connection that already has the statement prepared by a previous client."
+    },
+    {
+     "role": "user",
+     "content": "So three changes later we are exactly where we started. What is actually going on?"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: transaction pooling shares server connections between clients, and psycopg prepares statements on the server side, so a server connection that already has the statement gets handed to a new client. The fix is to disable client-side prepared statements behind the pooler: set prepared_statement_cache_size to 0 in the migration DSN, or point migrations at a session-pooling port.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /srv/app\ncollected 52 items\ntests/test_retry_once.py::case_00_0 PASSED                          [   1%]  (0.01s)\ntests/test_lock_release.py::case_01_0 PASSED                          [   3%]  (0.02s)\ntests/test_idempotency.py::case_02_0 PASSED                          [   5%]  (0.03s)\ntests/test_encoding.py::case_03_0 PASSED                          [   7%]  (0.04s)\ntests/test_boundary_values.py::case_04_0 PASSED                          [   9%]  (0.05s)\ntests/test_timezone.py::case_05_0 PASSED                          [  11%]  (0.06s)\ntests/test_unicode.py::case_06_0 PASSED                          [  13%]  (0.07s)\ntests/test_large_payload.py::case_07_0 PASSED                          [  15%]  (0.01s)\ntests/test_expired_entry.py::case_08_0 PASSED                          [  17%]  (0.02s)\ntests/test_reconnect.py::case_09_0 PASSED                          [  19%]  (0.03s)\ntests/test_backpressure.py::case_10_0 PASSED                          [  21%]  (0.04s)\ntests/test_roundtrip.py::case_11_0 PASSED                          [  23%]  (0.05s)\ntests/test_no_duplicate.py::case_12_0 PASSED                          [  25%]  (0.06s)\ntests/test_escaped_paths.py::case_13_0 PASSED                          [  26%]  (0.07s)\ntests/test_empty_input.py::case_14_0 PASSED                          [  28%]  (0.01s)\ntests/test_retry_once.py::case_15_0 PASSED                          [  30%]  (0.02s)\ntests/test_lock_release.py::case_16_0 PASSED                          [  32%]  (0.03s)\ntests/test_idempotency.py::case_17_0 PASSED                          [  34%]  (0.04s)\ntests/test_encoding.py::case_18_0 PASSED                          [  36%]  (0.05s)\ntests/test_boundary_values.py::case_19_0 PASSED                          [  38%]  (0.06s)\ntests/test_timezone.py::case_20_0 PASSED                          [  40%]  (0.07s)\ntests/test_unicode.py::case_21_0 PASSED                          [  42%]  (0.01s)\ntests/test_large_payload.py::case_22_0 PASSED                          [  44%]  (0.02s)\ntests/test_expired_entry.py::case_23_0 PASSED                          [  46%]  (0.03s)\ntests/test_reconnect.py::case_24_0 PASSED                          [  48%]  (0.04s)\ntests/test_backpressure.py::case_25_0 PASSED                          [  50%]  (0.05s)\ntests/test_roundtrip.py::case_26_0 PASSED                          [  51%]  (0.06s)\ntests/test_no_duplicate.py::case_27_0 PASSED                          [  53%]  (0.07s)\ntests/test_escaped_paths.py::case_28_0 PASSED                          [  55%]  (0.01s)\ntests/test_empty_input.py::case_29_0 PASSED                          [  57%]  (0.02s)\ntests/test_retry_once.py::case_30_0 PASSED                          [  59%]  (0.03s)\ntests/test_lock_release.py::case_31_0 PASSED                          [  61%]  (0.04s)\ntests/test_idempotency.py::case_32_0 PASSED                          [  63%]  (0.05s)\ntests/test_encoding.py::case_33_0 PASSED                          [  65%]  (0.06s)\ntests/test_boundary_values.py::case_34_0 PASSED                          [  67%]  (0.07s)\ntests/test_timezone.py::case_35_0 PASSED                          [  69%]  (0.01s)\ntests/test_unicode.py::case_36_0 PASSED                          [  71%]  (0.02s)\ntests/test_large_payload.py::case_37_0 PASSED                          [  73%]  (0.03s)\ntests/test_expired_entry.py::case_38_0 PASSED                          [  75%]  (0.04s)\ntests/test_reconnect.py::case_39_0 PASSED                          [  76%]  (0.05s)\ntests/test_backpressure.py::case_40_0 PASSED                          [  78%]  (0.06s)\ntests/test_roundtrip.py::case_41_0 PASSED                          [  80%]  (0.07s)\ntests/test_no_duplicate.py::case_42_0 PASSED                          [  82%]  (0.01s)\ntests/test_escaped_paths.py::case_43_0 PASSED                          [  84%]  (0.02s)\ntests/test_empty_input.py::case_44_0 PASSED                          [  86%]  (0.03s)\ntests/test_retry_once.py::case_45_0 PASSED                          [  88%]  (0.04s)\ntests/test_lock_release.py::case_46_0 PASSED                          [  90%]  (0.05s)\ntests/test_idempotency.py::case_47_0 PASSED                          [  92%]  (0.06s)\ntests/test_encoding.py::case_48_0 PASSED                          [  94%]  (0.07s)\ntests/test_boundary_values.py::case_49_0 PASSED                          [  96%]  (0.01s)\ntests/test_timezone.py::case_50_0 PASSED                          [  98%]  (0.02s)\ntests/test_unicode.py::case_51_0 PASSED                          [ 100%]  (0.03s)\n============================= test session ends ===============================\n\n52 passed in 1.08s\n$ for i in 1 2 3 4 5 6 7 8 9 10; do deploy --dry-run >/dev/null && echo ok; done\nok\nok\nok\nok\nok\nok\nok\nok\nok\nok"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: ten consecutive dry-run deploys behind the pooler all succeeded, and the real deploys for the next two weeks had no failure.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "transaction pooling shares server connections between clients",
+    "prepared_statement_cache_size to 0",
+    "session-pooling"
+   ],
+   "why": "The actual root cause and the fix, found only after three failed attempts"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "ten consecutive dry-run deploys behind the pooler all succeeded"
+   ],
+   "why": "The confirmation"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "add axle class to exports",
+   "started_ts": 1739491200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Finance wants the axle class column in the monthly CSV export."
+    },
+    {
+     "role": "assistant",
+     "content": "Added axle_class to the export row builder in billing/exports.py and updated the header. The finance sample file now has the column in position 9."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /srv/app\ncollected 5 items\ntests/test_idempotency.py::case_00_0 PASSED                          [  20%]  (0.01s)\ntests/test_encoding.py::case_01_0 PASSED                          [  40%]  (0.02s)\ntests/test_boundary_values.py::case_02_0 PASSED                          [  60%]  (0.03s)\ntests/test_timezone.py::case_03_0 PASSED                          [  80%]  (0.04s)\ntests/test_unicode.py::case_04_0 PASSED                          [ 100%]  (0.05s)\n============================= test session ends ===============================\n\n5 passed in 0.47s"
+    }
+   ],
+   "why": "Unrelated export change"
+  },
+  {
+   "hardness": "hard",
+   "kind": "tool_log_noise",
+   "session_id": "x2",
+   "title": "pooler log full of bind errors",
+   "started_ts": 1739750400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The pooler dashboard shows lots of bind errors. Is that the prepared statement thing again?"
+    },
+    {
+     "role": "assistant",
+     "content": "Those are different: 'bind message supplies 2 parameters' comes from a Celery task that passes a tuple to a query expecting one parameter in billing/dunning.py. Fixed by unpacking."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -c 'bind message supplies' pooler.log\n1287\n$ grep -c 'prepared statement' pooler.log\n0\n$ tail -n 3 pooler.log\n2025-02-16 07:41:02 [warn] bind message supplies 2 parameters, but prepared statement \"_pgbc_2\" requires 1\n2025-02-16 07:41:04 [warn] bind message supplies 2 parameters, but prepared statement \"_pgbc_2\" requires 1"
+    }
+   ],
+   "why": "Full of the same vocabulary (pooler, bind, statement) but about a different defect; it is noise that shares the troubleshooting context"
+  }
+ ],
+ "expected_evidence": "The root-cause message explaining transaction pooling with server-side prepared statements and the fix through prepared_statement_cache_size or a session-pooling port, plus the verification message.",
+ "annotation_rationale": "Three attempts are on record before the answer, each phrased as a plausible fix ('I removed the statement cache', 'added retry with backoff', 'fresh connection per step'). A system that ranks by recency of technical vocabulary can surface those instead of the real conclusion."
+}

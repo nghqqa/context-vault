@@ -50,6 +50,8 @@ from textutil import token_list  # noqa: E402
 
 RESULTS = HERE / "results"
 HOLDOUT_LEDGER = RESULTS / "holdout_runs.jsonl"
+# 套件: v1 = 第一阶段冻结语料; v2 = 第二阶段高难任务 (独立 dev / holdout, 独立账本); scale = 规模压力套件 (只报告, 不调参)
+SUITES = ("v1", "v2", "scale")
 # 方案规格。kind:
 #   baseline  评测器自带的消息级检索 (独立分词, 不依赖被测引擎)
 #   inproc    Context Vault Python API / 索引内核 (进程内, 无 HTTP)
@@ -98,7 +100,8 @@ DEFAULT_VARIANTS = ("keyword", "bm25", "cv-default", "cv-aml")
 CV_ENV_KEYS = ("CV_EMBEDDINGS_URL", "CV_EMBEDDINGS_MODEL", "CV_EMBEDDINGS_KEY", "CV_LLM_URL", "CV_LLM_MODEL",
                "CV_LLM_KEY", "CV_REDACT_SECRETS", "CV_MEMORY_ENGINE", "CV_DECAY_HALF_LIFE_DAYS", "CV_DECAY_FLOOR")
 META_KEYS = ("unit_id", "task_id", "split", "language", "scenario", "task_type", "difficulty", "condition",
-             "noise_level", "default_noise_level", "is_default_unit", "difficulty_tags")
+             "noise_level", "default_noise_level", "is_default_unit", "difficulty_tags",
+             "family", "no_answer_type", "suite", "n_sessions")
 
 
 def _iso(ms: int) -> str:
@@ -621,6 +624,22 @@ def aml_adapter_safe_tenant(user_id: str) -> str:
 
 
 def ensure_fixtures(args):
+    suite = getattr(args, "suite", "v1") or "v1"
+    if suite == "v2":
+        import build_v2
+        out = build_v2.FIXTURES_V2
+        if args.rebuild or not (out / "manifest.json").is_file():
+            build_v2.build_v2(seed=args.seed, all_noise_levels=(args.noise == "all"), quiet=True)
+        return build_corpus.load_fixtures(out)
+    if suite == "scale":
+        import build_v2
+        out = build_v2.FIXTURES_SCALE
+        size = int(getattr(args, "scale_size", 0) or 10)
+        if size not in build_v2.SCALE_SIZES:
+            raise SystemExit(f"规模套件的会话数只能是 {build_v2.SCALE_SIZES} 之一")
+        if args.rebuild or not (out / f"sessions_{size}" / "corpus.jsonl").is_file():
+            build_v2.build_scale(seed=args.seed, quiet=True)
+        return build_v2.load_scale(out, size)
     all_levels = args.noise == "all"
     out = build_corpus.FIXTURES_ALL if all_levels else build_corpus.FIXTURES
     kwargs = {}
@@ -650,7 +669,7 @@ def performance(rows, wall_s) -> dict:
 def summarize_variant(rows):
     gold = [r for r in rows if not r.get("no_gold")]
     out = {"all": M.summarize(rows)}
-    for key in ("split", "condition", "noise_level", "scenario", "language", "difficulty"):
+    for key in ("split", "condition", "noise_level", "scenario", "language", "difficulty", "family", "no_answer_type"):
         out[f"by_{key}"] = M.group_rows(rows, key)
     tags = defaultdict(list)
     for r in rows:
@@ -759,11 +778,13 @@ def run_meta(args, manifest, n_units):
         "python": sys.version.split()[0], "platform": platform.platform(),
         "cpu_count": os.cpu_count(), "peak_rss_mb": peak_rss_mb(),
         "seed": args.seed, "top_k": args.top_k, "split": args.split, "noise": args.noise,
+        "suite": getattr(args, "suite", "v1") or "v1", "scale_size": getattr(args, "scale_size", None),
         "variants": list(args.variants), "units_evaluated": n_units, "primary": args.primary,
         "corpus": {k: manifest[k] for k in ("generator", "seed", "all_noise_levels", "chunk_policy", "fingerprints",
                                             "repos", "tasks", "tasks_by_split", "units", "units_by_split",
-                                            "units_by_noise_level", "default_units", "messages_total",
-                                            "words_per_unit", "requests_per_unit", "holdout_repos")},
+                                            "units_by_condition", "units_by_noise_level", "default_units",
+                                            "messages_total", "words_per_unit", "requests_per_unit", "holdout_repos",
+                                            "suite", "sessions", "by_split_detail") if k in manifest},
     }
 
 
@@ -790,16 +811,19 @@ def table(headers, rows):
 def render_report(res: dict) -> str:
     meta, summary = res["meta"], res["summary"]
     primary = res.get("primary") or next(iter(summary))
-    L = [f"# AML 代理评测报告 — {meta['generated_at']}", ""]
+    L = [f"# AML 代理评测报告 — {meta['generated_at']} (套件: {meta.get('suite', 'v1')}"
+        + (f", {meta['scale_size']} 条历史会话" if meta.get("suite") == "scale" else "") + ")", ""]
     L += ["> **定位**: " + meta["disclaimer"] +
           " 指标口径是「金标证据的关键事实是否出现在返回内容中」, 衡量记忆系统返回证据的能力, 不是端到端任务解决率。", ""]
     L += ["## 运行信息", ""]
     L += [f"- Git commit: `{meta['git_commit']}`{' (工作树有未提交改动)' if meta['git_dirty'] else ''}; "
           f"Context Vault `{meta['cv_version']}`; Python {meta['python']}; {meta['platform']}",
           f"- 语料: `{meta['corpus']['generator']}` seed={meta['corpus']['seed']}, 分块 `{meta['corpus']['chunk_policy']}`, "
-          f"指纹 `{meta['corpus']['fingerprints']['corpus_sha256'][:16]}…`; "
-          f"{meta['corpus']['repos']} 仓库 / {meta['corpus']['tasks']} 任务 / {meta['corpus']['units']} 单元 "
-          f"(默认单元 {meta['corpus']['default_units']}); 本次评估 {meta['units_evaluated']} 单元, top_k={meta['top_k']}; "
+          + (f"指纹 `{meta['corpus']['fingerprints']['corpus_sha256'][:16]}…`; " if meta['corpus'].get("fingerprints") else "")
+          + " "
+          + f"{meta['corpus'].get('repos', '—')} 仓库 / {meta['corpus'].get('tasks', '—')} 任务 / {meta['corpus'].get('units', '—')} 单元 "
+          + (f"(默认单元 {meta['corpus']['default_units']}); " if "default_units" in meta["corpus"] else "; ")
+          + f"本次评估 {meta['units_evaluated']} 单元, top_k={meta['top_k']}; "
           f"有金标单元平均 {summary[next(iter(summary))]['all'].get('mean_groups_per_unit')} 个证据组",
           f"- 峰值常驻内存: {meta['peak_rss_mb']} MiB", ""]
     L += ["## 检索方案", ""]
@@ -1049,10 +1073,13 @@ def main(argv=None) -> int:
     ap.add_argument("--embed-key-env", default="CV_AML_EMBED_KEY", help="E 方案: 存放密钥的环境变量名")
     ap.add_argument("--no-cold", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--scenarios", default=None, help=argparse.SUPPRESS)  # 自测: 指定场景目录
+    ap.add_argument("--suite", choices=SUITES, default="v1",
+                    help="v1 = 第一阶段冻结语料 (默认); v2 = 第二阶段高难任务; scale = 规模压力套件 (与 --scale-size 搭配)")
+    ap.add_argument("--scale-size", type=int, default=10, help="规模套件每个单元的历史会话数 (10 / 50 / 100 / 500)")
     ap.add_argument("--results-dir", default=str(RESULTS), help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     res = run(args)
-    ledger = Path(args.results_dir) / HOLDOUT_LEDGER.name
+    ledger = Path(args.results_dir) / ("holdout_runs_v2.jsonl" if args.suite == "v2" else HOLDOUT_LEDGER.name)
     prior = ledger_holdout(res, ledger)
     name = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{args.tag}" if args.tag else "")
     out_dir = Path(args.results_dir) / name

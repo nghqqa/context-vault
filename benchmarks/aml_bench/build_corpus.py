@@ -257,6 +257,10 @@ def build_unit(task: dict, repo: dict, level: int, split: str, default_level: in
         "n_messages": len(oracle),
         "words": sum(word_count(m["content"]) for r in add_requests for m in r["messages"]),
     }
+    # V2 任务的附加字段 (困难族 / 无答案类型) 透传到标签; V1 任务没有这些键, 输出保持逐字节不变
+    for key in ("family", "no_answer_type"):
+        if task.get(key):
+            labels[key] = task[key]
     return corpus, labels
 
 
@@ -264,24 +268,36 @@ def build_unit(task: dict, repo: dict, level: int, split: str, default_level: in
 
 def build(seed: int = 20261220, all_noise_levels: bool = False, holdout_repos: int = 8,
           policy: str = "official", out_dir: Path = FIXTURES, quiet: bool = False,
-          repos_dir: Path | None = None) -> dict:
+          repos_dir: Path | None = None, preloaded: list | None = None,
+          split_map: dict | None = None) -> dict:
     repos_dir = Path(repos_dir) if repos_dir else HERE / "scenarios"
-    loaded = []
-    for repo_dir in iter_repos(repos_dir):
-        repo, tasks = load_repo(repo_dir)
-        loaded.append((repo_dir, repo, tasks))
-    if not loaded:
-        raise SystemExit(f"在 {repos_dir} 下没有找到任何仓库 (需要 <repo>/repo.json); 拒绝构建空语料。")
-    errors, _w, _s = validate_corpus(loaded)
-    for _d, repo, tasks in loaded:
-        e, _ww, _st = validate_repo(repo, tasks, min_tasks=1)
-        errors.extend(e)
-    if errors:
-        raise SystemExit("场景语料校验失败, 先修复再构建:\n  " + "\n  ".join(errors[:40]))
+    if preloaded is not None:
+        # 调用方已经加载并按它自己的 (更严格的) 规则校验过 (例如 V2 的 build_v2)
+        loaded = preloaded
+    else:
+        loaded = []
+        for repo_dir in iter_repos(repos_dir):
+            repo, tasks = load_repo(repo_dir)
+            loaded.append((repo_dir, repo, tasks))
+        if not loaded:
+            raise SystemExit(f"在 {repos_dir} 下没有找到任何仓库 (需要 <repo>/repo.json); 拒绝构建空语料。")
+        errors, _w, _s = validate_corpus(loaded)
+        for _d, repo, tasks in loaded:
+            e, _ww, _st = validate_repo(repo, tasks, min_tasks=1)
+            errors.extend(e)
+        if errors:
+            raise SystemExit("场景语料校验失败, 先修复再构建:\n  " + "\n  ".join(errors[:40]))
 
     repos = [repo for _d, repo, _t in loaded]
-    split_of = assign_split([{"repo_id": repo["repo_id"], "tasks": [t for _p, t in tasks]}
-                             for _d, repo, tasks in loaded], seed, min(holdout_repos, len(repos)))
+    if split_map:
+        # 调用方指定的划分 (例如 V2 按困难族人工指定的保留集); 仓库必须都有归属
+        missing = [r["repo_id"] for r in repos if r["repo_id"] not in split_map]
+        if missing:
+            raise SystemExit("split_map 缺少这些仓库的划分: " + ", ".join(sorted(missing)))
+        split_of = {rid: ("holdout" if split_map[rid] == "holdout" else "dev") for rid in split_map}
+    else:
+        split_of = assign_split([{"repo_id": repo["repo_id"], "tasks": [t for _p, t in tasks]}
+                                 for _d, repo, tasks in loaded], seed, min(holdout_repos, len(repos)))
     flat = []
     for _d, repo, tasks in loaded:
         for _p, task in tasks:
