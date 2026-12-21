@@ -1,18 +1,18 @@
 # Context Vault v0.18.0
 
-**工程证据检索与增量索引升级**（Evidence Retrieval & Incremental Indexing）。
+**找回解决方案，而不只是找到过去的对话**（Find the fix, not just the conversation）。
 
-这次版本在保持本地优先、快照不可变、源会话只读与 Python 3.9+ 纯标准库零第三方依赖的前提下，完成了工程证据检索组装层（AML `evidence` 路径）、增量索引尾块持久化、重复块链序归属一致性与 AML 隔离契约升级，同时保留 v0.17.1 全部控制台、迁移与 Skill 资产库能力。
+这次版本在保持本地优先、快照不可变、源会话只读与 Python 3.9+ 纯标准库零第三方依赖的前提下，将 AML 工程证据检索引擎全面产品化到普通用户日常使用的 CLI、MCP 与 Web 控制台，同时保留增量索引尾块持久化、重复块归属一致性、AML 隔离契约与 v0.17.1 全部既有能力。
 
 ## 核心升级
 
-### 1. 消息级工程证据检索（AML `evidence` 路径）
+### 1. 通用工程证据检索引擎（全面接入普通用户入口）
 
-- **范围说明**：消息级证据组装默认在 AML 适配路径（`cv-aml` / `tools/aml_adapter.py` 及 `cv serve` 挂载的 `/aml/search`）启用；普通 CLI / MCP / Web 检索入口保持既有快照与摘录行为不变。
-- 新增 `tools/cv_retrieval.py` 与 `tools/cv_evidence.py`：从第一阶段「每演进链一条 400 字符摘录」升级为**多条消息级工程证据**，每条证据带稳定 ID（`快照ID:b块序号`）与来源块列表。
-- **确定性相邻证据组装**：命中问题、错误、根因或修复消息后，按对话轮次向前后有限补全相关回答、工具回显与验证消息，自动合并重叠区间并去重重复文本。
-- **多级 Token 预算与长文本截取**：支持 `item_budget`（单条）、`context_budget`（相邻上下文）、`session_budget`（单会话）与 `total_budget`（单次响应）四级预算；超长工具输出按查询命中密度与信号行截取，对齐行边界、折叠连续重复日志并保留末尾结论。
-- 全部规则为确定性词法算法，不调用任何外部 API，返回文本均为已写入消息的原文区间。
+- **统一解耦服务（`tools/cv_evidence_service.py`）**：把消息级候选召回与相邻证据组装从 AML 适配器解耦，CLI / MCP / Web / 交接包与 AML 共用同一内核（不创建 AML 请求表、不改写原始快照、零第三方依赖）。
+- **截断前作用域过滤**：`VaultIndex.block_hits()` 与 `ColdRanker.block_hits()` 在候选池截断前执行 `project` / `agent` / `since` 过滤，防止其他项目高分记录挤掉当前目标项目证据；同名不同完整路径按归一化全路径精确隔离。
+- **CLI（`cv evidence` / `cv handoff`）**：支持 `text` / `markdown` / `json` 输出、`--project` / `--agent` / `--since` / `--limit` / `--budget-tokens` / `--include-memories` / `--redact` 与防静默覆盖 `--output`（需 `--force` 覆盖）；`cv handoff --query` 与 `--id` 互斥。
+- **MCP（新增第 9 个工具 `vault_evidence`）**：提供热服务调用、旧服务 404 冷回退、401/403 鉴权失败拒绝绕过及 128 KiB 输出上限（避免无提示截断）；`vault_handoff` 新增可选 `query` 参数（与 `id` 互斥）按任务跨会话生成交接包。
+- **Web 控制台深度检索**：在「快照资产」内直接切换 **普通搜索 / 深度检索**，提供项目/Agent/时间/预算（`1K–8K`）筛选、过期响应防护、角色分层证据卡片（中性标签、无假置信度）、长工具输出折叠与固定高度滚动、点击「查看来源」跳入阅读器并高亮命中块（关闭后保留搜索与勾选状态）、可选正则脱敏复制/浏览器原生 Markdown 下载，以及**任务交接包预览弹窗**（严格区分「基于已选证据生成」与「按当前任务重新检索生成」）。
 
 ### 2. 增量索引与写入性能（`INDEX_VER 6 → 7`）
 
@@ -94,9 +94,10 @@ Windows 用户也可在托盘菜单点击「检查更新」，经 SHA-256 校验
 
 ## English
 
-Context Vault **v0.18.0** (*Evidence Retrieval & Incremental Indexing*) adds message-level engineering evidence assembly for the AML retrieval path, incremental tail-chunk inverted indexing (`INDEX_VER 6 → 7`), stronger multi-tenant AML contract enforcement, and isolated build/self-check tooling — while preserving zero third-party dependencies, immutable snapshots, read-only source sessions, and every v0.17.1 console, migration, and Skill asset library feature.
+Context Vault **v0.18.0** (*Find the fix, not just the conversation*) brings the message-level engineering evidence engine to **all ordinary user entry points** via the decoupled `cv_evidence_service.py` — CLI (`cv evidence`, `cv handoff --query`), MCP (new 9th tool `vault_evidence` + task-scoped `vault_handoff(query=...)`), and Web Console (**Deep Search** mode with role-separated cards, folded scrollable logs, source block jump/highlight, optional regex-redacted copy/Markdown export, and task handoff preview) — alongside pre-truncation scoping, incremental tail-chunk inverted indexing (`INDEX_VER 6 → 7`), stronger AML multi-tenant enforcement, and isolated build/self-check tooling. Zero third-party dependencies (44 stdlib modules), immutable snapshots, and all v0.17.1 features preserved.
 
-- **Message-Level Evidence Retrieval (AML `evidence` path)**: Adds `tools/cv_retrieval.py` and `tools/cv_evidence.py` with deterministic neighbor expansion, overlap merging/deduplication, signal-preserving log truncation, and 4-tier token budgets (`item`, `context`, `session`, `total`). Applies to `cv-aml` / `/aml/search`; default CLI / MCP / Web search flows remain unchanged.
+- **Universal Evidence Retrieval (CLI / MCP / Web / Handoff)**: Shares one deterministic retrieval and formatting service with `project`/`agent`/`since` filtering applied *before* candidate pool truncation, stable snapshot provenance, nested-fence-safe Markdown exports, optional regex redaction (with honest disclaimer), and strict selected-only task handoffs.
+- **MCP 9 Tools & CLI**: `vault_evidence` adds hot-service calls, legacy 404 cold fallback, strict 401/403 auth refusal (no silent bypass), and a 128 KiB output cap; `vault_handoff` accepts `query` (mutually exclusive with `id`). CLI exposes `cv evidence` (`text`/`markdown`/`json`, safe `--output`) and `cv handoff`.
 - **Incremental Indexing (`INDEX_VER 6 → 7`)**: Stores incremental postings in `term_tail` chunks instead of rewriting full posting lists on append and keeps duplicate-block lineage ownership consistent across incremental writes, restarts, and full rebuilds.
 - **AML Contract & Competition Profiles**: Unified `aml_protocol.py` + `aml_adapter.py` with strict `user_id` isolation, `request_id` idempotency / `409 Conflict`, auth (`Token`/`Bearer`/`X-Api-Key`), explicit `competition/aml/profiles/coding.json` & `local.json`, and a lean `.dockerignore`.
 - **Reproducible Local Proxy Benchmark & Safe Packaging**: Adds `benchmarks/aml_bench/` (synthetic engineering corpus with manifest fingerprint/SHA-256 cache validation), `tests/_isolation.py` test-isolation helpers, non-destructive `desktop/build.py` options (`--distpath`, `--no-kill`, `--no-regen-ico`), and isolated `ContextVault.exe --check --vault <tmp> --port 0` self-checks.

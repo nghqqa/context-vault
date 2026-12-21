@@ -254,15 +254,26 @@ cv mcp install --clients claude,dsh      # 或按需显式指定多个客户端�
 cv mcp uninstall --client cursor         # 安全摘除 context-vault 条目（支持 --clients a,b；自动 .bak-cv 备份）
 ```
 
-接入后 Agent 获得 8 个纯本地 MCP 工具（检索类工具均支持 `project` / `agent` / `since` 作用域过滤与可选 `budget_tokens` 预算裁剪）：
+接入后 Agent 获得 9 个纯本地 MCP 工具（检索类工具均支持 `project` / `agent` / `since` 作用域过滤与可选 `budget_tokens` 预算裁剪）：
+- `vault_evidence(query, project?, agent?, since?, limit?, budget_tokens?, include_memories?, include_history?, redact?)`：工程证据检索（处理 Bug、复用历史方案、追查根因与验证过程时使用，返回带出处的多条消息级证据；热服务 401 鉴权失败拒绝绕过）
 - `vault_remember(query, limit?, kind?, project?, since?, include_history?, budget_tokens?)`：跨会话长期记忆（含 `#id`、出处与演变链）
 - `vault_memorize(content, kind?, project?, pinned?, supersedes?)`：Agent 直接写入长期记忆（支持置顶与显式推翻旧 `#id`）
-- `vault_handoff(id?, project?, budget_tokens?, include_memories?)`：生成带预算的五槽位跨工具交接简报（附当前项目有效记忆）
+- `vault_handoff(id?, query?, project?, agent?, since?, limit?, budget_tokens?, include_memories?, redact?)`：生成交接简报（传 `id` 按单快照五槽位交接，传 `query` 按任务跨会话组装交接包；`id` 与 `query` 互斥）
 - `vault_context(query, limit?, project?, agent?, since?, no_decay?, budget_tokens?)`：与当前任务相关的历史对话摘录（支持关闭时间衰减）
 - `vault_search(query, limit?, project?, agent?, since?, no_decay?, budget_tokens?)`：全库快照搜索（支持 `no_decay` 按原始相关度检索）
 - `vault_recent(limit?)`：最近快照列表
 - `vault_snapshot(id)`：单快照详情（来源/块分布/活上下文/token）
 - `vault_stats()`：多端 token 账本汇总
+
+### 5.2 工程证据检索与任务交接 CLI（免常驻服务）
+```bash
+cv evidence "SQLite database is locked" --project context-vault --limit 8 --budget-tokens 2048
+cv evidence "支付回调幂等性" --agent claude --since 30d --format markdown --output evidence.md
+cv evidence "路径转义失败" --format json --redact   # 纯 JSON 输出 + 正则脱敏
+cv handoff --query "继续支付回调幂等性重构" --project phoenix --budget-tokens 4000
+cv handoff --id cv_xxxx --budget-tokens 4000       # 单快照五槽位交接（与 --query 互斥）
+```
+`--output` 默认拒绝静默覆盖已有文件（需显式加 `--force`）。
 
 ---
 

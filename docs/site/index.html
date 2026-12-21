@@ -46,7 +46,7 @@
   "featureList": [
     "本地优先的内容寻址不可变 AI 会话与 Skill 快照资产库",
     "Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等多端双向迁移",
-    "8 工具双向 MCP 服务（vault_remember / vault_memorize / vault_handoff / vault_context / vault_search / vault_recent / vault_snapshot / vault_stats）",
+    "9 工具双向 MCP 服务（vault_evidence / vault_remember / vault_memorize / vault_handoff / vault_context / vault_search / vault_recent / vault_snapshot / vault_stats）",
     "纯 Python 标准库 + SQLite 零依赖本地运行",
     "内置 CodingVault-Bench 检索评测基线与 Token 账本"
   ]
@@ -507,7 +507,7 @@ details.cl-item:not([open])::details-content{block-size:0}
           GitHub 仓库
         </a>
       </div>
-      <p class="meta">v0.18.0 · Windows 精简单文件 (17.6 MiB, 免配 Python · 内置原生 MCP) · 或 Python 3.9+ 纯标准库 43 模块零依赖 · MIT 开源免费</p>
+      <p class="meta">v0.18.0 · Windows 精简单文件 (17.6 MiB, 免配 Python · 内置原生 MCP) · 或 Python 3.9+ 纯标准库 44 模块零依赖 · MIT 开源免费</p>
     </div>
   </section>
 
@@ -644,12 +644,12 @@ details.cl-item:not([open])::details-content{block-size:0}
         <p class="sub">2026-10-27 ~ 12-03 真机实测；与 docs/BENCHMARK.md、benchmarks/results 同源，不挑选、不修饰。</p>
       </div>
       <div class="stats">
-        <div class="stat"><span class="v">554</span><span class="k">自动化单测 · 隔离环境全量通过（1 skipped），覆盖检索、迁移、Skill 与 AML</span></div>
+        <div class="stat"><span class="v">576</span><span class="k">自动化单测 · 隔离环境全量通过，覆盖证据引擎、MCP/CLI/Web、迁移、Skill 与 AML</span></div>
         <div class="stat"><span class="v">-87<small>%</small></span><span class="k">千级快照索引体积（778.5 → 100.9 MiB）</span></div>
         <div class="stat"><span class="v">0.93</span><span class="k">Ours Recall@1（162 题基准 · Recall@5 1.0 · P95 1.0ms）</span></div>
         <div class="stat"><span class="v">0.0</span><span class="k">过期记忆入侵率（双时态冲突覆盖）</span></div>
         <div class="stat"><span class="v">162</span><span class="k">金标评测题 · 五维度 + 抗噪 / 流式消融</span></div>
-        <div class="stat"><span class="v">0</span><span class="k">第三方依赖 · 纯 Python 标准库（43 模块）</span></div>
+        <div class="stat"><span class="v">0</span><span class="k">第三方依赖 · 纯 Python 标准库（44 模块）</span></div>
       </div>
       <p class="note">在 <strong>Codex / ChatGPT Desktop (`0.173.0`)</strong>（保留项目目录直写与侧栏过滤）、<strong>DeepSeek Harness Desktop</strong>（V4 <code>.jsonl.zstd</code> 迁移渲染 / Cordis MCP 工具调用 / <code>/tdd</code> Skill 识别）、<strong>Claude Code <code>2.1.181</code></strong> 与 <strong>Codex CLI <code>0.153.4</code></strong> 完成真机实测；桥接读 / 写各覆盖 18 种 harness 格式。<strong>CodingVault-Bench</strong>：162 题五维度金标消融随仓库开源，<code>python benchmarks/run_bench.py</code> 一键复现，详见 <a href="https://github.com/nghqqa/context-vault/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>。</p>
     </div>
@@ -676,7 +676,7 @@ details.cl-item:not([open])::details-content{block-size:0}
           <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.18.0">Release 说明 &amp; SHA256</a>
         </div>
       </div>
-      <p class="term-label" style="margin-top:0">命令行安装（Windows / Linux / macOS，纯 Python 3.9+ 标准库 43 模块零依赖）</p>
+      <p class="term-label" style="margin-top:0">命令行安装（Windows / Linux / macOS，纯 Python 3.9+ 标准库 44 模块零依赖）</p>
       <div class="term">
         <div class="term-hd">
           <span class="term-title">shell · install &amp; launch</span>
@@ -741,14 +741,14 @@ details.cl-item:not([open])::details-content{block-size:0}
         <details class="cl-item" id="v0.18.0" data-cats="retrieval ledger" open>
           <summary>
             <span class="cl-ver latest">v0.18.0 <b>最新</b></span>
-            <span class="cl-title">工程证据检索组装、增量索引尾块持久化与 AML 隔离契约升级</span>
+            <span class="cl-title">工程证据检索全面产品化（找回解决方案）、增量索引尾块持久化与 AML 隔离契约升级</span>
             <span class="cl-tags"><span class="cl-tag">检索与记忆</span><span class="cl-tag">账本与 MCP</span></span>
             <time datetime="2026-12-21">2026-12-21</time>
           </summary>
           <div class="cl-body">
             <ul class="cl-pts">
-              <li><span class="cl-kind k-feat">新增</span><span>AML <code>evidence</code> 路径支持消息级工程证据检索（<code>cv_retrieval</code> / <code>cv_evidence</code>）：按轮次组装相邻证据、合并去重、长日志行边界截取与四级 Token 预算（单条 / 相邻 / 会话 / 总预算）。默认 CLI / MCP / Web 检索保持既有行为不变。</span></li>
-              <li><span class="cl-kind k-opt">优化</span><span>派生索引升级至 <code>INDEX_VER = 7</code>：增量追加改为「主块 + 尾块（<code>term_tail</code>）」，减少重复扫描与 posting 表重写，并保证重复块归属在增量、重启与重建后一致；旧库首次打开仅重建派生索引（1k 快照约 0.5 s，10k 约 14–28 s），原始快照不受影响。</span></li>
+              <li><span class="cl-kind k-feat">新增</span><span><b>通用工程证据检索引擎全面开放</b>（<code>cv_evidence_service.py</code>）：普通用户现可直接使用 <b>CLI</b>（<code>cv evidence</code> / <code>cv handoff --query</code>）、<b>MCP 第 9 个工具</b>（<code>vault_evidence</code>，热路径/404 回退/401 拒绕过，<code>vault_handoff</code> 支持 <code>query</code> 按任务交接）与 <b>Web 控制台「深度检索」</b>（角色分层卡片、长日志折叠滚动、查看来源并高亮消息块、可选正则脱敏复制/导出 Markdown 与严格已选/重检双模式交接包预览）。</span></li>
+              <li><span class="cl-kind k-opt">优化</span><span><b>截断前作用域过滤与派生索引 <code>INDEX_VER = 7</code></b>：<code>block_hits()</code> 在候选池截断前执行项目/Agent/时间过滤防止跨项目挤占；增量追加改为「主块 + 尾块（<code>term_tail</code>）」，旧库首次打开仅重建派生索引（1k 快照约 0.5 s，10k 约 14–28 s），原始快照不受影响。</span></li>
               <li><span class="cl-kind k-feat">新增</span><span>AML 接口共享协议层与独立配置档（<code>competition/aml/profiles/coding.json</code>），缺 <code>user_id</code> 的 <code>/aml/*</code> 请求严格返回 <code>422</code> 不再回退个人主库；新增可复现本地代理评测 <code>benchmarks/aml_bench/</code>（合成语料，非官方 CAMBench）。</span></li>
               <li><span class="cl-kind k-opt">优化</span><span>隔离构建与自检：<code>desktop/build.py</code> 支持 <code>--distpath</code> / <code>--no-kill</code>，<code>ContextVault.exe --check --vault &lt;临时库&gt; --port 0</code> 支持独立端口自检且失败绝不回退连接常驻实例。</span></li>
             </ul>

@@ -100,7 +100,17 @@ cv mcp status                            # inspect detected binaries vs uninstal
 cv mcp install --all                     # register MCP in detected apps (or --clients claude,dsh)
 cv mcp uninstall --client cursor         # remove context-vault safely (supports --clients a,b; writes .bak-cv backup)
 ```
-MCP tools exposed (`cv-mcp` / `ContextVault.exe --mcp`, 8 tools): `vault_remember`, `vault_memorize` (write back with `pinned`/`supersedes`), `vault_handoff` (budgeted 5-slot brief + active memories), `vault_context`, `vault_search` (supporting `project`/`agent`/`since` scoped filtering, `no_decay`, & `budget_tokens` trimming), `vault_recent`, `vault_snapshot`, `vault_stats`.
+MCP tools exposed (`cv-mcp` / `ContextVault.exe --mcp`, 9 tools): `vault_evidence` (multi-message sourced engineering evidence for debugging/root-cause/fix lookup; refuses silent fallback on 401 auth errors), `vault_remember`, `vault_memorize` (write back with `pinned`/`supersedes`), `vault_handoff` (`id` for 5-slot single-snapshot brief, or `query` for task-scoped cross-session handoff; mutually exclusive), `vault_context`, `vault_search` (supporting `project`/`agent`/`since` scoped filtering, `no_decay`, & `budget_tokens` trimming), `vault_recent`, `vault_snapshot`, `vault_stats`.
+
+CLI equivalents (no resident server required):
+```bash
+cv evidence "SQLite database is locked" --project context-vault --limit 8 --budget-tokens 2048
+cv evidence "webhook idempotency" --agent claude --since 30d --format markdown --output evidence.md
+cv evidence "path escaping" --format json --redact
+cv handoff --query "continue webhook idempotency refactor" --project phoenix --budget-tokens 4000
+cv handoff --id cv_xxxx --budget-tokens 4000   # single-snapshot 5-slot brief (mutually exclusive with --query)
+```
+`--output` refuses to overwrite existing files silently unless `--force` is passed.
 
 ### Local Multi-Client Token Ledger, Quota ETA & Export
 ```bash
