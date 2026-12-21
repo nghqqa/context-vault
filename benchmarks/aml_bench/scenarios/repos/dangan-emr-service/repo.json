@@ -1,0 +1,19 @@
+{
+ "repo_id": "dangan-emr-service",
+ "language": "zh",
+ "domain": "医院电子病历读写服务：病历文档版本化存储与读取、HL7 FHIR 对外接口、访问审计、缓存与脱敏导出",
+ "stack": ["C# .NET 8", "SQL Server 2019", "HL7 FHIR (Firely .NET SDK)", "Redis 7", "EF Core 8"],
+ "layout": {
+  "src/Dangan.Emr.Documents/EmrDocumentService.cs": "病历文档的创建、版本化保存与读取入口",
+  "src/Dangan.Emr.Cache/RecordCache.cs": "基于 Redis 的文档缓存读写与版本失效",
+  "src/Dangan.Emr.Documents/VisitListQuery.cs": "患者就诊列表的分页查询（EF Core）",
+  "src/Dangan.Emr.FhirGateway/FhirMapper.cs": "内部病历模型到 FHIR 资源的映射转换",
+  "src/Dangan.Emr.FhirGateway/PatientSummaryResource.cs": "Patient/$summary 聚合资源组装",
+  "src/Dangan.Emr.FhirGateway/FhirSearchService.cs": "FHIR 检索参数解析与引用展开（_include 等）",
+  "src/Dangan.Emr.Export/DeidentifiedExporter.cs": "病案外发前的脱敏与导出",
+  "src/Dangan.Emr.Audit/AccessAuditLogger.cs": "病历访问审计埋点与审计展示脱敏",
+  "tests/Dangan.Emr.Tests/ExportMaskingTests.cs": "脱敏导出的回归测试",
+  "tests/Dangan.Emr.Tests/FhirMappingTests.cs": "FHIR 映射与组装的单元测试"
+ },
+ "conventions": "文档写入必须产生新版本号，读端按版本取数；Redis 键统一以 EMR: 前缀开头并在模块约定里登记；脱敏规则集中在 Export 模块维护，改动必须补 tests/Dangan.Emr.Tests 回归用例；发布说明由当次修改负责人用中文撰写，标识符、SQL、FHIR 路径与命令保留英文；对外接口问题用工单号跟踪（如 FHIR-218）。"
+}

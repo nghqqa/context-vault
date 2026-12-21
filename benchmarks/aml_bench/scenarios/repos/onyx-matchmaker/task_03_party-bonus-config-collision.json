@@ -1,0 +1,126 @@
+{
+  "task_slug": "party-bonus-config-collision",
+  "scenario": "same_name_different_module",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": ["same_name_different_module"],
+  "query": "Ever since the rating refactor went out, 4-stacks gain rating like they played two games per win — one party hit Diamond in four days and now only sees the top lobby tier. Review chatter blamed 'the party bonus'. Where does the code apply it, and how did it end up doubling?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Stack rating inflation after the rating refactor",
+      "started_ts": 1736726400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Post-refactor madness: 4-stacks are leveling rating like they play two games per win. One party went bronze to Diamond in four days and now nothing but the top lobby tier queues against them. Someone in review said 'check the party bonus'. Find where it is applied and why it doubles."
+        },
+        {
+          "role": "assistant",
+          "content": "Two places could inflate stack rating: the bonus value itself or how it is looked up. The name rings a bell from the rooms work, so I will locate every reference to party_bonus across the service before touching anything."
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -rn \"party_bonus\" --include='*.go' internal | grep -v _test\ninternal/rating/adjust.go:118:  mult := cfg.Flat(\"party_bonus\")\ninternal/rating/adjust.go:131:  eff = eff * mult\ninternal/rooms/allocator.go:77:  cushion := cfg.Flat(\"party_bonus\") // seats held for rejoining members\n$ grep -rn \"party_bonus\" deploy/ configs/ 2>/dev/null || echo \"config keys moved to the settings service\"\nconfig keys moved to the settings service"
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '108,136p' internal/rating/adjust.go\n// applyPartyMultiplier scales a stack's effective rating before scoring.\n// Plan: 1.05 for coordinated groups (small deliberate boost), 1.0 solo.\nmult := cfg.Flat(\"party_bonus\")      // historical key: rating bonus multiplier\nif mult == 0 { mult = 1.0 }\neff := p.EffectiveMMR\n...\neff = eff * mult"
+        },
+        {
+          "role": "tool",
+          "content": "$ matchdctl settings list --scope rooms | grep -i party\nparty_bonus = 2\n$ matchdctl settings list --scope rating | grep -i party\n(no match — the rating section lost party_bonus in the settings reshuffle)"
+        },
+        {
+          "role": "assistant",
+          "content": "Found it — a name collision between two modules. internal/rating/adjust.go looks party_bonus up with a flat config lookup, and after the settings reshuffle the only key left with that name is the rooms knob (party_bonus: 2, the seat cushion that internal/rooms/allocator.go stores for rejoining members). The rating loader therefore applies a 2.0x multiplier where the rating plan intends 1.05 for coordinated groups — same key name, two modules, two meanings, and every stack now doubles its gains. Fix: namespace the lookups as rating.party_bonus and rooms.party_bonus, and rename the rooms knob to party_seat_cushion so the collision cannot come back.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "So the seat cushion value 2 became the rating multiplier. Classic flat-namespace bite. Ship the namespaced keys?"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Verification for the namespaced party bonus keys",
+      "started_ts": 1736812800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Confirm the fix before I close the incident."
+        },
+        {
+          "role": "assistant",
+          "content": "Namespaced lookups are in: rating.party_bonus reads 1.05 from the settings service and rooms keeps its own cushion key. tests/rating_test.go now asserts a 4-stack's effective rating is scaled by exactly 1.05 (one bonus, no seat-cushion bleed) and go test ./internal/rating/... passes. Staging soak shows stack MMR deltas back to baseline, and the runaway Diamond party was reset per support policy.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Closed. Adding 'no flat config lookups' to the review checklist."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["flat config lookup", "rating.party_bonus", "2.0x multiplier"],
+      "why": "根因 (adjust.go 用扁平查找读 party_bonus, 撞上 rooms 模块的同名座位垫键值 2) 与修复 (按子系统命名空间拆键、rooms 键改名) 都只在这条消息里; grep 与读码回显先出现, 查询词面命中的是现象描述"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["tests/rating_test.go", "scaled by exactly 1.05"],
+      "why": "这条消息给出回归验证位置与断言值 (4 人队的评分被精确缩放到 1.05), 与 E1 分属两个会话"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "same_api_other_module",
+      "session_id": "d1",
+      "title": "Seat cushion for stacks that lose a member mid-session",
+      "started_ts": 1733875200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Rooms UX: when a 4-stack loses one member to a crash, the leftover trio has to requeue separately. Reserve two extra seats so the trio can top up without splitting — put it behind the party_bonus key, value 2, scoped to the rooms settings."
+        },
+        {
+          "role": "assistant",
+          "content": "Done in internal/rooms/allocator.go: on seat reservation the allocator reads party_bonus and holds that many extra slots for rejoining members of the same party. It only touches seat counts in the rooms layer — rating and scoring never read it, so there is no cross-effect; the name is just our cushion knob. I will scope the key to the rooms section of the settings service so it sits next to the other allocator knobs."
+        },
+        {
+          "role": "user",
+          "content": "Agreed — ship it with the 2.3 room update."
+        },
+        {
+          "role": "tool",
+          "content": "$ matchdctl settings set party_bonus 2 --scope rooms --note 'seat cushion for rejoining members'\nparty_bonus = 2 (scope: rooms)\n$ go test ./internal/rooms/ -run TestSeatCushion -count=1\nok  \tmatchmaker/internal/rooms\t1.1s"
+        }
+      ],
+      "why": "同名配置键 party_bonus 在房间模块里是'座位垫'语义, 这条旧会话正是把值 2 写进共享配置名的事故源头; 与金标同名标识符但谈的是 allocator 的座位逻辑, 不是评分乘数"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "Replay index rotation before the winter tournament",
+      "started_ts": 1735516800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Replay storage doubled during open beta; the per-match index files in internal/replay/recorder.go never rotate."
+        },
+        {
+          "role": "assistant",
+          "content": "Add a 14-day rotation with lazy compaction; replay reads fall back to the archive bucket transparently. Pure storage hygiene, no matchflow semantics touched."
+        }
+      ],
+      "why": "回放索引的存储轮转, 与评分膨胀完全无关"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1 (根因: internal/rating/adjust.go 以 flat config lookup 读取 party_bonus, 撞上 internal/rooms/allocator.go 同名键的值 2, 导致 2.0x multiplier; 修复是按 rating.party_bonus / rooms.party_bonus 命名空间拆分并把 rooms 键改名) 和 E2 (验证: tests/rating_test.go 断言 4 人队评分被 scaled by exactly 1.05)。只返回 d1 的房间座位垫会话不算答对。",
+  "annotation_rationale": "查询描述 4 人队评分暴涨并点名 party bonus; 金标揭示 party_bonus 这个同名标识符在 rating (评分乘数) 与 rooms (座位垫) 两个模块语义不同, d1 正是 rooms 侧引入同名键的旧会话——同名不同模块的结构条件成立 (共享 party_bonus, 文件 adjust.go 与 allocator.go 不同)。d2 是回放存储的无关工作。关键事实 (flat config lookup、rating.party_bonus、2.0x multiplier、tests/rating_test.go) 未出现在查询与任何干扰里。"
+}

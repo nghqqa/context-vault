@@ -1,0 +1,132 @@
+{
+ "task_slug": "charging-sessions-schema-split",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "Finance needs per-dock energy numbers: how many kWh every charge dock delivered, per shift. Today those readings live only inside the big journal blob column, and the analyst's report query takes four minutes and times out half the time. How do we restructure storage so dock-level totals are quick to query, and how do we prove the historical numbers survived the move?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Giving charge sessions their own table",
+   "started_ts": 1773000000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Finance ticket CU-362: they want kWh per dock per shift for the energy bill. The analyst's query below takes about four minutes and times out half the time — it's scanning the whole journal:\n\nselect payload->>'dock', sum((payload->>'kwh')::numeric)\nfrom task_events where payload->>'kind' = 'charge' group by 1;\n\n14M rows in there. Restructure it so these totals are fast, but finance will audit us on the historical numbers, so nothing can quietly change value. SRE wants a migration we can walk back if the cutover goes sideways."
+    },
+    {
+     "role": "assistant",
+     "content": "Looking at the table shape and how charge events are written today before proposing the split."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql \"$SCHED_DSN\" -c '\\d task_events'\n                              Table \"public.task_events\"\n   Column   |           Type           | Nullable | Default\n------------+--------------------------+----------+---------\n event_uid  | uuid                     | not null |\n task_uid   | uuid                     |          |\n kind       | text                     | not null |\n payload    | jsonb                    | not null |\n created_at | timestamp with time zone | not null | now()\n\n$ psql \"$SCHED_DSN\" -c \"select count(*) from task_events where payload->>'kind' = 'charge';\"\n  count\n----------\n 14203881"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql \"$SCHED_DSN\" -c \"select payload from task_events where payload->>'kind' = 'charge' order by created_at desc limit 1;\"\n{\"kind\": \"charge\", \"robot\": \"R-114\", \"dock\": \"D-3\", \"kwh\": \"2.417\", \"started\": \"2026-03-07T06:12:40Z\", \"ended\": \"2026-03-07T06:51:03Z\"}\n$ grep -n \"'charge'\" scheduler/charging.py\ncharging.py:142:        await persistence.append_event(task_uid, 'charge', {...})"
+    },
+    {
+     "role": "assistant",
+     "content": "Plan: give charges their own typed table instead of leaving them buried in the journal blob. New table charging_sessions(event_uid uuid primary key, robot_id text, dock_id text, started_at timestamptz, ended_at timestamptz, kwh numeric(8,3), incomplete boolean not null default false). One migration backfills it from task_events where the payload kind is charge, casting the JSON fields; sessions that never closed — a robot died mid-charge and no end timestamp exists — backfill with incomplete = true and finance excludes them from energy totals. charging.py keeps appending journal events unchanged, and persistence.py additionally writes a session row when a charge closes: a dual-write window for one release, so the journal stays the source of truth until cutover. An index on (dock_id, started_at) turns the finance query into an index scan. Old rows go read-only now and drop in the following release.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Cutover verification for the energy totals",
+   "started_ts": 1773300000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Cutover ran last night. Finance signs the energy bill off these numbers — convince me nothing moved."
+    },
+    {
+     "role": "assistant",
+     "content": "Verified three ways before flipping the report: row counts and sum(kwh) matched exactly between the journal extraction and charging_sessions — 14,203,881 rows and 34,117.506 kWh on both sides; the 41 open charges with no end timestamp were flagged incomplete = true on both sides identically; and the finance query returns in 0.2 s via the (dock_id, started_at) index instead of the four minutes it took before. Journal rows stay in place read-only until the 1.8.2 drop.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql \"$SCHED_DSN\" -c \"select count(*), sum(kwh) from charging_sessions;\"\n  count   |    sum\n----------+-----------\n 14203881 | 34117.506\n$ psql \"$SCHED_DSN\" -c \"select count(*), sum((payload->>'kwh')::numeric) from task_events where payload->>'kind' = 'charge' and payload ? 'ended';\"\n  count   |    sum\n----------+-----------\n 14203840 | 34117.506\n$ psql \"$SCHED_DSN\" -c \"select count(*) from charging_sessions where incomplete = true;\"\n count\n-------\n    41"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["charging_sessions", "backfills", "dual-write window"],
+   "why": "被采纳的迁移方案只在这条消息里: 新建 charging_sessions 类型化表, 一条迁移 backfills 历史 JSONB 数据 (未关闭会话置 incomplete), charging.py/persistence.py 双写一个版本作为过渡窗口, 旧行只读并在下一版本删除。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["row counts and sum(kwh) matched", "41 open charges", "flagged incomplete = true"],
+   "why": "查询问'如何证明历史数字没变', 这条消息给出核对证据 (row counts and sum(kwh) matched、41 open charges 两侧一致地 flagged incomplete = true) 与查询提速 (0.2 s), 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Materialized view over the journal blob",
+   "started_ts": 1760000000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Interim ask from finance last quarter: dock totals without touching the schema. I made a materialized view over the journal blob, refreshed every 15 minutes. Good enough for now?"
+    },
+    {
+     "role": "assistant",
+     "content": "It worked for the one-dock demo, but the refresh pinned the primary during dispatch peaks and totals lagged up to a full shift after bulk imports; when finance asked for shift-accurate per-dock numbers the view approach was replaced by the typed-table plan and the view was dropped from migrations."
+    }
+   ],
+   "why": "已被推翻的过渡方案 (物化视图聚合 journal blob, 刷新拖垮主库且数字滞后), 返回它会误导成视图方案而非类型化表迁移。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Dock D-5 totals dropped after the power blips",
+   "started_ts": 1773450000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dock D-5 energy totals dropped about 30% the week after the cutover, and finance suspects the new table lost rows during the move."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql \"$SCHED_DSN\" -c \"select dock_id, count(*), sum(kwh) from charging_sessions where dock_id='D-5' and started_at > now() - interval '7 days' group by 1;\"\n dock_id | count |    sum\n---------+-------+-----------\n D-5     |   912 |    518.402"
+    },
+    {
+     "role": "assistant",
+     "content": "Counts reconcile on both sides — nothing was lost in the migration. The shortfall traces to D-5's meter firmware under-reporting after its power-supply recalibration during the blips; robot-side telemetry shows the full draw. Firmware patched and the affected week re-derived from telemetry; the table itself is untouched."
+    }
+   ],
+   "why": "相似表象 (迁移后数字变化引发怀疑), 根因是充电桩电表固件欠报的数据质量问题, 与 schema 迁移或回填正确性无关。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Robot clocks drifting after CAN resets",
+   "started_ts": 1773550000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After last month's CAN-bus resets some robots keep stamping events minutes in the past; the journal ordering looks scrambled and the ops timeline jumps backwards."
+    },
+    {
+     "role": "assistant",
+     "content": "Robot wall clocks drift after CAN resets. Fix: chrony on the fleet images plus an ingest guard in persistence.py that rejects events skewed more than 90 seconds from the scheduler clock. Purely a clock-hygiene issue, unrelated to the storage layout."
+    }
+   ],
+   "why": "同仓库的另一项工作 (机器人时钟漂移与事件顺序), 与充电数据存储重构无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 新建类型化表 charging_sessions (event_uid/robot_id/dock_id/started_at/ended_at/kwh/incomplete), 一条迁移 backfills 全部历史 JSONB 充电事件 (未关闭会话置 incomplete = true), charging.py 与 persistence.py 以 dual-write window 双写一个版本过渡, 旧行只读、下版删除, (dock_id, started_at) 索引让财务查询走索引扫描; 以及 E2: 核对证据 row counts and sum(kwh) matched (14,203,881 行 / 34,117.506 kWh 两侧一致)、41 open charges 两侧一致地 flagged incomplete = true、查询降到 0.2 s。只返回 d1 的物化视图旧方案或 d2 的电表固件问题都不算答对。",
+ "annotation_rationale": "查询用业务语言描述财务报表诉求与'数字不能变'的审计要求, 词面最强的是 s1 开头的用户诉求与 d1 的物化视图旧方案; 真正的方案 E1 (类型化表 + 回填 + 双写窗口) 与核对证据 E2 (行数与 kWh 逐项核对、41 条未关闭会话的处理) 只在历史中出现, 查询未出现 backfill/dual-write 等实现词。d1 是已被推翻的视图方案, d2 是相似表象 (数字对不上) 的不同根因, d3 是无关的时钟漂移工作。金标独有关键事实 (charging_sessions、dual-write window、row counts and sum(kwh) matched、flagged incomplete = true) 不在查询与任何干扰中, 可唯一区分金标。"
+}

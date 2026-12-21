@@ -1,0 +1,156 @@
+{
+ "task_slug": "offline-store-v3-dedup-migration",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "The dedup feature adds schema v3 to the SDK's offline store, but on devices upgrading from 1.9 the migration crashes with SQLiteException UNIQUE constraint failed: queued_events.dedup_key inside onUpgrade. How did we make the v3 migration survive duplicated rows, and what proves nothing queued is lost?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Upgrade fleet crashes inside the v3 migration",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dedup feature branch adds schema v3 to the on-device store and QA's upgrade fleet is crashing on old installs:\n\nandroid.database.sqlite.SQLiteException: UNIQUE constraint failed: queued_events.dedup_key (code 2067)\n  at beacon.store.EventStore.onUpgrade(EventStore.kt:96)\n\nOnly phones coming from SDK 1.9 hit it — fresh installs and 2.x upgrades are clean. Release review for 2.10 is Thursday; can you find what the migration does wrong?"
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the migration block and a real 1.9 database before touching anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '70,104p' sdk/android/src/EventStore.kt\n    70    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {\n    72        if (oldVersion < 2) db.execSQL(MIGRATE_TO_V2)\n    96        if (oldVersion < 3) {\n    97            db.execSQL(\"ALTER TABLE queued_events ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0\")\n    98            db.execSQL(\"CREATE UNIQUE INDEX idx_dedup ON queued_events(dedup_key)\")\n    99        }\n   101    }\n\n$ adb shell \"run-as com.beacon.sdk sqlite3 databases/beacon.db 'PRAGMA user_version'\"\n2\n\n$ adb shell \"run-as com.beacon.sdk sqlite3 databases/beacon.db \\\"SELECT dedup_key, COUNT(*) c FROM queued_events GROUP BY dedup_key HAVING c > 1 LIMIT 3\\\"\"\nlaunch_page_view:9f2c|3\nscreen_view:44a1|2\napp_open:77b0|2"
+    },
+    {
+     "role": "tool",
+     "content": "$ ./gradlew :sdk:connectedDebugAndroidTest --tests \"com.beacon.store.EventStoreMigrationTest\"\ntest_freshInstallV3          PASSED\ntest_upgradeFromV2           PASSED\ntest_upgradeFromV1Legacy     FAILED\n  android.database.sqlite.SQLiteException: UNIQUE constraint failed: queued_events.dedup_key (code 2067)\n2 tests completed, 1 failed"
+    },
+    {
+     "role": "assistant",
+     "content": "SDK 1.x never wrote dedup_key, so long-lived 1.9 stores carry retry duplicates; the v3 step creates the unique index over those pre-existing duplicate rows and onUpgrade dies mid-flight. The oldVersion guard itself is fine — the data has to be collapsed before the index exists."
+    },
+    {
+     "role": "assistant",
+     "content": "Fix: inside the v3 step, dedup before creating the unique index — run DELETE FROM queued_events WHERE id NOT IN (SELECT MAX(id) FROM queued_events GROUP BY dedup_key) right after the attempt_count ALTER and before CREATE UNIQUE INDEX, keeping the newest copy of every retried event. Wrap the whole 1→2→3 chain in one transaction (beginTransaction / setTransactionSuccessful / endTransaction) so a force-stop mid-upgrade cannot leave a half-migrated store, and let SQLiteOpenHelper record the new version only after that transaction commits.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Migration tests prove queued events survive",
+   "started_ts": 1736294400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Release review wants proof that queued events survive the 1.9 upgrade path. What do the migration tests cover now?"
+    },
+    {
+     "role": "tool",
+     "content": "$ ./gradlew :sdk:connectedDebugAndroidTest --tests \"com.beacon.store.EventStoreMigrationTest\"\ntest_freshInstallV3            PASSED\ntest_upgradeFromV2             PASSED\ntest_upgradeFromV1Legacy       PASSED\n3 tests completed, 0 failed"
+    },
+    {
+     "role": "assistant",
+     "content": "EventStoreMigrationTest seeds a 1.9 database with 40 queued rows including 6 retry duplicates of one dedup_key, upgrades straight to v3, and asserts every distinct dedup_key survives exactly once with its payload intact; the same profile runs for 2.9 stores and fresh installs, all green on the QA tablet farm.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "One more review question: does the collapse step also need to run for 2.x upgrades?"
+    },
+    {
+     "role": "assistant",
+     "content": "It is a no-op there but runs unconditionally: 2.x writers already rejected duplicate inserts at the queue layer, so those stores hold no duplicates, yet keeping a single migration path is easier to reason about than a version-conditional delete."
+    },
+    {
+     "role": "user",
+     "content": "Perfect — ship it with 2.10.0."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["dedup before creating the unique index", "DELETE FROM queued_events WHERE id NOT IN (SELECT MAX(id) FROM queued_events GROUP BY dedup_key)", "one transaction"],
+   "why": "查询问'如何让迁移扛住重复行'; 被采用的方案 (建索引前先去重、具体 SQL、事务包裹) 只在这条金标消息里完整给出, 位于报错回显与失败测试之后"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["every distinct dedup_key survives exactly once", "EventStoreMigrationTest"],
+   "why": "查询问'如何证明没丢数据'; 验证方式 (1.9 种子库含 6 条重试重复, 断言每个 dedup_key 恰好存活一次) 在第二个会话, 与 E1 分属不同会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "Early idea: drop and recreate the queue table",
+   "started_ts": 1731628800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Cheapest possible v3 migration: DROP TABLE queued_events and recreate the schema. Queued events just get re-sent by the app once it is online, right?"
+    },
+    {
+     "role": "assistant",
+     "content": "Not acceptable: offline devices queue up to 48h of unsent events, and drop-and-recreate would silently abandon them — partners would see event gaps for every user who upgraded while offline. Idea abandoned; we migrate in place and preserve rows."
+    },
+    {
+     "role": "user",
+     "content": "Fine, in-place it is, but keep the migration cheap."
+    }
+   ],
+   "why": "与 v3 迁移的关键词高度重合 (queued_events / 迁移 / 重建表), 但丢弃重建方案已被否决, 照它做会丢离线事件, 不是答案"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "SQLiteDiskIOException on OEM tablets during upgrades",
+   "started_ts": 1734940800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Separate crash cluster on OEM tablets during any schema upgrade: SQLiteDiskIOException (code 4874) mid-migration right after a force-stop. Is the v3 work also implicated?"
+    },
+    {
+     "role": "tool",
+     "content": "$ adb logcat -d | grep -e SQLiteDiskIOException -e WAL | tail -4\nE/SQLiteLog: (4874) statement aborts at 12: [PRAGMA wal_checkpoint(TRUNCATE)] disk I/O error\nE/SQLiteDatabase: Failed to checkpoint WAL before migration on kernel 4.9 OEM builds"
+    },
+    {
+     "role": "assistant",
+     "content": "Different root cause: the OEM 4.9 kernel corrupts the WAL checkpoint after a force-stop, and the migration then trips over a broken WAL file. Fix: run PRAGMA wal_checkpoint(TRUNCATE) and retry once before onUpgrade — independent of the dedup index work."
+    }
+   ],
+   "why": "同样是升级期 SQLite 崩溃, 容易与 v3 迁移混淆; 根因是 WAL checkpoint 与强制停止的竞态, 与去重索引和迁移顺序无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Per-screen depth counting for 2.11 planning",
+   "started_ts": 1736380800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "PM wants per-screen depth counting in the SDK — how hard is that on top of SessionTracker?"
+    },
+    {
+     "role": "assistant",
+     "content": "SessionTracker already emits screen_view; add a props.depth integer maintained per navigation stack push. No device schema change needed, it rides in the existing payload."
+    },
+    {
+     "role": "user",
+     "content": "Prototype it for the 2.11 planning doc."
+    }
+   ],
+   "why": "同一仓库的无关工作 (埋点属性扩展), 与离线库 schema 迁移和去重无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（修复：在 v3 步骤里建唯一索引之前先去重，具体是 DELETE FROM queued_events WHERE id NOT IN (SELECT MAX(id) ... GROUP BY dedup_key)，并把 1→2→3 迁移链包进单个事务、由 SQLiteOpenHelper 提交后再落版本）和 E2（验证：EventStoreMigrationTest 用含 6 条重试重复的 1.9 种子库升级，断言每个不同 dedup_key 恰好存活一次、payload 完整）。只返回'丢表重建'或 WAL checkpoint 的 OEM 问题都不算答对。",
+ "annotation_rationale": "查询引用了 onUpgrade 里的 UNIQUE 约束报错，词面上最容易命中 s1 的报错文本与 d1 的旧迁移方案；真正的修复出现在读库、失败测试之后，且验证证据在第二个会话。d2 是相似症状（升级期 SQLite 崩溃）的不同根因（WAL 损坏），d3 是无关的埋点扩展；关键事实（先去重再建索引、具体 DELETE SQL、单事务、survives exactly once）未出现在查询与任何干扰会话中。"
+}

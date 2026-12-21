@@ -1,0 +1,118 @@
+{
+ "task_slug": "image-retention-question",
+ "scenario": "no_relevant_history",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "no_verifiable_evidence",
+ "source": "Hand-written for V2 as a true negative: the topic was never discussed, and the nearest-looking session stops at a capacity observation.",
+ "query": "Did anyone ever look into moving the toll image archive to cold storage, and what came out of it?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "plaza uptime dashboard",
+   "started_ts": 1740960000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The plaza uptime dashboard is stuck at 99.9 for every plaza. It is not picking up the outage from last night."
+    },
+    {
+     "role": "assistant",
+     "content": "The uptime query in the dashboard job reads from a materialized view that is refreshed hourly; last night's outage fell inside the refresh gap. Switched it to read the raw event table."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /srv/app\ncollected 48 items\ntests/test_timezone.py::case_00_0 PASSED                          [   2%]  (0.01s)\ntests/test_unicode.py::case_01_0 PASSED                          [   4%]  (0.02s)\ntests/test_large_payload.py::case_02_0 PASSED                          [   6%]  (0.03s)\ntests/test_expired_entry.py::case_03_0 PASSED                          [   8%]  (0.04s)\ntests/test_reconnect.py::case_04_0 PASSED                          [  10%]  (0.05s)\ntests/test_backpressure.py::case_05_0 PASSED                          [  12%]  (0.06s)\ntests/test_roundtrip.py::case_06_0 PASSED                          [  14%]  (0.07s)\ntests/test_no_duplicate.py::case_07_0 PASSED                          [  16%]  (0.01s)\ntests/test_escaped_paths.py::case_08_0 PASSED                          [  18%]  (0.02s)\ntests/test_empty_input.py::case_09_0 PASSED                          [  20%]  (0.03s)\ntests/test_retry_once.py::case_10_0 PASSED                          [  22%]  (0.04s)\ntests/test_lock_release.py::case_11_0 PASSED                          [  25%]  (0.05s)\ntests/test_idempotency.py::case_12_0 PASSED                          [  27%]  (0.06s)\ntests/test_encoding.py::case_13_0 PASSED                          [  29%]  (0.07s)\ntests/test_boundary_values.py::case_14_0 PASSED                          [  31%]  (0.01s)\ntests/test_timezone.py::case_15_0 PASSED                          [  33%]  (0.02s)\ntests/test_unicode.py::case_16_0 PASSED                          [  35%]  (0.03s)\ntests/test_large_payload.py::case_17_0 PASSED                          [  37%]  (0.04s)\ntests/test_expired_entry.py::case_18_0 PASSED                          [  39%]  (0.05s)\ntests/test_reconnect.py::case_19_0 PASSED                          [  41%]  (0.06s)\ntests/test_backpressure.py::case_20_0 PASSED                          [  43%]  (0.07s)\ntests/test_roundtrip.py::case_21_0 PASSED                          [  45%]  (0.01s)\ntests/test_no_duplicate.py::case_22_0 PASSED                          [  47%]  (0.02s)\ntests/test_escaped_paths.py::case_23_0 PASSED                          [  50%]  (0.03s)\ntests/test_empty_input.py::case_24_0 PASSED                          [  52%]  (0.04s)\ntests/test_retry_once.py::case_25_0 PASSED                          [  54%]  (0.05s)\ntests/test_lock_release.py::case_26_0 PASSED                          [  56%]  (0.06s)\ntests/test_idempotency.py::case_27_0 PASSED                          [  58%]  (0.07s)\ntests/test_encoding.py::case_28_0 PASSED                          [  60%]  (0.01s)\ntests/test_boundary_values.py::case_29_0 PASSED                          [  62%]  (0.02s)\ntests/test_timezone.py::case_30_0 PASSED                          [  64%]  (0.03s)\ntests/test_unicode.py::case_31_0 PASSED                          [  66%]  (0.04s)\ntests/test_large_payload.py::case_32_0 PASSED                          [  68%]  (0.05s)\ntests/test_expired_entry.py::case_33_0 PASSED                          [  70%]  (0.06s)\ntests/test_reconnect.py::case_34_0 PASSED                          [  72%]  (0.07s)\ntests/test_backpressure.py::case_35_0 PASSED                          [  75%]  (0.01s)\ntests/test_roundtrip.py::case_36_0 PASSED                          [  77%]  (0.02s)\ntests/test_no_duplicate.py::case_37_0 PASSED                          [  79%]  (0.03s)\ntests/test_escaped_paths.py::case_38_0 PASSED                          [  81%]  (0.04s)\ntests/test_empty_input.py::case_39_0 PASSED                          [  83%]  (0.05s)\ntests/test_retry_once.py::case_40_0 PASSED                          [  85%]  (0.06s)\ntests/test_lock_release.py::case_41_0 PASSED                          [  87%]  (0.07s)\ntests/test_idempotency.py::case_42_0 PASSED                          [  89%]  (0.01s)\ntests/test_encoding.py::case_43_0 PASSED                          [  91%]  (0.02s)\ntests/test_boundary_values.py::case_44_0 PASSED                          [  93%]  (0.03s)\ntests/test_timezone.py::case_45_0 PASSED                          [  95%]  (0.04s)\ntests/test_unicode.py::case_46_0 PASSED                          [  97%]  (0.05s)\ntests/test_large_payload.py::case_47_0 PASSED                          [ 100%]  (0.06s)\n============================= test session ends ===============================\n\n48 passed in 1.02s"
+    }
+   ]
+  },
+  {
+   "session_id": "h2",
+   "title": "Redis evictions during the morning peak",
+   "started_ts": 1741219200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Around 07:40 the API latency triples and the logs are full of evicted keys."
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli info stats | grep -E 'evicted_keys|keyspace_hits|keyspace_misses'\nevicted_keys:1841132\nkeyspace_hits:41200318\nkeyspace_misses:9184402\n$ redis-cli config get maxmemory-policy\nmaxmemory-policy\nallkeys-lru"
+    },
+    {
+     "role": "assistant",
+     "content": "The lane cache and the session store share one Redis instance with allkeys-lru, so sessions were evicted first and every request re-authenticated. Moved sessions to their own instance with volatile-lru and a lower maxmemory."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /srv/app\ncollected 50 items\ntests/test_large_payload.py::case_00_0 PASSED                          [   2%]  (0.01s)\ntests/test_expired_entry.py::case_01_0 PASSED                          [   4%]  (0.02s)\ntests/test_reconnect.py::case_02_0 PASSED                          [   6%]  (0.03s)\ntests/test_backpressure.py::case_03_0 PASSED                          [   8%]  (0.04s)\ntests/test_roundtrip.py::case_04_0 PASSED                          [  10%]  (0.05s)\ntests/test_no_duplicate.py::case_05_0 PASSED                          [  12%]  (0.06s)\ntests/test_escaped_paths.py::case_06_0 PASSED                          [  14%]  (0.07s)\ntests/test_empty_input.py::case_07_0 PASSED                          [  16%]  (0.01s)\ntests/test_retry_once.py::case_08_0 PASSED                          [  18%]  (0.02s)\ntests/test_lock_release.py::case_09_0 PASSED                          [  20%]  (0.03s)\ntests/test_idempotency.py::case_10_0 PASSED                          [  22%]  (0.04s)\ntests/test_encoding.py::case_11_0 PASSED                          [  24%]  (0.05s)\ntests/test_boundary_values.py::case_12_0 PASSED                          [  26%]  (0.06s)\ntests/test_timezone.py::case_13_0 PASSED                          [  28%]  (0.07s)\ntests/test_unicode.py::case_14_0 PASSED                          [  30%]  (0.01s)\ntests/test_large_payload.py::case_15_0 PASSED                          [  32%]  (0.02s)\ntests/test_expired_entry.py::case_16_0 PASSED                          [  34%]  (0.03s)\ntests/test_reconnect.py::case_17_0 PASSED                          [  36%]  (0.04s)\ntests/test_backpressure.py::case_18_0 PASSED                          [  38%]  (0.05s)\ntests/test_roundtrip.py::case_19_0 PASSED                          [  40%]  (0.06s)\ntests/test_no_duplicate.py::case_20_0 PASSED                          [  42%]  (0.07s)\ntests/test_escaped_paths.py::case_21_0 PASSED                          [  44%]  (0.01s)\ntests/test_empty_input.py::case_22_0 PASSED                          [  46%]  (0.02s)\ntests/test_retry_once.py::case_23_0 PASSED                          [  48%]  (0.03s)\ntests/test_lock_release.py::case_24_0 PASSED                          [  50%]  (0.04s)\ntests/test_idempotency.py::case_25_0 PASSED                          [  52%]  (0.05s)\ntests/test_encoding.py::case_26_0 PASSED                          [  54%]  (0.06s)\ntests/test_boundary_values.py::case_27_0 PASSED                          [  56%]  (0.07s)\ntests/test_timezone.py::case_28_0 PASSED                          [  58%]  (0.01s)\ntests/test_unicode.py::case_29_0 PASSED                          [  60%]  (0.02s)\ntests/test_large_payload.py::case_30_0 PASSED                          [  62%]  (0.03s)\ntests/test_expired_entry.py::case_31_0 PASSED                          [  64%]  (0.04s)\ntests/test_reconnect.py::case_32_0 PASSED                          [  66%]  (0.05s)\ntests/test_backpressure.py::case_33_0 PASSED                          [  68%]  (0.06s)\ntests/test_roundtrip.py::case_34_0 PASSED                          [  70%]  (0.07s)\ntests/test_no_duplicate.py::case_35_0 PASSED                          [  72%]  (0.01s)\ntests/test_escaped_paths.py::case_36_0 PASSED                          [  74%]  (0.02s)\ntests/test_empty_input.py::case_37_0 PASSED                          [  76%]  (0.03s)\ntests/test_retry_once.py::case_38_0 PASSED                          [  78%]  (0.04s)\ntests/test_lock_release.py::case_39_0 PASSED                          [  80%]  (0.05s)\ntests/test_idempotency.py::case_40_0 PASSED                          [  82%]  (0.06s)\ntests/test_encoding.py::case_41_0 PASSED                          [  84%]  (0.07s)\ntests/test_boundary_values.py::case_42_0 PASSED                          [  86%]  (0.01s)\ntests/test_timezone.py::case_43_0 PASSED                          [  88%]  (0.02s)\ntests/test_unicode.py::case_44_0 PASSED                          [  90%]  (0.03s)\ntests/test_large_payload.py::case_45_0 PASSED                          [  92%]  (0.04s)\ntests/test_expired_entry.py::case_46_0 PASSED                          [  94%]  (0.05s)\ntests/test_reconnect.py::case_47_0 PASSED                          [  96%]  (0.06s)\ntests/test_backpressure.py::case_48_0 PASSED                          [  98%]  (0.07s)\ntests/test_roundtrip.py::case_49_0 PASSED                          [ 100%]  (0.01s)\n============================= test session ends ===============================\n\n50 passed in 1.05s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "deploys are slow",
+   "started_ts": 1741132800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Deploys take nine minutes now. They took three in January."
+    },
+    {
+     "role": "tool",
+     "content": "$ git ci --trace\n[01/8] checkout ... ok  (15s)\n[02/8] unit tests ... ok  (22s)\n[03/8] build wheel ... ok  (29s)\n[04/8] push image ... ok  (36s)\n[05/8] migrate ... ok  (43s)\n[06/8] rollout blue ... ok  (50s)\n[07/8] smoke check ... ok  (17s)\n[08/8] rollout green ... ok  (24s)\ndone"
+    },
+    {
+     "role": "assistant",
+     "content": "Most of it is the migration step waiting on the pooler. Parallelised the index builds and brought it back to four minutes."
+    },
+    {
+     "role": "tool",
+     "content": "$ git ci --trace\n[01/8] checkout ... ok  (16s)\n[02/8] unit tests ... ok  (23s)\n[03/8] build wheel ... ok  (30s)\n[04/8] push image ... ok  (37s)\n[05/8] migrate ... ok  (44s)\n[06/8] rollout blue ... ok  (51s)\n[07/8] smoke check ... ok  (18s)\n[08/8] rollout green ... ok  (25s)\ndone"
+    }
+   ],
+   "why": "Unrelated performance work"
+  },
+  {
+   "hardness": "hard",
+   "kind": "tool_log_noise",
+   "session_id": "x2",
+   "title": "disk usage on the archive host",
+   "started_ts": 1741392000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The archive host is at 91% disk. Do we have room until the next quarter?"
+    },
+    {
+     "role": "assistant",
+     "content": "Growth is 40 GB a month, so about four months of headroom. The simplest answer is a bigger volume next quarter; nobody has proposed changing how the files are kept."
+    },
+    {
+     "role": "tool",
+     "content": "$ df -h /archive\nFilesystem      Size  Used Avail Use% Mounted on\n/dev/nvme2n1     4.0T  3.6T  380G  91% /archive\n$ du -sh /archive/*/ | sort -h | tail -n 6\n48G  /archive/2024-09/\n51G  /archive/2024-10/\n55G  /archive/2024-11/\n61G  /archive/2024-12/\n67G  /archive/2025-01/\n73G  /archive/2025-02/"
+    }
+   ],
+   "why": "Mentions the archive and storage growth, so it looks related to a retention question, but nobody evaluated cold storage or any retention change"
+  }
+ ],
+ "expected_evidence": "There is nothing to return: no session evaluated cold storage or changed retention. The disk-usage session is the only one that touches the archive, and it only reports growth.",
+ "annotation_rationale": "The query is a genuine unknown for this tenant. The hard distractor shares 'archive' and storage vocabulary so that keyword matching returns it, which would tempt an agent into treating a capacity report as a decision.",
+ "no_answer_type": "none",
+ "misleading_evidence": [
+  {
+   "session_id": "x2",
+   "message_indexes": [
+    0,
+    1
+   ],
+   "why": "Talks about the archive host filling up; an agent could mistake the growth estimate for a retention decision, but no evaluation of cold storage happened"
+  }
+ ]
+}

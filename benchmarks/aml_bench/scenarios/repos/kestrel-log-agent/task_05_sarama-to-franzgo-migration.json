@@ -1,0 +1,132 @@
+{
+ "task_slug": "sarama-to-franzgo-migration",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "internal/shipper/kafka.go still builds on the aging sarama client, which is in maintenance mode, and under backpressure the agent's RSS climbs with no ceiling we control. For the 1.10 cycle we want the producer moved to a maintained client: which library, how do the batching and buffer knobs map onto the limiter budget, and what evidence do we need that the memory ceiling holds before fleet rollout?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Producer client migration plan",
+   "started_ts": 1746800000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "internal/shipper/kafka.go is still on sarama, which has been in maintenance mode forever, and the April incident showed RSS climbing during broker slowdowns with no ceiling we control. For 1.10, pick a maintained client and plan the producer migration: how the batching and buffer knobs map onto the limiter budget in internal/backpressure, and what we must keep — config compatibility for existing YAML, at-least-once delivery, and the ingest topic untouched."
+    },
+    {
+     "role": "assistant",
+     "content": "I'll map the current producer surface first — config knobs, the delivery loop, and where the limiter is consulted — then write the migration plan against that."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '52,112p' internal/shipper/kafka.go\nconf := sarama.NewConfig()\nconf.Producer.RequiredAcks = sarama.WaitForLocal\nconf.Producer.Compression = sarama.CompressionSnappy\nconf.Producer.Flush.MaxMessages = 512\nconf.Producer.Flush.Frequency = 40 * time.Millisecond\nconf.ChannelBufferSize = 4096 // unbounded in practice under retry storms\nprod, err := sarama.NewAsyncProducer(conf.Brokers, conf)\n...\nfor m := range prod.Successes() {\n    r.registry.Ack(m.Metadata.(shipToken))\n}\nfor err := range prod.Errors() {\n    r.limiter.Requeue(err.Msg.Metadata.(shipToken))\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ go tool pprof -top -nodecount=8 heap-20250508.pb.gz | tail -10\nShowing nodes accounting for 96.4MB, 71.2% of 135.4MB total\n      flat  flat%   sum%        cum   cum%\n   41.2MB  30.4%  30.4%   41.2MB  30.4%  sarama.(*asyncProducer).dispatch\n   28.9MB  21.3%  51.7%   28.9MB  21.3%  sarama.(*brokerProducer).run\n   12.4MB   9.2%  60.9%   12.4MB   9.2%  sarama.(*byteBuffer).Write\n    8.1MB   6.0%  66.9%    8.1MB   6.0%  sarama.(*responsePromise)....\n...\n$ systemctl show kestrel -p MemoryMax\nMemoryMax=256M"
+    },
+    {
+     "role": "assistant",
+     "content": "Migration plan: replace sarama with franz-go (kgo) in kafka.go. Delivery moves off the Successes channel onto the kgo.Produce callback — each record carries the ship token and on error we requeue through the limiter exactly as today, so delivery stays at-least-once. The memory fix is the point of the swap: set kgo.MaxBufferedBytes from the limiter budget so the producer's internal buffer is bounded by the same 256 MiB ceiling as the pipeline, and Produce blocks when full — that is the backpressure hook sarama never gave us. Knob mapping: Flush.MaxMessages -> the batch limit options, CompressionSnappy -> kgo snappy, and config.go translates the existing YAML keys so every node keeps its config unchanged; no topic or partition changes.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Soak evidence for the 1.10 rollout",
+   "started_ts": 1747200000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Fleet rollout needs evidence before we tag 1.10.0 — what does the soak show under a slow broker?"
+    },
+    {
+     "role": "tool",
+     "content": "$ ./kestrel --soak --hours 6 --profile slow-broker --budget 256MiB\n[soak] t+1h: produce rate 41.2k ev/s, RSS 121 MiB\n[soak] t+3h: broker throttle engaged, Produce blocking, RSS 174 MiB (bounded)\n[soak] t+4h: throttle lifted, backlog drained in 214s, RSS 168 MiB\n[soak] t+6h: peak RSS 182 MiB vs 256 MiB ceiling, 0 dropped events, retries 11842\nexit 0"
+    },
+    {
+     "role": "assistant",
+     "content": "Soak evidence: under a throttled broker the producer blocked at the byte bound instead of ballooning — RSS peaked at 182 MiB against the 256 MiB limiter ceiling and drained cleanly when the broker recovered, with zero dropped events and delivery semantics identical to the old path (retries counted, at-least-once held). Three days on the canary group kept batch latency p99 within the old budget. Verified end to end; go for the 1.10.0 fleet rollout.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Then we tag 1.10.0 after canary week."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["kgo.Produce callback", "kgo.MaxBufferedBytes", "translates the existing YAML keys"],
+   "why": "迁移方案只在这条消息里：sarama 换成 franz-go(kgo)，投递改走 kgo.Produce callback（错误经 limiter 重排队保持 at-least-once），用 kgo.MaxBufferedBytes 把生产者内部缓冲绑定到 256 MiB 上限并在满时阻塞（背压钩子），config.go translates the existing YAML keys 保持节点配置不变。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["RSS peaked at 182 MiB", "at-least-once held", "p99 within the old budget"],
+   "why": "查询要\"内存上限成立的证据\"；这条消息给出 6 小时慢代理 soak（RSS peaked at 182 MiB、零丢失、at-least-once held、canary 三天 p99 within the old budget），与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "April attempt: tune sarama buffers",
+   "started_ts": 1745000000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before committing to a swap — didn't we try tuning sarama itself during the April incident?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes: sarama 1.44.x with ChannelBufferSize raised to 8192 went to two nodes on April 19. RSS still climbed through the throttle window because sarama keeps in-flight data unbounded under retry storms, so the tuning was reverted within a day. That failure is the argument for a client with a real byte bound."
+    }
+   ],
+   "why": "四月调参续命 sarama 的尝试已被实测失败并在一天内回滚（stale），时间早于金标、话题同为生产者内存，但不包含换库与 kgo 旋钮映射的任何事实。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Hand-rolled bounded queue prototype",
+   "started_ts": 1746400000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "There was a prototype branch that wrapped sarama with our own bounded queue in front of the producer. Why didn't that become the fix?"
+    },
+    {
+     "role": "assistant",
+     "content": "It went to one canary node in late April and was pulled the next day: the wrapper kept its own ack bookkeeping, which drifted after a restart and double-counted in-flight records, so the limiter and the producer disagreed about the budget. Bounding a third-party buffer with a second queue layer was the wrong spot; the client itself must expose the bound."
+    }
+   ],
+   "why": "自研有界队列包裹 sarama 的原型在 canary 一天即被撤下（ack 记账漂移），看似也能\"给内存加顶\"，但属于已被否决的错误层方案，不含 franz-go 迁移事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Drop the sample-event flag",
+   "started_ts": 1747600000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Chores for 1.10: the --print-sample-event flag in main.go has no users left; remove it and its wiring."
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed — drop the flag and its wiring, keep the internal hook the tests call. CLI-only cleanup, unrelated to the producer work."
+    }
+   ],
+   "why": "同仓库的无关杂务（CLI 旗标清理），与客户端迁移、内存上限或投递语义无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：用 franz-go(kgo) 替换 sarama——投递从 Successes 通道改到 kgo.Produce callback（出错经 limiter 重排队，at-least-once 保持），并用 kgo.MaxBufferedBytes 把生产者缓冲绑到 256 MiB limiter 上限、满时阻塞形成背压；config.go translates the existing YAML keys 使存量节点配置不变；以及 E2：soak 证据（RSS peaked at 182 MiB 未破顶、零丢失、canary 三天 p99 within the old budget）。",
+ "annotation_rationale": "查询点出 sarama 维护模式与 RSS 失控，词面最强命中 s1 用户消息和 d1 的 sarama 调参旧事；真正的迁移方案（E1）在读码与堆剖析之后给出。d1 是四月已回滚的 sarama 调参（stale，时间早于金标），d2 是撤下的自研有界队列原型（hard failed_solution），d3 是无关 CLI 清理（soft）。金标独有事实（kgo API 名、YAML 键翻译、182 MiB 实测）未出现在查询与任何干扰中，可唯一区分金标。"
+}

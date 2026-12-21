@@ -1,0 +1,118 @@
+{
+ "task_slug": "db-deadline-config-units",
+ "scenario": "similar_error_different_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "Since Monday's config-loader cleanup, /tile p95 tripled and internal/db/queries.go logs 'context deadline exceeded' from SegmentInBox on nearly every render — the same error string as the March incident. The GIST index from March is still in place and the planner uses it, and pool metrics look calm. What actually regressed?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Deadline storm after config cleanup",
+   "started_ts": 1744588800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "On-call here. Since the config-loader cleanup went out Monday, /tile p95 tripled and the logs are full of {\"level\":\"error\",\"handler\":\"/tile\",\"msg\":\"segment query failed\",\"err\":\"context deadline exceeded\",\"zoom\":14,\"x\":8506,\"y\":5798}. That is the identical string from the March incident where SegmentInBox seq-scanned the whole segments table. DB CPU is calm this time and the pool never saturates, so I am suspicious the similarity is a red herring. Where did this regression come from?"
+    },
+    {
+     "role": "assistant",
+     "content": "Same message text, possibly different cause. I will time the actual query first — if the query is fast, then the deadline handed to it is the suspect, not the database."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -At -c \"EXPLAIN ANALYZE SELECT way_id, avg(grade), max(elev_m) FROM segments WHERE geom && ST_MakeEnvelope(8.42, 55.36, 8.51, 55.41, 4326) GROUP BY way_id\"\nGroupAggregate  (cost=41.90..47.55 rows=310 width=24) (actual time=8.21..96.40 rows=288 loops=1)\n  ->  Sort  (cost=41.90..42.68 rows=310 width=96) (actual time=8.05..12.88 rows=1420 loops=1)\n        ->  Index Scan using segments_geom_gist on segments  (cost=0.28..41.60 rows=312 width=96) (actual time=0.19..2.84 rows=1420 loops=1)\nPlanning Time: 0.412 ms\nExecution Time: 98.301 ms"
+    },
+    {
+     "role": "tool",
+     "content": "$ tilehub config effective | grep -E 'db_query|pool'\ndb_query_timeout: 5            # seconds (typed loader default, see internal/config/config.go)\ndb_pool_max: 40\ndb_pool_min_idle: 8"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '116,128p' internal/http/handlers.go\nfunc (s *Server) handleTile(w http.ResponseWriter, r *http.Request) {\n\tz, x, y, style := parseTilePath(r)\n\tctx, cancel := context.WithTimeout(r.Context(), time.Duration(cfg.DBQueryTimeout)*time.Millisecond)\n\tdefer cancel()\n\tsegs, err := s.db.SegmentInBox(ctx, pyramid.Bounds(z, x, y))\n\tif err != nil {\n\t\tslog.Error(\"segment query failed\", \"err\", err, \"zoom\", z)\n\t\thttp.Error(w, \"tile unavailable\", http.StatusServiceUnavailable)\n\t\treturn\n\t}"
+    },
+    {
+     "role": "assistant",
+     "content": "Found it — a unit mismatch, not the database. The cleanup redefined db_query_timeout as seconds (typed default 5), but handlers.go still builds the per-request deadline with time.Duration(cfg.DBQueryTimeout) * time.Millisecond, so every render now runs with a 5 ms deadline. EXPLAIN shows SegmentInBox healthy at ~98 ms on the GIST index, meaning the query legitimately needs roughly twenty times its new budget. Fix: multiply by time.Second in handlers.go; db/queries.go needs no change and the March index stays exactly as it is.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Deadline guard test",
+   "started_ts": 1744761600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Add a guard so this unit confusion can never ship again?"
+    },
+    {
+     "role": "assistant",
+     "content": "Added TestTileHandlerDeadline: a fake config sets DBQueryTimeout=5 and the test unwraps the handler's query context to assert it carries a 5 * time.Second deadline — it fails with a readable diff if the millisecond math ever returns. On staging, /tile p95 is back at 190 ms and the deadline-exceeded log line vanished after the fix deploy.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Perfect, that closes the alert."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["* time.Millisecond", "db_query_timeout as seconds", "multiply by time.Second"],
+   "why": "根因只在这条消息：config 清理把 db_query_timeout 重定义为秒，而 handlers.go 仍按毫秒构造 deadline，5 毫秒预算必然超时；修复是改乘 time.Second，数据库与索引无需改动。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestTileHandlerDeadline", "5 * time.Second"],
+   "why": "给出防回归的测试与部署后验证（p95 回到 190 毫秒），与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "March retro: seq scan on segments",
+   "started_ts": 1741564800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Filling in the March retro: renders mostly z14+ died with context deadline exceeded out of SegmentInBox while db CPU sat at 100%. EXPLAIN said Seq Scan on segments. Remind me what actually fixed that one?"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -At -c \"EXPLAIN SELECT way_id FROM segments WHERE geom && ST_MakeEnvelope(8.42, 55.36, 8.51, 55.41, 4326)\"\nSeq Scan on segments  (cost=0.00..188442.10 rows=5 width=96)\n$ psql -c \"CREATE INDEX segments_geom_gist ON segments USING GIST (geom)\"\nCREATE INDEX\n$ psql -At -c \"EXPLAIN SELECT way_id FROM segments WHERE geom && ST_MakeEnvelope(8.42, 55.36, 8.51, 55.41, 4326)\"\nIndex Scan using segments_geom_gist on segments  (cost=0.28..41.60 rows=5 width=96)"
+    },
+    {
+     "role": "assistant",
+     "content": "March's cause was the missing spatial index: the bounding-box predicate read the whole table per render. Creating segments_geom_gist flipped the planner to an index scan and the deadline errors stopped immediately. The per-request timeout budget itself was never the problem in March."
+    }
+   ],
+   "why": "查询里同款报错字符串与同一个函数，但根因是缺 GIST 索引；不含毫秒/秒单位错配或新测试的事实，正是本任务'相似错误不同根因'的对照项。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Lifecycle pruning for cold tile objects",
+   "started_ts": 1744243200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The object-storage bill keeps climbing month over month; can we expire tile objects nobody asks for anymore?"
+    },
+    {
+     "role": "assistant",
+     "content": "Drafted a lifecycle rule: expire cache-prefix objects after 45 days without access while keeping the style warm set; needs finance sign-off before it goes anywhere near staging."
+    }
+   ],
+   "why": "同仓库的存储成本治理工作，与查询超时、数据库或配置单位毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（config 清理把 db_query_timeout 重定义为秒，handlers.go 仍用 * time.Millisecond 构造 deadline，等于给了 5 毫秒预算；修复是 multiply by time.Second，查询本身 98 毫秒健康、GIST 索引无恙）和 E2（TestTileHandlerDeadline 以 5 * time.Second 断言防回归）。返回 3 月缺索引的旧修复或存储生命周期讨论都不算答对。",
+ "annotation_rationale": "查询复述与 3 月相同的报错字符串并提到 GIST 索引仍在，词面最强命中是 d1 的 3 月事故；真正的答案 E1 指出单位错配，位于 EXPLAIN 与配置回显两段工具输出之后。d2 是无关的存储成本工作。关键事实（* time.Millisecond、db_query_timeout as seconds、TestTileHandlerDeadline）未出现在查询与任何干扰中，可唯一区分金标。"
+}

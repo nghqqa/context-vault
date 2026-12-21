@@ -1,0 +1,143 @@
+{
+ "task_slug": "token-expiry-test-timezone",
+ "scenario": "unit_test_regression",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "main has been red since the Tokyo rollout merge: tests/test_token_issuer.py::test_access_token_expiry_window fails with TypeError: can't compare offset-naive and offset-aware datetimes. Green on the parent commit, and switchyard/tokens/issuer.py is the only file the merge touched. What actually broke, and what is the right way to fix the clock handling in our tests?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "CI red after the aware-timestamp merge",
+   "started_ts": 1794960000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "main went red right after the Tokyo rollout merge. tests/test_token_issuer.py::test_access_token_expiry_window:\n\nTypeError: can't compare offset-naive and offset-aware datetimes\n    assert token.expires_at == expected\n\nParent commit is green and the merge only touched switchyard/tokens/issuer.py — the timestamp handling for the rollout. Before somebody 'fixes' this by loosening the assertion, what actually broke?"
+    },
+    {
+     "role": "assistant",
+     "content": "If only the issuer moved, the stamping changed shape — and the test's clock may no longer be pinning anything. Reading the merge diff and the fixture."
+    },
+    {
+     "role": "tool",
+     "content": "$ git show 8f3c21e -- switchyard/tokens/issuer.py | head -32\n-    iat = int(datetime.utcnow().timestamp())\n-    exp = iat + int(settings.ACCESS_TOKEN_TTL)\n-    body = {\"iss\": ISSUER, \"sub\": session_id, \"iat\": iat, \"exp\": exp}\n+    iat_dt = datetime.now(timezone.utc)          # aware stamps end-to-end\n+    exp_dt = iat_dt + timedelta(seconds=int(settings.ACCESS_TOKEN_TTL))\n+    body = {\"iss\": ISSUER, \"sub\": session_id,\n+            \"iat\": int(iat_dt.timestamp()), \"exp\": int(exp_dt.timestamp())}"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '18,46p' tests/test_token_issuer.py\n@pytest.fixture\ndef fake_clock(monkeypatch):\n    frozen = datetime.utcnow()                 # naive\n    monkeypatch.setattr(issuer, \"_utcnow\", lambda: frozen)\n    return frozen\n\ndef test_access_token_expiry_window(fake_clock):\n    token = issuer.mint(session_id=\"sess-01\")\n    expected = fake_clock + timedelta(seconds=900)\n    assert token.expires_at == expected        # line 41 — boom"
+    },
+    {
+     "role": "assistant",
+     "content": "Two things happened at once. The fixture returns a naive utcnow, and — bigger — the merge removed the `_utcnow` seam the fixture was pinning, so since the merge it freezes nothing: expiry values come from the real clock while `expected` stays naive. That explains the TypeError, and it means the window assertion has been testing nothing since yesterday."
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "Root cause: the Tokyo merge moved the issuer to aware stamps (`datetime.now(timezone.utc)`) and dropped the old `_utcnow` seam, but the `fake_clock` fixture still returns naive `datetime.utcnow()` and now pins nothing at all. Fix: rewire fake_clock to patch the new `issuer._now()` seam and hand out timezone-aware values — `datetime.now(timezone.utc)` captured at a frozen instant — and assert `exp - iat == int(settings.ACCESS_TOKEN_TTL)` instead of comparing hand-built datetimes, so the test checks the window rather than wall-clock arithmetic."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Skew drill proves the fixture is load-bearing",
+   "started_ts": 1795046400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Also prove the fixture can't silently stop freezing again — that silent part is what scares me."
+    },
+    {
+     "role": "assistant",
+     "content": "Rewired the fixture, then ran the suite and a skew drill against the window test."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_token_issuer.py -q\n.............                                            [100%]\n13 passed in 0.58s\n$ pytest -q\n..................................................        [100%]\n51 passed, 0 failed in 4.83s\n$ python - <<'PY'\n# skew drill: shift the pinned instant by +61s, re-assert the window\n...\nPY\ntest_access_token_expiry_window FAILED (window mismatch detected) — the fixture pin is load-bearing"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "Verified: with the rewired fixture the frozen instant controls iat and exp exactly (exp - iat equals ACCESS_TOKEN_TTL at the pin), and deliberately skewing the fixture by 61 seconds fails the window test — a silently-unpinned clock can no longer slip through. Full suite 51 passed, 0 failed, plus a small regression test asserting the fixture hands out timezone-aware values."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "fake_clock",
+    "timezone-aware values",
+    "exp - iat"
+   ],
+   "why": "Names the actual break (the issuer dropped the _utcnow seam; the fixture pins nothing and stays naive) and the adopted repair (patch issuer._now, return timezone-aware values, assert the exp - iat window)."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "51 passed",
+    "deliberately skewing the fixture"
+   ],
+   "why": "Proof the rewired fixture is load-bearing — a 61-second skew fails the test — plus the green suite, recorded in a later session."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "tzinfo-coercion attempt to unblock CI",
+   "started_ts": 1794993600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Tried the two-line version to unblock CI: coerce both sides of that assertion with .replace(tzinfo=None). Green locally."
+    },
+    {
+     "role": "assistant",
+     "content": "It is green for the wrong reason: coercion erases whichever side is wrong, so the assertion stops checking the expiry window, and the fixture still pins nothing. Reverted after review — we would rather have main red than silently untested. The fixture has to produce the same timestamp shape the issuer now emits; that is the actual repair."
+    }
+   ],
+   "why": "Fast local green that disables the window check and leaves the clock unpinned; reverted in review, and it contains no fixture rewiring."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Towncrier fragments for the changelog",
+   "started_ts": 1794268800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before v4.9: switch changelog generation to towncrier fragments? The hand-written section keeps drifting from what actually merged."
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed — news fragments per change type, the release job assembles them, one-time import of the current changelog. Docs-only, no runtime surface."
+    }
+   ],
+   "why": "Release-engineering housekeeping with no tokens, clocks or tests involved; lexically distant from the query."
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d3",
+   "title": "September's identical TypeError in the session tests",
+   "started_ts": 1788825600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Throwback for the clock story: back in September tests/test_session_store.py::test_expiry_boundary died with the same TypeError: can't compare offset-naive and offset-aware datetimes when the session store moved to aware stamps. We fixed it there by giving the store an injectable clock — constructor argument now_fn — so every test owns its time source."
+    },
+    {
+     "role": "assistant",
+     "content": "Right, and that worked because the store reads time only through now_fn. The issuer took a different route (module-level seam), so the session-store remedy does not transfer as-is; whoever fixes the token tests should mirror the issuer's actual seam rather than copy the store's constructor argument."
+    }
+   ],
+   "why": "The identical TypeError text from a different module; its remedy (constructor-injected clock) targets a different seam and would not fix the token tests."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return E1 (the Tokyo merge made the issuer stamp aware datetimes and dropped the _utcnow seam, so fake_clock returns naive values and pins nothing; fix is patching issuer._now, returning timezone-aware values, asserting exp - iat == ACCESS_TOKEN_TTL) and E2 (verification: 51 passed, and a deliberately skewed fixture fails the window test). Returning the .replace(tzinfo=None) workaround or the September session-store constructor-arg story is not sufficient.",
+ "annotation_rationale": "The query quotes the CI TypeError and blames the merge, so the strongest lexical hits are the failing output and the two same-looking stories: the reverted tzinfo-coercion attempt and the September session-store fix that used a different seam. The real diagnosis and repair (E1) come after reading the diff and the fixture, and the load-bearing verification (E2) sits in the second session. None of the key facts appear in the query or in any distractor."
+}

@@ -1,0 +1,144 @@
+{
+ "task_slug": "release-order-seq-column",
+ "scenario": "superseded_plan",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["stale_stronger_keyword_match"],
+ "query": "The promotion dry-run keeps re-offering 2.9.1 to irrigation sensors already sitting on 2.10.0, and a few 2.9.x boxes went backwards to 2.9.1 overnight. Release ordering has to be wrong in the pending-update pick. How do we order releases so this can't happen again?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Backwards offers in the promotion dry-run",
+   "started_ts": 1771632000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The promotion dry-run keeps re-offering 2.9.1 to irrigation sensors already sitting on 2.10.0, and overnight a handful of 2.9.x boxes went backwards to 2.9.1. Release ordering has to be wrong somewhere in the pending-update pick. Cohorts and thresholds look sane on the dashboard, so I don't think it's rollout.cpp. Where does the server decide one release is newer than another?"
+    },
+    {
+     "role": "assistant",
+     "content": "Cohort math lives in rollout.cpp, but 'is this candidate newer' is decided when state_store builds the candidate rows. I'll dump the table schema and the candidate comparison before touching anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 /var/lib/cedar/registry.db \".schema rollout_state\"\nCREATE TABLE rollout_state (\n  device_id TEXT NOT NULL,\n  group_id TEXT NOT NULL,\n  current_version TEXT NOT NULL,\n  candidate_version TEXT NOT NULL,\n  version_sort TEXT,                    -- leftover, half-populated\n  updated_at INTEGER NOT NULL,\n  PRIMARY KEY (device_id, group_id)\n);\n\n$ grep -n \"candidate\" ota/groups/state_store.cpp | head -6\n88:    // rows where candidate_version compares greater than current_version\n91:    \"WHERE candidate_version > current_version COLLATE BINARY\""
+    },
+    {
+     "role": "assistant",
+     "content": "Found it. The candidate comparison is plain TEXT: '2.9.1' sorts after '2.10.0' because '9' > '1' byte-wise, so units on 2.10.0 are told 2.9.1 is newer and re-apply it, while genuine 2.9.x upgrades are skipped. The half-populated version_sort column is debris from the abandoned zero-padding plan — do not build on it. Adopted fix: add an INTEGER seq column assigned monotonically at publish from the publish journal, backfill existing rows from journal timestamps, and make the candidate query compare seq integers instead of strings; drop version_sort in the same migration.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Byte ordering explains both directions — the dry-run caught it before prod because the promoted cohort happened to sit on 2.10.0."
+    },
+    {
+     "role": "assistant",
+     "content": "Right, and dashboards never show comparisons, only cohort percentages, so nothing looked broken from the outside."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Staging migration and a clean replay",
+   "started_ts": 1771718400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Run the migration on staging and re-run the dry-run that caught this."
+    },
+    {
+     "role": "assistant",
+     "content": "Migration applied on staging: seq backfilled for 41,306 rows from the publish journal, version_sort dropped, and the candidate query compares seq integers. The replay that reproduced the bad offers is clean: units on 2.10.0 get no candidate, 2.9.x units get the correct next tag, and the log shows zero re-offers.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ python3 tools/simulate_device.py --mode promote_dryrun --group irrig-beta --from 2.9.1 --to 2.10.1\nscanned 41,306 rollout_state rows\nseq column backfilled: 41,306/41,306\ndevices offered 2.10.1: 1,988   (5% of eligible cohort)\nre-offers of an older tag: 0\nbackwards transitions: 0"
+    },
+    {
+     "role": "user",
+     "content": "Clean. Book the prod migration for Thursday's window and note the seq rule in the changelog."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["INTEGER seq column", "compare seq integers instead of strings", "'2.9.1' sorts after '2.10.0'"],
+   "why": "Root cause and the currently adopted fix live only here: TEXT byte comparison makes '2.9.1' sort after '2.10.0', and the fix is an INTEGER seq column assigned at publish and compared instead of strings. The leftover version_sort column is explicitly flagged as debris from a rejected plan."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["backfilled for 41,306 rows", "zero re-offers"],
+   "why": "Verification that the adopted approach works: the migration backfilled 41,306 rows and the replay shows zero re-offers and no backwards transitions, which is the closure the query needs."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Zero-padded version_sort column (January plan)",
+   "started_ts": 1768176000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Following up on the January promotion dry-run complaint from the irrig-beta pilot: 2.10.0 units were re-offered 2.9.1 — backwards jumps in the dry-run. Proposal: add a version_sort TEXT column holding zero-padded components ('0002.0010.0000') and switch every ordering comparison to it."
+    },
+    {
+     "role": "assistant",
+     "content": "Implemented behind a migration flag: version_sort populated for new rows, ordering comparisons on the candidate path switched to the padded form."
+    },
+    {
+     "role": "user",
+     "content": "Status: the padding plan is abandoned — signed manifests embed raw version strings and the external audit tooling string-compares them, so a padded shadow column drifts the moment anything writes one side and not the other. The migration flag was pulled; we need an ordering key that does not duplicate the format."
+    }
+   ],
+   "why": "The January zero-padding plan, explicitly abandoned: it matches the query almost term for term (promotion dry-run, ordering, 2.9.1, 2.10.0, backwards) yet prescribes the rejected shadow-column approach rather than the adopted seq fix."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Pause flag did not stop queued notifies",
+   "started_ts": 1770681600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "We paused the irrig-beta rollout Thursday, but a batch of units still received offers Friday morning."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"pause\\|schedule\\|queue\" ota/groups/rollout.cpp | head -8\n64:    if (state.paused) return;              // gates cohort advancement only\n77:    schedule_notify_jobs(state);           // jobs queued before the pause keep firing\n81:    expire_notify_jobs(group);             // not called on pause"
+    },
+    {
+     "role": "assistant",
+     "content": "The pause flag gates cohort advancement only; notify jobs already queued keep firing until they expire. Fix: purge queued notify jobs for a group the moment pause is set. No version comparison involved — distinct from how candidates are chosen."
+    }
+   ],
+   "why": "Same group and a similar 'unexpected offers' smell, but the cause is queued notify jobs surviving a pause, not the comparison that decides which tag is newer."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Audit view pagination doubles rows",
+   "started_ts": 1771891200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The audit view in the console paginates by offset and doubles rows whenever a new rollout row lands mid-scroll."
+    },
+    {
+     "role": "assistant",
+     "content": "Switched the audit view to keyset pagination on updated_at; no server API change and no impact on rollout state itself."
+    }
+   ],
+   "why": "Console UX housekeeping; unrelated to candidate selection or how releases are compared."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return E1 (the candidate comparison is TEXT so '2.9.1' sorts after '2.10.0' byte-wise; adopted fix is an INTEGER seq column assigned monotonically at publish, backfilled from the publish journal, with the candidate query comparing seq integers instead of strings and the leftover version_sort column dropped) and E2 (staging migration backfilled 41,306 rows and the replay is clean with zero re-offers and no backwards transitions). Returning the abandoned zero-padding plan, the pause-versus-queued-notifies issue or the audit pagination tweak does not answer the query.",
+ "annotation_rationale": "The stale January plan (d1) matches the query almost term for term — promotion dry-run, ordering, 2.9.1, 2.10.0, backwards — so it out-ranks the gold on keyword overlap, which is exactly the stale_stronger_keyword_match trap; gold deliberately speaks of seq integers and the publish journal instead of repeating the query's words. d2 is the same-group pause/queue issue with a similar unexpected-offers smell, d3 unrelated console pagination. The delta facts (INTEGER seq column, compare seq integers instead of strings, 41,306 rows backfilled, zero re-offers) appear only in gold."
+}

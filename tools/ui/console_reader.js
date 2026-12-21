@@ -8,6 +8,7 @@ function openDrawer(){
 function closeDrawer(){
   const d=$("#drawer");
   if(d.open)d.close();
+  dwFocusBlock=null;dwFocusEnd=null;dwFocusQuery="";
   if(dwView!=="meta"||dwWide){
     dwView="meta";
     toggleDrawerWide(false);
@@ -40,7 +41,7 @@ const askConfirm=(msg,title,okText,opts)=>new Promise(res=>{confirmRes=res;
   $("#confirm-msg").textContent=msg;
   $("#confirm-dlg").showModal();});
 
-let dwSeq=0,dwMsgSeq=0,dwCurSid="",dwView="meta",dwWide=false,dwMsgScope="live",dwMsgQuery="",dwMsgItems=[];
+let dwSeq=0,dwMsgSeq=0,dwCurSid="",dwView="meta",dwWide=false,dwMsgScope="live",dwMsgQuery="",dwMsgItems=[],dwMsgOffsetBase=0,dwFocusBlock=null,dwFocusEnd=null,dwFocusQuery="";
 function toggleDrawerWide(force){
   dwWide=(typeof force==="boolean")?force:!dwWide;
   $("#drawer").classList.toggle("wide",dwWide);
@@ -101,41 +102,47 @@ function renderRichMsgText(raw,q){
 }
 function renderMsgItem(it,arrIdx){
   const bt=it.type||"text",tx=String(it.text||""),idxLbl="#"+(it.idx>=0?it.idx+1:"摘要");
+  const isEvHit=dwFocusBlock!==null&&it.idx>=0&&it.idx>=dwFocusBlock&&it.idx<=(dwFocusEnd!=null?dwFocusEnd:dwFocusBlock);
+  const hitCls=isEvHit?" msg-ev-hit":"";
+  const hitAttr=(it.idx>=0?(' data-block-idx="'+it.idx+'"'):"");
+  const hlQ=dwMsgQuery||(isEvHit?dwFocusQuery:"");
   if(bt==="thinking"){
     const pv=stripMd(tx).replace(/\s+/g," ").trim().slice(0,72)||"(推理摘要)";
-    return '<details class="msg-fold thinking"><summary><span class="mf-tag">THINKING</span>'+
+    return '<details class="msg-fold thinking'+hitCls+'"'+hitAttr+(isEvHit?" open":"")+'><summary><span class="mf-tag">THINKING</span>'+
       '<span class="mf-sum">'+esc(pv)+'</span><span class="msg-idx">'+idxLbl+'</span></summary>'+
-      '<pre>'+highlightPlain(esc(tx),dwMsgQuery)+'</pre></details>';
+      '<pre>'+highlightPlain(esc(tx),hlQ)+'</pre></details>';
   }
   if(bt==="tool_call"||bt==="tool_result"){
     const isErr=!!it.is_error;
     const tName=it.name?(" · "+esc(it.name)):"";
     const tag=bt==="tool_call"?("TOOL · "+esc(it.name||"call")):(isErr?("RESULT · ERR"+tName):("RESULT"+tName));
     const pv=tx.replace(/\s+/g," ").trim().slice(0,68)||"—";
-    return '<details class="msg-fold'+(isErr?" err":"")+'"><summary><span class="mf-tag">'+tag+'</span>'+
+    return '<details class="msg-fold'+(isErr?" err":"")+hitCls+'"'+hitAttr+(isEvHit?" open":"")+'><summary><span class="mf-tag">'+tag+'</span>'+
       '<span class="mf-sum">'+esc(pv)+'</span><span class="msg-idx">'+num(it.full_chars||tx.length)+' 字</span></summary>'+
-      '<pre>'+highlightPlain(esc(tx),dwMsgQuery)+'</pre></details>';
+      '<pre>'+highlightPlain(esc(tx),hlQ)+'</pre></details>';
   }
   const roleCls=it.role==="user"?"user":(bt==="compaction"?"compaction":"assistant");
   const roleLbl=bt==="compaction"?"COMPACTION · 压缩摘要":(it.role==="user"?"USER":(bt==="agent_message"?"AGENT":"ASSISTANT"));
-  return '<div class="msg-card '+roleCls+'">'+
+  return '<div class="msg-card '+roleCls+hitCls+'"'+hitAttr+'>'+
     '<div class="msg-hd"><span class="msg-role">'+roleLbl+'</span><span class="msg-idx">'+idxLbl+'</span>'+
+    (isEvHit?'<span class="chip ok">证据命中</span>':'')+
     (it.ts?'<span class="hint">'+esc(ftime(it.ts))+'</span>':'')+
     '<button type="button" class="msg-cp" onclick="copyMsgIdx('+arrIdx+')">复制</button></div>'+
-    '<div class="msg-txt">'+renderRichMsgText(tx,dwMsgQuery)+'</div>'+
+    '<div class="msg-txt">'+renderRichMsgText(tx,hlQ)+'</div>'+
     (it.truncated?'<div class="msg-trunc">单块共 '+num(it.full_chars)+' 字符，已安全截取前 '+num(tx.length)+' 字符展示</div>':'')+
     '</div>';
 }
-async function loadDrawerMessages(reset){
+async function loadDrawerMessages(reset,targetOffset){
   if(!dwCurSid)return;
   const my=++dwMsgSeq;
   const pane=$("#dw-msg-pane");
   if(reset){
     dwMsgItems=[];
+    dwMsgOffsetBase=(typeof targetOffset==="number"&&targetOffset>0)?Math.floor(targetOffset):0;
     pane.dataset.sid=dwCurSid;
     pane.innerHTML='<div class="skel" style="width:65%;margin-top:12px"></div><div class="skel" style="width:85%"></div>';
   }
-  const off=reset?0:dwMsgItems.length;
+  const off=reset?dwMsgOffsetBase:(dwMsgOffsetBase+dwMsgItems.length);
   const qs="id="+encodeURIComponent(dwCurSid)+"&scope="+encodeURIComponent(dwMsgScope)+
     "&offset="+off+"&limit=40"+(dwMsgQuery?"&q="+encodeURIComponent(dwMsgQuery):"");
   try{
@@ -145,34 +152,50 @@ async function loadDrawerMessages(reset){
     const added=r.items||[];
     dwMsgItems=dwMsgItems.concat(added);
     const cardsHtml=added.map((it,i)=>renderMsgItem(it,baseIdx+i)).join("");
+    const endShown=dwMsgOffsetBase+dwMsgItems.length;
+    const rem=Math.max(0,(r.total||0)-endShown);
+    const metaTxt=dwMsgOffsetBase>0
+      ?('显示块 <b class="num">'+num(dwMsgOffsetBase+1)+'–'+num(endShown)+'</b> / <b class="num">'+num(r.total||0)+'</b> 块'+
+        ' <button type="button" class="btn sm" onclick="dwFocusBlock=null;dwFocusEnd=null;loadDrawerMessages(true,0)">回到开头</button>')
+      :('显示 <b class="num">'+num(dwMsgItems.length)+'</b> / <b class="num">'+num(r.total||0)+'</b> 块');
     if(reset){
       pane.innerHTML=
         '<div class="msg-bar">'+
           '<div class="msg-seg" role="group" aria-label="上下文范围">'+
-            '<button type="button" class="'+(dwMsgScope==="live"?"on":"")+'" onclick="dwMsgScope=\'live\';loadDrawerMessages(true)">活上下文 '+num(r.total_live||0)+'</button>'+
-            '<button type="button" class="'+(dwMsgScope==="all"?"on":"")+'" onclick="dwMsgScope=\'all\';loadDrawerMessages(true)">全部历史 '+num(r.total_all||0)+'</button>'+
+            '<button type="button" class="'+(dwMsgScope==="live"?"on":"")+'" onclick="dwMsgScope=\'live\';dwFocusBlock=null;dwFocusEnd=null;loadDrawerMessages(true,0)">活上下文 '+num(r.total_live||0)+'</button>'+
+            '<button type="button" class="'+(dwMsgScope==="all"?"on":"")+'" onclick="dwMsgScope=\'all\';dwFocusBlock=null;dwFocusEnd=null;loadDrawerMessages(true,0)">全部历史 '+num(r.total_all||0)+'</button>'+
           '</div>'+
           '<div class="msg-search">'+
             '<input type="search" id="dw-msg-q" value="'+esc(dwMsgQuery)+'" placeholder="筛选本会话内容（回车）…" aria-label="筛选本会话内容" '+
-              'onkeydown="if(event.key===\'Enter\'){event.preventDefault();dwMsgQuery=this.value.trim();loadDrawerMessages(true)}">'+
-            (dwMsgQuery?'<button type="button" class="btn sm" onclick="dwMsgQuery=\'\';loadDrawerMessages(true)">清除</button>':'')+
+              'onkeydown="if(event.key===\'Enter\'){event.preventDefault();dwMsgQuery=this.value.trim();dwFocusBlock=null;dwFocusEnd=null;loadDrawerMessages(true,0)}">'+
+            (dwMsgQuery?'<button type="button" class="btn sm" onclick="dwMsgQuery=\'\';loadDrawerMessages(true,0)">清除</button>':'')+
           '</div>'+
-          '<div class="msg-meta" id="dw-msg-meta">显示 <b class="num">'+num(dwMsgItems.length)+'</b> / <b class="num">'+num(r.total||0)+'</b> 块'+
+          '<div class="msg-meta" id="dw-msg-meta">'+metaTxt+
             (dwMsgQuery?'（筛选「'+esc(dwMsgQuery)+'」）':'')+'</div>'+
         '</div>'+
         (dwMsgItems.length?'<div class="msg-list" id="dw-msg-list">'+cardsHtml+'</div>'
           :'<div class="empty"><div>当前范围内没有匹配的消息块</div></div>')+
         '<div class="msg-more" id="dw-msg-more">'+
-          (r.has_more?'<button type="button" class="btn" onclick="loadDrawerMessages(false)">加载更多（剩余 '+num((r.total||0)-dwMsgItems.length)+' 块）</button>':'')+
+          (r.has_more?'<button type="button" class="btn" onclick="loadDrawerMessages(false)">加载更多（剩余 '+num(rem)+' 块）</button>':'')+
         '</div>';
+      if(dwFocusBlock!==null&&typeof document.querySelector==="function"){
+        try{
+          const hitEl=document.querySelector("#dw-msg-list .msg-ev-hit");
+          if(hitEl&&typeof hitEl.scrollIntoView==="function")hitEl.scrollIntoView({block:"center"});
+        }catch(e){}
+      }
     }else{
       const lst=$("#dw-msg-list");if(lst)lst.insertAdjacentHTML("beforeend",cardsHtml);
-      const mt=$("#dw-msg-meta");if(mt)mt.innerHTML='显示 <b class="num">'+num(dwMsgItems.length)+'</b> / <b class="num">'+num(r.total||0)+'</b> 块'+(dwMsgQuery?'（筛选「'+esc(dwMsgQuery)+'」）':'');
-      const mr=$("#dw-msg-more");if(mr)mr.innerHTML=r.has_more?'<button type="button" class="btn" onclick="loadDrawerMessages(false)">加载更多（剩余 '+num((r.total||0)-dwMsgItems.length)+' 块）</button>':'';
+      const mt=$("#dw-msg-meta");if(mt)mt.innerHTML=metaTxt+(dwMsgQuery?'（筛选「'+esc(dwMsgQuery)+'」）':'');
+      const mr=$("#dw-msg-more");if(mr)mr.innerHTML=r.has_more?'<button type="button" class="btn" onclick="loadDrawerMessages(false)">加载更多（剩余 '+num(rem)+' 块）</button>':'';
     }
   }catch(e){
     if(my!==dwMsgSeq)return;
-    pane.innerHTML=errEmpty("对话正文加载失败："+e.message,"loadDrawerMessages(true)");
+    if(e&&e.code===404){
+      pane.innerHTML='<div class="empty">'+WARN+'<div>该快照不存在或已被清理，无法加载对话正文。</div></div>';
+      return;
+    }
+    pane.innerHTML=errEmpty("对话正文加载失败："+e.message,"loadDrawerMessages(true,"+dwMsgOffsetBase+")");
   }
 }
 async function toMig(sid){
@@ -211,6 +234,16 @@ async function forkCurrentSnap(sid){
 async function snapDetail(sid,ts,opts){
   const my=++dwSeq;
   const wantMsg=!!(opts&&opts.view==="msg");
+  const hasFocus=!!(opts&&opts.focusBlock!=null);
+  if(hasFocus){
+    dwMsgScope="all";
+    dwFocusBlock=Math.max(0,Number(opts.focusBlock)||0);
+    dwFocusEnd=opts.focusEnd!=null?Math.max(dwFocusBlock,Number(opts.focusEnd)||0):dwFocusBlock;
+    dwFocusQuery=String(opts.focusQuery||"");
+    dwMsgQuery="";
+  }else if(dwCurSid!==sid){
+    dwFocusBlock=null;dwFocusEnd=null;dwFocusQuery="";
+  }
   if(dwCurSid!==sid&&!wantMsg){
     dwView="meta";
     toggleDrawerWide(false);
@@ -224,8 +257,17 @@ async function snapDetail(sid,ts,opts){
   $("#dw-msg-pane").dataset.sid="";
   openDrawer();
   $("#dw-sub").textContent=sid;
-  if(wantMsg)setDrawerView("msg");
-  else if(dwView==="msg")loadDrawerMessages(true);
+  if(wantMsg){
+    if(hasFocus){
+      $("#dw-msg-pane").dataset.sid=sid;
+      setDrawerView("msg");
+      loadDrawerMessages(true,Math.max(0,dwFocusBlock-2));
+    }else{
+      setDrawerView("msg");
+    }
+  }else if(dwView==="msg"){
+    loadDrawerMessages(true,0);
+  }
   $("#dw-body").innerHTML='<div class="skel" style="width:55%"></div><div class="skel" style="width:82%"></div><div class="skel" style="width:64%"></div>';
   try{
     const [d,p]=await Promise.all([api("/snapshot?id="+sid),api("/preview?id="+sid).catch(()=>null)]);
@@ -275,6 +317,13 @@ async function snapDetail(sid,ts,opts){
         $("#dw-tl").innerHTML=rows||"<span class='hint'>—</span>";
       }catch(e){if(my!==dwSeq)return;$("#dw-tl").innerHTML="<span class='hint'>时间线加载失败: "+esc(String(e&&e.message||e))+"</span>"}
     })();
-  }catch(e){if(my!==dwSeq)return;$("#dw-body").innerHTML=errEmpty("详情加载失败："+e.message,"snapDetail('"+sid+"')")}
+  }catch(e){
+    if(my!==dwSeq)return;
+    if(e&&e.code===404){
+      $("#dw-body").innerHTML='<div class="empty">'+WARN+'<div>该快照不存在或已被清理，无法查看来源详情。</div></div>';
+      return;
+    }
+    $("#dw-body").innerHTML=errEmpty("详情加载失败："+e.message,"snapDetail('"+sid+"')");
+  }
 }
 const kv=(k,v)=>"<b>"+k+"</b><span>"+(v==null?"—":v)+"</span>";

@@ -1,0 +1,125 @@
+{
+ "task_slug": "suppress-address-wrong-module",
+ "scenario": "same_name_different_module",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["same_name_different_module"],
+ "query": "Yesterday's invoice run went out to 40+ recipients who are explicitly on the suppression list — hard bounces, unsubscribes, the lot — even though the pre-send guard in the sender is supposed to skip them, and the suppression table definitely has those rows. Did one of the 3.4.0 refactors break that guard? Where should it be reading from, and what did we ship to keep it from regressing?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Suppressed recipients received the invoice batch",
+   "started_ts": 1762905600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The invoice batch from yesterday mailed kayla.torres@harboright.example, who hard-bounced on Oct 30 and is definitely in suppression_entries, plus three addresses that unsubscribed in September. Complaints are already coming in. Our pre-send guard in the sender was built for exactly this, the rows are right there in the table, but the batch metrics show zero guard skips for the whole run. Something broke it — find out what."
+    },
+    {
+     "role": "assistant",
+     "content": "A guard that never fires while the rows clearly exist points at the check itself rather than the data. Let me trace how delivery/sender.py resolves that check before touching anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"is_suppressed\\|guard\\|skip\" delivery/sender.py | head\n57:from skylark.templates.registry import is_suppressed\n211:def send_message(msg: Message) -> SendResult:\n214:    if is_suppressed(msg.recipient):\n215:        metrics.incr(\"send.guard.skip\")\n216:        return SendResult(status=\"suppressed\")\n\n$ sed -n '205,220p' delivery/sender.py\n   205  def send_message(msg: Message) -> SendResult:\n   211      render(msg)\n   214      if is_suppressed(msg.recipient):\n   215          metrics.incr(\"send.guard.skip\")\n   216          return SendResult(status=\"suppressed\")\n   218      session = pool.checkout()\n   219      return session.send(msg.as_mime())"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"def is_suppressed\" --include='*.py' skylark/\nskylark/bounce/suppressor.py\n   31  def is_suppressed(address: str) -> bool:\n   33      \"\"\"True when the recipient address has a live suppression_entries row.\"\"\"\n\nskylark/templates/registry.py\n   115  def is_suppressed(key: str) -> bool:\n   117      \"\"\"True when a template version is pulled from rotation.\"\"\"\n\n$ python - <<'PY'\nfrom skylark.templates.registry import is_suppressed as reg_check\nfrom skylark.bounce.suppressor import is_suppressed as sup_check\naddr = \"kayla.torres@harboright.example\"\nprint(\"registry check:\", reg_check(addr))\nprint(\"suppressor check:\", sup_check(addr))\nPY\nregistry check: False\nsuppressor check: True"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause confirmed: line 57 of delivery/sender.py reads `from skylark.templates.registry import is_suppressed` — the wrong module; it must come from bounce/suppressor.py. Both modules define a same-named helper with different meanings — registry's expects a template key and answers whether a template version is pulled from rotation, so a recipient address never matches a key and it silently returns False, leaving the guard at line 214 permanently open. The 3.4.0 import re-sort picked the wrong autocomplete suggestion and the probe still returned False, so nothing crashed. Fix: import it from skylark.bounce.suppressor, and rename registry's helper to is_version_suppressed so the two can never be confused again.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "The import sorter strikes again. Ship the fix plus whatever keeps this class of mistake from coming back."
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff --stat\n delivery/sender.py                  | 2 +-\n templates/registry.py               | 4 +++-\n tests/test_bounce.py                | 14 +++++++++++\n CHANGELOG.md                        | 3 +++\n 4 files changed, 20 insertions(+)"
+    },
+    {
+     "role": "assistant",
+     "content": "Shipped in 3.4.1: the guard imports from skylark.bounce.suppressor again, registry's helper is renamed to is_version_suppressed with every call site updated, and tests/test_bounce.py gained a regression case asserting a suppressed recipient is skipped before any SMTP connect while template-version suppression still behaves as before. Both green in CI and the changelog documents the rename for the team.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["from skylark.templates.registry import is_suppressed", "is_version_suppressed", "skylark.bounce.suppressor"],
+   "why": "Only this message names the wrong import that broke the guard, explains that the registry helper answers template-version rotation for a recipient address and always answers False, and gives the adopted fix: import from skylark.bounce.suppressor and rename the registry helper."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["tests/test_bounce.py", "suppressed recipient is skipped"],
+   "why": "Answers the part of the query about what was shipped to keep it from regressing: the regression case lives in tests/test_bounce.py and a suppressed recipient is skipped before any SMTP connect."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d1",
+   "title": "invoice-v3 stuck in template suppression after the drill",
+   "started_ts": 1759708800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since the Oct 3 incident drill, invoice-v3 renders keep falling back to invoice-v2 styling even though we re-enabled everything afterwards. Finance noticed the old footer is back on statements."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql skylark -c \"select key, suppressed_at, note from template_versions where key like 'invoice%' order by key;\"\n    key      |   suppressed_at     |     note\n invoice-v2  | NULL                |\n invoice-v3  | 2025-10-03 14:02 UTC| incident drill\n\n$ grep -n \"is_suppressed\" templates/registry.py | head\n118:    if is_suppressed(key):\n119:        return version_map[key][\"fallback\"]"
+    },
+    {
+     "role": "assistant",
+     "content": "The drill set the registry's is_suppressed flag on invoice-v3 and the nightly re-enable job only clears rows carrying an expiry note — this row has none, so the version stays suppressed until someone flips it in the admin console. Cleared it there and filed a ticket for the re-enable job. Purely a template-version flag issue, nothing in the send path."
+    }
+   ],
+   "why": "Uses the exact same is_suppressed identifier but talks about template-version rotation in templates/registry.py, a different module and a different problem from the broken recipient guard; retrieving it makes the registry flag system look like the culprit."
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "2.x batch-time suppression reconcile",
+   "started_ts": 1757894400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the 2.6 audit write-up: how did suppression enforcement work before the realtime guard existed?"
+    },
+    {
+     "role": "assistant",
+     "content": "Before 3.0, suppression was enforced only when a batch was assembled: a nightly job reconciled the unsubscribe CSV export and rewrote the recipient cache, and the sender trusted that snapshot. It was replaced by the per-message pre-send guard because the nightly window left up to 24 hours of drift, during which a suppressed address could still receive a morning batch. The reconcile job itself is retired and no longer referenced anywhere."
+    }
+   ],
+   "why": "Describes the retired 2.x enforcement model with strong keyword overlap (suppression, guard, batch), but it predates the current architecture and says nothing about which module the guard must import from."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "pgbouncer pool saturation on Monday mornings",
+   "started_ts": 1763596800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Every Monday around 09:00 the app tier starts timing out on checkout from the pgbouncer pool and the dashboard shows wait events piling up."
+    },
+    {
+     "role": "assistant",
+     "content": "The weekly rollup job and the Monday batch overlap on the same pool; staggered the rollup by 30 minutes and raised pool_mode to transaction, wait events flat since. Nothing outside the database tier was involved."
+    }
+   ],
+   "why": "Same-repo infrastructure tuning with no lexical or topical overlap with the suppression guard incident."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: delivery/sender.py imported is_suppressed from templates/registry.py where the same-named helper means template-version rotation and silently returns False for recipient addresses, fixed by importing from skylark.bounce.suppressor and renaming the registry helper to is_version_suppressed; and E2: the regression case in tests/test_bounce.py asserting a suppressed recipient is skipped. Returning the registry flag drill or the retired 2.x reconcile model does not answer the query.",
+ "annotation_rationale": "The query quotes the guard symptom and asks where the check reads from; the strongest lexical matches are the user complaint and the retired 2.x description, while the real answer (E1) sits behind two tool echoes including a grep that shows both definitions, so the decisive interpretation is buried. d1 is the same-named identifier in a different module, d2 is the superseded enforcement model, d3 is unrelated database tuning. The key facts (the wrong import line, the rename, the correct module path, the regression test) appear only in gold messages, which separates gold from every distractor."
+}

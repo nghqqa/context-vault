@@ -1,0 +1,83 @@
+{
+ "task_slug": "gray-bucket-scale-drift",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "把 spring-cloud-gateway 组的灰度比例从 10% 调到 25% 之后，命中占比不升反降，掉到 4% 左右，还有一批实例从灰度名单里消失了。分桶判定为什么放量会动到已经选中的实例？怎么修才能保证以后放量不洗牌？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "放量后灰度命中反降",
+   "started_ts": 1739433600000,
+   "messages": [
+    {"role": "user", "content": "昨晚把 spring-cloud-gateway 那个组的灰度从 10% 提到 25%，预期命中数翻一倍多，结果监控上命中占比掉到 4% 左右，还有几台机器昨天明明在灰度里今天就出去了。放量前没人动过分桶代码。帮我看下灰度判定是不是坏了。"},
+    {"role": "assistant", "content": "先读分桶判定的代码，再用集成测试把放量前后的名单变化复现出来。"},
+    {"role": "tool", "content": "$ sed -n '50,56p' config-server/src/main/java/com/spruce/config/gray/GrayRuleEngine.java\n  // 按比例取模：命中 0 号桶即进灰度\n  int ratioPercent = (int) Math.round(rule.getRatio() * 100);\n  int bucket = (instanceId.hashCode() & Integer.MAX_VALUE) % ratioPercent;\n  return bucket == 0;"},
+    {"role": "tool", "content": "$ mvn -q -pl config-server test -Dtest=GrayRolloutIntegrationTest\ntestHitRatio10pct：1000 个模拟实例命中 103，PASS\ntestHitRatio25pct：1000 个模拟实例命中 41，期望约 250，FAIL\ntestScaleUpKeepsMembers：放量后名单重合率 4.1%，FAIL"},
+    {"role": "assistant", "content": "复现了：10% 时命中正常，25% 时只剩 4%，而且名单完全换了一批。问题出在判定把比例本身当成了模数，模数跟着比例变，比例一改所有实例重新落桶，放量反而把大多数人甩出了灰度。修法方向是模数固定、比例只当阈值，具体参数与回归我下一轮补。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "放量不洗牌的修法与回归",
+   "started_ts": 1739520000000,
+   "messages": [
+    {"role": "user", "content": "方向同意，放量期间名单绝对不能洗牌，运维天天盯着命中率看板，上面已经催了两次。具体怎么改，回归怎么补？"},
+    {"role": "assistant", "content": "根因与修复：判定把灰度比例当成了模数，即 hash 对比例取模后只认 0 号桶，10% 时碰巧命中 10%，比例改成 25% 后命中只剩 4%，而且模数一变全部实例重新落桶、名单整体洗牌。修复：模数固定为 1000，命中条件改成取模结果小于灰度比例×1000 的阈值；放量只是抬高阈值，已命中的桶号永不迁移，缩量时名单只收缩不重排。缩量方向同理：阈值降低只摘桶，剩下的桶号不变。", "evidence_id": "E1"},
+    {"role": "tool", "content": "$ mvn -q -pl config-server test -Dtest=GrayRolloutIntegrationTest\ntestHitRatio10pct：命中 101，PASS\ntestHitRatio25pct：命中 248，PASS\ntestScaleUpKeepsMembers：10%→25% 原名单重合率 100%，PASS\ntestScaleDownShrinksOnly：25%→10% 名单为原名单子集，PASS"},
+    {"role": "assistant", "content": "回归验证：四个用例全绿，放量后原灰度名单零迁移，缩量时只收缩；断言已固化进 GrayRolloutIntegrationTest，覆盖升量与缩量两个方向，防止以后再有人把模数跟比例挂钩。", "evidence_id": "E2"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "instanceId 用随机 UUID 导致名单抖动",
+   "started_ts": 1738195200000,
+   "messages": [
+    {"role": "user", "content": "灰度名单看着天天在抖，同一台机器今天在灰度里明天就出去了，业务方已经来问过两次，昨晚刚好重启过一批 Pod，是不是分桶算法有 bug？"},
+    {"role": "tool", "content": "$ kubectl exec config-client-pod-4kst -- cat /etc/machine-id\nb08d9f22e7c94a0f\n$ grep -o instanceId=[0-9a-f-]* /var/log/app/spruce-sdk.log | sort -u | head -5\ninstanceId=2f81c9a3-7d44-4b11-9c2f-01a4e5d6b7c8\ninstanceId=9d0c3f77-2b51-4e8a-a6d9-44c1f0b2e3aa"},
+    {"role": "assistant", "content": "不是分桶的问题：SDK 把 instanceId 生成成了随机 UUID，Pod 每重建一次名单就换一批，跟分桶算法没关系。修复：instanceId 改用机器稳定标识并落盘缓存，重启不复算。分桶判定本身没动。"},
+    {"role": "user", "content": "怪不得名单天天变，先把这个发掉。"}
+   ],
+   "why": "症状同为灰度名单抖动，极易与放量洗牌混淆，但根因是实例标识不稳定，与分桶模数、放量阈值毫无关系"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "灰度判定挪到 SDK 侧（证伪）",
+   "started_ts": 1738800000000,
+   "messages": [
+    {"role": "user", "content": "服务端每个请求都算一遍灰度太重了，要不把比例下发给 SDK，让客户端自己判断自己在不在灰度里？这样服务端能省不少算力。"},
+    {"role": "tool", "content": "$ mvn -q -pl client-sdk verify -Dgroups=portability\nJDK8 客户端与 JDK17 服务端对同一 namespace 的 String.hashCode 不一致\n同一实例两端判定相反，抽样 500 例分歧 41 例"},
+    {"role": "assistant", "content": "这条路线证伪了：各端 String.hashCode 的结果跟 JDK 版本与字符串规范化有关，判定不可移植，灰度名单两边对不上，必须留在服务端统一算。方案作废，回落为服务端单点判定后下发结果。"},
+    {"role": "user", "content": "行，别再折腾这条路了。"}
+   ],
+   "why": "失败的候选方案，同样讨论灰度判定的归属，词面上与查询相近；实测不可移植已作废，不能作为修复答案"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "全量推送打爆下游限流",
+   "started_ts": 1739606400000,
+   "messages": [
+    {"role": "user", "content": "昨天全量发布一个大配置，下游业务方网关疯狂告警，说推送把他们限流打爆了，紧急找我们降速。"},
+    {"role": "tool", "content": "$ curl -s \"localhost:8080/actuator/metrics/http.server.requests?tag=uri:/internal/notify\" | tail -3\nCOUNT 48213\nmax concurrency 512\nERROR 0"},
+    {"role": "assistant", "content": "推送编排没有限速，全量发布时对每个订阅实例逐一回调，几万次调用挤在同一秒。在 ConfigChangeNotifier 的分发处加令牌桶限速并支持指数退避，下游抖动时自动放慢。"},
+    {"role": "user", "content": "好，跟灰度没关系就单独上。"}
+   ],
+   "why": "同仓库的无关工作，处理的是推送限速，与灰度分桶、放量阈值无关"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["模数固定为 1000", "灰度比例×1000 的阈值", "放量只是抬高阈值"], "why": "根因（把比例当模数）与修复（固定模数、比例只做阈值）只在这条消息完整给出，是查询问放量洗牌怎么修的直接答案"},
+  {"evidence_id": "E2", "key_facts": ["原灰度名单零迁移"], "why": "查询关心放量后名单是否稳定，这条消息给出回归结论与防回归断言，与 E1 同会话不同消息"}
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（根因：判定把灰度比例当成模数，比例一变全部实例重新落桶、命中占比反降；修复：模数固定为 1000，命中条件为取模结果小于灰度比例×1000 的阈值，放量只抬高阈值）与 E2（回归：放量后原名单零迁移、缩量只收缩）。d1 的 instanceId 漂移与 d2 的客户端判定路线都不能作为答案。",
+ "annotation_rationale": "查询描述放量后命中反降与名单洗牌，d1 是症状最像的干扰（实例标识不稳定），d2 是已证伪的候选路线，d3 是无关的限流工作；金标把根因修复与回归验证分开落在两条消息里。"
+}

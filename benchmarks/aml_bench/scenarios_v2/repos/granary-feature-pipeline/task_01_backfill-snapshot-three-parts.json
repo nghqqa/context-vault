@@ -1,0 +1,154 @@
+{
+ "task_slug": "backfill-snapshot-three-parts",
+ "scenario": "cross_session_experience",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "complementary_multi_evidence",
+ "source": "Hand-written for V2, modelled on an incident discussed in three separate conversations where the cause, the fix and the preventive check were each written once and nowhere else.",
+ "query": "Why did the daily feature backfill read the wrong events snapshot, and what guard stops it from happening again?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "what the backfill actually read",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The backfill numbers do not match a rerun from yesterday. Same code, same config."
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: the job resolves the latest partition at start time instead of pinning a snapshot id, so it read the wrong state of a moving events table. Late-arriving rows landed while it was running and some tasks saw them, others did not.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So the output is a blend of two states of the table."
+    },
+    {
+     "role": "assistant",
+     "content": "Exactly. Nothing else in the job is non-deterministic."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 22 items\ntests/test_idempotency.py::case_00_0 PASSED                          [   4%]  (0.01s)\ntests/test_encoding.py::case_01_0 PASSED                          [   9%]  (0.02s)\ntests/test_boundary_values.py::case_02_0 PASSED                          [  13%]  (0.03s)\ntests/test_timezone.py::case_03_0 PASSED                          [  18%]  (0.04s)\ntests/test_unicode.py::case_04_0 PASSED                          [  22%]  (0.05s)\ntests/test_large_payload.py::case_05_0 PASSED                          [  27%]  (0.06s)\ntests/test_expired_entry.py::case_06_0 PASSED                          [  31%]  (0.07s)\ntests/test_reconnect.py::case_07_0 PASSED                          [  36%]  (0.01s)\ntests/test_backpressure.py::case_08_0 PASSED                          [  40%]  (0.02s)\ntests/test_roundtrip.py::case_09_0 PASSED                          [  45%]  (0.03s)\ntests/test_no_duplicate.py::case_10_0 PASSED                          [  50%]  (0.04s)\ntests/test_escaped_paths.py::case_11_0 PASSED                          [  54%]  (0.05s)\ntests/test_empty_input.py::case_12_0 PASSED                          [  59%]  (0.06s)\ntests/test_retry_once.py::case_13_0 PASSED                          [  63%]  (0.07s)\ntests/test_lock_release.py::case_14_0 PASSED                          [  68%]  (0.01s)\ntests/test_idempotency.py::case_15_0 PASSED                          [  72%]  (0.02s)\ntests/test_encoding.py::case_16_0 PASSED                          [  77%]  (0.03s)\ntests/test_boundary_values.py::case_17_0 PASSED                          [  81%]  (0.04s)\ntests/test_timezone.py::case_18_0 PASSED                          [  86%]  (0.05s)\ntests/test_unicode.py::case_19_0 PASSED                          [  90%]  (0.06s)\ntests/test_large_payload.py::case_20_0 PASSED                          [  95%]  (0.07s)\ntests/test_expired_entry.py::case_21_0 PASSED                          [ 100%]  (0.01s)\n============================= test session ends ===============================\n\n22 passed in 0.69s"
+    }
+   ]
+  },
+  {
+   "session_id": "h2",
+   "title": "the fix",
+   "started_ts": 1736208000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "How do we stop a job from reading a moving table?"
+    },
+    {
+     "role": "assistant",
+     "content": "Fix: the daily feature backfill now writes the snapshot id into the run manifest before the first task starts, and every task reads from that id instead of asking for the latest partition.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 25 items\ntests/test_encoding.py::case_00_0 PASSED                          [   4%]  (0.01s)\ntests/test_boundary_values.py::case_01_0 PASSED                          [   8%]  (0.02s)\ntests/test_timezone.py::case_02_0 PASSED                          [  12%]  (0.03s)\ntests/test_unicode.py::case_03_0 PASSED                          [  16%]  (0.04s)\ntests/test_large_payload.py::case_04_0 PASSED                          [  20%]  (0.05s)\ntests/test_expired_entry.py::case_05_0 PASSED                          [  24%]  (0.06s)\ntests/test_reconnect.py::case_06_0 PASSED                          [  28%]  (0.07s)\ntests/test_backpressure.py::case_07_0 PASSED                          [  32%]  (0.01s)\ntests/test_roundtrip.py::case_08_0 PASSED                          [  36%]  (0.02s)\ntests/test_no_duplicate.py::case_09_0 PASSED                          [  40%]  (0.03s)\ntests/test_escaped_paths.py::case_10_0 PASSED                          [  44%]  (0.04s)\ntests/test_empty_input.py::case_11_0 PASSED                          [  48%]  (0.05s)\ntests/test_retry_once.py::case_12_0 PASSED                          [  52%]  (0.06s)\ntests/test_lock_release.py::case_13_0 PASSED                          [  56%]  (0.07s)\ntests/test_idempotency.py::case_14_0 PASSED                          [  60%]  (0.01s)\ntests/test_encoding.py::case_15_0 PASSED                          [  64%]  (0.02s)\ntests/test_boundary_values.py::case_16_0 PASSED                          [  68%]  (0.03s)\ntests/test_timezone.py::case_17_0 PASSED                          [  72%]  (0.04s)\ntests/test_unicode.py::case_18_0 PASSED                          [  76%]  (0.05s)\ntests/test_large_payload.py::case_19_0 PASSED                          [  80%]  (0.06s)\ntests/test_expired_entry.py::case_20_0 PASSED                          [  84%]  (0.07s)\ntests/test_reconnect.py::case_21_0 PASSED                          [  88%]  (0.01s)\ntests/test_backpressure.py::case_22_0 PASSED                          [  92%]  (0.02s)\ntests/test_roundtrip.py::case_23_0 PASSED                          [  96%]  (0.03s)\ntests/test_no_duplicate.py::case_24_0 PASSED                          [ 100%]  (0.04s)\n============================= test session ends ===============================\n\n25 passed in 0.73s"
+    }
+   ]
+  },
+  {
+   "session_id": "h3",
+   "title": "the guard",
+   "started_ts": 1736294400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "If someone adds a task that ignores the manifest, do we notice?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes. Guard: a pre-flight check in checks/preflight.py stops the run when a task's resolved snapshot id differs from the one recorded in the manifest, so nothing gets published and the same mistake is blocked from happening again.",
+     "evidence_id": "E3"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 60 items\ntests/test_boundary_values.py::case_00_0 PASSED                          [   1%]  (0.01s)\ntests/test_timezone.py::case_01_0 PASSED                          [   3%]  (0.02s)\ntests/test_unicode.py::case_02_0 PASSED                          [   5%]  (0.03s)\ntests/test_large_payload.py::case_03_0 PASSED                          [   6%]  (0.04s)\ntests/test_expired_entry.py::case_04_0 PASSED                          [   8%]  (0.05s)\ntests/test_reconnect.py::case_05_0 PASSED                          [  10%]  (0.06s)\ntests/test_backpressure.py::case_06_0 PASSED                          [  11%]  (0.07s)\ntests/test_roundtrip.py::case_07_0 PASSED                          [  13%]  (0.01s)\ntests/test_no_duplicate.py::case_08_0 PASSED                          [  15%]  (0.02s)\ntests/test_escaped_paths.py::case_09_0 PASSED                          [  16%]  (0.03s)\ntests/test_empty_input.py::case_10_0 PASSED                          [  18%]  (0.04s)\ntests/test_retry_once.py::case_11_0 PASSED                          [  20%]  (0.05s)\ntests/test_lock_release.py::case_12_0 PASSED                          [  21%]  (0.06s)\ntests/test_idempotency.py::case_13_0 PASSED                          [  23%]  (0.07s)\ntests/test_encoding.py::case_14_0 PASSED                          [  25%]  (0.01s)\ntests/test_boundary_values.py::case_15_0 PASSED                          [  26%]  (0.02s)\ntests/test_timezone.py::case_16_0 PASSED                          [  28%]  (0.03s)\ntests/test_unicode.py::case_17_0 PASSED                          [  30%]  (0.04s)\ntests/test_large_payload.py::case_18_0 PASSED                          [  31%]  (0.05s)\ntests/test_expired_entry.py::case_19_0 PASSED                          [  33%]  (0.06s)\ntests/test_reconnect.py::case_20_0 PASSED                          [  35%]  (0.07s)\ntests/test_backpressure.py::case_21_0 PASSED                          [  36%]  (0.01s)\ntests/test_roundtrip.py::case_22_0 PASSED                          [  38%]  (0.02s)\ntests/test_no_duplicate.py::case_23_0 PASSED                          [  40%]  (0.03s)\ntests/test_escaped_paths.py::case_24_0 PASSED                          [  41%]  (0.04s)\ntests/test_empty_input.py::case_25_0 PASSED                          [  43%]  (0.05s)\ntests/test_retry_once.py::case_26_0 PASSED                          [  45%]  (0.06s)\ntests/test_lock_release.py::case_27_0 PASSED                          [  46%]  (0.07s)\ntests/test_idempotency.py::case_28_0 PASSED                          [  48%]  (0.01s)\ntests/test_encoding.py::case_29_0 PASSED                          [  50%]  (0.02s)\ntests/test_boundary_values.py::case_30_0 PASSED                          [  51%]  (0.03s)\ntests/test_timezone.py::case_31_0 PASSED                          [  53%]  (0.04s)\ntests/test_unicode.py::case_32_0 PASSED                          [  55%]  (0.05s)\ntests/test_large_payload.py::case_33_0 PASSED                          [  56%]  (0.06s)\ntests/test_expired_entry.py::case_34_0 PASSED                          [  58%]  (0.07s)\ntests/test_reconnect.py::case_35_0 PASSED                          [  60%]  (0.01s)\ntests/test_backpressure.py::case_36_0 PASSED                          [  61%]  (0.02s)\ntests/test_roundtrip.py::case_37_0 PASSED                          [  63%]  (0.03s)\ntests/test_no_duplicate.py::case_38_0 PASSED                          [  65%]  (0.04s)\ntests/test_escaped_paths.py::case_39_0 PASSED                          [  66%]  (0.05s)\ntests/test_empty_input.py::case_40_0 PASSED                          [  68%]  (0.06s)\ntests/test_retry_once.py::case_41_0 PASSED                          [  70%]  (0.07s)\ntests/test_lock_release.py::case_42_0 PASSED                          [  71%]  (0.01s)\ntests/test_idempotency.py::case_43_0 PASSED                          [  73%]  (0.02s)\ntests/test_encoding.py::case_44_0 PASSED                          [  75%]  (0.03s)\ntests/test_boundary_values.py::case_45_0 PASSED                          [  76%]  (0.04s)\ntests/test_timezone.py::case_46_0 PASSED                          [  78%]  (0.05s)\ntests/test_unicode.py::case_47_0 PASSED                          [  80%]  (0.06s)\ntests/test_large_payload.py::case_48_0 PASSED                          [  81%]  (0.07s)\ntests/test_expired_entry.py::case_49_0 PASSED                          [  83%]  (0.01s)\ntests/test_reconnect.py::case_50_0 PASSED                          [  85%]  (0.02s)\ntests/test_backpressure.py::case_51_0 PASSED                          [  86%]  (0.03s)\ntests/test_roundtrip.py::case_52_0 PASSED                          [  88%]  (0.04s)\ntests/test_no_duplicate.py::case_53_0 PASSED                          [  90%]  (0.05s)\ntests/test_escaped_paths.py::case_54_0 PASSED                          [  91%]  (0.06s)\ntests/test_empty_input.py::case_55_0 PASSED                          [  93%]  (0.07s)\ntests/test_retry_once.py::case_56_0 PASSED                          [  95%]  (0.01s)\ntests/test_lock_release.py::case_57_0 PASSED                          [  96%]  (0.02s)\ntests/test_idempotency.py::case_58_0 PASSED                          [  98%]  (0.03s)\ntests/test_encoding.py::case_59_0 PASSED                          [ 100%]  (0.04s)\n============================= test session ends ===============================\n\n60 passed in 1.18s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "resolves the latest partition at start time instead of pinning a snapshot id",
+    "read the wrong state of a moving events table"
+   ],
+   "why": "Why it read the wrong data; it does not say how it was fixed"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "writes the snapshot id into the run manifest",
+    "every task reads from that id"
+   ],
+   "why": "The fix; it does not explain the original cause or the guard"
+  },
+  {
+   "evidence_id": "E3",
+   "key_facts": [
+    "a pre-flight check in checks/preflight.py stops the run",
+    "the same mistake is blocked from happening again"
+   ],
+   "why": "The guard that prevents a repeat; it does not restate the cause or the fix"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "pager routing",
+   "started_ts": 1736553600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Pipeline pages wake up the wrong on-call person."
+    },
+    {
+     "role": "assistant",
+     "content": "notify/pager.py now routes by DAG tag instead of by severity alone."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 9 items\ntests/test_timezone.py::case_00_0 PASSED                          [  11%]  (0.01s)\ntests/test_unicode.py::case_01_0 PASSED                          [  22%]  (0.02s)\ntests/test_large_payload.py::case_02_0 PASSED                          [  33%]  (0.03s)\ntests/test_expired_entry.py::case_03_0 PASSED                          [  44%]  (0.04s)\ntests/test_reconnect.py::case_04_0 PASSED                          [  55%]  (0.05s)\ntests/test_backpressure.py::case_05_0 PASSED                          [  66%]  (0.06s)\ntests/test_roundtrip.py::case_06_0 PASSED                          [  77%]  (0.07s)\ntests/test_no_duplicate.py::case_07_0 PASSED                          [  88%]  (0.01s)\ntests/test_escaped_paths.py::case_08_0 PASSED                          [ 100%]  (0.02s)\n============================= test session ends ===============================\n\n9 passed in 0.52s"
+    }
+   ],
+   "why": "Unrelated alert-routing change in the same repository, included as background history"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "x2",
+   "title": "window aggregation off by one",
+   "started_ts": 1736812800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The seven-day window feature is one day short. Is the backfill reading the wrong snapshot again?"
+    },
+    {
+     "role": "assistant",
+     "content": "No. transforms/window.py builds the window with an exclusive upper bound, so the last day is dropped. It is a boundary bug, not a snapshot problem."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 11 items\ntests/test_unicode.py::case_00_0 PASSED                          [   9%]  (0.01s)\ntests/test_large_payload.py::case_01_0 PASSED                          [  18%]  (0.02s)\ntests/test_expired_entry.py::case_02_0 PASSED                          [  27%]  (0.03s)\ntests/test_reconnect.py::case_03_0 PASSED                          [  36%]  (0.04s)\ntests/test_backpressure.py::case_04_0 PASSED                          [  45%]  (0.05s)\ntests/test_roundtrip.py::case_05_0 PASSED                          [  54%]  (0.06s)\ntests/test_no_duplicate.py::case_06_0 PASSED                          [  63%]  (0.07s)\ntests/test_escaped_paths.py::case_07_0 PASSED                          [  72%]  (0.01s)\ntests/test_empty_input.py::case_08_0 PASSED                          [  81%]  (0.02s)\ntests/test_retry_once.py::case_09_0 PASSED                          [  90%]  (0.03s)\ntests/test_lock_release.py::case_10_0 PASSED                          [ 100%]  (0.04s)\n============================= test session ends ===============================\n\n11 passed in 0.54s"
+    }
+   ],
+   "why": "Mentions the backfill and a wrong number, which sounds like the snapshot issue, but it is a window boundary bug"
+  }
+ ],
+ "expected_evidence": "All three parts: the cause (latest partition resolved at start time), the fix (snapshot id pinned in the run manifest), and the guard (pre-flight check that stops a mismatched run). Each lives in a different session.",
+ "annotation_rationale": "Each of the three messages covers only about forty percent of the query and none of them restates the others. Returning any one of them leaves the question two thirds unanswered."
+}

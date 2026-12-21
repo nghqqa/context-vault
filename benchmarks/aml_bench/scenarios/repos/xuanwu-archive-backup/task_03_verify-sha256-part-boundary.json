@@ -1,0 +1,156 @@
+{
+ "task_slug": "verify-sha256-part-boundary",
+ "scenario": "falsified_solution",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["multiple_candidates_one_verified"],
+ "query": "周校验连续两周报 SHA256 mismatch，全是同几份大备份集，小集全过；对象能正常下载、大小和清单一致，看起来不是数据本身坏了。帮忙定位一下原因，另外之前有没有人排查过类似的校验失败、有没有留下结论？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "大备份集校验失败的多候选排查",
+   "started_ts": 1795424400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "周校验又红了，连续两周都是同一批大备份集报 SHA256 mismatch，小的全过。对象从 MinIO 下载正常，大小和清单也对得上，不像数据坏了。帮忙查一下。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m xwbk.verify --backup-id full-20261122-0300 --part-mode\n[verify] parts=6 size_expected=96GiB size_actual=96GiB\npart 0 expected 7f3c...a19 actual 7f3c...a19 OK\npart 1 expected 0bd4...e02 actual 51aa...77c MISMATCH\npart 2 expected c291...4be actual 0bd4...e02 MISMATCH\npart 3 expected 51aa...77c actual c291...4be MISMATCH\nresult: SHA256 mismatch on 3/6 parts"
+    },
+    {
+     "role": "assistant",
+     "content": "报错模式有规律：错的片算出的值恰好是另一片的期望值，像是数据流整体错位，不是随机损坏。两个方向都测一下：一是怀疑 MinIO 服务端 multipart 合并顺序错乱，把对象字节序重排了；二是怀疑校验进程读流被截断。都要实测，别拍脑袋。排查期间先别重传对象、也别动清理，保留现场；同时把这几份大集的清单生成时间和小集的拉出来对一下，改版前后的要分开看。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m xwbk.verify --backup-id full-20261122-0300 --whole-object\n[verify] streaming whole object: 96GiB read, 287.4s\ntotal sha256 = 9e21d7...c4, manifest.total = 9e21d7...c4\nmatch: yes"
+    },
+    {
+     "role": "assistant",
+     "content": "候选一证伪：整对象流式重算与清单总校验一致，对象字节流完好，MinIO 合并顺序没问题。候选二也排除：校验容器内存峰值 1.2GiB，远低于限额，没有截断。剩下的疑点在分片切法：这批 manifest 是 11 月 9 日分片改版前生成的，之后上传分片大小翻倍了。"
+    },
+    {
+     "role": "user",
+     "content": "分片大小还改过版本？什么时候的事？这个改动当时评审过吗？"
+    },
+    {
+     "role": "tool",
+     "content": "$ git log -1 --format='%h %ad %s' --date=short -- xwbk/storage_minio.py\n9c41f02 2026-11-09 upload: raise part size for large backups"
+    },
+    {
+     "role": "assistant",
+     "content": "验证成立：verify.py 的分片校验按清单里记录的 part_size 切流，这批大备份集的 manifest 是改版前生成的，对象实际按 32MiB 分片边界写入；实测按旧边界逐分片读，边界错位半个分片，每片算出的 SHA256 必然对不上，对象本身完好。小备份集都是改版后新生的清单，所以全过。",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "边界修复与回归验证",
+   "started_ts": 1795618800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "修复方案是什么？老 manifest 不能一份份手工重生成吧，仓库里上百份清单，人工处理不现实，值班也排不开人手。"
+    },
+    {
+     "role": "assistant",
+     "content": "修复两步：verify.py 先取对象真实字节数，按 manifest 的 part_offsets 顺序流式读，不再用 part_size 隐式推边界；再跑清单迁移脚本，把改版前的旧 manifest 重算边界字段。回归加进 tests/test_verify.py：同一对象分别按 16MiB、32MiB 两种分片描述生成清单，校验全部通过；本周周校验复跑，mismatch 未再出现。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "迁移脚本跑完在群里说一声，值班那边等着更新手册，新旧边界字段的差异说明也一起附上。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["按清单里记录的 part_size 切流", "32MiB 分片边界", "边界错位半个分片", "对象本身完好"],
+   "why": "三个候选里唯一被实测验证成立的根因（清单旧 part_size 与对象新分片边界错位、对象完好）只在这条消息里给出"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["part_offsets", "清单迁移脚本", "16MiB、32MiB 两种分片描述", "mismatch 未再出现"],
+   "why": "修复方式与回归验证在后续会话里，证明该根因经复测成立，与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "大对象重传排查（方向作废）",
+   "started_ts": 1794297600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上周校验报了两次 mismatch，都是大对象，小对象没事。我先怀疑是 MinIO 合并分片顺序的问题，把这几个对象重传一遍看看，先止血再说。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m xwbk.storage_minio --reupload backup=full-20261108-0300\nreupload complete: 6 parts, etag updated, checksum list refreshed"
+    },
+    {
+     "role": "assistant",
+     "content": "重传后本周校验通过，先观察一周，结论先别写死。如果下周同一批又报，说明合并顺序这个方向不成立，问题不在存储侧，回头换思路查工具侧。"
+    },
+    {
+     "role": "user",
+     "content": "更新：下周同一批大对象又报 mismatch，重传没用，这个方向作废，另找原因。"
+    }
+   ],
+   "why": "时间早于金标且关键词（校验、mismatch、大对象、MinIO、分片）与查询高度重合，但它是对已被证伪的合并顺序假说的重传尝试，已明确作废，不含真正根因"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "一次真实的对象截断损坏",
+   "started_ts": 1792058400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "校验又报 mismatch，这次是不是又是误报？值班想直接跳过，行不行？"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m xwbk.verify --backup-id incr-20261014-2330 --whole-object\n[verify] size_expected=41.2GiB size_actual=38.9GiB\nstream truncated: EOF at 38.9GiB\ntotal sha256 mismatch: manifest 6fa2...b31 actual 3c08...d99"
+    },
+    {
+     "role": "assistant",
+     "content": "这次是真损坏：对象比清单记录的小，是上传中途 MinIO 网关重启导致截断，必须重新备份，校验环节的告警也不要静音。跟对象完好、大小一致的那类误报不是一回事。"
+    }
+   ],
+   "why": "同样是 SHA256 mismatch，容易被视为同类问题，但它是对象真实截断损坏（大小不一致），与本次对象完好、边界错位的根因相反"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "备份周报邮件发送超时",
+   "started_ts": 1796115600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "SMTP 又超时，周报没发出去，运维在催。"
+    },
+    {
+     "role": "assistant",
+     "content": "邮件网关白名单没加新备份机的出口 IP，加白后重发即可，与校验、备份流程无关。"
+    },
+    {
+     "role": "user",
+     "content": "加完回个话，滞留的两期周报也一起补发。"
+    }
+   ],
+   "why": "同仓库的无关工作（邮件网关白名单），与校验失败、分片、清单词面几乎不重合"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1 与 E2：E1 给出被验证成立的根因（verify.py 分片校验按清单里记录的 part_size 切流，对象实际按 32MiB 分片边界写入，边界错位半个分片，对象本身完好；合并顺序与读流截断两个候选均被证伪）；E2 给出修复与回归（按 part_offsets 顺序流式读、清单迁移脚本、两种分片描述回归全部通过、复跑 mismatch 未再出现）。只返回 d1 的重传结论会给出已作废的错误方向。",
+ "annotation_rationale": "s1 内先后出现三个候选：合并顺序错乱与读流截断被实测证伪，只有分片边界错位被验证成立，构成多候选单验证；金标含实测、验证成立等验证性表述。d1 是更早的重传尝试，短暂通过后复现并作废，词面上与查询高度重合；d2 是真实对象损坏（大小不一致），症状相似但结论相反；d3 为无关的邮件工作。"
+}

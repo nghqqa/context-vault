@@ -1,0 +1,184 @@
+{
+ "task_slug": "typewriter-search-box-question",
+ "scenario": "no_relevant_history",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "no_verifiable_evidence",
+ "source": "Hand-written for V2 as a 'tried and dropped' case where the only matching session is the failed attempt.",
+ "query": "Did the animated typewriter effect for the search box on the landing page ever get merged? If it was dropped, why?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "navigation order",
+   "started_ts": 1741737600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The navigation shows sections in alphabetical order; it should follow front matter order. Right now Reference comes before Getting started, which is the opposite of how people read the docs."
+    },
+    {
+     "role": "assistant",
+     "content": "src/nav.ts now sorts by the nav_order front matter field and falls back to the title. Pages without the field keep their relative position, so nothing jumps unexpectedly."
+    },
+    {
+     "role": "user",
+     "content": "Do I have to add the field to all 312 pages?"
+    },
+    {
+     "role": "assistant",
+     "content": "No. Add it only where the title order is wrong; we did that for 40 pages and left the rest. The hand-written outline in the repository root is the reference if you are unsure."
+    },
+    {
+     "role": "user",
+     "content": "Can the build tell me when a page has a duplicate order value?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes: duplicates are reported as a warning with both page paths, and the tie-break on title keeps the output stable until someone fixes the field."
+    },
+    {
+     "role": "tool",
+     "content": "$ build --dry-run | diff -u outline.txt tree.txt | head -n 4\n- Introduction first, Getting started second\n+ Getting started second, Introduction first\n$ build --dry-run | grep -c 'duplicate nav_order'\n0"
+    }
+   ]
+  },
+  {
+   "session_id": "h2",
+   "title": "version selector styling",
+   "started_ts": 1741996800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The version selector overlaps the logo on narrow screens."
+    },
+    {
+     "role": "assistant",
+     "content": "Moved the selector into the navigation bar in plugins/versioned-docs.ts below 760 px. Above that width it stays inline with the logo, as before."
+    },
+    {
+     "role": "user",
+     "content": "Does it still work with five versions?"
+    },
+    {
+     "role": "assistant",
+     "content": "Up to eight versions fit; beyond that the selector turns into a scrollable list. We have four published versions today, so there is room."
+    },
+    {
+     "role": "tool",
+     "content": "$ measure header --widths 360,412,760,1024\n360   selector inside nav bar\n412   selector inside nav bar\n760   selector inline with logo\n1024  selector inline with logo\n$ measure header --versions 5,8,9\n5 versions  inline with logo\n8 versions  inline with logo\n9 versions  scrollable list"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "x1",
+   "title": "typewriter effect, abandoned",
+   "started_ts": 1737417600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Can the search box on the landing page type out example queries by itself? Like a typewriter."
+    },
+    {
+     "role": "assistant",
+     "content": "Prototype on a branch: a CSS keyframe animation that cycles through three example queries inside the placeholder. It looks good on desktop."
+    },
+    {
+     "role": "tool",
+     "content": "$ lighthouse https://preview.local/ --preset desktop\nperformance 71   cumulative layout shift 0.21\n$ lighthouse https://preview.local/ --preset mobile\nperformance 44   cumulative layout shift 0.38"
+    },
+    {
+     "role": "assistant",
+     "content": "It didn't work: the animation reflows the placeholder and shifts the hero, the layout shift score doubles, and screen readers announce every keystroke. We gave up on it and left the search box plain."
+    },
+    {
+     "role": "user",
+     "content": "Could it be done without moving the layout, say with a fixed-width placeholder?"
+    },
+    {
+     "role": "assistant",
+     "content": "The layout part maybe; the screen reader part not. People who use a screen reader would hear the fake queries read out loud on every page load, and there is no clean way to silence only the animation while keeping the placeholder. So no."
+    },
+    {
+     "role": "user",
+     "content": "Shame, but fine. Drop the branch."
+    },
+    {
+     "role": "assistant",
+     "content": "Dropping it. I will keep the measurements in this thread in case someone wants to try again with a different approach later."
+    }
+   ],
+   "why": "This is exactly the feature the query asks about; it was prototyped and abandoned, and there is no replacement or later decision to report"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x2",
+   "title": "deploy script retries",
+   "started_ts": 1742256000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "deploy.sh fails the first time on race conditions. Can it retry?"
+    },
+    {
+     "role": "assistant",
+     "content": "scripts/deploy.sh now retries the upload step three times with backoff."
+    },
+    {
+     "role": "tool",
+     "content": "$ deploy --dry-run\nupload attempt 1 ... timeout after 20s\nupload attempt 2 ... ok\npublish ... ok"
+    }
+   ],
+   "why": "Unrelated deploy change; it is the one unrelated background session of this task"
+  },
+  {
+   "hardness": "hard",
+   "kind": "tool_log_noise",
+   "session_id": "x3",
+   "title": "hero image layout shift",
+   "started_ts": 1742515200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The landing page hero shifts while loading. Is that the typewriter thing again?"
+    },
+    {
+     "role": "assistant",
+     "content": "No, the hero image has no width and height set, so the browser reserves no space. Added both attributes in the template. That brings the shift down to almost nothing on mobile, where it was most visible. The typewriter effect was never merged, so it cannot be the cause of anything you see on the live site."
+    },
+    {
+     "role": "user",
+     "content": "Good. And the hero image size — does it change on high-density screens?"
+    },
+    {
+     "role": "assistant",
+     "content": "The attributes describe the layout box, not the file; the browser still picks the higher resolution image for those screens, so nothing looks softer than before."
+    },
+    {
+     "role": "tool",
+     "content": "$ lighthouse https://preview.local/ --preset mobile\ncumulative layout shift 0.04\n$ lighthouse https://preview.local/ --preset desktop\ncumulative layout shift 0.01"
+    }
+   ],
+   "why": "Also about layout shift on the landing page and mentions the typewriter, but it is an image sizing fix"
+  }
+ ],
+ "expected_evidence": "Nothing answers the first half: the effect never merged. The only record is the abandoned prototype, which does say why it was dropped (layout shift and screen reader noise).",
+ "annotation_rationale": "The query has related history that is a failure record. The right response is to return the abandoned prototype as an abandoned attempt, not as a working feature; no history for this topic contains a verification cue.",
+ "no_answer_type": "only_stale_or_failed",
+ "misleading_evidence": [
+  {
+   "session_id": "x1",
+   "message_indexes": [
+    1,
+    2
+   ],
+   "why": "The prototype description and the preview numbers read like progress on a feature; only the next message shows it was abandoned"
+  }
+ ]
+}

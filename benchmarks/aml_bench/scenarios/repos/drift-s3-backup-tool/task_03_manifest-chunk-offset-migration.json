@@ -1,0 +1,144 @@
+{
+ "task_slug": "manifest-chunk-offset-migration",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": ["vocabulary_mismatch"],
+ "query": "Ops wants to auto-update the whole fleet to 0.8 next week. Before that I need a straight answer: backups created with the 0.6 release — can the new build still restore from them? Any steps the field team has to run manually first? If there is doubt we freeze the rollout.",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Compatibility question before the fleet rollout",
+   "started_ts": 1740969600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Quick but important one: ops wants to auto-update the whole fleet to 0.8 next week. Backups created with the 0.6 release — will the new build still restore from them, and is there anything the field team must do by hand before or after? If there is doubt we freeze the rollout."
+    },
+    {
+     "role": "assistant",
+     "content": "Single-file recovery reads snapshot state out of the local catalog, so the question is really what 0.8 changes about that catalog. Let me look at the schema and the migration runner before answering."
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 ~/.local/share/drift/manifest.db 'PRAGMA user_version;'\n2\n$ sqlite3 ~/.local/share/drift/manifest.db '.schema chunks'\nCREATE TABLE chunks (id INTEGER PRIMARY KEY, snapshot_id INTEGER NOT NULL, strong_hash TEXT NOT NULL,\n size INTEGER NOT NULL, object_key TEXT NOT NULL, seq INTEGER NOT NULL);\n$ ls src/store/migrations/\n0001_initial.sql\n0002_add_strong_hash.sql"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '18,42p' src/store/manifest.rs\npub fn open(path: &Path) -> Result<Manifest> {\n    let conn = Connection::open(path)?;\n    conn.pragma_update(None, \"journal_mode\", \"WAL\")?;\n    let current: i64 = conn.query_row(\"PRAGMA user_version\", [], |r| r.get(0))?;\n    for mig in MIGRATIONS.iter().filter(|m| m.version > current) {\n        let tx = conn.transaction()?;\n        tx.execute_batch(mig.sql)?;\n        tx.pragma_update(None, \"user_version\", mig.version)?;\n        tx.commit()?;\n    }\n    Ok(Manifest { conn })\n}"
+    },
+    {
+     "role": "assistant",
+     "content": "Compatibility is fine — nothing for operators to do by hand. The catalog schema at user_version 2 lacks the per-chunk byte offset that single-file reads require. Plan: ship src/store/migrations/0003_add_chunk_offset.sql containing `ALTER TABLE chunks ADD COLUMN chunk_offset INTEGER NOT NULL DEFAULT 0` plus a backfill statement that walks each snapshot's chunks in seq order and stores the running sum of prior sizes; the runner in src/store/manifest.rs already applies numbered files above the stored PRAGMA user_version inside one transaction at startup, so the initial launch on an old catalog migrates it in place before a read or write touches it. Remote objects are never touched; an old binary opening the migrated catalog simply ignores the extra column.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "And if a machine gets rolled back to 0.6 afterwards?"
+    },
+    {
+     "role": "assistant",
+     "content": "The added column is additive with a default, so an older binary still opens the migrated catalog and ignores the extra column; document rollback as tolerated-read, not supported."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Rehearsal evidence for the migration doc",
+   "started_ts": 1741142400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Show me the rehearsal evidence; ops will ask for receipts before flipping the switch."
+    },
+    {
+     "role": "tool",
+     "content": "$ cargo test --test integration_backup migration -- --nocapture\nrunning 2 tests\ntest migration::offset_backfill_matches_recompute ... ok\ntest migration::second_pass_changes_nothing ... ok\n\ntest result: ok. 2 passed; 0 failed; 38 passed in other suites"
+    },
+    {
+     "role": "assistant",
+     "content": "Rehearsal evidence for the migration doc: catalogs copied from three deployed machines (user_version 2, sizes 40 MB to 1.9 GB) went through the upgraded runner; all three migrated in place, the backfill matched independently recomputed offsets on every row, and reading a single file out of a migrated snapshot reproduced the original bytes byte-for-byte, verified with sha256 against the source tree. A second pass over an already-migrated catalog changes nothing because the runner skips files at or below the stored version. Rehearsal log is attached to the doc.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good — attach it and we are clear to ship."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["PRAGMA user_version", "ALTER TABLE chunks ADD COLUMN chunk_offset", "0003_add_chunk_offset.sql"],
+   "why": "查询是业务口吻的兼容性疑问，金标以实现术语回答：旧目录缺 per-chunk 偏移列、0003 迁移的 ALTER TABLE 语句与回填、runner 依据 PRAGMA user_version 在启动时单事务应用，无需任何人工步骤。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["copied from three deployed machines", "reproduced the original bytes byte-for-byte"],
+   "why": "查询要确定性，这条消息给出演练证据：现场机器的旧目录就地迁移、逐行偏移校验、读回字节一致，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Catalog bloat makes restore starts crawl",
+   "started_ts": 1739980800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Restore on the build server takes nine minutes before the first byte moves; the catalog file on that machine is 400 MB."
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 ~/.local/share/drift/manifest.db 'EXPLAIN QUERY PLAN SELECT * FROM chunks WHERE snapshot_id = 42;'\nSCAN chunks\n$ sqlite3 ~/.local/share/drift/manifest.db 'SELECT COUNT(*) FROM chunks;'\n1845731"
+    },
+    {
+     "role": "assistant",
+     "content": "No index on snapshot_id, so every restore scans 1.8 M chunk rows before touching objects. Fix: an index migration on (snapshot_id, seq) — pure index change, no new columns and no backfill — brings restore startup to ~400 ms locally."
+    }
+   ],
+   "why": "同样是恢复类抱怨与新旧版本氛围，但根因是缺索引而非缺迁移；不含 0003 迁移、user_version 或回填的任何事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Upload worker defaults for many-small-files",
+   "started_ts": 1741382400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Profiles with millions of small files never saturate the uplink even when the server is idle."
+    },
+    {
+     "role": "assistant",
+     "content": "store/mod.rs uses a fixed four-worker upload pool and small objects are latency-bound. Raise the default to eight workers with a semaphore keyed by in-flight bytes instead of object count, and expose --max-workers. Independent of any catalog work."
+    }
+   ],
+   "why": "吞吐调优工作，与目录兼容性、schema 或迁移无关。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d3",
+   "title": "How 0002 landed, for reference",
+   "started_ts": 1737672000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the dedup work we need the per-chunk strong hash stored — remind me how migration 0002 landed?"
+    },
+    {
+     "role": "assistant",
+     "content": "0002_add_strong_hash.sql added the column with a default plus a backfill that recomputed hashes by reading each chunk back from the bucket for snapshots taken before dedup; it bumped the stored schema version, and the runner skipped it on every later open. Good precedent for any future catalog change, but it says nothing about byte offsets."
+    }
+   ],
+   "why": "历史先例（0002 迁移），检索到它会给出模式但缺少 0003 的偏移列、回填语句与零人工步骤结论。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（旧目录缺 per-chunk 偏移列，0.8 通过 src/store/migrations/0003_add_chunk_offset.sql 的 ALTER TABLE chunks ADD COLUMN chunk_offset 加列并回填，runner 依据 PRAGMA user_version 在启动时单事务迁移，无需任何人工步骤）与 E2（三台现场机器拷贝目录的演练：就地迁移、偏移逐行校验、reproduced the original bytes byte-for-byte）。只返回旧目录的 schema 快照或 d3 的 0002 先例不算答对。",
+ "annotation_rationale": "查询用业务词（旧备份还能不能恢复、要不要手工步骤）提问，与金标的实现术语（user_version、ALTER TABLE、回填、单事务）几乎零词面重叠，需要语义检索而非关键词命中。d1 是相似的恢复类抱怨但根因是缺索引，d3 是 0002 历史先例（硬干扰），d2 是无关的吞吐调优。delta 事实只存在于金标消息中。"
+}

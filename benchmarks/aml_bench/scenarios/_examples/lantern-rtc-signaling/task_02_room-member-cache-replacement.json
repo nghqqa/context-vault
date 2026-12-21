@@ -1,0 +1,137 @@
+{
+ "task_slug": "room-member-cache-replacement",
+ "scenario": "superseded_plan",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["stale_stronger_keyword_match", "multi_session_evidence"],
+ "query": "信令服务里房间成员列表现在用的是什么缓存方案？之前按房间整键设 TTL 过期的那版还适用吗，成员频繁进出时的一致性是怎么保证的？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "成员列表缓存方案定稿",
+   "started_ts": 1735689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "大会议室场景里成员进出很频繁，现在每次进房都要去数据库拉一遍成员列表，延迟顶不住。缓存方案今天定一下，之前那版过期兜底的做法别再用了。"
+    },
+    {
+     "role": "assistant",
+     "content": "结论：房间成员列表改为按成员维度存的 hash 结构 `room:{room_id}:members`，成员变更时用一段 Redis Lua 脚本原子地增删成员，并在变更完成后主动失效本房间的快照缓存；不再依赖过期时间兜底。"
+     ,
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "行，那在线人数的统计也一起放到这个结构里？"
+    },
+    {
+     "role": "assistant",
+     "content": "人数直接用 HLEN 取，不再单独维护计数器，免得两份数据对不上。改动落在 internal/room/members.go，广播那边不用动。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "新缓存方案的一致性验证",
+   "started_ts": 1735948800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "新方案上线前得把一致性验证清楚，不然值班同学不认。你们是怎么测的？"
+    },
+    {
+     "role": "assistant",
+     "content": "验证方式：用 200 个并发客户端跑 join/leave 压测，每轮结束后比对 Redis 里的成员集合与信令广播的实际接收者，连续 30 轮完全一致；Lua 脚本在 Redis 7 上实测没有出现竞态。用例已经加进 tests/integration/members_test.go。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "可以，把这段写进发布说明。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["room:{room_id}:members", "Lua 脚本", "变更完成后主动失效本房间的快照缓存"],
+   "why": "当前生效的缓存方案 (结构、原子增删方式、失效策略) 只在这条消息里完整给出, 是对'现在用什么'的直接回答"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["200 个并发客户端", "join/leave 压测", "30 轮完全一致"],
+   "why": "查询问一致性'怎么保证', 这条消息给出验证方法与结果, 与 E1 分属两个会话, 必须跨会话才能答全"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "早期的整键过期缓存方案",
+   "started_ts": 1734278400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "成员列表每次都查库太慢，先加个缓存方案顶一下，会议室场景够用就行。"
+    },
+    {
+     "role": "assistant",
+     "content": "早先的方案：成员列表按房间整键缓存，键是 `room_members:{room_id}`，设置 60 秒 TTL 过期；成员变更时不做主动处理，靠过期兜底，当时认为对成员进出不频繁的会议是适用的，并且可以保证最终一致；这只是临时过渡，后面要换成别的做法。"
+    },
+    {
+     "role": "user",
+     "content": "先这样，等大会议室场景上来再看。"
+    }
+   ],
+   "why": "与查询里的'房间成员列表 / 缓存方案 / 整键 / TTL 过期 / 适用 / 一致'几乎逐词对应, 但它描述的整键过期方案已经被 s1 的新方案取代, 照它回答会给出已废弃的做法"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "重连后收不到房间内的消息",
+   "started_ts": 1735372800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "客户端断线重连后进不了房间的消息流，成员列表是对的，但后续广播一条都收不到。"
+    },
+    {
+     "role": "tool",
+     "content": "$ kubectl logs deploy/signaling --since=10m | grep -i nats | tail -6\nlevel=WARN msg=\"jetstream consumer missing\" room=7f3a subject=room.7f3a.signal\ntime=2024-12-28T08:41:12Z\ntime=2024-12-28T08:41:14Z\ntime=2024-12-28T08:41:15Z\ntime=2024-12-28T08:41:19Z"
+    },
+    {
+     "role": "assistant",
+     "content": "根因：internal/signal/nats.go 在重连时复用了旧的 durable consumer 名字，而 JetStream 侧的 consumer 已经因为闲置被回收，订阅静默失效。修复：重连时先查 consumer 是否存在，不存在就重建并从最后一个确认的序列号回放。与成员缓存无关。"
+    }
+   ],
+   "why": "同是信令服务的房间相关问题, 带有成员列表字样, 容易被误当成与成员一致性有关; 实际是 NATS 订阅恢复问题, 不含任何新缓存方案的事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "etcd 选主抖动导致双主",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚告警说同时出现了两个 leader，选主是不是有 bug？"
+    },
+    {
+     "role": "assistant",
+     "content": "internal/elect/leader.go 续期超时设得比 etcd 的 lease TTL 还长，网络抖动时旧 leader 还以为自己持锁。把续期间隔改成 TTL 的三分之一，并在拿到锁后二次确认 revision。"
+    },
+    {
+     "role": "user",
+     "content": "改完补一个把 etcd 延迟注入到 2 秒的测试。"
+    }
+   ],
+   "why": "同一仓库的无关工作 (选主), 与成员列表、缓存、一致性验证都不相干"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（现在的方案：按成员维度的 hash 结构 room:{room_id}:members，用 Redis Lua 脚本原子增删，变更后主动失效快照，不再靠过期兜底）和 E2（一致性的验证方式：200 个并发客户端 join/leave 压测，连续 30 轮成员集合与广播接收者完全一致）。只返回 d1 的整键 TTL 过期方案是过时答案。",
+ "annotation_rationale": "查询同时问到'现在用什么'与'旧的整键过期方案还适用吗'，所以词面上最像答案的是 d1 这条已被取代的旧方案 (关键词重合度高于金标)，需要结合时间关系排除它。E1 回答方案本身，E2 回答一致性如何保证，二者分布在不同会话。d2 是同子系统的另一个问题，d3 是无关工作。"
+}

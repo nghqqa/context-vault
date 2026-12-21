@@ -1,0 +1,140 @@
+{
+ "task_slug": "docker-sdk-v26-upgrade",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "I bumped github.com/docker/docker in go.mod from v24.0.9 to v26.1.4 and the build went red: executor/docker.go fails with undefined: types.ContainerListOptions, and a similar rename breaks the image prune helper. Ops also wants the runner to keep serving hosts that still run the older daemon generation. What replaced the removed types, and what does the client need so one binary works across daemon generations?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Docker SDK v24 to v26 bump",
+   "started_ts": 1736342400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ticket AQU-312: go get github.com/docker/docker@v26.1.4 && go mod tidy, per the quarterly sdk refresh. Build is red now — executor/docker.go:85: undefined: types.ContainerListOptions, and the image prune helper trips over a similar rename. Constraint from ops: hosts in the old colo still run the previous daemon generation, and the runner must keep working against them."
+    },
+    {
+     "role": "assistant",
+     "content": "Mechanical renames first, then the daemon-compatibility question. Let me look at the failing call sites and what the v26 SDK expects."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '82,92p' executor/docker.go\n    84  func listJobContainers(ctx context.Context, cli *client.Client) ([]types.Container, error) {\n    85      opts := types.ContainerListOptions{All: true, Filters: filters.NewArgs(\n    86          filters.Arg(\"label\", \"aqueduct.job\"),\n    87      )}\n    88      return cli.ContainerList(ctx, opts)\n    89  }\n\n$ go build ./... 2>&1 | head -4\nexecutor/docker.go:85:10: undefined: types.ContainerListOptions\nexecutor/docker.go:151:12: undefined: types.ImageListOptions"
+    },
+    {
+     "role": "tool",
+     "content": "$ go doc github.com/docker/docker/client.Client.ContainerList\nfunc (cli *Client) ContainerList(ctx context.Context, options container.ListOptions) ([]container.Summary, error)\n\n$ go doc github.com/docker/docker/client.NewClientWithOpts | sed -n '1,12p'\nfunc NewClientWithOpts(ops ...ClientOpt) (*Client, error)\n// ClientOpt funcs: WithHost, WithVersion, WithAPIVersionNegotiation,\n// WithHTTPHeaders, WithTimeoutFromString, WithUserAgent — see client/opts.go"
+    },
+    {
+     "role": "assistant",
+     "content": "The v26 renames are mechanical: types.ContainerListOptions became container.ListOptions, and types.ImageListOptions became image.ListOptions — same fields, new packages, so I'll swap both call sites and fix the imports. For the daemon mix, construct the client with client.WithAPIVersionNegotiation() instead of pinning a version constant: the SDK probes the daemon once at startup and negotiates the highest mutually supported API, so a single binary speaks the old dialect to the previous generation and the new one to current hosts. No other behavior change.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Negotiating per host is exactly what ops asked for. Watch the prune helper while you're in there."
+    },
+    {
+     "role": "assistant",
+     "content": "Will do — the prune path gets the same rename treatment plus a filter-args test, so the conversion can't silently change what it deletes."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Both daemon fixtures green for v0.6.2",
+   "started_ts": 1736601600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Show me it green for both daemon generations before this rides the v0.6.2 tag."
+    },
+    {
+     "role": "tool",
+     "content": "$ go build ./... && go test ./executor/... -v 2>&1 | tail -12\n=== RUN TestListJobContainers\n=== RUN TestListJobContainers/daemon_24_fixture\n=== RUN TestListJobContainers/daemon_27_fixture\n--- PASS: TestListJobContainers (1.94s)\n=== RUN TestPruneDangling\n=== RUN TestPruneDangling/daemon_24_fixture\n=== RUN TestPruneDangling/daemon_27_fixture\n--- PASS: TestPruneDangling (1.61s)\nok github.com/aqueduct/ci-runner/executor 9.4s"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: the executor suite is green against both daemon fixtures — negotiation settles on the older dialect on the 24.0.9 daemon fixture and the current API on the 27.0.1 fixture; TestListJobContainers and TestPruneDangling pass in both modes, and go build is clean. One binary, both host generations; changelog line drafted for v0.6.2.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["container.ListOptions", "client.WithAPIVersionNegotiation()"],
+   "why": "被采纳的方案只在这条消息里给出：两个被移除类型的替换写法，以及用协商调用替代版本常量，让一个二进制同时服务新旧两代守护进程。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestListJobContainers", "24.0.9 daemon fixture"],
+   "why": "查询要求兼顾旧守护进程，这条消息给出对 24 与 27 两个 fixture 的验证结论，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "v25 SDK bump rolled back over TTY resize",
+   "started_ts": 1734470400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Context from last quarter so we don't repeat it: we attempted the jump to v25.0.3 in November and rolled it back within a day. Jobs with tty=true stopped reporting terminal width changes, log lines wrapped wrong, and two customers noticed within hours. We pinned back to v24.0.9 in v0.5.9 and shelved the upgrade."
+    },
+    {
+     "role": "assistant",
+     "content": "Summary for whoever picks this up: the v25 attempt failed on pty resize propagation, not on the list API; reverted to v24.0.9 and the tickets were closed as deferred. Whatever version we move to next, tty jobs need explicit coverage before we ship."
+    }
+   ],
+   "why": "上季度被回滚的升级尝试，关键词高度重合（sdk、upgrade、bump、v24），但失败原因是 TTY resize 且方案已撤销；不含类型迁移与协商调用的金标事实。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d2",
+   "title": "Prune helper deleted the base image cache",
+   "started_ts": 1736688000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Follow-up the morning after the bump: the image prune path started deleting our labeled base images overnight — cold builds now re-pull 800 MB every time."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"Prune\\|filters.NewArgs\" executor/docker.go | head -4\nexecutor/docker.go:149:  res, err := cli.ImagesPrune(context.Background(), filters.NewArgs(filters.Arg(\"dangling\", \"false\")))\nexecutor/docker.go:153:  // converted during the sdk bump from the old types.ImageListOptions call"
+    },
+    {
+     "role": "assistant",
+     "content": "The rename conversion flipped the prune policy: dangling=false prunes every unused image, including our labeled base cache. Fix: filter on until=72h and label!=aqueduct.keep, and pin the filter args with a unit test. This is a prune-policy regression from the conversion, not a client-construction problem — negotiation and the list rename are unaffected."
+    }
+   ],
+   "why": "同一批升级引出的相邻 bug（镜像清理策略），词面与 docker sdk 话题重叠，但根因是 prune 过滤参数，与类型重命名的正确写法或守护端协商无关。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Orphaned workspace janitor",
+   "started_ts": 1734038400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Separate annoyance: runners on the big host fill /var/lib/aqueduct/workspaces because jobs killed by SIGKILL never clean their workspace directory; the disk fills within a week."
+    },
+    {
+     "role": "assistant",
+     "content": "The executor reaps containers but nothing sweeps host-side workspace directories. Proposal: a janitor goroutine that on boot and every 6h deletes workspace dirs whose job is terminal in the store and untouched for 24h, logging each deletion at debug. Independent of the sdk refresh."
+    }
+   ],
+   "why": "同一仓库的无关工作（磁盘清理），与 docker sdk 升级、类型迁移或守护端协商毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（types.ContainerListOptions 替换为 container.ListOptions、types.ImageListOptions 替换为 image.ListOptions；客户端改用 client.WithAPIVersionNegotiation() 在启动时与守护进程协商 API 版本，一个二进制同时服务新旧两代守护进程）和 E2（验证：executor 套件对 24.0.9 daemon fixture 与 27.0.1 daemon fixture 全绿，TestListJobContainers 与 TestPruneDangling 双模式通过）。d1 的 v25 回滚是已撤销的旧尝试，d2 是 prune 过滤参数回归，都不是答案。",
+ "annotation_rationale": "查询引用了编译错误原文（undefined: types.ContainerListOptions），词面最强的是报错本身与 d1 的旧升级尝试；真正的答案 E1 在读 SDK 文档回显之后给出。d1 是已被回滚的 v25 尝试（TTY resize 根因，stale），d2 是升级引出的 prune 策略回归，d3 是无关的磁盘清理。关键事实（container.ListOptions、client.WithAPIVersionNegotiation()、TestListJobContainers、24.0.9 daemon fixture）未出现在查询与任何干扰中，可唯一区分金标。"
+}

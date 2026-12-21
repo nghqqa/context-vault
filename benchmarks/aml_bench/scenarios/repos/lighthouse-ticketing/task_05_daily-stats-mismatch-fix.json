@@ -1,0 +1,140 @@
+{
+ "task_slug": "daily-stats-mismatch-fix",
+ "scenario": "cross_session_experience",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["multi_session_evidence"],
+ "query": "早会上又对起来了：日报里的昨日新建工单数和工单列表导出的总数差十几单。之前处理过日报数字不准的问题，把当时定位到的几个原因和最终落地的修法帮我翻出来对一下。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "日报数字偏差的第一个根因：日界口径",
+   "started_ts": 1792479600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "日报的昨日新建工单数和工单列表导出的总数对不上，差十几单。先把 daily_stats 的统计口径查一遍。"
+    },
+    {
+     "role": "tool",
+     "content": "> SELECT COUNT(*) FROM ticket WHERE create_time >= '2026-10-19 16:00:00' AND create_time < '2026-10-20 16:00:00';\n+----------+\n| COUNT(*) |\n| 1287     |\n+----------+\n# 按北京时间自然日是 1287，日报落库值只有 1271，差的 16 单全部落在晚间 20:00 到午夜之间"
+    },
+    {
+     "role": "assistant",
+     "content": "第一个原因在日界口径：日报按 UTC 零点切日期，业务口径是北京时间自然日，而项目开了 USE_TZ=True。修法：聚合前用 timezone.localtime() 把 create_time 转到 Asia/Shanghai，再按本地日期分组落库；差的十几单全落在晚间八点到午夜，正好是两个日界的差集。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "先只改日界这一处，跑两天看看还差不差。"
+    },
+    {
+     "role": "assistant",
+     "content": "同意，一次只动一个变量，第二个疑点先记着不动，免得归因不清。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "第二个根因：重算任务不幂等",
+   "started_ts": 1792720800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "日界改完还差 2 到 3 单，而且每天不固定，应该还有别的口子。"
+    },
+    {
+     "role": "tool",
+     "content": "[2026-10-23 00:12:07 WARNING/MainProcess] Task ops.celery_tasks.rebuild_daily_stats[a1c7e2f4] retry: Retry in 30s: VisibilityTimeout\n[2026-10-23 00:12:41 WARNING/MainProcess] Task ops.celery_tasks.rebuild_daily_stats[a1c7e2f4] received again after visibility timeout\n# 同一个任务被两个 worker 各执行一遍，group_id=12 在 2026-10-22 这一行被累加了两次"
+    },
+    {
+     "role": "assistant",
+     "content": "第二个原因是任务不幂等：rebuild_daily_stats 超时后被 broker 按 visibility timeout 重投，两个 worker 各写一遍，直接累加就重复计数。修法：落库改成 update_or_create，按 (stat_date, group_id) 唯一键覆盖写，任务重投多少次结果都一致；历史上写错的行用重跑任务全量刷平。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "这两个原因整理成排查清单，下次再对不上直接按单子查。"
+    },
+    {
+     "role": "assistant",
+     "content": "已归档到 report 模块说明里：先核对日界口径，再查任务幂等与重投日志，最后才怀疑导出侧。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["按 UTC 零点切日期", "timezone.localtime()", "Asia/Shanghai"],
+   "why": "日报偏少的第一个根因（日界按 UTC 切而非本地时区）与对应修法只在这个会话给出"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["update_or_create", "(stat_date, group_id) 唯一键覆盖写"],
+   "why": "第二个根因（重投导致非幂等重复累计）与幂等落库修法只在后一个会话给出，与前一会话的结论缺一不可"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "导出分页漂移导致的总数偏少",
+   "started_ts": 1793149200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "另外导出的列表总数偶尔也偏少，翻到后面页少几行，跟日报是不是同一个毛病？"
+    },
+    {
+     "role": "assistant",
+     "content": "不是同一处：exporter 翻页用 LIMIT/OFFSET，导出期间新工单不断插入，后面页整体后移导致漏行。修法改成按 id 游标分页，与统计落库无关。"
+    }
+   ],
+   "why": "同为两个数字对不上、且同属报表链路，容易被当成日报问题的延伸；实际是导出分页漂移，根因与修法都不同"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "统计任务错峰运行的早期尝试",
+   "started_ts": 1792310400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "日报数字对不上，先把统计任务从 00:10 错峰挪到 00:30，晚一点跑数据就齐了吧？"
+    },
+    {
+     "role": "assistant",
+     "content": "先挪三天观察，改动只有 crontab 里的分钟数。"
+    },
+    {
+     "role": "user",
+     "content": "挪完三天还是差十几单，错峰治不了口径，这条推翻，回到统计逻辑本身查。"
+    }
+   ],
+   "why": "时间上早于正式定位，先被尝试后被打回的错峰方案；词面同样围绕日报数字不准，容易先命中它，但没有触及任何真正根因"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "知识库标签下拉框优化",
+   "started_ts": 1793584800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "知识库文章多了以后，标签联动的下拉框选着很卡，优化一下。"
+    },
+    {
+     "role": "assistant",
+     "content": "标签下拉改成按首字母分组的懒加载联想，去掉前端一次性拉全量的老做法，纯界面优化。"
+    }
+   ],
+   "why": "同仓库其他子系统的界面优化，与统计口径、幂等落库、导出分页均无关"
+  }
+ ],
+ "expected_evidence": "必须跨两个会话返回 E1 与 E2：E1 是日界口径问题——日报按 UTC 零点切日期、需用 timezone.localtime() 转到 Asia/Shanghai 再按本地日期分组；E2 是任务不幂等——rebuild_daily_stats 被重投后重复累加、改为 update_or_create 按 (stat_date, group_id) 唯一键覆盖写。只返回其中一条都答不全；d1 的导出分页漂移与 d2 的错峰方案都不是答案。",
+ "annotation_rationale": "查询问历史上次日报数字不准的根因与最终修法，答案分散在两个会话：前一个会话定位日界口径，后一个会话定位任务不幂等，金标必须同时覆盖。d1 症状相似但属导出分页问题；d2 是更早且已推翻的错峰尝试，词面重合度高；d3 是无关界面优化。两条根因对应的关键事实均只存在于各自金标消息。"
+}

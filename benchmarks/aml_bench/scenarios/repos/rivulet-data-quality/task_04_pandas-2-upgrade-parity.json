@@ -1,0 +1,144 @@
+{
+ "task_slug": "pandas-2-upgrade-parity",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "Security flagged pandas 1.5.3 - two CVEs against the 1.x line - and pyproject.toml pins pandas==1.5.3. A scratch bump to 2.2 broke CI in three places: the nightly trend builder crashes, the report formatter hits a removed method, and pd.to_datetime now raises on our mixed run stamps that came from legacy exports. Lay out the exact breakages and the order we fix them in.",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Mapping the pandas 2.x breakage",
+   "started_ts": 1795478400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Security wants us off pandas 1.5.3 this cycle (two CVEs against the 1.x line; pin lives in pyproject.toml). I bumped the scratch branch to 2.2.1 and CI went red in three different places at once: the trend builder crashes outright, the report formatter prints a removed-method complaint, and timestamp parsing of the old export stamps explodes. Map all three and tell me the order to fix them."
+    },
+    {
+     "role": "assistant",
+     "content": "Let me inventory the pandas surface first - I suspect three unrelated API removals rather than one bad bump."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"\\.append(\\|applymap\\|to_datetime\" rivulet/ pyproject.toml\nrivulet/engine/metrics.py:118:        trend = trend.append(row, ignore_index=True)\nrivulet/engine/metrics.py:126:        stamps = pd.to_datetime(rows[\"run_ts\"])\nrivulet/cli.py:204:        frame = frame.applymap(_fmt_pct)\npyproject.toml:34: pandas = \"==1.5.3\""
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nimport pandas as pd\nprint(pd.__version__)\ntry:\n    pd.to_datetime([\"2026-11-24 04:00\", \"11/24/2026 4:00\"])\nexcept Exception as e:\n    print(type(e).__name__, str(e)[:90])\nPY\n2.2.1\nParserError: time data \"11/24/2026 4:00\" doesn't match format \"%Y-%m-%d %H:%M\""
+    },
+    {
+     "role": "assistant",
+     "content": "Three real breakages, all in our code: (1) DataFrame.append was removed in pandas 2.0, so the trend builder's trend.append(row, ignore_index=True) must become pd.concat([trend, row_frame]); (2) applymap is deprecated in favor of DataFrame.map - one call site in the report formatter at cli.py:204; (3) to_datetime no longer infers one format across mixed inputs, so the legacy export stamps need format=\"mixed\". Upgrade order: bump the pin to pandas>=2.2,<3 in pyproject.toml first so CI exercises the new line, then fix the three call sites, then run the parity check before merging.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Why not just backport the CVE patches onto 1.5 and stay put?"
+    },
+    {
+     "role": "assistant",
+     "content": "We don't carry vendored patches, and distro wheels won't take them; moving to the supported line is the path security signed off on."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Parity check before the merge",
+   "started_ts": 1796083200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Merge gate from the reviewer: prove the summary numbers did not shift with the upgrade."
+    },
+    {
+     "role": "assistant",
+     "content": "Golden parity check: ran the fixture warehouse through the old env (1.5.3) and the new env (2.2.1), froze both summary CSVs as baselines, and asserted equality inside tests/test_runner.py."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_runner.py -k parity -q\n...                                                                      [100%]\n3 passed in 2.10s"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: the golden parity test compares per-table summary numbers byte-for-byte between the 1.5.3 baseline and the 2.2.1 output - identical summary numbers across all fixture packs, with the pin at pandas>=2.2,<3 and the CI matrix green on Python 3.11. Ready for the 3.2 changelog.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["trend.append(row, ignore_index=True)", "DataFrame.map", "format=\"mixed\"", "pandas>=2.2,<3"],
+   "why": "The exact breakage map and upgrade order live only here: df.append removal in the trend builder (concat replacement), applymap to DataFrame.map in the report formatter, format=\"mixed\" for mixed-format stamp parsing, and the new pin pandas>=2.2,<3 applied before the call-site fixes."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["golden parity test", "identical summary numbers"],
+   "why": "The merge-gate verification the query asks for: a golden parity test against 1.5.3 baselines with identical summary numbers across fixture packs, in a separate session from the fix plan."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Dropping pandas entirely",
+   "started_ts": 1790812800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "To stop chasing pandas CVEs forever: rewrite the trend builder and the report formatting as pure SQL/DuckDB aggregates and drop the dependency."
+    },
+    {
+     "role": "assistant",
+     "content": "Spiked it for two weeks, then abandoned the plan: the pivoted summaries needed window functions duplicated in three places and we lost the formatting helpers; maintenance cost outweighed the CVE churn. Revisit only if 2.x also proves painful."
+    }
+   ],
+   "why": "A superseded plan for the same CVE pressure with heavy keyword overlap (pandas, CVE, dependency, trend builder), but it was abandoned and is not the upgrade path taken."
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "DuckDB wheel build OOM on the same branch",
+   "started_ts": 1794268800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Same scratch branch, another red - but this one is not our code: the Docker build compiles duckdb from source for 40 minutes and the runner gets OOM-killed. Is that caused by the 2.2 bump being incompatible with the warehouse layer?"
+    },
+    {
+     "role": "tool",
+     "content": "$ docker build --target test . 2>&1 | tail -4\nCollecting duckdb==0.9.2\n  Downloading duckdb-0.9.2.tar.gz (10.2 MB)\n  Building wheel for duckdb (pyproject.toml) ... Killed"
+    },
+    {
+     "role": "assistant",
+     "content": "Unrelated to pandas: the base image pins duckdb==0.9.2, which has no wheel for this Python tag anymore, so pip falls back to a source build and the compiler gets OOM-killed. Bump duckdb to a wheel-available release in the image; the pandas work is independent of it."
+    }
+   ],
+   "why": "Shares the symptom class (CI red during a dependency bump on the same branch) but the root cause is a missing wheel forcing a source build, not any pandas API removal."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Scheduled run collides with the vacuum window",
+   "started_ts": 1797292800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The 04:00 UTC scheduled run collides with the warehouse vacuum window and checks read stale metadata. Move the default to 04:45 and document the maintenance window."
+    },
+    {
+     "role": "assistant",
+     "content": "Shifted the default in `rivulet schedule --help` and the cli.py default; the window is documented in the flag help. No check logic touched."
+    }
+   ],
+   "why": "Scheduling tweak in the same repo, unrelated to dependencies or the upgrade."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: DataFrame.append removal fixed by replacing trend.append(row, ignore_index=True) with pd.concat, applymap switched to DataFrame.map in the report formatter, to_datetime given format=\"mixed\" for the mixed legacy stamps, and the pin moved to pandas>=2.2,<3 first; plus E2, the golden parity test showing identical summary numbers against 1.5.3 baselines. Returning the abandoned drop-pandas plan or the duckdb wheel OOM story does not answer the query.",
+ "annotation_rationale": "The query names three CI failures after the bump, so the stale drop-pandas plan and the duckdb wheel failure match its vocabulary closely while both are wrong paths. The real map (E1) sits behind two tool outputs, and the merge-gate proof (E2) is in a later session. The key facts (the append call site, DataFrame.map, format=\"mixed\", the new pin, golden parity test, identical summary numbers) appear nowhere in the query or any distractor, so gold separates cleanly."
+}

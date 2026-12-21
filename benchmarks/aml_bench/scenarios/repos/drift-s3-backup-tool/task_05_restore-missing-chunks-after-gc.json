@@ -1,0 +1,148 @@
+{
+ "task_slug": "restore-missing-chunks-after-gc",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "drift restore --snapshot vault-20250511 dies with S3 NoSuchKey on about a dozen files, and it started right after the weekend gc. Worse, backups since then all report success. Why would the uploader skip chunks it believes are already on the bucket, and what state needs refreshing after gc deletes objects?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "NoSuchKey after weekend gc",
+   "started_ts": 1747008000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Restoring yesterday's incremental died partway:\n\n$ drift restore --snapshot vault-20250511 --to /tmp/restore\nError: fetch chunks/0009/chunks-9c1f-a3e2: NoSuchKey (The specified key does not exist.)\n\nabout a dozen files hit this. We ran drift gc --dry-run=false over the weekend. Backups after that complete 'successfully', which is the scary part — are we silently recording snapshots that reference objects which no longer exist?"
+    },
+    {
+     "role": "tool",
+     "content": "$ drift restore --snapshot vault-20250511 --to /tmp/restore 2>&1 | tail -6\n[..........] 184/1402 objects\nError: fetch chunks/0009/chunks-9c1f-a3e2: NoSuchKey (The specified key does not exist.)\nchunk strong-hash: 9c1fa3e2\nsnapshot: vault-20250511\nrestore aborted, 12 objects unreachable"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"present\\|skip\" src/plan.rs | head -6\nplan.rs:77:    let present = listing.chunk_presence(&strong_hashes).await?;\nplan.rs:81:        if present.contains(&chunk.strong_hash) { continue; } // dedup: bucket already holds this chunk\n\n$ sed -n '30,56p' src/store/listing.rs\npub async fn chunk_presence(&self, hashes: &[String]) -> Result<HashSet<String>> {\n    let wanted: HashSet<&String> = hashes.iter().collect();\n    if let Some(hit) = self.cache.get(&self.bucket) {\n        if hit.filled_at.elapsed() < Duration::from_secs(3600) {\n            return Ok(hit.set.intersection(&wanted).cloned().collect());\n        }\n    }\n    let set: HashSet<String> = self.manifest.load_present_table()?; // remote_present table, refreshed at backup start\n    self.cache.insert(self.bucket.clone(), CacheEntry { set: set.clone(), filled_at: Instant::now() });\n    Ok(set.intersection(&wanted).cloned().collect())\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn 'remote_present\\|chunk_presence\\|invalidate' src/gc.rs\ngc.rs: no matches\n$ grep -c 'delete_objects' src/gc.rs\n3"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed: gc.rs deletes remote objects but never touches the presence state. The dedup skip in plan.rs trusts a presence set assembled from the remote_present manifest table plus an in-process cache in listing.rs; gc removes objects without invalidating either, so the next backup believes the deleted chunk hashes are still on the bucket, skips uploading them into new snapshots, and those snapshots end up referencing objects that no longer exist — your NoSuchKey on restore. Fix: add a monotonic `gc_epoch` counter to the manifest meta table; presence entries in both stores carry the epoch they were filled at, and any entry whose epoch predates the current one is treated as absent so plan.rs re-checks or re-uploads; gc.rs bumps the epoch after every successful delete batch and removes the matching remote_present rows in the same transaction, so the two stores cannot drift apart again.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Why only about a dozen files then — I would expect a garbage batch to hit hundreds."
+    },
+    {
+     "role": "assistant",
+     "content": "Because gc only removed chunks whose last referencing snapshot was pruned over the weekend; only files whose chunks were shared exclusively with those pruned snapshots are affected. The blast radius is cumulative — every further prune-and-gc cycle widens it, which is why this class of bug shows up gradually."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Four-step regression case",
+   "started_ts": 1747180800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Can you reproduce the exact backup-prune-gc-backup sequence in CI so this never comes back?"
+    },
+    {
+     "role": "tool",
+     "content": "$ cargo test --test integration_backup gc -- --nocapture\nrunning 3 tests\ntest gc::restore_after_prune_and_gc ... ok\ntest gc::epoch_guard_reuploads_shared_chunk ... ok\ntest gc::pre_bump_entries_treated_absent ... ok\n\ntest result: ok. 3 passed; 0 failed; 31 passed in other suites"
+    },
+    {
+     "role": "assistant",
+     "content": "The suite now runs the exact four-step sequence — backup, prune the first snapshot, gc, backup again with one file unchanged. Before the epoch guard the case failed restoring with NoSuchKey on the shared chunk; with the guard the second backup re-uploads the chunk and restore reproduces the original bytes, verified against the source tree. A unit test additionally asserts plan.rs treats pre-bump presence entries as absent. Verified with cargo test --test integration_backup (3 green, 31 elsewhere); ready for the changelog.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good, ship it with the postmortem link."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["gc_epoch", "carry the epoch they were filled at", "bumps the epoch after every successful delete batch"],
+   "why": "根因（gc.rs 删除对象却不触碰 remote_present 表与 listing.rs 进程内缓存）与被采纳方案（manifest meta 表加单调 gc_epoch 计数器、presence 条目携带填充纪元、删除批次后递增纪元并同事务清行）只在这条消息。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["failed restoring with NoSuchKey on the shared chunk", "re-uploads the chunk"],
+   "why": "查询问什么状态需要在 gc 后刷新，这条消息给出 backup-prune-gc-backup 四步回归：修复前在共享 chunk 上失败、修复后重传并读回一致，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "NoSuchKey after bucket rename to eu endpoint",
+   "started_ts": 1746835200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Restore started throwing NoSuchKey for everything after we moved the bucket to the EU endpoint and renamed it vault-eu. Snapshots list fine, restore dies on the first object."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n 'endpoint' /etc/drift/ops.toml\nendpoint = \"https://s3.eu.example\"\n$ sqlite3 ~/.local/share/drift/manifest.db 'SELECT DISTINCT endpoint_hint FROM snapshots ORDER BY id DESC LIMIT 3;'\nhttps://s3.eu.example\nhttps://s3.eu.example\nhttps://s3.vault-old.example"
+    },
+    {
+     "role": "assistant",
+     "content": "The newest snapshot rows still carry endpoint hints pointing at the retired bucket, so restore fetches from a host that no longer has the objects — a plain NoSuchKey with a completely different cause than any garbage-collection timing issue. Fix: rewrite endpoint_hint rows during the migration cutover and re-point object_keys with the new prefix. Unrelated to gc ordering."
+    }
+   ],
+   "why": "完全相同的报错字符串（NoSuchKey），但根因是换桶后 endpoint 提示未改写；极易被当成同一问题。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "TTL expiry on the presence set",
+   "started_ts": 1747094400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "I tried the cheapest invalidation: expire the presence set after 24 hours so gc deletions eventually get noticed. Restore still breaks inside the window — is 24 h too long, or is the approach wrong?"
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff -- src/store/listing.rs | head -10\n-        if hit.filled_at.elapsed() < Duration::from_secs(3600) {\n-            return Ok(hit.set.intersection(&wanted).cloned().collect());\n-        }\n+        if hit.filled_at.elapsed() < Duration::from_secs(86400) {\n$ cargo test --test integration_backup gc::restore_after_prune_and_gc\nfailures:\n    gc::restore_after_prune_and_gc"
+    },
+    {
+     "role": "assistant",
+     "content": "A time-based expiry cannot be right: gc can run at any moment, so any TTL leaves a window where the cache claims objects exist that were already deleted — the failure window shrinks but never closes, and restores remain wrong. The invalidation must be tied to the gc event itself, not to the clock. Drop this patch."
+    }
+   ],
+   "why": "以 TTL 兜底的失效尝试有天然窗口期，已被否定；返回它会给出不彻底的方案而非事件驱动的失效。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Strong hash algorithm debate",
+   "started_ts": 1746576000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Sha-256 per chunk is the slowest part of planning on big trees. Can we move to blake3 without breaking old snapshots?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes if we version it: keep sha256 for existing chunks, store an algorithm tag per chunk row, and only new snapshots use blake3; mixed verification compares per row. Deferred to 0.9 — too much surface for this cycle."
+    }
+   ],
+   "why": "哈希算法选型讨论，与存在性缓存、gc 或失效机制无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（gc.rs 删除对象却不触碰 remote_present 表与 listing.rs 进程内缓存，修复是 manifest meta 表加单调 gc_epoch 计数器、presence 条目 carry the epoch they were filled at、gc bumps the epoch after every successful delete batch 并同事务清行）与 E2（backup-prune-gc-backup 四步回归：修复前 failed restoring with NoSuchKey on the shared chunk，修复后 re-uploads the chunk 且读回一致）。只返回 d1 的换桶 404 或 d2 的 TTL 补丁不算答对。",
+ "annotation_rationale": "查询引用 NoSuchKey 与 gc 的时间关联，词面最强的是报错本身与 d1（同报错不同根因的换桶问题）；E1 出现在三段工具回显之后且只占会话小篇幅。d2 是看似合理的 TTL 兜底失败尝试，d3 是无关的哈希选型讨论。delta 事实（gc_epoch、填充纪元、批次后递增）未出现在查询与任何干扰中。"
+}

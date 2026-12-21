@@ -1,0 +1,107 @@
+{
+ "task_slug": "attach-delta-new-home",
+ "scenario": "feature_impl",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "rename_refactor_move",
+ "source": "Hand-written for V2, modelled on asking about a function by the name an older document or colleague used.",
+ "query": "Where does attachDelta live these days? It used to be in sync/merges/note.ts but I can't find it anywhere.",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "attachment merge split out",
+   "started_ts": 1740009600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Where does attachDelta live these days? It used to be in sync/merges/note.ts but I can't find it anywhere."
+    },
+    {
+     "role": "assistant",
+     "content": "attachDelta was renamed to computeAttachmentDelta and moved to sync/merges/attachment.ts when the attachment merge was split out of the note merge. It takes a list of attachment records now instead of a single note, and the old export in sync/merges/note.ts was deleted rather than kept as an alias.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Any callers I should look at as an example?"
+    },
+    {
+     "role": "assistant",
+     "content": "The upload queue in sync/merges/attachment.ts calls it with the records from both sides; that is the reference usage.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 40 items\ntests/test_boundary_values.py::case_00_0 PASSED                          [   2%]  (0.01s)\ntests/test_timezone.py::case_01_0 PASSED                          [   5%]  (0.02s)\ntests/test_unicode.py::case_02_0 PASSED                          [   7%]  (0.03s)\ntests/test_large_payload.py::case_03_0 PASSED                          [  10%]  (0.04s)\ntests/test_expired_entry.py::case_04_0 PASSED                          [  12%]  (0.05s)\ntests/test_reconnect.py::case_05_0 PASSED                          [  15%]  (0.06s)\ntests/test_backpressure.py::case_06_0 PASSED                          [  17%]  (0.07s)\ntests/test_roundtrip.py::case_07_0 PASSED                          [  20%]  (0.01s)\ntests/test_no_duplicate.py::case_08_0 PASSED                          [  22%]  (0.02s)\ntests/test_escaped_paths.py::case_09_0 PASSED                          [  25%]  (0.03s)\ntests/test_empty_input.py::case_10_0 PASSED                          [  27%]  (0.04s)\ntests/test_retry_once.py::case_11_0 PASSED                          [  30%]  (0.05s)\ntests/test_lock_release.py::case_12_0 PASSED                          [  32%]  (0.06s)\ntests/test_idempotency.py::case_13_0 PASSED                          [  35%]  (0.07s)\ntests/test_encoding.py::case_14_0 PASSED                          [  37%]  (0.01s)\ntests/test_boundary_values.py::case_15_0 PASSED                          [  40%]  (0.02s)\ntests/test_timezone.py::case_16_0 PASSED                          [  42%]  (0.03s)\ntests/test_unicode.py::case_17_0 PASSED                          [  45%]  (0.04s)\ntests/test_large_payload.py::case_18_0 PASSED                          [  47%]  (0.05s)\ntests/test_expired_entry.py::case_19_0 PASSED                          [  50%]  (0.06s)\ntests/test_reconnect.py::case_20_0 PASSED                          [  52%]  (0.07s)\ntests/test_backpressure.py::case_21_0 PASSED                          [  55%]  (0.01s)\ntests/test_roundtrip.py::case_22_0 PASSED                          [  57%]  (0.02s)\ntests/test_no_duplicate.py::case_23_0 PASSED                          [  60%]  (0.03s)\ntests/test_escaped_paths.py::case_24_0 PASSED                          [  62%]  (0.04s)\ntests/test_empty_input.py::case_25_0 PASSED                          [  65%]  (0.05s)\ntests/test_retry_once.py::case_26_0 PASSED                          [  67%]  (0.06s)\ntests/test_lock_release.py::case_27_0 PASSED                          [  70%]  (0.07s)\ntests/test_idempotency.py::case_28_0 PASSED                          [  72%]  (0.01s)\ntests/test_encoding.py::case_29_0 PASSED                          [  75%]  (0.02s)\ntests/test_boundary_values.py::case_30_0 PASSED                          [  77%]  (0.03s)\ntests/test_timezone.py::case_31_0 PASSED                          [  80%]  (0.04s)\ntests/test_unicode.py::case_32_0 PASSED                          [  82%]  (0.05s)\ntests/test_large_payload.py::case_33_0 PASSED                          [  85%]  (0.06s)\ntests/test_expired_entry.py::case_34_0 PASSED                          [  87%]  (0.07s)\ntests/test_reconnect.py::case_35_0 PASSED                          [  90%]  (0.01s)\ntests/test_backpressure.py::case_36_0 PASSED                          [  92%]  (0.02s)\ntests/test_roundtrip.py::case_37_0 PASSED                          [  95%]  (0.03s)\ntests/test_no_duplicate.py::case_38_0 PASSED                          [  97%]  (0.04s)\ntests/test_escaped_paths.py::case_39_0 PASSED                          [ 100%]  (0.05s)\n============================= test session ends ===============================\n\n40 passed in 0.92s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "attachDelta was renamed to computeAttachmentDelta",
+    "moved to sync/merges/attachment.ts",
+    "takes a list of attachment records"
+   ],
+   "why": "The rename and move, with the signature change"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "The upload queue in sync/merges/attachment.ts calls it"
+   ],
+   "why": "Where to see the new usage"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "push routing by notebook",
+   "started_ts": 1740268800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Push notifications wake up the wrong notebook."
+    },
+    {
+     "role": "assistant",
+     "content": "push/notifier.ts now routes by notebook id carried in the payload and falls back to the last open notebook when it is missing."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 7 items\ntests/test_timezone.py::case_00_0 PASSED                          [  14%]  (0.01s)\ntests/test_unicode.py::case_01_0 PASSED                          [  28%]  (0.02s)\ntests/test_large_payload.py::case_02_0 PASSED                          [  42%]  (0.03s)\ntests/test_expired_entry.py::case_03_0 PASSED                          [  57%]  (0.04s)\ntests/test_reconnect.py::case_04_0 PASSED                          [  71%]  (0.05s)\ntests/test_backpressure.py::case_05_0 PASSED                          [  85%]  (0.06s)\ntests/test_roundtrip.py::case_06_0 PASSED                          [ 100%]  (0.07s)\n============================= test session ends ===============================\n\n7 passed in 0.49s"
+    }
+   ],
+   "why": "Unrelated work in another module, included as background history"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "x2",
+   "title": "note merge losing list indentation",
+   "started_ts": 1740528000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "sync/merges/note.ts loses list indentation when two devices edit the same list. Is that attachDelta?"
+    },
+    {
+     "role": "assistant",
+     "content": "No, that is the note body merge: it compares list items without their indentation level. Attachment diffing is not involved at all."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 10 items\ntests/test_unicode.py::case_00_0 PASSED                          [  10%]  (0.01s)\ntests/test_large_payload.py::case_01_0 PASSED                          [  20%]  (0.02s)\ntests/test_expired_entry.py::case_02_0 PASSED                          [  30%]  (0.03s)\ntests/test_reconnect.py::case_03_0 PASSED                          [  40%]  (0.04s)\ntests/test_backpressure.py::case_04_0 PASSED                          [  50%]  (0.05s)\ntests/test_roundtrip.py::case_05_0 PASSED                          [  60%]  (0.06s)\ntests/test_no_duplicate.py::case_06_0 PASSED                          [  70%]  (0.07s)\ntests/test_escaped_paths.py::case_07_0 PASSED                          [  80%]  (0.01s)\ntests/test_empty_input.py::case_08_0 PASSED                          [  90%]  (0.02s)\ntests/test_retry_once.py::case_09_0 PASSED                          [ 100%]  (0.03s)\n============================= test session ends ===============================\n\n10 passed in 0.53s"
+    }
+   ],
+   "why": "Mentions the same file the query names and the same area (merges), but it is a different function and problem"
+  }
+ ],
+ "expected_evidence": "The message saying attachDelta was renamed to computeAttachmentDelta and moved to sync/merges/attachment.ts, plus the reference usage in the upload queue.",
+ "annotation_rationale": "The query only knows the old name and the old file; both no longer exist in the code. The answer is the rename/move record, which contains neither the old location nor the new name in the query."
+}

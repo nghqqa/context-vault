@@ -1,0 +1,83 @@
+{
+ "task_slug": "config-approval-flow",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "产品要求管理端的配置变更加审批流：发起人提交变更单并指定审批人，审批通过后才允许真正发布生效。仓库里现在有没有能复用的审批或工单类实现？这个流程适合挂在发布主流程的哪个位置？按团队约定对外行为变更要先写 RFC，文档目录里有没有能参考的设计？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "压测时发布接口等连接超时",
+   "started_ts": 1738108800000,
+   "messages": [
+    {"role": "user", "content": "全链路压测到发布场景的时候，发布接口偶尔要等三秒多才拿到数据库连接，昨天下午两轮压测都复现了。Hikari 池是不是给小了？直接调大行不行？"},
+    {"role": "tool", "content": "$ curl -s localhost:8080/actuator/metrics/hikaricp.connections.pending\n  VALUE 7.0\n$ curl -s localhost:8080/actuator/metrics/hikaricp.connections.timeout.count\n  COUNT 142.0\n压测峰值并发 64，连接池上限 10，等待队列持续堆积"},
+    {"role": "assistant", "content": "池上限 10 确实扛不住 64 并发，等待队列一直在堆积。把 maximum-pool-size 调到 30，connection-timeout 从 3 秒放宽到 8 秒；另外压测脚本里发布接口的思考时间别设成 0，不然连接永远处在抢占状态。改完先在预发跑一轮同样的压力，盯 pending 指标回落再收工。"},
+    {"role": "user", "content": "好，值班的时候帮着盯一下，别再出现等连接超时。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "集成环境写入时间差 8 小时",
+   "started_ts": 1738713600000,
+   "messages": [
+    {"role": "user", "content": "新拉的集成环境，用例写库的 created_time 全差了 8 小时，对账报表也跟着对不上。到底是 MySQL 的时区还是驱动的锅？"},
+    {"role": "tool", "content": "$ mysql -h itg-mysql-8 -e 'SELECT @@global.time_zone, @@system_time_zone'\n@@global.time_zone  SYSTEM\n@@system_time_zone  UTC\n$ date -u\n2025-02-05T03:12:44Z"},
+    {"role": "assistant", "content": "数据库容器跑在 UTC，JDBC 连接串没显式声明时区，驱动按 JVM 默认的东八区解释时间戳，一进一出就差了 8 小时。给集成环境连接串补 serverTimezone=Asia/Shanghai，所有环境容器统一 TZ 并写进环境清单，新环境验收时加一条时区检查用例，避免下次再漂。"},
+    {"role": "user", "content": "记一下，这种环境差异别再踩了。"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "发布记录列表加操作人筛选",
+   "started_ts": 1738368000000,
+   "messages": [
+    {"role": "user", "content": "运维想在控制台按操作人筛发布记录，发布历史列表接口加个 created_by 参数吧，顺便看看能不能带上是否回滚过的标记。"},
+    {"role": "tool", "content": "$ sed -n '126,134p' config-server/src/main/java/com/spruce/config/api/AdminConfigController.java\n  @GetMapping(\"/api/release/list\")\n  public PageResult<ReleaseRecord> listRelease(@RequestParam String namespace) {\n    return publishService.pageReleaseRecords(namespace);\n  }"},
+    {"role": "assistant", "content": "发布记录查询走 ConfigPublishService.pageReleaseRecords 读历史表，加 created_by 只要把条件透传进去，现有索引够用。要提醒的是这只覆盖已落库的历史发布单，属于查询增强，跟任何审批或拦截动作无关，别指望它能承担流程管控。"},
+    {"role": "user", "content": "行，回滚标记下个迭代再说。"}
+   ],
+   "why": "同样围绕管理端与发布记录，词面容易被当成变更记录相关的沉淀，但它只是历史查询加筛选，与审批流设计毫无关系"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "approver 角色的菜单可见性",
+   "started_ts": 1738540800000,
+   "messages": [
+    {"role": "user", "content": "安全组提了个需求：控制台要能配出 approver 这个角色，让指定的人登录后能看到审批入口的菜单，别的不用管。"},
+    {"role": "tool", "content": "$ kubectl logs config-console-7d9c6b -n console | grep -i rbac | tail -5\nrole=viewer menus=config.list,release.list\nrole=approver menus=pending.list\nroles total=6, updated=1"},
+    {"role": "assistant", "content": "这里只做菜单可见性：RBAC 角色表加 approver 并挂 pending.list 菜单，登录态带上角色码就够。审批动作本身没有任何后端支撑，点进去只有空页面，跟配置发布流程完全不相干，更谈不上什么流程引擎。"},
+    {"role": "user", "content": "先把菜单放出来，别的别动。"}
+   ],
+   "why": "出现审批入口与审批人字样，最容易被当成审批流的现成实现，实际只是菜单可见性配置，没有审批流转或发布拦截"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "发布邮件主题乱码",
+   "started_ts": 1738972800000,
+   "messages": [
+    {"role": "user", "content": "发布成功的邮件通知主题是乱码，收件人反而是对的，商务那边已经在催，帮我看看哪里坏了。"},
+    {"role": "tool", "content": "$ grep -A6 SMTPTransport /var/log/app/notify.log | tail -6\nsubject raw bytes: 0xE5 0x8F 0x91 0xE5 0xB8 0x83\ncharset guessed: ISO-8859-1\nmime header folded at 76 chars"},
+    {"role": "assistant", "content": "邮件网关按 ISO-8859-1 猜编码，主题没走 RFC2047 编码。发送侧显式指定 UTF-8 并对主题做 base64 编码即可，正文本来就是 UTF-8 没受影响，收件人解析走的是信封字段所以没事。"},
+    {"role": "user", "content": "好，跟发布流程没关系就单独改掉。"}
+   ],
+   "why": "同仓库的无关工作，只涉及邮件编码，与审批、发布主流程、接口设计都不相干"
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {"session_id": "d2", "message_indexes": [2], "why": "这条消息出现审批入口与审批人字样，若被检索返回会让人误以为仓库已有审批实现，实际只是菜单可见性配置，不含任何审批流转或发布拦截"},
+  {"session_id": "d1", "message_indexes": [2], "why": "这条讲发布记录查询接口，容易被当成变更记录已有沉淀的证据，但历史查询与审批流设计无关，照它做会漏掉状态机与发布拦截"}
+ ],
+ "expected_evidence": "正确的检索应该返回空或仅作背景：仓库里目前不存在审批流、工单或状态机相关实现，能参考的只有发布主流程的挂载点与管理端接口位置；d2 的菜单权限和 d1 的历史查询都不能当作审批流的答案。",
+ "annotation_rationale": "查询问的是一个尚不存在的功能，历史里只有连接池调优与时区两个无关会话，因此金标为空；d2 含审批字样、d1 同属管理端发布域，都是强误导项，d3 是无关工作。"
+}

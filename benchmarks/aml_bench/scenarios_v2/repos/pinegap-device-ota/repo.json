@@ -1,0 +1,22 @@
+{
+ "repo_id": "pinegap-device-ota",
+ "language": "zh",
+ "domain": "物联网网关设备的固件差分升级：云侧下发、设备侧下载、校验与切换启动",
+ "stack": [
+  "C",
+  "FreeRTOS",
+  "littlefs",
+  "mbedTLS",
+  "MQTT"
+ ],
+ "layout": {
+  "boot/loader.c": "启动引导与启动区切换",
+  "ota/agent.c": "设备侧升级代理：下载、校验、写入",
+  "ota/diff.c": "差分包还原",
+  "ota/verify.c": "签名与哈希校验",
+  "cloud/dispatch.c": "云侧任务下发与灰度",
+  "hal/flash.c": "掉电保护与双启动区",
+  "tools/repro.py": "用录下来的设备日志复现问题"
+ },
+ "conventions": "设备侧代码必须有对应的台架用例；涉及启动区的改动要两个人评审并在断电台架上跑过。排查记录都在硬件实验室的群频道里，很少有人回头整理成文档。"
+}

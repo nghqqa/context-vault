@@ -1,0 +1,76 @@
+{
+ "task_slug": "gray-rule-cache-refresh",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "运营把温湿度传感器这批设备的灰度比例调高以后，网关放量一直按旧比例走，配置库里查已经是新值了，最后是有人重启了实例才生效。灰度配置在网关这边是怎么缓存的，为什么改了不生效？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "灰度调了不生效",
+   "started_ts": 1760313600000,
+   "messages": [
+    {"role": "user", "content": "运营上午把温湿度这批的灰度比例从 5 提到 50，配置库里的值确认已经是 50，但网关放量还是按 5 走，拖到中午有人把实例重启了一遍才对。灰度这块在网关内存里到底怎么更新的？"},
+    {"role": "assistant", "content": "看 GrayReleaseStore 的加载与刷新路径。"},
+    {"role": "tool", "content": "$ sed -n '28,74p' gateway-server/src/main/java/com/xingtu/gateway/gray/GrayReleaseStore.java\n@PostConstruct\npublic void load() {\n  rules = ruleDao.findAll();\n  cache = buildCache(rules);\n}\n\n// TODO 等配置推送通道稳定后再打开定时刷新\n// @Scheduled(fixedDelay = 600_000)\n// public void refresh() {\n//   rules = ruleDao.findAll();\n//   cache = buildCache(rules);\n// }\n\npublic int percentOf(String routeKey) {\n  GrayRule r = cache.get(routeKey);\n  return r == null ? 0 : r.percent();\n}"},
+    {"role": "assistant", "evidence_id": "E1", "content": "根因：GrayReleaseStore 的规则缓存只在 @PostConstruct 里加载一次，定时刷新整段被注释掉了，配置库怎么改内存都不动，只有重启才会重新加载。修复：把轮询打开，fixedDelay 设 60 秒；每轮全量拉取后与现有缓存比对，有变化就把新结果整体赋给 volatile 的 cache 引用，一次性切换，不做逐条 update，避免切换瞬间读到半新半旧。"},
+    {"role": "user", "content": "这个注释是谁留的……按你说改，顺便把 TODO 摘掉。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "刷新时效验证",
+   "started_ts": 1760400000000,
+   "messages": [
+    {"role": "user", "content": "验证一下，值班那边要个准数。"},
+    {"role": "assistant", "evidence_id": "E2", "content": "验证完成：测试环境把一批比例从 10 改到 40，两台网关都在一个轮询周期内拿到新值，指标 gray_cache_refresh_total 各自加一，全程没重启；灰度生效延迟从『直到重启』收敛到 60 秒以内。"},
+    {"role": "user", "content": "行，发布说明里写清楚轮询周期。"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "『改灰度必须重启』的旧约定",
+   "started_ts": 1758758400000,
+   "messages": [
+    {"role": "user", "content": "灰度配置改完网关不跟着变，是不是正常现象？"},
+    {"role": "assistant", "content": "早期设计如此：规则缓存随启动加载，发布手册里写着改灰度必须滚动重启，当时量小还能忍。这个约定上周已经作废——量上来后靠重启生效不可持续，正式的刷新机制这个迭代要补上。"}
+   ],
+   "why": "与查询症状完全同向 (改了不生效), 但只是已作废的旧约定, 没有根因与修复, 照它回答只能得到重启"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "控制台单位换算存错",
+   "started_ts": 1759968000000,
+   "messages": [
+    {"role": "user", "content": "上上周也有一次灰度调了不对劲，那次是缓存的问题吗？"},
+    {"role": "assistant", "content": "那次根因在控制台：比例按百分比整数被误存成万分位，50 存成 5000，网关按整数读出来放量就乱了。修的是控制台的单位换算，网关侧缓存行为完全正常，跟这次的不刷新是两回事。"}
+   ],
+   "why": "同为灰度数值不对的症状, 但根因在上游单位换算, 容易把本次问题也归因到别处"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "黑白名单下发",
+   "started_ts": 1760918400000,
+   "messages": [
+    {"role": "user", "content": "现网要拉黑一批伪造签名的设备，名单怎么下发？"},
+    {"role": "assistant", "content": "DeviceAuthHandler 的黑白名单走每日全量拉取加手动触发接口，这批走手动触发即可，几分钟内生效，不用发版。"}
+   ],
+   "why": "同一仓库的无关工作 (鉴权名单下发), 与灰度缓存无关"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["只在 @PostConstruct 里加载一次", "fixedDelay 设 60 秒", "volatile 的 cache 引用"], "why": "根因 (缓存只在启动加载、刷新被注释) 与修复方案 (60 秒轮询、volatile 整体切换) 只在这条消息里"},
+  {"evidence_id": "E2", "key_facts": ["一个轮询周期内", "gray_cache_refresh_total"], "why": "查询问为什么改了不生效, 刷新时效的验证结果与观测指标在这条消息"}
+ ],
+ "expected_evidence": "正确检索必须返回 E1（根因：GrayReleaseStore 的缓存只在 @PostConstruct 加载一次、定时刷新被注释，所以配置改动永不生效；修复：打开 60 秒轮询并用 volatile 的 cache 引用整体切换）和 E2（验证：一个轮询周期内拿到新值、gray_cache_refresh_total 加一、无需重启）。只返回 d1 的『改灰度必须重启』旧约定或 d2 的控制台单位问题都不算答对。",
+ "annotation_rationale": "查询用运维视角问『配置改了为什么不生效』。E1 给出唯一根因与修复，E2 给出生效时效的验证，二者构成完整答案。d1 是同症状但已作废的旧约定（重启生效），词面最像答案；d2 是相似症状（灰度数值不对）但根因在控制台单位换算；d3 是无关的名单下发。金标独有事实（@PostConstruct、60 秒轮询、volatile 切换）未出现在查询与干扰中。"
+}

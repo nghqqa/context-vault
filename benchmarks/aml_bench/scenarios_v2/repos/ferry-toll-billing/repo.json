@@ -1,0 +1,23 @@
+{
+ "repo_id": "ferry-toll-billing",
+ "language": "en",
+ "domain": "Road-toll billing backend: turns plaza crossing events into charges, invoices and settlement files",
+ "stack": [
+  "Python 3.11",
+  "FastAPI",
+  "PostgreSQL 15",
+  "Redis",
+  "Celery"
+ ],
+ "layout": {
+  "billing/engine.py": "fee calculation for a crossing (tariff, discounts, axle class)",
+  "billing/ledger.py": "double-entry postings for every charge",
+  "billing/rounding.py": "money rounding helpers shared by engine and exports",
+  "billing/dunning.py": "retries for charges declined by the payment provider",
+  "billing/reconcile.py": "matches settlement files from the acquirer against postings",
+  "api/invoices.py": "invoice endpoints for the customer portal",
+  "billing/exports.py": "monthly CSV / PDF exports for finance",
+  "migrations/": "SQL migration scripts run by deploy"
+ },
+ "conventions": "Trunk-based development; every change goes through a short PR with at least one review. Unit tests live next to the module under tests/. Money is stored as integer cents; anything touching rounding must add a case to tests/test_rounding.py. Deploys go out behind the 'toll-' service prefix; the team keeps incident notes in chat rather than a wiki."
+}

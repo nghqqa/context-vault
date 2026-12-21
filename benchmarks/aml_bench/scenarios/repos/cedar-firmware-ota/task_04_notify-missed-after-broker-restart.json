@@ -1,0 +1,144 @@
+{
+ "task_slug": "notify-missed-after-broker-restart",
+ "scenario": "cross_session_experience",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["solution_in_later_message", "multi_session_evidence"],
+ "query": "A slice of the fleet never learns about a new release until the next daily poll: the rollout dashboard marks those cohorts notified, yet the units stay on the old version. It clusters after broker restarts and on gateways that flapped their links that day. Why do notified devices miss the notification, and what was the fix we agreed on?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Cohorts marked notified but stuck on 6.0.4",
+   "started_ts": 1770422400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "During Tuesday's 6.1.0 rollout the dashboard flagged three beta cohorts as notified, but a chunk of units sat on 6.0.4 until this morning's daily poll. Common thread: the broker restarted for maintenance mid-window, and the affected gateways had link flaps that afternoon. Where does a device actually learn that a release exists?"
+    },
+    {
+     "role": "assistant",
+     "content": "Two paths: the retained notify publish on the group topic, and the scheduled state poll. I'll check what mqtt_topics publishes on notify and what a reconnecting client actually receives."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '70,96p' ota/delivery/mqtt_topics.cpp\nvoid publish_group_notify(const std::string& group, const ReleaseRef& rel) {\n    MqttMessage m;\n    m.topic = \"fw/notify/\" + group;\n    m.payload = encode_release_ref(rel);\n    m.qos = 1;\n    m.retain = true;   // late subscribers should see the current release\n    broker().publish(m);\n}\n\n$ grep -E \"persistence|autosave\" \"$BROKER_CONF\"\npersistence false\nautosave_interval 0"
+    },
+    {
+     "role": "tool",
+     "content": "$ python3 tools/simulate_device.py --scenario retain_then_restart\npublish notify beta-alpha (retain=1) ............ ok\nsubscriber offline, broker restarted ............ retained store empty\nsubscriber reconnects (clean-session=true) ...... receives nothing\nscheduled poll 04:00 ............................ release visible via poll only"
+    },
+    {
+     "role": "assistant",
+     "content": "Diagnosis: the notify relies on a retained message, but the broker runs with persistence off, so every restart wipes the retained store; devices that reconnect afterwards with clean-session=true get no replay of the missed publish and only learn about the release from the next daily poll. That is why the dashboard still says notified — it counts the single publish, not per-device delivery. Fix direction: make reconnecting devices ask instead of relying on retain, and turn on broker persistence so retained state survives restarts.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So retain was load-bearing and nobody noticed because staging almost never restarts the broker."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Decision and rig proof for the reconnect handshake",
+   "started_ts": 1770768000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Bring the proposal to a decision — ops will not take a broker config change without proof."
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed and verified: devices now publish an empty fw/state/req on their group topic right after connect, and mqtt_topics answers each request with the current release ref for that device (one QoS1 reply, deduplicated per device per rollout); broker persistence is enabled so retained notifies survive restarts. In the rig, killing the broker mid-rollout and reconnecting 40 simulators, every one had the new release ref within two seconds of reconnect — no dependence on the next daily poll.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ python3 tools/simulate_device.py --fleet 40 --scenario broker_kill_midrollout\nbroker killed at t+41s ......... 40/40 disconnected\nbroker back at t+58s ........... 40/40 reconnected, sent fw/state/req\nrelease ref received ........... 40/40 within 2.1s (max)\npoll fallback (04:00) .......... not needed\nverdict: PASS"
+    },
+    {
+     "role": "user",
+     "content": "Ship it with 6.1.1, and the ops runbook gets the broker persistence note."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["runs with persistence off", "clean-session=true get no replay"],
+   "why": "The 'why' half of the answer lives only in this session: the notify leans on a retained message, the broker runs with persistence off so restarts wipe it, and reconnecting clean-session devices get no replay, so they wait for the daily poll."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["fw/state/req", "within two seconds of reconnect"],
+   "why": "The 'agreed fix' half lives only in the later session: a fw/state/req handshake answered per device on connect, broker persistence enabled, verified in the rig with all 40 simulators receiving the release ref within two seconds of reconnect. The two halves never appear together in one session."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "QoS2 and retry timer theory",
+   "started_ts": 1769472000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Working theory for the missed rollouts: notify goes out at QoS1 and congested backhaul links drop it. Should we push notify at QoS2 with a retry timer?"
+    },
+    {
+     "role": "tool",
+     "content": "$ python3 tools/simulate_device.py --mode count_missing --window 2026-01-20..2026-01-26 --qos 1\nnotify published 312, broker-acked 312\nunits updated without polling: 297, missing: 15\nof the 15 missing: 14 had a broker restart in the window, 9 had a link flap"
+    },
+    {
+     "role": "assistant",
+     "content": "The data kills the theory: every notify was broker-acked, and the missing units all overlap a restart or a flap — QoS2 cannot deliver to a subscriber that is not connected. Bumping QoS was abandoned; reconnect-time behavior is the real lever."
+    }
+   ],
+   "why": "Looks like the same missed-notification symptom and proposes a concrete change, but broker-ack counts disprove it; the adopted answer is the reconnect handshake plus persistence, not QoS2."
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "Hourly notify heartbeat",
+   "started_ts": 1766793600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the retained-notify reliability worry: proposal for the January cut — re-publish the group notify every hour from a timer so late subscribers always catch a fresh retained copy."
+    },
+    {
+     "role": "assistant",
+     "content": "Implemented behind a flag for beta groups: hourly republish of the retained notify; cheap, and no device-side changes needed."
+    },
+    {
+     "role": "user",
+     "content": "Two-week update: broker CPU doubled during rolling restarts and units that were disconnected still missed the window — a republish only helps whoever happens to be subscribed at that hour. The hourly heartbeat was reverted; a reconnect-time answer is still missing."
+    }
+   ],
+   "why": "An older stopgap aimed at exactly this worry, keyword-rich around notify, retained and restarts, but it was reverted after failing to cover disconnected devices; the real fix came later."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Weekly rollout CSV for the audit binder",
+   "started_ts": 1771027200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops review wants a weekly CSV of rollout state per group for the audit binder."
+    },
+    {
+     "role": "assistant",
+     "content": "Added a scheduled export from the console: group, release, cohort sizes and pause state, landing in the audit bucket every Monday. No device-facing changes."
+    }
+   ],
+   "why": "Reporting tooling for the ops review; unrelated to notify delivery or reconnect behavior."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return both halves across two sessions: E1 (the notify relies on a retained message but the broker runs with persistence off, so restarts wipe the retained store and clean-session devices get no replay, hence the daily-poll lag) and E2 (the agreed fix: devices send fw/state/req after connect and mqtt_topics replies with the per-device release ref, broker persistence enabled, verified with 40 simulators all receiving the ref within two seconds of reconnect). Returning the disproven QoS2 theory, the reverted hourly heartbeat or the audit CSV does not answer the query.",
+ "annotation_rationale": "The query asks two things and the answers are split: the diagnosis sits at the end of s1 after code and rig output, the decided and verified fix sits in s2, so multi_session_evidence holds. The earlier non-gold report shares rollout and notified vocabulary with the query, giving solution_in_later_message. d1 is the hard distractor (QoS2 theory disproven by broker-ack counts), d2 the stale hourly-heartbeat plan reverted two weeks in, d3 unrelated reporting work. The delta facts (persistence off, clean-session replay gap, fw/state/req, two-second reconnect) never occur in the query or any distractor."
+}

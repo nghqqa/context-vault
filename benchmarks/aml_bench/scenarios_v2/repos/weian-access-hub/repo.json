@@ -1,0 +1,22 @@
+{
+ "repo_id": "weian-access-hub",
+ "language": "zh",
+ "domain": "企业内部的统一身份与权限中台：登录、令牌、策略判定、组织架构同步与审计",
+ "stack": [
+  "Java 17",
+  "Spring Boot",
+  "Redis",
+  "MySQL",
+  "Kafka"
+ ],
+ "layout": {
+  "auth/token.py": "令牌签发与刷新",
+  "auth/policy.py": "权限策略判定与策略缓存",
+  "api/gateway.py": "网关侧的令牌校验",
+  "audit/log.py": "审计日志写入",
+  "admin/role.py": "角色与权限的管理",
+  "sync/org.py": "组织架构同步",
+  "admin/console.py": "管理后台页面"
+ },
+ "conventions": "权限相关改动必须两个人评审并附带回归用例。策略缓存的改动要在预发环境用两个租户的数据验证。排查记录在权限值班频道里，结论通常只有一句话。"
+}

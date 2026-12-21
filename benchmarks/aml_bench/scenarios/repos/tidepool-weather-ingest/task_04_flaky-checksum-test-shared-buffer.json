@@ -1,0 +1,128 @@
+{
+ "task_slug": "flaky-checksum-test-shared-buffer",
+ "scenario": "unit_test_regression",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "tests/test_serial.py::test_decode_frame_rejects_bad_checksum fails on CI maybe one run in five with 'DID NOT RAISE CRCError', then passes on retry and always passes locally. Last week we merged a new truncated-payload test and CI started shuffling test order between runs. How do we pin down what actually flips the checksum test?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Checksum test flakes only under shuffled order",
+   "started_ts": 1796739600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "CI keeps flaking on the decoder suite:\n\nFAILED tests/test_serial.py::test_decode_frame_rejects_bad_checksum - Failed: DID NOT RAISE <class 'CRCError'>\n\nMaybe one run in five; rerunning turns it green and my laptop has never shown it. Two things changed last week: a new truncated-payload test landed in the same file, and CI now shuffles test order between runs. I don't want to just retry until green in the release pipeline — work out what is really flipping that test."
+    },
+    {
+     "role": "assistant",
+     "content": "Order shuffling plus a test that is green in fixed order points at state shared between tests rather than a bad assertion. I'll read the test module, then reproduce with a pinned shuffle seed."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,36p' tests/test_serial.py\n     5 SAMPLE_FRAME = bytearray.fromhex('a55a1027e8015a027f00b4017f00c3018f2d')\n ...\n    16 def test_decode_frame_rejects_bad_checksum():\n    17     frame = SAMPLE_FRAME\n    18     frame[-2] ^= 0xFF            # break the CRC trailer\n    19     with pytest.raises(CRCError):\n    20         decode_frame(frame)\n ...\n    30 def test_decode_frame_truncated_payload():\n    31     frame = SAMPLE_FRAME\n    32     del frame[9:]                # keep only header + partial payload\n    33     frame[3] ^= 0x40             # bogus declared length\n    34     with pytest.raises(ParserError):\n    35         decode_frame(frame)\n\n$ python -m pytest tests/test_serial.py -q\n.......\n7 passed in 0.41s\n\n$ python -m pytest tests/test_serial.py --randomly-seed=1832 -q\n.F.....\nFailed: DID NOT RAISE <class 'CRCError'>\n1 failed, 6 passed in 0.39s"
+    },
+    {
+     "role": "assistant",
+     "content": "Reproduced with a pinned seed, so this is not the runner. Look at lines 17 and 31: both tests bind `frame = SAMPLE_FRAME` — that is an alias, not a copy, so each test mutates the module-level bytearray in place and nothing restores it. In file order the checksum test runs first and stays green; once the shuffle puts the truncated-payload test first, SAMPLE_FRAME is already shortened, so the checksum test flips a wrong offset and decode_frame raises ParserError instead of CRCError — exactly the DID NOT RAISE failure. Fix: make SAMPLE_FRAME immutable bytes and have every test build its own bytearray(SAMPLE_FRAME) copy before corrupting it; the shuffle then varies order, never data.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Seed matrix proof before the release cut",
+   "started_ts": 1796983200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Apply it and prove it with numbers — this flaked five times this month and I need more than vibes before the release cut."
+    },
+    {
+     "role": "tool",
+     "content": "$ for s in 977 1954 2931 3908 4885; do python -m pytest tests/test_serial.py --randomly-seed=$s -q | tail -1; done\n7 passed in 0.38s\n7 passed in 0.40s\n7 passed in 0.37s\n7 passed in 0.41s\n7 passed in 0.39s\n\n$ git stash && python -m pytest tests/test_serial.py --randomly-seed=1832 -q | tail -1; git stash pop\n1 failed, 6 passed in 0.40s\n1 failed, 6 passed in 0.42s\nRestored\n\n$ ci-runner pytest --seed-matrix 200 -- tests/test_serial.py\nmatrix: 200 seeds, 200/200 green, longest 0.9s"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified properly: with the immutable-bytes change, 200 shuffled seeds ran green on the CI matrix runner, and pinned seed 1832 fails on the pre-fix code every single time, so the diagnosis is deterministic rather than luck. tests/test_serial.py also gained a guard asserting SAMPLE_FRAME is bytes, so a future bytearray refactor cannot quietly reintroduce the alias. Runtime unchanged.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["mutates the module-level bytearray", "bytearray(SAMPLE_FRAME)", "immutable bytes"],
+   "why": "查询只给出间歇性失败与两个时间上相关的变更; 这条消息给出根因 (两个测试通过别名原地修改模块级 bytearray 且从不恢复, 乱序时先跑的截断测试污染样本) 与被采纳的修复 (改为不可变 bytes、每个测试自建副本), 出现在固定 seed 复现之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["200 shuffled seeds", "SAMPLE_FRAME is bytes"],
+   "why": "查询问如何定位并确认; 这条消息给出 200 个乱序 seed 全绿与 pinned seed 在旧代码上必现的证明, 以及防止复发的守卫, 与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Aggregate bucket test flakes after midnight UTC",
+   "started_ts": 1795513800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Another flaky one, different file: tests/test_aggregate.py::test_bucket_boundaries fails only on the self-hosted runner, and only for runs that start shortly after midnight UTC. Smells like the runner image got rebuilt."
+    },
+    {
+     "role": "tool",
+     "content": "$ TZ=UTC python -m pytest tests/test_aggregate.py -q\n12 passed in 1.02s\n\n$ TZ=Europe/Oslo python -m pytest tests/test_aggregate.py -q\n.F.......\nFailed: assert '2026-11-23 23:00+00' == '2026-11-24 00:00+00'\n\n$ grep -n 'now()' tests/test_aggregate.py\ntests/test_aggregate.py:37:    frame['observed_ts'] = pd.Timestamp.now()   # runner wall clock, no tz"
+    },
+    {
+     "role": "assistant",
+     "content": "Not the image: the fixture stamps rows with the runner's local wall clock, so the 'current bucket' flips at midnight UTC versus Oslo time. Fix: pin the fixture timestamps to a fixed tz-aware value. Unrelated to the checksum flake — that one reproduces under any timezone."
+    }
+   ],
+   "why": "同为间歇性 CI 失败, 但根因是夹具依赖本地时区, 与共享可变测试缓冲无关; 返回它会误导去查 runner 镜像或时区。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Firmware 3.0 changelog triage",
+   "started_ts": 1792510200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Vendor sent the changelog for station firmware 3.0. Skim it and list anything that needs a ticket on our side."
+    },
+    {
+     "role": "assistant",
+     "content": "Three items matter: a battery-voltage field that changes units, a new wind-sensor id range we must whitelist, and a note that the frame integrity trailer format is unchanged — so no decoder work needed. Filed tickets for the first two only."
+    }
+   ],
+   "why": "固件发布说明的例行梳理, 不涉及任何测试或解码代码改动。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d3",
+   "title": "xfail marker to unblock the release",
+   "started_ts": 1796839500000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "To unblock Friday's release I marked test_decode_frame_rejects_bad_checksum with xfail(strict=False) — pipeline green again. Good enough to keep?"
+    },
+    {
+     "role": "assistant",
+     "content": "No: xfail hides the leak and would also mask a genuine CRC regression later. Marker reverted; we pin the seed and fix the shared state instead, which is already in progress on the branch."
+    }
+   ],
+   "why": "掩盖问题的权宜之计, 已回滚; 会误导成'测试本身不可靠'而非共享状态被污染。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 根因是两个测试用 frame = SAMPLE_FRAME 别名原地修改模块级 bytearray 且从不恢复, 乱序执行时截断测试先跑导致校验和测试遇到被截短的样本、抛出 ParserError 而非 CRCError; 修复是把 SAMPLE_FRAME 改为不可变 bytes 并让每个测试自建 bytearray(SAMPLE_FRAME) 副本; 以及 E2: 200 个乱序 seed 全绿、pinned seed 1832 在旧代码上必现、增加 SAMPLE_FRAME is bytes 守卫。只返回时区相关的聚合测试往事或 xfail 权宜之计都不算答对。",
+ "annotation_rationale": "查询复述了 CI 间歇失败与'新增截断测试 + 乱序执行'两个相关变更, 词面上最强的命中是 s1 的失败输出与 d3 的 xfail 尝试; 真正的根因 E1 出现在固定 seed 复现之后, 且藏在两条会误导的线索 (runner、测试本身) 之后。d1 是相似症状不同根因 (时区夹具), d2 是无关的固件梳理。E1/E2 的关键事实 (模块级 bytearray 原地修改、bytearray(SAMPLE_FRAME)、200 shuffled seeds) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

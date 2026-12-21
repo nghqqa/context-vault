@@ -1,0 +1,122 @@
+{
+ "task_slug": "persisted-manifest-accent-enoent",
+ "scenario": "file_path_encoding",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "The nightly persisted-operation export started failing its round-trip verification for the new French campaign ops: `ENOENT: no such file or directory, open 'build/persisted-ops/Recherch%C3%A9Panier.json'`. The registry entry is `RecherchéPanier` and the file on disk is literally `RecherchéPanier.json`. Only operations with accents or spaces fail; plain ASCII names round-trip fine. Something in src/persisted/store.ts mangles the name on one side of the export/import pair. Where does the mismatch come from, and what's the minimal fix?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Round-trip ENOENT on accented operation names",
+   "started_ts": 1739328000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Nightly export verifier is red since the French campaign operations landed:\n\nENOENT: no such file or directory, open 'build/persisted-ops/Recherch%C3%A9Panier.json'\n\nBut `ls build/persisted-ops` shows RecherchéPanier.json right there. Same for 'Offre Éclair' (space in the name). Plain names like HomeGrid pass. It started right after last week's 'human-readable filenames' change to the export step, and the manifest index also lists the raw unencoded names, so the index and the files agree — only the verifier's open() call seems to disagree. This blocks the campaign launch review, so I'd like the actual mismatch pinned down today."
+    },
+    {
+     "role": "assistant",
+     "content": "I'll compare how the export builds filenames against how the verifier re-opens them, and check the manifest index while I'm at it."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"persisted-ops\\|writeFile\\|readFile\\|encodeURIComponent\\|decodeURIComponent\" src/persisted/store.ts\n38: export const EXPORT_DIR = 'build/persisted-ops';\n61:   const file = path.join(EXPORT_DIR, `${op.name}.json`);            // changed last week: raw name\n87:   const file = path.join(EXPORT_DIR, `${encodeURIComponent(op.name)}.json`);  // verifier import\n88:   const raw = await fs.readFile(file, 'utf8');\n120:   await fs.writeFile(path.join(EXPORT_DIR, 'manifest.json'), JSON.stringify(index));"
+    },
+    {
+     "role": "tool",
+     "content": "$ ls build/persisted-ops | head -6\nHomeGrid.json\nOffre Éclair.json\nRecherchéPanier.json\nmanifest.json\n\n$ head -c 300 build/persisted-ops/manifest.json\n[{\"name\":\"HomeGrid\",\"hash\":\"8f2c41\"},{\"name\":\"Offre Éclair\",\"hash\":\"91aa02\"},{\"name\":\"RecherchéPanier\",\"hash\":\"5d17b9\"}\n(index holds raw, unencoded names)\n\n$ node -e \"const p=require('path');console.log(p.join('build/persisted-ops', encodeURIComponent('RecherchéPanier')+'.json'))\"\nbuild/persisted-ops/Recherch%C3%A9Panier.json"
+    },
+    {
+     "role": "assistant",
+     "content": "Found it — the two sides disagree. Last week's change made the export write raw names (line 61), but the verifier's import still builds its path with encodeURIComponent(op.name) (line 87), a leftover from when the gateway sent percent-encoded names. Encoding is the identity for pure ASCII, which is why only accented and spaced operations fail. Fix: build both paths from one canonical pathFor(op) helper that uses the raw name, and NFC-normalize the name on both sides while we're in there, so a file written on a macOS checkout (which can emit a decomposed é) still matches the NFC name held in the registry.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Léa runs the export locally on her Mac before pushing, by the way — will the normalization bit cover her workflow? Her folder also goes through a backup sync tool that occasionally rewrites filenames, so assume whatever macOS hands to git is what Linux CI ends up receiving."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Cross-platform round-trip checks",
+   "started_ts": 1739587200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Does the fix hold for her macOS-written files and for the Linux CI container?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes. Round-trip tests now cover an accented name, a name with a space, and a fixture written in NFD (decomposed e + combining accent): the helper NFC-normalizes on both write and read, so an NFD-written file is found by the NFC registry name and the reverse. Verified by running export/import round-trips on a macOS checkout and in the Linux CI container — all 214 campaign operations round-trip byte-identical, the manifest index is unchanged, and the verifier's exit code is back to zero for both campaign and legacy operations.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Great, that closes the campaign ticket."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["encodeURIComponent(op.name)", "one canonical pathFor(op) helper", "NFC-normalize the name on both sides"],
+   "why": "根因（导出已改用原名，而校验器导入仍残留 encodeURIComponent 拼路径）与最小修复（单一 pathFor 帮助函数 + 双侧 NFC 归一化）都只在这条消息里给出；delta 事实（pathFor 帮助函数）不出现在查询或任何干扰中。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["NFD-written file", "214 campaign operations"],
+   "why": "查询隐含跨平台是否覆盖，这条消息给出 NFD 夹具的双向匹配验证与 214 条操作全部字节一致的结论，与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "ENOENT for every op in the release pipeline",
+   "started_ts": 1739241600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The release pipeline import fails with ENOENT for every operation, ASCII ones included: `ENOENT: no such file or directory, scandir 'build/persisted-ops'`. PR builds are green."
+    },
+    {
+     "role": "tool",
+     "content": "$ printenv EXPORT_DIR\n(unset in the release job)\n$ node -e \"console.log(process.cwd())\"\n/repo/services/bff\n(dev checkout runs from /repo, release job runs from the service subdirectory)"
+    },
+    {
+     "role": "assistant",
+     "content": "Different cause: EXPORT_DIR is a relative constant and the release job's working directory is the service subdirectory, so the verifier scans a directory that only exists at the repo root. Fix: resolve EXPORT_DIR from a repo-root marker instead of cwd, and fail loudly when the marker is missing so CI can't silently scan an empty directory. Names, accents and encoding are not involved here."
+    }
+   ],
+   "why": "同模块、同 ENOENT 症状，但根因是相对路径遇上了不同的工作目录，影响所有操作名且与编码无关；返回它会误导排查方向。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Expired gift cards need their own code",
+   "started_ts": 1739673600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Support wants expired gift cards to surface as a specific client-facing code instead of a generic upstream failure."
+    },
+    {
+     "role": "assistant",
+     "content": "mapUpstream.ts: the loyalty API's 422 gift_card_expired maps to code GIFT_CARD_EXPIRED with extensions.expiredAt, and it stays out of the retry path. Unit test with a canned 422."
+    },
+    {
+     "role": "user",
+     "content": "Ship it with the next changeset."
+    }
+   ],
+   "why": "错误映射子系统的日常工作，与文件名、导出或编码毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：导出侧上周改为写原始文件名，而校验器导入仍用 encodeURIComponent(op.name) 拼路径（网关曾经发送百分号编码名称时的残留），ASCII 名编码后不变所以只有带重音/空格的操作失败；修复是用 one canonical pathFor(op) helper 以原始名构建双侧路径，并 NFC-normalize the name on both sides 以兼容 macOS 写出的分解字符。以及 E2：NFD-written file 夹具双向可寻、214 campaign operations 在 macOS 与 Linux CI 上全部字节一致。返回 d1 的工作目录问题或 d2 的错误码工作都不算答对。",
+ "annotation_rationale": "查询引用了 ENOENT 原文并指出只有非 ASCII 名失败；词面最强的是开头的报错描述与 d1 的同模块 ENOENT 问题。真正的根因与最小修复（E1）出现在读码与 node 复现之后，其中 pathFor 帮助函数这一 delta 事实只存在于金标。d1 是相似症状不同根因（相对路径 + 工作目录），d2 是无关工作。本任务为 easy，无额外语义陷阱标签；关键事实均未出现在查询与任何干扰中。"
+}

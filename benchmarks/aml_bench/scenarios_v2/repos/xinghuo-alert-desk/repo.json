@@ -1,0 +1,21 @@
+{
+ "repo_id": "xinghuo-alert-desk",
+ "language": "zh",
+ "domain": "面向运维与业务值班团队的告警聚合与工单流转平台",
+ "stack": [
+  "Python 3.10",
+  "Django",
+  "Redis",
+  "Kafka",
+  "PostgreSQL"
+ ],
+ "layout": {
+  "alert/aggregate.py": "把原始告警按规则聚合成事件",
+  "notify/channels.py": "短信、语音呼叫、群机器人群发等通知渠道",
+  "sla/timer.py": "工单响应与解决时限的计时",
+  "roster/schedule.py": "值班表与轮班",
+  "ticket/flow.py": "工单状态机与流转",
+  "report/weekly.py": "周报统计"
+ },
+ "conventions": "主干开发, 每次改动走合并请求并至少一人评审; 单元测试与模块同名放在 tests 目录下。通知渠道的任何改动都要在测试租户回放近一周的告警再上线; 值班相关的改动需要值班组长确认。团队习惯在群里留排查记录, 没有单独的知识库。"
+}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "context-vault"
-version = "0.17.1"
+version = "0.18.0"
 description = "Local-first, vendor-neutral context asset vault for AI coding agents (zero third-party deps)"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -56,6 +56,12 @@ py-modules = [
   "cv_ui",
   "mcp_server",
   "aml_adapter",
+  "aml_protocol",
+  "aml_profile",
+  "cv_retrieval",
+  "cv_evidence",
+  "cv_evidence_service",
+  "cv_governance",
   "antigravity_batch",
 ]
 packages = ["ui"]

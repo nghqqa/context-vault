@@ -1,0 +1,16 @@
+{
+ "repo_id": "quill-pdf-renderer",
+ "language": "en",
+ "domain": "PDF rendering service that turns user uploads into paginated preview images",
+ "stack": ["Python 3.11", "PyMuPDF (fitz)", "Celery", "Redis", "pytest"],
+ "layout": {
+  "renderer/paths.py": "sandbox path resolution and upload name validation",
+  "renderer/worker.py": "Celery tasks that render a job and publish preview pages",
+  "renderer/fonts.py": "font discovery and the in-process font cache",
+  "renderer/sanitize.py": "content sniffing and macro stripping before rendering",
+  "renderer/storage.py": "object storage client for uploads and rendered pages",
+  "tests/test_paths.py": "unit tests for path resolution and the sandbox check",
+  "tests/test_fonts.py": "unit tests for font cache eviction"
+ },
+ "conventions": "All code is typed and formatted with ruff; every bug fix ships with a regression test under tests/. Releases are cut from main with semantic tags (2.4.0, 2.4.1). The team keeps a changelog entry per fix and reviews rendering changes with a 20-page sample corpus before release."
+}

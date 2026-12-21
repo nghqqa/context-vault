@@ -1,0 +1,148 @@
+{
+ "task_slug": "edition-remaining-counter",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Collectors keep phoning to ask how many prints are left in a limited run, and last month two buyers both walked away with 'edition 43 of 50' for the same print. We need a live remaining counter on the print page and a guarantee that concurrent checkouts can never sell the same slot twice. How should we store and decrement the count?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Designing the edition counter",
+   "started_ts": 1734480000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Collectors keep calling to ask how many prints are left in a run, and twice this month the studio promised the same '43 of 50' slot to two different buyers. I want a live remaining counter on the print page, and I never want two parallel checkouts to walk off with the same slot. Where should the count live, and how do we decrement it safely?"
+    },
+    {
+     "role": "assistant",
+     "content": "Let me look at how editions and slots are computed today before proposing a design."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,28p' app/models/print_edition.rb\nclass PrintEdition < ApplicationRecord\n  belongs_to :gallery_image\n  has_many :print_orders\n\n  def sold_count\n    print_orders.where(status: [:paid, :fulfilled]).count\n  end\n\n  def slots_left\n    edition_size - sold_count\n  end\nend\n\n$ grep -rn \"slots_left\" app/models app/jobs | head -4\napp/models/print_edition.rb:15:  def slots_left\napp/models/print_order.rb:22:      edition.slots_left\napp/jobs/print_lab_submission_job.rb:18:      logger.info \"order #{order.number} slots_left=#{edition.slots_left}\""
+    },
+    {
+     "role": "assistant",
+     "content": "Two separate problems in the current code: slots_left runs a COUNT query on every page render, and it is check-then-act — two parallel checkouts can both read one slot left and both create paid orders. Design: add a remaining_count integer column on print_editions, backfilled as edition_size minus live paid orders, and decrement it at order creation inside app/models/print_order.rb with a single conditional UPDATE — remaining_count = remaining_count - 1, guarded by remaining_count > 0 — rolling back and raising SoldOutError when zero rows update, so the second buyer sees sold out instead of a phantom slot. The print page then reads the column directly; no COUNT per render.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "What happens when an order is refunded or voided?"
+    },
+    {
+     "role": "assistant",
+     "content": "A refund adds the slot back with the mirrored single-statement increment capped at edition_size, and a nightly backfill keeps legacy runs consistent."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Oversell proof under concurrency",
+   "started_ts": 1735689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops wants proof before this goes anywhere near the live print page. Show me two buyers can't take the last slot."
+    },
+    {
+     "role": "assistant",
+     "content": "Wrote a concurrency spec: 40 threads create paid orders against an edition of 25, and we assert the exact split."
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rspec spec/models -e \"survives a concurrent checkout rush\"\nRun options include {:full_description=>/survives a concurrent checkout rush/}\n.PrintEdition\n  survives a concurrent checkout rush\n    lets exactly 25 of 40 parallel orders reach :paid, the rest raise SoldOutError\n    leaves remaining_count at 0 and never negative\n\nFinished in 9.2 seconds (files took 1.4 seconds to load)\n1 example, 0 failures"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: 40 concurrent order creations against an edition of 25 — exactly 25 succeed, the other 15 raise SoldOutError, and remaining_count ends at 0, never negative. Re-ran the same rush against the old slots_left build and it oversold twice, which is exactly the incident we are killing. The plaque now renders the stored column with no COUNT query.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Cut it into the January release with the changelog note."
+    },
+    {
+     "role": "assistant",
+     "content": "Changelog entry added under 1.11.0; the concurrency spec runs in CI on every PR from now on."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["remaining_count integer column on print_editions", "remaining_count = remaining_count - 1", "remaining_count > 0", "raising SoldOutError"],
+   "why": "Carries the full adopted design: where the count lives, the atomic conditional decrement and the sold-out behavior; nothing before it proposes a storage decision."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["40 concurrent order creations", "remaining_count ends at 0, never negative"],
+   "why": "The concurrency proof the user asked for before launch; a separate session from the design decision."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "Counter-cache hack oversold in rehearsal",
+   "started_ts": 1732060800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before the proper design work I shipped a quick hack to staging: a counter_cache on print_orders, with the plaque reading size minus the cached sold count, computed right before create. Two staged checkouts in rehearsal both walked away with the same final slot."
+    },
+    {
+     "role": "assistant",
+     "content": "Expected: reading a cached count and then inserting has a race window between the read and the commit, and the cache only updates after the insert lands. Neither the counter_cache nor the pre-create read is atomic, so the hack cannot stop parallel checkouts. Pulled it back out of staging; the real design needs the decrement itself to be atomic."
+    }
+   ],
+   "why": "A failed interim approach with a read-then-write race; it demonstrably oversold in rehearsal and was removed, so returning it as the answer would reintroduce the bug."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Plaque renders '0 of 50' on open editions",
+   "started_ts": 1733270400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The plaque under an open-edition print renders '0 of 50 remaining' — open editions should not show a plaque at all."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"edition_size\" app/models/print_edition.rb\n  def edition_size\n    super || 50\n  end"
+    },
+    {
+     "role": "assistant",
+     "content": "Display bug, not stock accounting: edition_size falls back to 50 for open editions and the plaque helper renders unconditionally. Fixed the helper to skip the plaque when the run is unlimited; sold counts were never wrong here."
+    }
+   ],
+   "why": "Pure formatting on the same model — the fallback default hides unlimited runs; unrelated to slot storage or concurrency safety."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Pricing page copy rewrite",
+   "started_ts": 1737504000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The pricing page reads like an invoice. Rewrite the copy so it sounds like a studio, and fix the alt text while you are in there."
+    },
+    {
+     "role": "assistant",
+     "content": "Rewrote the copy, added alt text for every print photo, no logic touched. Staged and reviewed."
+    }
+   ],
+   "why": "Marketing copy work with no overlap with editions, counters or orders."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1 (add a remaining_count column on print_editions and decrement with a single conditional UPDATE guarded by remaining_count > 0, raising SoldOutError when the row cannot update) and E2 (proof: 40 concurrent order creations against an edition of 25 — exactly 25 succeed, remaining_count ends at 0, never negative). The failed counter_cache hack and the plaque formatting bug must not be returned as the answer.",
+ "annotation_rationale": "The query asks where the count lives and how to decrement safely; only the design and concurrency-proof messages carry that. The interim counter-cache session is a hard negative because it demonstrably oversold and was pulled; the plaque session shares the edition vocabulary but is pure display formatting; the pricing copy rewrite is unrelated same-repo work."
+}

@@ -1,0 +1,132 @@
+{
+ "task_slug": "v2-timestamp-contract",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "The WMS team is rolling out their v2 integration contract and wants job timestamps delivered as text with an explicit UTC marker instead of raw second counts, but our long tail — the packing-station printers, the old picking guns — still parses the numeric seconds from scheduler/api.py. How do we serve the new shape on the same endpoint without breaking those parsers?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Negotiating the v2 timestamp shape",
+   "started_ts": 1768003200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "CU-330, contract review with the WMS team is Thursday. Their new parser rejects our epoch integers outright — they want timestamp text with the zone attached. But flipping the field for everyone is a non-starter: three generations of label printers and the legacy picking-gun firmware parse the numeric seconds today. Same endpoint /tasks/{id}, and they would rather not add a second route. How do we thread this?"
+    },
+    {
+     "role": "assistant",
+     "content": "I'll look at how the task response is serialized today, then propose version negotiation rather than a global flip."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '58,86p' scheduler/api.py\ndef serialize_task(row) -> dict:\n    return {\n        \"id\": row.task_uid,\n        \"state\": row.state.value,\n        \"created_at\": int(row.created_at.timestamp()),\n        \"updated_at\": int(row.updated_at.timestamp()),\n    }\n\n@router.get(\"/tasks/{task_uid}\")\nasync def get_task(task_uid: str, request: Request):\n    row = await persistence.fetch_task(task_uid)\n    if row is None:\n        raise HTTPException(status_code=404, detail=\"unknown task\")\n    return serialize_task(row)\n\n$ curl -s localhost:8080/tasks/T-5123 | head -c 200\n{\"id\": \"T-5123\", \"state\": \"QUEUED\", \"created_at\": 1767980140, \"updated_at\": 1767980140}"
+    },
+    {
+     "role": "assistant",
+     "content": "Design: keep the default payload exactly as it ships and let clients opt in by content negotiation. A request carrying Accept: application/vnd.copper.v2+json gets the v2 serializer, which renders created_at and updated_at as RFC3339 strings in UTC with the Z suffix; both shapes derive from the same timezone-aware datetime, so they can never disagree. Unparsable or missing Accept values fall back to the legacy integers. The legacy fields are documented as deprecated with a sunset of 2026-06-30 and hard removal in 2.0 — no second route, no duplicate columns.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So the printers change nothing at all?"
+    },
+    {
+     "role": "assistant",
+     "content": "Right — they never send the v2 Accept value, so their bytes are identical to today's responses; only v2-aware clients ever see the strings. No firmware touch, no release coordination with the printer vendor."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Contract test evidence for Thursday",
+   "started_ts": 1768262400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "I need something concrete to show the WMS folks on Thursday."
+    },
+    {
+     "role": "assistant",
+     "content": "Verified with the contract tests: a legacy request returns integer seconds byte-identical to the 1.7 fixtures, the v2 Accept value returns RFC3339 with Z, an unknown Accept value falls back to legacy, and a single job round-trips through both shapes with matching instants. The OpenAPI document now lists both representations plus the deprecation notice, and WMS staging polled the v2 shape all afternoon with zero parse failures.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -k contract -q\n....                                                     [100%]\n4 passed in 0.33s\n$ curl -s -H 'Accept: application/vnd.copper.v2+json' localhost:8080/tasks/T-8812 | head -c 160\n{\"id\": \"T-8812\", \"state\": \"RUNNING\", \"created_at\": \"2026-01-12T08:14:03Z\"}\n$ curl -s localhost:8080/tasks/T-8812 | head -c 160\n{\"id\": \"T-8812\", \"state\": \"RUNNING\", \"created_at\": 1768205643}\n$ curl -s -H 'Accept: application/xml' localhost:8080/tasks/T-8812 | head -c 120\n{\"id\": \"T-8812\", \"state\": \"RUNNING\", \"created_at\": 1768205643}"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["application/vnd.copper.v2+json", "sunset of 2026-06-30"],
+   "why": "被采纳的兼容方案只在这条消息里: 默认响应逐字节不变, 通过 Accept: application/vnd.copper.v2+json 协商出 RFC3339/UTC 形态, 旧字段标注 deprecated 并给出 sunset of 2026-06-30, 2.0 移除。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["byte-identical to the 1.7 fixtures", "RFC3339 with Z"],
+   "why": "查询问'如何不破坏旧解析器', 这条消息给出验证证据 (旧请求 byte-identical to the 1.7 fixtures、新请求 RFC3339 with Z、未知 Accept 回落), 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "October demo flip behind an env flag",
+   "started_ts": 1759468800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Supplier demo next week — I flipped serialize_task to ISO-style text with the zone for everyone behind SCHED_ISO_TS=1. Looks great in the demo. Any concerns before I leave it on?"
+    },
+    {
+     "role": "assistant",
+     "content": "Two already, both from staging: a Hanover label printer crashed its agent parsing ints (it received text), and legacy picking guns rendered blank ETAs within an hour. Reverted the flag the same day; lesson recorded in the integration notes: serving shape must be opt-in per client, never a global flip for this endpoint."
+    }
+   ],
+   "why": "看似能解决问题的失败尝试: 全局翻转序列化格式导致打印枪与打印机崩溃并已回滚; 返回它会误导成全局切换而非 Accept 协商。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Ops wall showing 1970 creation dates",
+   "started_ts": 1760092800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops wall shows every job created around 1970-01-15 since this morning. Did the scheduler start sending garbage?"
+    },
+    {
+     "role": "assistant",
+     "content": "Consumer bug, not ours: the wall board divided our epoch integers by 1000 twice — it assumed milliseconds. Server responses never changed; fixed the board's parser and added an assertion that creation times fall in a sane range before rendering."
+    }
+   ],
+   "why": "同一个 api.py 附近的另一类问题 (看板消费方按毫秒误解整数), 服务端响应从未改变, 与提供新时间格式无关。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Cursor pagination for the audit endpoint",
+   "started_ts": 1760438400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The /audit endpoint chokes when finance pulls a month of entries — everything arrives at once and the browser tab dies."
+    },
+    {
+     "role": "assistant",
+     "content": "Added cursor pagination to /audit: opaque cursor ids, 500-entry pages, Link headers for next/prev. The /tasks endpoint and the dispatch path are untouched. Finance confirmed the month-long pull now loads page by page without the tab dying."
+    }
+   ],
+   "why": "同仓库的另一项工作 (审计端点分页), 与时间字段格式或客户端兼容性无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 默认响应保持逐字节不变, 客户端通过 Accept: application/vnd.copper.v2+json 协商得到 RFC3339 UTC 字符串 (Z 后缀), 两种形态派生自同一个 timezone-aware datetime, 旧字段 deprecated 且 sunset of 2026-06-30、2.0 移除; 以及 E2: 契约测试验证旧请求 byte-identical to the 1.7 fixtures、v2 请求 RFC3339 with Z、未知 Accept 回落旧格式。只返回 d1 的全局翻转失败尝试或 d2 的看板毫秒误读都不算答对。",
+ "annotation_rationale": "查询用业务语言描述 v2 合同要文本时间戳而长尾设备解析整数, 词面最强的是 s1 开头的用户诉求与 d1 的全局翻转尝试; 真正的方案 E1 (Accept 协商 + 退役日期) 出现在读码之后, 查询未出现 media type 或 RFC3339 等实现词。d1 是已回滚的失败方案, d2 是同端点附近另一类消费方问题, d3 是无关的分页工作。金标独有关键事实 (application/vnd.copper.v2+json、sunset of 2026-06-30、byte-identical to the 1.7 fixtures) 不在查询与任何干扰中, 可唯一区分金标。"
+}

@@ -9,7 +9,7 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
 ## 1. 3-Minute Quick Start
 
 ### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.6 MiB)
-1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.17.1/ContextVault.exe) from [GitHub Releases (v0.17.1)](https://github.com/nghqqa/context-vault/releases/tag/v0.17.1) and optionally verify via `SHA256SUMS.txt`:
+1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe) from [GitHub Releases (v0.18.0)](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0) and optionally verify via `SHA256SUMS.txt`:
    ```powershell
    certutil -hashfile ContextVault.exe SHA256
    ```
@@ -100,7 +100,17 @@ cv mcp status                            # inspect detected binaries vs uninstal
 cv mcp install --all                     # register MCP in detected apps (or --clients claude,dsh)
 cv mcp uninstall --client cursor         # remove context-vault safely (supports --clients a,b; writes .bak-cv backup)
 ```
-MCP tools exposed (`cv-mcp` / `ContextVault.exe --mcp`, 8 tools): `vault_remember`, `vault_memorize` (write back with `pinned`/`supersedes`), `vault_handoff` (budgeted 5-slot brief + active memories), `vault_context`, `vault_search` (supporting `project`/`agent`/`since` scoped filtering, `no_decay`, & `budget_tokens` trimming), `vault_recent`, `vault_snapshot`, `vault_stats`.
+MCP tools exposed (`cv-mcp` / `ContextVault.exe --mcp`, 9 tools): `vault_evidence` (multi-message sourced engineering evidence for debugging/root-cause/fix lookup; refuses silent fallback on 401 auth errors), `vault_remember`, `vault_memorize` (write back with `pinned`/`supersedes`), `vault_handoff` (`id` for 5-slot single-snapshot brief, or `query` for task-scoped cross-session handoff; mutually exclusive), `vault_context`, `vault_search` (supporting `project`/`agent`/`since` scoped filtering, `no_decay`, & `budget_tokens` trimming), `vault_recent`, `vault_snapshot`, `vault_stats`.
+
+CLI equivalents (no resident server required):
+```bash
+cv evidence "SQLite database is locked" --project context-vault --limit 8 --budget-tokens 2048
+cv evidence "webhook idempotency" --agent claude --since 30d --format markdown --output evidence.md
+cv evidence "path escaping" --format json --redact
+cv handoff --query "continue webhook idempotency refactor" --project phoenix --budget-tokens 4000
+cv handoff --id cv_xxxx --budget-tokens 4000   # single-snapshot 5-slot brief (mutually exclusive with --query)
+```
+`--output` refuses to overwrite existing files silently unless `--force` is passed.
 
 ### Local Multi-Client Token Ledger, Quota ETA & Export
 ```bash
@@ -110,13 +120,16 @@ cv ledger export --format csv --window 30d --out ledger.csv  # export CSV / Mark
 cv ledger limit --list               # optional custom quota caps in vault/accounts.json
 ```
 
-### Unified AML Add/Search Adapter & Docker
-`cv serve` natively mounts `/aml/add` and `/aml/search` (tenant-isolated via `user_id`, idempotent via `request_id` / `Idempotency-Key` with `409 Conflict` detection). Standalone server:
+### AML Add/Search Contract & Docker
+Context Vault implements the AML **synchronous Add / Search contract** ([official API guide](https://agentmemoryleaderboard.ai/api-guide), verified 2026-12-20; rules baseline: Cycle 2 — re-check once Cycle 3 rules are published). One protocol implementation (`tools/aml_protocol.py`) serves every entry point: `request_id` / `messages` / `user_id` / `session_id` are required on Add (`200 {"success": true, ...}` with all three IDs echoed byte for byte only after the write is searchable); same `request_id` + same payload replays idempotently across restarts while a different payload returns `409`; Search returns `{"data": [{"id", "content", "score", "created_at"}]}` ranked by relevance within `top_k` (empty -> `{"data": []}`). By default, Search uses the **message-level evidence path** (`strategy="evidence"`): full matched messages with turn-local neighbor assembly, line-boundary truncation keeping log tails, and token budgets (unofficial optional request fields: `strategy` in `evidence` / `message` / `legacy`, `budget_tokens`; unofficial `metadata` on items). `user_id` is the only retrieval boundary (per-tenant vault / index / memory; missing -> `422`, so AML traffic never touches your personal vault). Auth accepts `Token` / `Bearer` / `X-Api-Key`; `GET /health` is public. See [docs/aml/evidence-engine.md](aml/evidence-engine.md) and [competition/aml/README.md](../competition/aml/README.md).
 ```bash
-cv-aml --serve --port 8792 --vault ./vault
-# or container: docker build -f Dockerfile.aml -t context-vault-aml .
+cv-aml --serve --vault ./aml-vault --port 8792          # token from CV_AML_TOKEN or --token
+python competition/aml/deployment/smoke_check.py --url http://127.0.0.1:8792   # official-style pre-submit check
+# container (0.0.0.0:8000; isolated volume, never mount your personal vault/)
+docker build -f Dockerfile.aml -t context-vault-aml .
+docker run -p 8000:8000 -e CV_AML_TOKEN="$CV_AML_TOKEN" -v aml-vault:/data/aml context-vault-aml
 ```
-
+`cv serve` mounts the same contract at `/aml/add` and `/aml/search` for local verification only (console token, loopback-guarded).
 ### Optional Local Semantic Layer (Ollama / Local LLM)
 Off by default (zero outbound traffic unless explicitly configured):
 ```bash
@@ -147,10 +160,17 @@ cv doctor                            # inspect Python, local agent dirs, DSH Zst
 
 | Variable | Purpose |
 |---|---|
-| `CV_VAULT` | Default vault directory path |
+| `CV_VAULT_SVC` | Explicitly override resident console URL (defaults to `vault/serve.json`; CLI selects vault with `--vault <dir>`) |
 | `CV_SERVE_TOKEN` | Enable auth token for `cv serve` & Web Console |
 | `CV_REDACT_SECRETS=1` | Automatically redact API keys / tokens / PEM blocks on export |
-| `CV_EMBEDDINGS_URL` / `CV_EMBEDDINGS_MODEL` | Optional OpenAI-compatible embeddings endpoint for hybrid reranking |
+| `CV_EMBEDDINGS_URL` / `CV_EMBEDDINGS_MODEL` | Optional OpenAI-compatible embeddings endpoint for hybrid reranking (AML Search only uses it with `strategy=legacy`; default `evidence` is pure lexical) |
+| `CV_AML_TOKEN` | Auth token for standalone `cv-aml` (`Authorization: Token`/`Bearer` or `X-Api-Key`) |
+| `CV_AML_MAX_BODY_MB` | AML request body limit in MiB (default `64`, range `1–1024`, returns `413`) |
+| `CV_AML_MAX_TENANTS` | LRU cache limit for tenant adapters (default `64`) |
+| `CV_AML_LOG_LEVEL` | AML service log level (default `INFO`; hashes tenant IDs only) |
+| `CV_AML_WORKDIR` | Working directory for profile-declared isolated AML vaults |
+| `CV_AML_STRATEGY` | Default AML Search strategy: `evidence` (default), `message`, or `legacy` |
+| `CV_AML_EVIDENCE_<PARAM>` | Evidence engine overrides (e.g. `TOTAL_BUDGET=2048`, `ITEM_BUDGET`, `CONTEXT_BUDGET`, `MEMORY`, `GOVERN`, `ABSTAIN`, `INDEX_TEXT`) |
 | `CV_LLM_URL` / `CV_LLM_MODEL` | Optional OpenAI-compatible LLM endpoint for memory refinement & titles |
 | `CV_PLAN_TOKEN` | Optional Coding Plan token for live remote quota bars |
 | `CV_DECAY_FLOOR` | Optional floor for search decay (`0.65` default; identifiers auto-lift to `0.80`) |

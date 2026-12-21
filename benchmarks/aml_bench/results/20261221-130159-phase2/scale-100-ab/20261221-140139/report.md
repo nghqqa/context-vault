@@ -1,0 +1,127 @@
+# AML 代理评测报告 — 2026-12-21T06:01:39Z (套件: scale, 100 条历史会话)
+
+> **定位**: 自建代理评测, 不是官方 CAMBench, 不等价于任何 AML 官方成绩。 指标口径是「金标证据的关键事实是否出现在返回内容中」, 衡量记忆系统返回证据的能力, 不是端到端任务解决率。
+
+## 运行信息
+
+- Git commit: `79c363c13932f61b4c1e8efb8a5798241fb2b579` (工作树有未提交改动); Context Vault `0.16.5`; Python 3.9.25; Windows-10-10.0.26100-SP0
+- 语料: `aml-proxy-scale/1` seed=20261221, 分块 `official`,  — 仓库 / — 任务 / {'10': {'units': 8, 'sessions': 10, 'requests_per_unit_mean': 10.0, 'words_per_unit_mean': 2391.9, 'messages_per_unit_mean': 37.5, 'families': ['lexical_gap', 'same_error_different_module', 'long_failure_chain', 'diff_only', 'complementary_multi_evidence', 'three_session_conclusion', 'sibling_bugs_same_repo', 'fix_buried_in_tool_output']}, '50': {'units': 8, 'sessions': 50, 'requests_per_unit_mean': 50.0, 'words_per_unit_mean': 10715.5, 'messages_per_unit_mean': 184.4, 'families': ['lexical_gap', 'same_error_different_module', 'long_failure_chain', 'diff_only', 'complementary_multi_evidence', 'three_session_conclusion', 'sibling_bugs_same_repo', 'fix_buried_in_tool_output']}, '100': {'units': 8, 'sessions': 100, 'requests_per_unit_mean': 100.0, 'words_per_unit_mean': 21581.8, 'messages_per_unit_mean': 370.5, 'families': ['lexical_gap', 'same_error_different_module', 'long_failure_chain', 'diff_only', 'complementary_multi_evidence', 'three_session_conclusion', 'sibling_bugs_same_repo', 'fix_buried_in_tool_output']}, '500': {'units': 8, 'sessions': 500, 'requests_per_unit_mean': 500.0, 'words_per_unit_mean': 103833.1, 'messages_per_unit_mean': 1849.2, 'families': ['lexical_gap', 'same_error_different_module', 'long_failure_chain', 'diff_only', 'complementary_multi_evidence', 'three_session_conclusion', 'sibling_bugs_same_repo', 'fix_buried_in_tool_output']}} 单元 ; 本次评估 8 单元, top_k=100; 有金标单元平均 2.125 个证据组
+- 峰值常驻内存: 67.9 MiB
+
+## 检索方案
+
+- **cv-ev-budget@2048** — B4 消息级 + 预算约束证据组装 (单条 1024 / 相邻 512; 总预算见 @N; 记忆关闭) [budget_tokens=2048]
+- **cv-ev-budget-mem@2048** — B4 + 规则记忆投票 (memory=boost) [budget_tokens=2048]
+- **cv-ev-gov-only@2048** — B4 + 错误证据治理 (只调排序, 不弃答; 记忆关闭) [budget_tokens=2048]
+
+## 方案对比 (主指标, 全部评估单元)
+
+| 方案 | 有金标单元 | R@1 | R@5 | R@10 | R@20 | R@100 | MRR@10 | nDCG@10 | P@5 | FactRec@100 | 完整证据率 | MsgRec@100 | SessRec@100 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| cv-ev-budget@2048 | 8 | 60.4 | 89.6 | 89.6 | 89.6 | 89.6 | 87.5 | 69.8 | 27.5 | 89.6 | 75.0 | 89.6 | 100.0 |
+| cv-ev-budget-mem@2048 | 8 | 47.9 | 83.3 | 89.6 | 89.6 | 89.6 | 81.2 | 69.6 | 27.5 | 89.6 | 75.0 | 89.6 | 100.0 |
+| cv-ev-gov-only@2048 | 8 | 64.6 | 89.6 | 89.6 | 89.6 | 89.6 | 93.8 | 71.9 | 27.5 | 89.6 | 75.0 | 89.6 | 100.0 |
+
+### Token 效率 (全部评估单元; 聚合比值, 分母 = 有金标单元的返回 token 总量)
+
+| 方案 | 返回 token/次 | 返回条数/次 | 带事实证据条数/次 | 合并条目数/次 | 有效证据/千 token | 送达事实/千 token | 无金标误返回率 |
+|---|---|---|---|---|---|---|---|
+| cv-ev-budget@2048 | 1654.375 | 4.250 | 1.375 | 4.000 | 0.831 | 2.569 | — |
+| cv-ev-budget-mem@2048 | 1682.875 | 5.000 | 1.500 | 4.625 | 0.891 | 2.525 | — |
+| cv-ev-gov-only@2048 | 1695.375 | 4.250 | 1.375 | 4.000 | 0.811 | 2.507 | — |
+
+> 数值为百分比。R@k = Recall@k (证据组全部关键事实都被送达); MsgRec / SessRec 为更宽松的 L2 / L1 口径, 只作诊断。绝大多数任务含 2 个证据组, 因此 R@1 的上限只有 50% —— 排序质量请看 R@5 / R@10 与 MRR@10。
+
+## Relevant vs Noisy
+
+| 方案 | Rel R@1 | Rel R@10 | Rel R@100 | Rel FactRec@100 | Noisy R@1 | Noisy R@10 | Noisy R@100 | Noisy FactRec@100 | 鲁棒性比值* | 完全解决→跌落† |
+|---|---|---|---|---|---|---|---|---|---|---|
+| cv-ev-budget@2048 | — | — | — | — | — | — | — | — | — | — |
+| cv-ev-budget-mem@2048 | — | — | — | — | — | — | — | — | — | — |
+| cv-ev-gov-only@2048 | — | — | — | — | — | — | — | — | — | — |
+
+* 鲁棒性比值 = 同任务 Noisy / Relevant 的 FactRec@100 (上限 1) 的均值; † Relevant 下 R@10 = 100% 的配对里, Noisy 下跌到 100% 以下的比例。
+
+## 分场景 (cv-ev-budget@2048, 全部评估单元)
+
+| 场景 | 单元 | R@10 | R@100 | FactRec@100 | 误导进前5 | 空返回 |
+|---|---|---|---|---|---|---|
+| bug_fix | 5 | 90.0 | 90.0 | 90.0 | — | — |
+| cross_session_experience | 1 | 100.0 | 100.0 | 100.0 | — | — |
+| feature_impl | 1 | 66.7 | 66.7 | 66.7 | — | — |
+| unit_test_regression | 1 | 100.0 | 100.0 | 100.0 | — | — |
+
+## 按困难标签 (R@100 / MRR@10 / 有金标单元)
+
+| 方案 |
+|---|
+| cv-ev-budget@2048 |
+| cv-ev-budget-mem@2048 |
+| cv-ev-gov-only@2048 |
+
+## 语言 / 难度
+
+| 方案 | 维度 | 取值 | 单元 | R@10 | FactRec@100 |
+|---|---|---|---|---|---|
+| cv-ev-budget@2048 | language | en | 8 | 89.6 | 89.6 |
+| cv-ev-budget@2048 | difficulty | hard | 8 | 89.6 | 89.6 |
+| cv-ev-budget-mem@2048 | language | en | 8 | 89.6 | 89.6 |
+| cv-ev-budget-mem@2048 | difficulty | hard | 8 | 89.6 | 89.6 |
+| cv-ev-gov-only@2048 | language | en | 8 | 89.6 | 89.6 |
+| cv-ev-gov-only@2048 | difficulty | hard | 8 | 89.6 | 89.6 |
+## 工程记忆能力
+
+| 方案 | 多证据单元 | 多证据 R@10 | 多证据 FactRec@100 | 噪声鲁棒性 | 过期证据 前5% / 压过有效证据% | 已证伪方案 前5% / 压过有效证据% | 无金标: 空返回% | 无金标: 误导进前5% | 无金标: 返回 token |
+|---|---|---|---|---|---|---|---|---|---|
+| cv-ev-budget@2048 | 6 | 86.1 | 86.1 | — | — / — | — / — | — | — | — |
+| cv-ev-budget-mem@2048 | 6 | 86.1 | 86.1 | — | — / — | — / — | — | — | — |
+| cv-ev-gov-only@2048 | 6 | 86.1 | 86.1 | — | — / — | — / — | — | — | — |
+
+> 「压过有效证据」= 该类干扰条目的位次早于第一条带关键事实的金标条目; 只在两者都出现的单元上统计。无金标列为 `no_relevant_history` 任务 (未评估时为 —)。
+
+## 工程性能
+
+| 方案 | Add p50 ms | Add p95 ms | Add p99 ms | Add/s | Search p50 ms | Search p95 ms | Search p99 ms | 建索引 ms/单元 | 磁盘 KiB/单元 | 返回 token/次 | 返回条数/次 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| cv-ev-budget@2048 | 23.974 | 32.059 | 45.960 | 39.4 | 7.015 | 9.424 | 9.424 | 2536.4 | 1001.2 | 1654.375 | 4.250 |
+| cv-ev-budget-mem@2048 | 23.906 | 32.728 | 106.255 | 36.7 | 8.827 | 12.785 | 12.785 | 2722.0 | 1001.2 | 1682.875 | 5.000 |
+| cv-ev-gov-only@2048 | 25.104 | 32.778 | 98.154 | 37.6 | 34.032 | 37.121 | 37.121 | 2658.7 | 1001.2 | 1695.375 | 4.250 |
+
+cv-ev-budget@2048 服务重启后重新打开租户 (加载索引 + 记忆表): p50 18.1 ms, p95 22.7 ms; 热 / 冷结果 ID 序列一致率 100.0%。
+
+cv-ev-budget-mem@2048 服务重启后重新打开租户 (加载索引 + 记忆表): p50 12.6 ms, p95 16.9 ms; 热 / 冷结果 ID 序列一致率 100.0%。
+
+cv-ev-gov-only@2048 服务重启后重新打开租户 (加载索引 + 记忆表): p50 14.0 ms, p95 19.7 ms; 热 / 冷结果 ID 序列一致率 100.0%。
+
+## 诊断实验
+
+本次运行未包含诊断实验 (`--diagnostics`)。
+
+## 代表性失败案例 (cv-ev-budget@2048)
+
+| 场景 | 条件 | 噪声 | 失败类型 | R@10 | FactRec@100 |
+|---|---|---|---|---|---|
+| bug_fix | scale | 0 | partially_delivered | 50.0 | 50.0 |
+| feature_impl | scale | 0 | partially_delivered | 66.7 | 66.7 |
+
+### `duplicate-charge-follow-up` — bug_fix / scale / L0 — partially_delivered
+
+- 查询: Finance flagged that a handful of fleet customers got billed twice for one trip through a plaza in early March. What ended up being done about it afterwards, and how do we know it actually holds?
+- 指标: R@10 50.0, R@100 50.0, FactRec@100 50.0, MsgRec@100 50.0
+- 未送达的关键事实: `replayed 1.2M crossings through the shadow ledger`; `from 214 to 0`; `reversing entry`
+  - top1 [snapshot]: [user] Finance flagged that a handful of fleet customers got billed twice for one trip through a plaza in early March. Can you find where that comes from?  [assistant] Lo
+  - top2 [snapshot]: [user] Finance says the monthly CSV and the invoice total differ by one cent for some customers. Is that the same doubling problem as before?  [assistant] No. The CSV pat
+
+### `partition-naming-rule` — feature_impl / scale / L0 — partially_delivered
+
+- 查询: What is the rule for naming output partitions now that the date suffix is gone? Why was it dropped, and was every downstream reader updated?
+- 指标: R@10 66.7, R@100 66.7, FactRec@100 66.7, MsgRec@100 66.7
+- 未送达的关键事实: `the training loader, the monitoring job and the notebook templates were updated`; `the feature registry maps a date to the snapshot id`
+  - top1 [snapshot]: [user] Output partitions are named like features_2025_01_14. Can we drop the date?  [assistant] Decision: partitions are named by feature set and snapshot id only, for ex
+  - top2 [snapshot]: [user] Why drop the date from the partition name? It was convenient.  [assistant] The date in the name made two runs for the same day indistinguishable, so a late rerun o
+  - top3 [snapshot]: [user] The date column inside the parquet files is a string in some outputs. Is that the naming change?  [assistant] No, that is a serializer setting: some jobs wrote the
+
+
+## 未运行 / 限制
+
+- D / E 的 HTTP 往返发生在同一进程内的服务线程与客户端之间 (回环), 延迟含 GIL 共享, 不代表独立进程部署的绝对延迟。

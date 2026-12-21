@@ -1,0 +1,148 @@
+{
+ "task_slug": "concurrent-backup-manifest-lock",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Our 02:00 cron backup collided with a manual run on the same profile: the log filled with SQLite Error: database is locked for two minutes, then both runs reported success, and now drift verify flags a chunk-count mismatch on vault-nightly-20250414. Where is the guard against two backups writing the same manifest, and what makes it actually race-safe?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Cron and manual run collided at 02:00",
+   "started_ts": 1744588800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "At 02:00 the nightly cron started while I was running a manual drift backup on the same profile. The log filled with 'SQLite Error: database is locked' for about two minutes, then BOTH runs reported success. This morning verify flags a chunk-count mismatch on vault-nightly-20250414 — the snapshot row says 412 objects, the chunk table has 389 distinct rows. What went wrong, and how do we make sure two backups can never interleave like this again?"
+    },
+    {
+     "role": "tool",
+     "content": "$ drift verify --snapshot vault-nightly-20250414\nsnapshot row:         412 objects\nchunk rows distinct:  389\nchunks missing a matching strong-hash row: 23\nresult: MISMATCH\n\n$ grep -c 'database is locked' /var/log/drift/backup-20250414.log\n137"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '58,84p' src/resume.rs\npub fn acquire_lease(&self, profile: &str, owner: &str) -> Result<Lease> {\n    let active: Option<i64> = self.conn\n        .query_row(\n            \"SELECT id FROM leases WHERE profile = ?1 AND expires_at > strftime('%s','now')\",\n            [profile], |r| r.get(0),\n        ).ok();\n    if active.is_some() {\n        return Err(anyhow!(\"profile {} already has an active run\", profile));\n    }\n    self.conn.execute(\n        \"INSERT INTO leases (profile, owner, expires_at) VALUES (?1, ?2, strftime('%s','now') + 3600)\",\n        params![profile, owner],\n    )?;\n    Ok(Lease { profile: profile.into(), owner: owner.into() })\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 ~/.local/share/drift/manifest.db 'SELECT id, profile, owner, expires_at FROM leases;'\n2|vault-nightly|cron@build01|1744633200\n3|vault-nightly|tty-ptmx|1744633187\n$ sqlite3 ~/.local/share/drift/manifest.db '.schema leases'\nCREATE TABLE leases (id INTEGER PRIMARY KEY, profile TEXT NOT NULL, owner TEXT NOT NULL, expires_at INTEGER NOT NULL);"
+    },
+    {
+     "role": "assistant",
+     "content": "Two defects, one root incident. (1) acquire_lease is a check-then-insert race: both processes executed the SELECT before either INSERTed, and the leases table has no UNIQUE(profile) constraint, so two owners both 'acquired' vault-nightly and appended parts into one snapshot — that is the 412/389 mismatch, while the missing busy_timeout turned ordinary writer contention into two minutes of hard 'database is locked' failures. (2) Nothing sets PRAGMA busy_timeout=5000 at open. Fix: give the lease row a UNIQUE(profile) constraint and acquire it with BEGIN IMMEDIATE so check-and-insert is one atomic transaction — the loser gets a constraint error and exits with 'another run owns this profile' instead of corrupting the snapshot; set busy_timeout at connection open; and route every manifest write through BEGIN IMMEDIATE transactions rather than deferred ones so writers queue instead of failing.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So the mismatch and the lock spam share one trigger?"
+    },
+    {
+     "role": "assistant",
+     "content": "One trigger, two layers: the race let both runs write the same snapshot, and the missing busy_timeout converted routine contention into hard failures. The corrupted snapshot needs a rebuild from the source tree — the lease fix prevents a repeat, it does not repair vault-nightly-20250414."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Contention regression proof",
+   "started_ts": 1744761600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "CI needs proof before this merges — how do we show the guard holds?"
+    },
+    {
+     "role": "tool",
+     "content": "$ cargo test --test integration_backup lease -- --nocapture\nrunning 2 tests\ntest lease::second_runner_rejected ... ok\ntest lease::no_duplicate_leases_under_contention ... ok\n\ntest result: ok. 2 passed; 0 failed; 41 passed in other suites"
+    },
+    {
+     "role": "assistant",
+     "content": "The new tests start two backup processes against one manifest at the same instant and assert the second exits with 'another run owns this profile' and writes nothing; a 200-iteration contention loop over paired runners produced zero duplicate lease rows on the BEGIN IMMEDIATE path, and busy_timeout is asserted at open time. Verified — interleaved writes from two owners are structurally impossible now, and the corrupted snapshot gets a rebuild script separately.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good, that satisfies the postmortem."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["UNIQUE(profile) constraint", "BEGIN IMMEDIATE", "busy_timeout=5000"],
+   "why": "根因（acquire_lease 是 check-then-insert 竞态且 leases 表无唯一约束、未设 busy_timeout）与被采纳修复（UNIQUE(profile) 约束 + BEGIN IMMEDIATE 原子获取租约 + 打开连接时设 busy_timeout=5000）只在这条消息。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["two backup processes against one manifest", "200-iteration contention loop"],
+   "why": "查询问 guard 如何做到 race-safe，这条消息给出并发回归证据（两进程同启、200 轮争用零重复租约），与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Locked catalog during home-dir rsync",
+   "started_ts": 1744416000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The restore workstation complains the catalog is locked, but only while the nightly home-dir rsync mirrors ~/.local/share/drift. Coincidence?"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 ~/.local/share/drift/manifest.db 'PRAGMA journal_mode;'\nwal\n$ ls -la ~/.local/share/drift/ | head -5\nmanifest.db\nmanifest.db-wal\nmanifest.db-shm\n$ grep -n 'drift' /etc/rsyncd.conf\n[vault-home] path = /home/ngh/.local/share/drift"
+    },
+    {
+     "role": "assistant",
+     "content": "Not our locking at all: rsync copies the live WAL file mid-write, and the mirrored copy then refuses readers on the workstation. Exclude the drift data dir from the mirror or snapshot it with sqlite3 .backup first. The in-process locking path is untouched — no lease changes needed."
+    }
+   ],
+   "why": "同样是 catalog 被锁的表象，但根因是外部 rsync 拷走活动 WAL 文件，与运行租约竞态无关。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "External lockfile guard attempt",
+   "started_ts": 1744675200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before your fix lands I tried a filesystem guard: create .drift/run.lock with create_new(true) and remove it on exit. Two runs still overlapped on the NAS mount, and after a crashed run every later run refuses to start."
+    },
+    {
+     "role": "tool",
+     "content": "$ ls -la /mnt/nas-vault/.drift/run.lock\n-rw-r--r-- 1 ngh ngh 0 Apr 15 0102 run.lock\n$ drift backup /srv/vault --profile vault-nightly\nError: profile already locked by stale run.lock (no owner recorded)\n$ git log --oneline -1\nf17c2e9 revert: lockfile guard"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed dead end: on that NAS mount O_EXCL creation is not reliably atomic, so two clients can both 'win', and a crashed run leaves the file behind with no owner recorded — exactly your refusal to start. Reverted; ownership must live inside the catalog transaction, not on the filesystem."
+    }
+   ],
+   "why": "被否决并回滚的替代方案（文件锁），有陈锁与 NAS 原子性问题；返回它会推荐已废弃设计而非租约修复。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "UTC names for snapshot keys",
+   "started_ts": 1744848000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Snapshot keys use wall-clock local time, so build01 (UTC) and laptops (CET) disagree about ordering."
+    },
+    {
+     "role": "assistant",
+     "content": "Name new snapshots with UTC in the key (vault-20250417T0200Z) and keep display conversion at the UI layer; ordering already uses the manifest timestamp column, not the string, so old keys stay fine. No migration of existing names."
+    }
+   ],
+   "why": "命名与时区的外观性改动，与并发、租约或锁完全无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（resume.rs 的 acquire_lease 是 check-then-insert 竞态且 leases 表无 UNIQUE(profile) constraint，修复用 BEGIN IMMEDIATE 原子获取租约、失败方以 'another run owns this profile' 退出，并在打开连接时设置 busy_timeout=5000）与 E2（two backup processes against one manifest 的回归测试与 200-iteration contention loop 零重复租约）。只返回报错日志或 d2 的文件锁尝试不算答对。",
+ "annotation_rationale": "查询引用 'database is locked' 与 verify 计数不一致，词面最强的是 s1 报错本身与 d1（同为 catalog 锁定表象但根因是 rsync 拷 WAL）；E1 在三段工具输出之后才给出根因与修复。d2 是已回滚的文件锁方案（失败尝试），d3 是无关的命名改动。delta 事实（UNIQUE(profile)、BEGIN IMMEDIATE、busy_timeout=5000、200 轮争用）未出现在查询与任何干扰中。"
+}

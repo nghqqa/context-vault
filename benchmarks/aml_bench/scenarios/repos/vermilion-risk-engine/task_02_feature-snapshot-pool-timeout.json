@@ -1,0 +1,132 @@
+{
+ "task_slug": "feature-snapshot-pool-timeout",
+ "scenario": "similar_error_different_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "大促预演压测把 decision 打垮了一半: p99 快 3 秒, 超时率 40%, 日志里全是 redis: connection pool timeout。奇怪的是 Redis 本身 CPU 才两成, 慢日志也没几条。上次遇到这个报错是把连接池调大解决的, 这次调到 800 还是超时。这次到底是谁把连接占住了?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "压测期间连接池超时定位",
+   "started_ts": 1746057600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "压测跑到一半 decision 超时率飙到 40%, p99 快 3 秒, 日志刷屏 redis: connection pool timeout。Redis 侧 CPU 才 20%, SLOWLOG 里也没有像样的慢查询。上次类似情况是把池调大解决的, 这次扩到 800 完全没用, 帮我看看到底谁占着连接。"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli -h risk-cache info commandstats | grep hgetall\ncmdstat_hgetall: calls=184216, usec=276324000, usec_per_call=1500.2\n$ grep -c 'connection pool timeout' decision.log\n18422"
+    },
+    {
+     "role": "assistant",
+     "content": "HGETALL 的调用量跟判定 QPS 对得上, 单次 1.5 毫秒但次数异常, 怀疑是每次判定都在把快照整个拉一遍, 先确认调用侧的写法, 看一下取数代码。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '36,46p' internal/feature/loader.go\nfunc (l *Loader) Snapshot(ctx context.Context, merchantID string) (map[string]float64, error) {\n    return l.rdb.HGetAll(ctx, snapshotKey(merchantID)).Result()\n}"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "根因确认: internal/feature/loader.go 每次判定都 HGETALL 整个特征快照, 大商户的快照有 1200 多个字段, 高峰并发下 200 个连接全被这些全量拉取占住, 新请求拿不到连接就报 pool timeout。这也解释了为什么慢日志干净: 单条不算慢, 是次数太多把池子磨穿的。上次根因确实是池子容量不足, 扩池对症; 这次池不是瓶颈, 调多大都没用。修复: 改成 HMGET 指定字段, 只拉当前规则集引用到的特征, 并在进程内加 200ms 的微缓存挡住同一商户的重复拉取。"
+    },
+    {
+     "role": "user",
+     "content": "增量拉取会不会反而增加往返次数?"
+    },
+    {
+     "role": "assistant",
+     "content": "单次 HMGET 只取十几到几十个字段, 一次往返就够; 命中微缓存时接近零开销。字段清单在规则编译产物里已经带了, 不用额外查询。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "改后复压与数据对比",
+   "started_ts": 1746144000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "改完重新压了吗, 给我一份能放进报告的数字, 最好把前后对比写清楚。"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "复测通过: 同等压测模型下 p99 从 2.8 秒降到 90 毫秒, connection pool timeout 报错归零; HGETALL 调用量下降 97%, 连接池峰值占用从 100% 到 31%。改动只有 internal/feature/loader.go 一处, 规则侧无感知。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["每次判定都 HGETALL 整个特征快照", "200 个连接全被这些全量拉取占住", "改成 HMGET 指定字段", "进程内加 200ms 的微缓存"],
+   "why": "同类报错下这次的真正根因与修复只在这条消息给出, 与历史上的池容量问题是两回事"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["p99 从 2.8 秒降到 90 毫秒", "connection pool timeout 报错归零"],
+   "why": "修复效果的量化验证, 证明这次的根因判断正确且已闭环"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "扩池应急尝试",
+   "started_ts": 1745971200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "压测超时先应急: 把连接池 MaxActive 从 200 提到 800, 等待队列加长一倍, 顶住今晚的预演再说。"
+    },
+    {
+     "role": "assistant",
+     "content": "已调整并重启, 复压结果: 超时率没有下降, 还是 40% 上下, pool timeout 照旧。判断扩池方向无效, 配置已回滚, 另找根因。"
+    }
+   ],
+   "why": "同一报错下的第一次应急尝试, 结论是无效并已回滚, 若被检索返回会误导成容量问题"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "去年大促同报错复盘",
+   "started_ts": 1733740800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "去年大促也报过 redis connection pool timeout, 把当时的结论翻出来看看, 这次能不能直接照搬?"
+    },
+    {
+     "role": "assistant",
+     "content": "那次结论: 上线瞬时流量叠加超时重试放大, 连接池 200 的容量顶不住, 扩到 600 并收紧重试后恢复, 根因是容量不足。这次扩到 800 无效, 说明瓶颈不在容量, 照搬无效, 得另找占用来源。"
+    }
+   ],
+   "why": "同一报错的历史结论, 当时扩池对症, 但本次根因不同, 照搬会误导"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "判定服务 keepalive 调参",
+   "started_ts": 1744675200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "LB 后面偶发空闲断连, 客户端隔几分钟的第一次请求会失败一次, 后续就正常。"
+    },
+    {
+     "role": "assistant",
+     "content": "给判定服务补了 gRPC keepalive 参数: 客户端 Time 设 60s、Timeout 20s, 服务端 PermitKeepAliveTime 放宽到 30s, 观察两周没有再出现首请求失败。和连接池占用没有关系, 属于另一类网络问题。"
+    }
+   ],
+   "why": "网络层调参的无关工作, 与 Redis 连接池无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (这次的根因是每次判定 HGETALL 整个快照占满连接池, 修复为 HMGET 指定字段加进程内微缓存) 与 E2 (复压数据证明修复有效)。返回 d1 的扩池尝试或 d2 的去年容量结论都属于相似报错不同根因的误导。",
+ "annotation_rationale": "查询引用了与 d1、d2 相同的报错字符串, 但真正的根因只在金标 E1; d1 是本次事故中已回滚的失败尝试, d2 是历史上另一个根因的有效结论, 都不能回答「这次谁占住了连接」; d3 是无关工作。"
+}

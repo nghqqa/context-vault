@@ -1,0 +1,140 @@
+{
+ "task_slug": "export-finished-filter",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "运营想把「已完成的答卷」和「填到一半弃填的」分开拿：导出接口最好加个参数能只导完成的，或者两者分开选。先看下导出这块现在的实现，评估加这个筛选要动哪些地方。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "导出按完成状态筛选实现",
+   "started_ts": 1765756800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营后台现在导出 CSV 是全量一把梭，弃填的行混在里面没法直接用，运营每次都要手工删，抱怨很久了。给导出加个按完成状态的筛选：可以只导完成的，也可以只导弃填的，不传就维持现在的全量，别影响老的使用习惯。先看看导出这块现在的实现再说，别一上来就动表。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,80p' responses/export.py\n\"\"\"回收数据导出：CSV 与 Excel 共用同一条行迭代，避免两处逻辑漂移。\n\n筛选类的改动都应该落在行迭代这一层，两个入口自动同时生效。\n\"\"\"\n\ndef iter_export_rows(survey, batch=2000):\n    qs = (Response.objects\n          .filter(survey=survey)\n          .order_by(\"id\"))\n    for resp in qs.iterator(chunk_size=batch):\n        # 每行一份答卷：渠道、提交时间、逐题答案平铺\n        yield [resp.id, resp.channel, resp.submitted_at, *flatten(resp)]\n\ndef export_csv(survey, writer):\n    for row in iter_export_rows(survey):\n        writer.writerow(row)\n\ndef export_xlsx(survey, book):\n    for row in iter_export_rows(survey):\n        book.append(row)"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"submitted_at\\|status\" surveys/models.py | head -12\nclass Response(models.Model):\n    survey = models.ForeignKey(Survey)\n    channel = models.CharField()\n    # 完成与否就看 submitted_at 是否为空，弃填的行它是空的\n    submitted_at = models.DateTimeField(null=True)"
+    },
+    {
+     "role": "assistant",
+     "content": "实现方案：给导出入口加查询参数 `finished`（true/false，缺省导全部），在 iter_export_rows() 的 queryset 上按取值追加 submitted_at__isnull=False 或 True 过滤；CSV 与 Excel 共用这条行迭代，两格式同时生效，不动表结构，也不影响现有全量导出的调用方，运营那边的老链接不用换。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff\n--- a/responses/export.py\n+++ b/responses/export.py\n@@ -8,6 +8,9 @@\n-def iter_export_rows(survey, batch=2000):\n+def iter_export_rows(survey, finished=None, batch=2000):\n     qs = Response.objects.filter(survey=survey)\n+    if finished is not None:\n+        qs = qs.filter(submitted_at__isnull=not finished)"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_export.py -q\n.....                                                                  [100%]\n5 passed in 0.38s"
+    },
+    {
+     "role": "assistant",
+     "content": "用例覆盖三种取值：finished=true 只含已完成、false 只含弃填、不传维持全量，全部通过。全量导出的老调用方不受影响，方案可以提测，剩下的就是后台入口的展示问题，交给前端排期。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "导出入口与数字核对",
+   "started_ts": 1765843200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "后台导出弹窗把这两个选项露出来，别让运营猜参数，做完发个截图到群里；另外拿一份真实问卷核对下数字，别导出来对不上账。"
+    },
+    {
+     "role": "assistant",
+     "content": "前端下拉已接 finished 参数（全部 / 仅完成 / 仅弃填），导出的行数与统计页比对一致：3821 问卷已完成 1204、弃填 317，两边计数相同，运营确认口径没问题，验收通过。",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["finished（true/false，缺省导全部）", "iter_export_rows", "submitted_at__isnull=False"],
+   "why": "查询问加筛选要动哪里：该消息给出参数名、取值约定与过滤字段的落点（行迭代函数的 queryset），是实现方案的核心"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["导出的行数与统计页比对一致"],
+   "why": "补全验收方式：前端入口与计数核对结果，说明方案已落地并验证"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "导出后拆双 sheet 的旧做法",
+   "started_ts": 1764278400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "弃填的行混在导出里没法用，先在导出后按提交状态拆成两个 sheet，运营挑着看就行，改动小、先顶一阵，别动查询那边。"
+    },
+    {
+     "role": "assistant",
+     "content": "已实现：导出时在内存里按提交状态分组，拆成「已完成」「弃填」两个 sheet，本周观察内存表现，出问题随时撤。"
+    },
+    {
+     "role": "user",
+     "content": "5 万行的问卷一导就 OOM，告警打了半夜，内存里拆 sheet 的做法已废弃，改用查询侧按状态过滤重新评估。"
+    }
+   ],
+   "why": "同一诉求的旧实现：导出后在内存拆 sheet 因 OOM 已废弃，不含查询侧过滤的具体参数与字段，时间早于新方案"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d2",
+   "title": "列表页的 status 生命周期筛选",
+   "started_ts": 1765238400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "问卷列表页不是有 status 筛选吗，导出能不能直接复用这个参数，省得再新加一个？运营想省一步是一步。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '150,166p' surveys/views.py\ndef survey_list(request):\n    # status 过滤的是问卷生命周期：draft / open / closed\n    status = request.GET.get(\"status\")\n    qs = Survey.objects.all()\n    if status:\n        qs = qs.filter(status=status)"
+    },
+    {
+     "role": "assistant",
+     "content": "列表页的 status 管的是问卷生命周期（草稿 / 进行中 / 已关闭），不是答卷完成状态；答卷维度要用完成时间是否为空来区分，两个参数语义不能混，复用会过滤错对象，运营拿到的还是错的数。"
+    }
+   ],
+   "why": "看似现成的状态参数可以直接复用，实际是问卷生命周期筛选，与答卷完成状态语义错位，照它做会过滤错对象"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "二维码生成偶发超时",
+   "started_ts": 1765929600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "投放页生成二维码的接口高峰期偶发超时，海报那边一直转圈，投放同学催了好几次，先看看怎么缓解。"
+    },
+    {
+     "role": "assistant",
+     "content": "二维码是同步调外部渲染服务，高峰排队导致超时；改成预生成加缓存后恢复，投放侧已确认正常，其它链路不受影响。"
+    }
+   ],
+   "why": "同仓库另一子系统的性能问题，与导出筛选毫无交集"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：实现方案是给导出入口加 finished（true/false，缺省导全部）参数，在 iter_export_rows() 的 queryset 上按 submitted_at__isnull=False 或 True 过滤，CSV 与 Excel 共用行迭代两格式同时生效；以及 E2 的验收（前端入口接参数、导出行数与统计页核对一致）。返回旧的内存拆 sheet 方案或把问卷生命周期 status 参数当成答案都不算答对。",
+ "annotation_rationale": "查询问导出如何按完成状态筛选，E1 给出参数名与过滤落点、E2 给出验收，分布在两个会话。d1 是同一诉求被 OOM 否掉的旧实现，时间上早于方案，容易误召回；d2 是语义相近的问卷生命周期参数，是最危险的硬负例；d3 是同仓库无关工作。金标独有事实（iter_export_rows、submitted_at__isnull、finished 取值约定）不出现在查询与任何干扰会话里。"
+}

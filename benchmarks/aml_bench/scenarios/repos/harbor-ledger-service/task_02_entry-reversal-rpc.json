@@ -1,0 +1,129 @@
+{
+ "task_slug": "entry-reversal-rpc",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": ["multi_session_evidence"],
+ "query": "Support needs to cancel a posted entry, but compliance forbids touching journal history — everything stays append-only. Has the team already settled how to expose a cancel in the ledger API, and what schema changes it needs so balances still net out?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Cancel-a-charge design: reversals, not mutations",
+   "started_ts": 1736215200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Support spec'd a 'cancel charge' button, but compliance blocked the obvious version: journal rows are append-only — no UPDATE, no DELETE, ever. So how do we give merchants a cancel that actually nets out? Decide the RPC shape and the storage story; the trial balance has to stay intact."
+    },
+    {
+     "role": "assistant",
+     "content": "Decision: a cancel is a reversal, never a mutation. Add an rpc ReverseEntry to proto/harbor/ledger/v1/ledger.proto taking the original entry id plus an idempotency key; the posting engine (internal/ledger/posting.go) writes mirror lines in one DB transaction — every debit line of the original is re-posted as a credit on the same account and vice versa — and stamps reversed_by_entry_id on the original entry inside that same transaction. The trial balance nets back to zero, no historical row is edited, and a partial unique index makes a second reversal impossible at the storage layer.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ cat migrations/0007_entry_reversal.sql\nALTER TABLE journal_entries\n  ADD COLUMN reversal_of_entry_id BIGINT REFERENCES journal_entries(id),\n  ADD COLUMN reversed_by_entry_id BIGINT REFERENCES journal_entries(id);\n\nCREATE UNIQUE INDEX entries_reversed_at_most_once\n  ON journal_entries (reversed_by_entry_id)\n  WHERE reversed_by_entry_id IS NOT NULL;\n\n$ git diff proto/harbor/ledger/v1/ledger.proto\n+  // Cancel a posted entry by appending offsetting lines. Append-only.\n+  rpc ReverseEntry(ReverseEntryRequest) returns (ReverseEntryResponse);\n+message ReverseEntryRequest {\n+  string entry_id = 1;\n+  string idempotency_key = 2;\n+}"
+    },
+    {
+     "role": "user",
+     "content": "What stops support double-clicking the cancel and firing two reversal requests for the same entry?"
+    },
+    {
+     "role": "assistant",
+     "content": "The same guard the posting path already has: internal/ledger/idempotency.go fronts the engine, so a ReverseEntry request carries an idempotency key like any posting — a duplicate cancel replays the stored reversal response instead of writing a second mirror set. Belt and braces: even a replay that slips past the key hits the partial unique index and fails rather than double-posting.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Compliance evidence for the reversal work",
+   "started_ts": 1736474400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Compliance review is Thursday. What did we actually run to prove balances net out and a double cancel can't post twice?"
+    },
+    {
+     "role": "assistant",
+     "content": "Landed in 2.4.0, verified three ways: a property test reverses 5,000 randomly generated entries and asserts every touched account balance returns exactly to its pre-posting value; a concurrency test fires 20 parallel reversals at one entry where exactly one succeeds and the rest receive ALREADY_REVERSED; and the SDK conformance harness replays a duplicate cancel to confirm the idempotent path. Compliance signed off — no code path updates an original row, so the append-only invariant holds.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["ReverseEntry", "reversed_by_entry_id", "mirror lines"],
+   "why": "被采纳的取消方案 (RPC 形态、镜像分录写法、schema 列与唯一索引、幂等重放) 只在这两条消息里完整给出, 是对'怎么暴露取消'的直接回答"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["20 parallel reversals", "ALREADY_REVERSED", "pre-posting value"],
+   "why": "查询隐含'余额仍要轧平'的担忧, 这条消息给出验证证据, 与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "October: void via a status column",
+   "started_ts": 1734211200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Cheapest cancel for the support tool this quarter: mark the entry voided and filter it out of balance reads. Thoughts before I build it?"
+    },
+    {
+     "role": "assistant",
+     "content": "Mechanically it works — UPDATE journal_entries SET status = 'voided' and exclude voided rows from the balance aggregate. But any UPDATE path breaks the append-only invariant the reconciler diffs rely on, and exclude-on-read silently rewrites historical reports. Design review abandoned this direction back in October; if compliance ever relaxes we can revisit."
+    }
+   ],
+   "why": "与查询共享'取消/条目/余额'词面且看似直接可行, 但它是十月被审计评审否决的旧方案, 正是金标反转方案所取代的做法"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Duplicate posting after idempotency key expiry",
+   "started_ts": 1735776000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "A merchant retry after ~25 hours double-posted a charge — the recon report shows two identical entries an hour apart. Isn't the idempotency layer supposed to catch that?"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli TTL idem:9f2ce1a4\n-2\n$ grep -n \"TTL\\|SetNX\" internal/ledger/idempotency.go\n  r.rdb.Set(ctx, key, resp, 24*time.Hour)\n  if err := r.rdb.SetNX(ctx, lockKey, podID, 30*time.Second).Err(); err != nil {"
+    },
+    {
+     "role": "assistant",
+     "content": "Different defect from what support is asking for: the Redis record carries a 24h TTL, so a retry after expiry is treated as fresh and re-posts; the SetNX lock is unrelated. Fix agreed: extend the record TTL to 72h and look the key up in Postgres before insert so the database, not Redis, is the source of truth. Nothing to do with cancelling entries."
+    }
+   ],
+   "why": "同为 ledger 子系统里'同一笔操作出现两次'的问题, 容易被当成取消方案的一部分; 实际是幂等键 TTL 过期导致的重复入账, 与反转 RPC 无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Tracing spans for posting stages",
+   "started_ts": 1736644800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Onboarding doc says we still can't answer 'where did this posting spend 300ms'. Can we get tracing on the posting path this sprint?"
+    },
+    {
+     "role": "assistant",
+     "content": "Add OpenTelemetry spans around the posting stages — validation, balance check, journal write, idempotency lookup — with the entry id as a span attribute and a shared tracer named harbor-ledger. Recon stages can inherit the context later; no behavior change to the posting path itself."
+    }
+   ],
+   "why": "同一仓库的可观测性工作, 与取消/反转/余额验证无关, 词面几乎不重叠"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1: 取消采用反转方案 —— 新增 ReverseEntry RPC, posting 引擎在同一事务里写 mirror lines 并在原条目上打 reversed_by_entry_id, 部分唯一索引保证只能反转一次, 重复请求走 internal/ledger/idempotency.go 幂等重放; 以及 E2: 2.4.0 的验证证据 (5000 条属性测试回到入账前余额、20 并发反转仅一次成功其余 ALREADY_REVERSED)。返回 d1 的 status 列 UPDATE 方案是被合规否决的旧设计。",
+ "annotation_rationale": "查询用'取消但只许追加、余额要轧平'的业务语言发问, 词面上与 d1 的旧 void 方案高度重合; 金标 E1/E2 分布在两个会话, 分别给出 RPC 形态与 schema 证据、验证证据。d2 是同子系统里症状相似 (重复出现两笔) 但根因不同的幂等 TTL bug, d3 是无关的可观测性工作。关键事实 (ReverseEntry、reversed_by_entry_id、mirror lines、ALREADY_REVERSED) 均不出现在查询与干扰中。"
+}

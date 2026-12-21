@@ -1,0 +1,159 @@
+{
+ "task_slug": "patient-everything-bulk-endpoint",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "科研平台提了正式需求：要一个 Patient/$everything 的批量拉取接口，把单个患者的全部 FHIR 资源一次取走，还要支持按上次同步时间做增量。仓库里之前有没有做过类似的聚合接口或者全量导出？动手前想确认有没有可复用的实现路子。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "病案首页质控字段对接排期",
+   "started_ts": 1737504000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "市质控中心下发了病案首页两个新质控字段的填报要求，接口这边怎么排期？"
+    },
+    {
+     "role": "assistant",
+     "content": "从病案首页抽取表加两列并补校验规则，走既有批处理通道上报，不改变对外接口形态；下周一提测，回归只跑批处理相关用例，不影响在途版本。"
+    },
+    {
+     "role": "user",
+     "content": "质控中心那边要样例数据吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "要，提测时给一批脱敏后的样例报文，格式按他们的填报说明来，字段名逐一比对过再发。"
+    },
+    {
+     "role": "user",
+     "content": "好，按这个推进。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Redis 7 升级评估",
+   "started_ts": 1738195200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运维问 Redis 7 升级今年做不做，你评估下。"
+    },
+    {
+     "role": "assistant",
+     "content": "收益主要是内存效率与功能补齐，但 Cluster 模式下键空间通知行为有差异，现有依赖通知的几个后台任务要逐一验证；建议放季度窗口单独做，本期不动。"
+    },
+    {
+     "role": "user",
+     "content": "键空间通知现在哪些地方在用？"
+    },
+    {
+     "role": "assistant",
+     "content": "文档过期提醒和审计报表的预热任务都在用，升级前要逐个验证通知的可见范围与时机差异。"
+    },
+    {
+     "role": "user",
+     "content": "行，先挂起。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {
+   "session_id": "d1",
+   "message_indexes": [2],
+   "why": "该结论声称已实现患者关联数据的 FHIR 拉取（引用展开），若被返回会让人误以为仓库已有可复用实现，直接照搬到 $everything 会缺失全类型聚合与 _since 增量能力。"
+  },
+  {
+   "session_id": "d2",
+   "message_indexes": [1],
+   "why": "该消息描述用 $summary 拼全量数据的做法，看似可参考的全量拉取经验，实为已作废的失败尝试，照做会重蹈覆辙。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Encounter 的 _include 引用展开实现",
+   "started_ts": 1733788800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "科研那边去年不是提过要患者关联数据吗，后来怎么落地的？"
+    },
+    {
+     "role": "tool",
+     "content": "grep -n 'include' src/Dangan.Emr.FhirGateway/FhirSearchService.cs\n42:var included = ExpandInclude(query, 'patient', maxDepth: 1);\n43:if (included.Count > pageSize) included = included.Take(pageSize).ToList();"
+    },
+    {
+     "role": "assistant",
+     "content": "落地的是 /fhir/Encounter 的 _include=patient 引用展开：在 FhirSearchService.cs 里实现，只展开一层引用、按 pageSize 截断，资源类型固定为 Encounter 单表，不做跨类型聚合，也没有按时间增量的参数；科研那边当时拿它做列表页跳转，够用就收了。"
+    },
+    {
+     "role": "user",
+     "content": "当时说的全量聚合呢？"
+    },
+    {
+     "role": "assistant",
+     "content": "评估工作量太大，只做了引用展开这一层就收尾了。"
+    }
+   ],
+   "why": "词面上最接近本次需求（FHIR、患者数据、引用展开、拉取），容易被当成 $everything 的现成实现；但它只做单资源类型一层展开，无全类型聚合、无 _since 增量，不能作为批量全量拉取的实现依据。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "用 $summary 拼全量数据的失败尝试",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "临时给分析组拼过一版患者全量数据，那个脚本还记得吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "记得：用 $summary 接口按科室循环翻页再手工拼接，跑了两轮就放弃——单接口只有摘要资源，拼不出全类型资源集，速率也扛不住，已作废，这条路别再走。"
+    },
+    {
+     "role": "user",
+     "content": "行，那这次别参考它。后来分析组的数据问题怎么解决的？"
+    },
+    {
+     "role": "assistant",
+     "content": "改用定期抽取表按需给他们导数，走文件交换，不是接口方案，跟这次的需求不是一个路子。"
+    }
+   ],
+   "why": "貌似是患者全量拉取的现成经验，实际是用摘要接口拼凑的失败尝试且已作废，既不完整也不可复用，返回它会造成直接误导。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "月底维护窗口安排",
+   "started_ts": 1739145600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "月底维护窗口定一下，索引重建和备份演练怎么排？"
+    },
+    {
+     "role": "assistant",
+     "content": "按惯例周日凌晨两点开始，先备份演练再重建索引，预计三小时；停机公告与发布封网公告由值班统一挂，业务侧不用单独安排人盯。"
+    },
+    {
+     "role": "user",
+     "content": "好，发通知。"
+    }
+   ],
+   "why": "日常运维安排，与接口实现、聚合拉取、增量同步均无关系。"
+  }
+ ],
+ "expected_evidence": "这是一个无相关历史的新功能调研：仓库里没有 Patient/$everything 或按资源类型全量聚合加 _since 增量同步的任何实现或方案讨论。正确的检索应返回空或仅噪声；若返回 d1 会误把一层引用展开当成现成路子，若返回 d2 会把已作废的 $summary 拼接脚本当成可复用经验，均属误导。",
+ "annotation_rationale": "查询是新增 $everything 批量接口与增量能力的动手前调研；历史中只有质控字段对接与 Redis 升级评估两条同仓库无关会话，gold_evidence 为空。d1 与 d2 词面上最接近需求但分别是一层引用展开的旧实现与已作废的失败拼凑，是最需要标出的误导证据；d3 为无关运维安排。"
+}

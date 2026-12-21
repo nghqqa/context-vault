@@ -1,0 +1,19 @@
+{
+ "repo_id": "granary-graphql-bff",
+ "language": "en",
+ "domain": "GraphQL backend-for-frontend for a retail app: assembles per-domain schemas, batches entity loads, fronts upstream REST services with Redis-backed caching, and maps upstream failures onto client-facing error codes",
+ "stack": ["TypeScript 5", "Node 20", "GraphQL (graphql-js)", "Redis", "Vitest", "better-sqlite3"],
+ "layout": {
+  "src/schema/assemble.ts": "loads SDL fragments, applies directives, builds the executable schema, and owns the startup schema probe",
+  "src/resolvers/catalog.ts": "product, search, and price resolvers that call the upstream catalog REST API",
+  "src/dataloader/entityLoader.ts": "request-scoped batch loader with a per-request cacheMap for catalog entities",
+  "src/cache/redisCache.ts": "read-through Redis cache with a soft TTL, stampede protection, and a process-local fast path",
+  "src/cache/keys.ts": "central cache-key builder and purge helpers so write and purge paths stay symmetric",
+  "src/errors/mapUpstream.ts": "maps upstream REST failures onto the GraphQL error codes exposed to clients",
+  "src/persisted/store.ts": "persisted-query registry: register/lookup by hash, plus the nightly operation manifest export and import",
+  "src/persisted/migrate.ts": "embedded SQLite schema migrations for the persisted-query store used in local dev and tests",
+  "tests/cache.refresh.test.ts": "concurrency, lock, and invalidation behaviour tests for the cache layer",
+  "tests/schema.probe.test.ts": "startup probe tests for schema assembly"
+ },
+ "conventions": "Everything is strict-mode TypeScript on Node 20, formatted with prettier and linted with eslint; every bug fix lands with a Vitest regression test and a changeset (the bff@2.x line). Redis is only ever touched through src/cache/redisCache.ts - resolvers never import a raw client - and all cache keys come from src/cache/keys.ts so the write and purge paths stay symmetric. Upstream REST failures are translated by src/errors/mapUpstream.ts into client-facing codes; raw upstream errors never cross the GraphQL boundary. Cross-module decisions get a short ADR note, and cache or resolver changes are reviewed against a replayed storefront traffic sample before release."
+}

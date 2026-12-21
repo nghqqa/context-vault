@@ -1,0 +1,19 @@
+{
+ "repo_id": "beacon-mobile-analytics",
+ "language": "en",
+ "domain": "Mobile analytics platform: an Android SDK that buffers app events, Kafka-based ingestion into ClickHouse, and the dashboards and nightly exports built on top",
+ "stack": ["Kotlin", "ClickHouse 24.x", "Kafka", "Python 3.11"],
+ "layout": {
+  "sdk/android/src/EventQueue.kt": "on-device event buffer: enqueue, 30s flush ticker, foreground flush trigger",
+  "sdk/android/src/EventStore.kt": "SQLite offline store for unsent events, schema versions and migrations",
+  "sdk/android/src/SessionTracker.kt": "client-side session lifecycle and foreground/background transitions",
+  "ingest/consumer.py": "Kafka consumer that normalizes events and batch-inserts into ClickHouse",
+  "ingest/schema.py": "event field whitelist, FIELD_ORDER, and payload flattening",
+  "ingest/backfill.py": "operator jobs that replay or re-write historical event ranges",
+  "warehouse/views.sql": "ClickHouse tables and refreshable materialized views (DAU, retention, funnels)",
+  "dashboard/cache.py": "short-TTL result cache for tile queries with invalidate hooks",
+  "dashboard/queries.py": "SQL builders for dashboard tiles and breakdown tables",
+  "export/exporter.py": "nightly per-app archive exports and the download link builder"
+ },
+ "conventions": "SDK code follows ktlint/detekt gates and ships as semantic tags (2.9.x, 2.10.x); Python services are fully typed, formatted with ruff, and keep their own package versions (exporter 2.3.x; ingest deploys from ingest-main). Every bug fix lands with a regression test under tests/ or the instrumented suite. ClickHouse view changes go one PR per view in warehouse/views.sql, and dashboard-facing changes are reviewed against a three-app fixture dataset (Café Finder, Zürich Transit, Nordlys Weather) before release."
+}

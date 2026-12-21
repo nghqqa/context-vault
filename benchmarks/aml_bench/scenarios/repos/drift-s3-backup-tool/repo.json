@@ -1,0 +1,19 @@
+{
+ "repo_id": "drift-s3-backup-tool",
+ "language": "en",
+ "domain": "CLI tool that backs up directories to S3-compatible storage with content-defined chunking, cross-snapshot dedup, resumable multipart transfers, and a local SQLite manifest",
+ "stack": ["Rust 1.75", "Tokio", "rusqlite (SQLite)", "ozone-s3 crate"],
+ "layout": {
+  "Cargo.toml": "workspace manifest: crate versions, feature flags, and the dependency upgrade policy",
+  "src/config.rs": "TOML profile parsing: endpoint, credentials, chunk size, and per-profile knobs",
+  "src/plan.rs": "walks the source tree, consults remote chunk presence, and builds the per-snapshot work plan",
+  "src/store/mod.rs": "S3-compatible object client: multipart put/get/head/delete with retry and backoff",
+  "src/store/listing.rs": "bucket listing, remote chunk presence checks, and the snapshot discovery cache",
+  "src/store/manifest.rs": "local SQLite manifest: migration runner, chunk index, snapshot and lease rows",
+  "src/store/migrations/": "numbered idempotent SQL migration files applied to the manifest at startup",
+  "src/resume.rs": "resumable transfer state machine: uploaded parts, ETags, and the per-profile run lease",
+  "src/gc.rs": "garbage collection of remote chunks no longer referenced by any snapshot",
+  "tests/integration_backup.rs": "end-to-end backup, resume, restore and gc tests against a local mock endpoint"
+ },
+ "conventions": "Code must pass rustfmt and clippy -D warnings in CI. Every bug fix ships with a regression test next to the code or under tests/. The SQLite manifest carries a PRAGMA user_version counter bumped by numbered migration files in src/store/migrations/, each applied inside one transaction at startup and idempotent. Releases are tagged v0.x.y with a CHANGELOG.md entry per fix, and any change to the manifest schema or the chunk format is reviewed against restore compatibility for the previous release before merge."
+}

@@ -1,0 +1,144 @@
+{
+ "task_slug": "rule-format-v2-backcompat",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "The 3.0 docs promised object-style checks - `{type: not_null, params: {columns: [email]}}` - but every pack in production still uses the flat keys (`not_null: [email]`). We need to accept the object shape without breaking a single existing pack, and packs still on the old style should get told - loudly but not fatally - at load time. How do we structure this in the loader?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Dual-format rule packs for 3.1",
+   "started_ts": 1794873600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Platform guild action item from the 3.0 review: support the object check shape the docs promised. Two hard constraints - nobody rewrites 40+ production packs by hand, and the release must not turn existing CI red on day one. People still on the old style should get a visible nudge, not a failure."
+    },
+    {
+     "role": "assistant",
+     "content": "I will map how flat keys become specs today, then propose one conversion path instead of shape branches sprinkled everywhere."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '30,92p' rivulet/rules/loader.py\nFLAT_CHECK_KEYS = {\"not_null\", \"unique\", \"accepted_values\", \"completeness\", \"row_count\"}\n\ndef load_pack(path: str) -> Pack:\n    raw = yaml.safe_load(Path(path).read_text())\n    checks: list[CheckSpec] = []\n    for key, body in raw.items():\n        if key in FLAT_CHECK_KEYS:\n            checks.append(_spec_from_flat(key, body))\n    return Pack(name=raw.get(\"name\", Path(path).stem), checks=checks)\n\ndef _spec_from_flat(key, body):\n    # body is a list of columns or a {columns: [...], threshold: x} mapping"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -B 2 -A 14 \"class CheckSpec\" rivulet/rules/schema.py\nclass CheckSpec(TypedDict, total=False):\n    type: str            # check type, e.g. \"not_null\"\n    params: dict         # per-type parameters, e.g. {\"columns\": [\"email\"]}\n    threshold: float | None\n    severity: str"
+    },
+    {
+     "role": "assistant",
+     "content": "Design: one normalizer, zero shape branches downstream. load_pack detects the pack shape up front: object-form checks map straight onto CheckSpec, while the legacy flat form is first converted by normalize_legacy_rule() into the same object list, so validation and checks only ever see one shape. Packs may declare `format_version: 2` explicitly; a pack still in the flat shape keeps working unchanged and raises a DeprecationWarning at load - visible in CI logs, never fatal by default. `rivulet validate` gains --strict, which turns the warning into a failure so teams can flip on their own schedule.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "And what does the validate output look like?"
+    },
+    {
+     "role": "assistant",
+     "content": "One line per pack: shape detected, plus the warning for flat packs; the exit code only goes non-zero under --strict."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Format matrix verified for the guild",
+   "started_ts": 1795478400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "What do I show the guild on Thursday?"
+    },
+    {
+     "role": "assistant",
+     "content": "A format matrix: every fixture pack loaded through both the old and new entry points, plus the validate listing."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_runner.py -k rule_format -q\n..........                                                              [100%]\n10 passed in 1.31s\n\n$ rivulet validate --strict 2>&1 | tail -4\nWARN  orders pack     flat rule shape (deprecated)\nWARN  payments pack   flat rule shape (deprecated)\nERROR 2 pack(s) would fail under --strict"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: legacy and v2 shapes produce identical CheckSpec objects for every fixture pack (field-by-field comparison), validate lists a deprecation notice for each flat pack, and --strict fails exactly the two flat ones while the object-shaped packs pass. Release note drafted; no production pack needs a same-day change.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["normalize_legacy_rule", "format_version: 2", "DeprecationWarning"],
+   "why": "The adopted compatibility design appears only here: a single conversion path through normalize_legacy_rule() so downstream code sees one shape, an explicit `format_version: 2` declaration, a non-fatal DeprecationWarning for flat packs at load, and a --strict opt-in on validate."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["identical CheckSpec", "deprecation notice"],
+   "why": "The compatibility proof: both shapes yield identical CheckSpec objects across all fixture packs and the warning surfaces per pack under --strict, in a separate session from the design."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Per-type shape branches",
+   "started_ts": 1789430400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Quick thought for the object shape: inside the loader, branch per check type - flat key means a list of columns, object means a dict with params. Five types, five branches?"
+    },
+    {
+     "role": "assistant",
+     "content": "Prototyped that in August for two types; by the fifth it was five branches across three functions, and every new check type would touch all of them. Abandoned the spread: conversion should happen once, before validation, not per call site."
+    }
+   ],
+   "why": "The superseded predecessor of the normalizer design; vocabulary overlap is high (loader, flat, object, types) but this approach was explicitly abandoned and never shipped."
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Rewriting pack files in place",
+   "started_ts": 1794268800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Shortcut while I wait for the real design: let load_pack rewrite each pack file to the new shape after first successful load and commit the diff. I tried it locally and the pack repos in CI went red - why?"
+    },
+    {
+     "role": "tool",
+     "content": "$ mount | grep warehouse-packs\nro-store on /srv/warehouse-packs type ro (read-only)\n\n$ rivulet validate 2>&1 | tail -2\nERROR payments pack: [Errno 30] Read-only file system during post-load rewrite\nERROR 1 pack(s) failed validation"
+    },
+    {
+     "role": "assistant",
+     "content": "That is the in-place rewrite backfiring: pack mounts are read-only in CI, the post-load rewrite dies mid-file, and where it does succeed, user diffs fight the tool on every run. Rewriting user-owned files is off the table - conversion stays in memory and files keep their original shape."
+    }
+   ],
+   "why": "A tempting failed shortcut for the same migration; adopting it breaks read-only CI mounts and version-tracked packs, and it contains none of the normalizer design."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Per-run DuckDB connections",
+   "started_ts": 1796688000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The scheduler shares one in-memory DuckDB connection across scheduled runs and memory climbs all week. Give every scheduled run its own connection and close it after the run."
+    },
+    {
+     "role": "assistant",
+     "content": "engine/metrics.py kept a module-level singleton; switched to a context-managed connection per run, closed in the runner's finally block. Memory flat across a 20-run soak."
+    }
+   ],
+   "why": "Engine resource hygiene in the same repo; no relation to rule pack formats or compatibility."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: object-form checks load directly while the legacy flat form is converted once by normalize_legacy_rule(), packs can declare `format_version: 2`, flat packs keep working and raise a non-fatal DeprecationWarning at load, and `rivulet validate --strict` turns it into a failure - plus E2, the proof that both shapes produce identical CheckSpec objects with a deprecation notice per flat pack. Returning the abandoned per-type branching or the in-place rewrite attempt does not answer the query.",
+ "annotation_rationale": "The query names the two shapes and the constraint of not breaking existing packs, so the stale branch-per-type session and the failed rewrite session are the closest lexical neighbors while both are rejected paths. The real design (E1) appears only after the loader and schema reads, and the verification (E2) is a separate session. The key facts (normalize_legacy_rule, format_version: 2, DeprecationWarning, identical CheckSpec, deprecation notice) do not occur in the query or any distractor, making gold uniquely identifiable."
+}

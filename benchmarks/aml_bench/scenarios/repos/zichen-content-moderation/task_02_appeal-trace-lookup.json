@@ -1,0 +1,144 @@
+{
+ "task_slug": "appeal-trace-lookup",
+ "scenario": "cross_session_experience",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["multi_session_evidence", "vocabulary_mismatch"],
+ "query": "客服组转来一个投诉：有条评论被拦了，用户喊冤说没违规。我得把这一单当时的判断依据整个调出来，弄清是词库拦的还是算法判的、分数各是多少，好跟用户交代。当初这套追查链路是怎么做的？去哪儿能查到？最久能查到多久之前的单子？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "判定要素落库的设计定稿",
+   "started_ts": 1789003200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上面要求申诉处理提速，现在人工翻原始日志对一单误杀的来龙去脉要个把小时。追查需要的要素得在设计阶段就定下来，别等事到临头再补。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn 'trace' app/services/appeal.py | head -5\n（空输出，退出码 1）——当时申诉模块里没有任何追踪标识字段。"
+    },
+    {
+     "role": "assistant",
+     "content": "定稿：每条送审内容在 pipeline 入口生成 trace_id，贯穿词库匹配、模型推理与落库全程；判定要素写进一个 Redis hash，键名 appeal:trace:{trace_id}，字段含命中的词表条目及各自置信度、最终动作与时间戳；写入的同时把 trace_id 打进结构化日志。键 TTL 设 30 天，过期即清，不做归档。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "好，字段就按这个来，原始文本别塞进去，存储撑不住。"
+    },
+    {
+     "role": "assistant",
+     "content": "原始文本不落这个 hash，只落判定要素；文本本身在送审日志里本来就有，用同一个追踪标识关联即可。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "客服侧实际查询口径",
+   "started_ts": 1793817600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "客服真拿着一单来问了：一条被拦的内容要给对方解释。别让值班再翻原始日志了，给我一个能直接跑的查法。"
+    },
+    {
+     "role": "assistant",
+     "content": "查法：调 app/services/appeal.py 的 build_trace_report(trace_id)，它先读 appeal:trace:{trace_id} 这个 hash，再去日志平台按 trace_id 字段过滤当次的逐条判定记录，拼成一份时间线返回。两类数据保留期都是 30 天，再早的单子 Redis 里已过期，只能翻人工复核的工单附件。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m app.services.appeal --report 7f3a9c1e\n命中条目 2、置信度 0.91/0.34、最终动作 reject、时间线 5 个节点，耗时 180ms"
+    },
+    {
+     "role": "user",
+     "content": "行，把这套用法贴到值班手册里。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["appeal:trace:{trace_id}", "键 TTL 设 30 天", "命中的词表条目"],
+   "why": "回溯链路的存储设计（键结构、保留期、落了哪些要素）是在这个设计会话里定稿的，回答'当初怎么做的'离不开它"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["build_trace_report(trace_id)", "按 trace_id 字段过滤", "保留期都是 30 天"],
+   "why": "回答'去哪儿能查、能查多久之前'需要这个会话给出的查询入口、日志过滤方式与保留上限，与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "申诉量突增排查",
+   "started_ts": 1791484800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "这周申诉工单量翻倍，是不是审核质量劣化了？"
+    },
+    {
+     "role": "assistant",
+     "content": "抽了 200 单人工标注：约七成集中在图片类，对应上周新上线的图片模型版本，置信度分布整体右移导致误杀变多，属于模型侧波动；回溯链路本身数据完整可查，没有丢数据。"
+    },
+    {
+     "role": "user",
+     "content": "那先把图片模型版本回退，工单量再观察一周。"
+    }
+   ],
+   "why": "同一申诉子系统里的另一次排查，结论是模型版本波动，不含回溯链路的存储结构与查询口径"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "把追踪编号塞进结论缓存键（被否）",
+   "started_ts": 1792608000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "有人在结论缓存里查不到历史判定，提议把追踪编号塞进缓存的键里，顺便解决追溯，怎么看？"
+    },
+    {
+     "role": "assistant",
+     "content": "否了：结论缓存的键必须稳定，掺入每次请求的编号会把命中率打到地板，等于放弃缓存。追溯走日志与工单系统，缓存只服务热判定。"
+    },
+    {
+     "role": "user",
+     "content": "有道理，维持现状。"
+    }
+   ],
+   "why": "同样在讨论'查不到历史判定'与缓存键，但结论是不做；若照它回答会给出被否决的方向，真实的回溯存储不在结论缓存里"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "ONNX Runtime 升级排期",
+   "started_ts": 1795545600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "ONNX Runtime 官方放了个修复内存泄漏的新版本，这个月择机升级？"
+    },
+    {
+     "role": "assistant",
+     "content": "升级窗口放在月底，先在灰度节点跑回归集对比分数漂移，差异小于千分之一再全量；推理封装不用改接口。"
+    },
+    {
+     "role": "user",
+     "content": "好，排期里加上。"
+    }
+   ],
+   "why": "依赖升级例行工作，与客服查询、判定回溯、存储设计的词面几乎不重合"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（存储设计：判定要素写进 Redis hash，键 appeal:trace:{trace_id}，含命中的词表条目与各路置信度，TTL 30 天）和 E2（查询口径：调 appeal.py 的 build_trace_report(trace_id) 聚合 hash 与按 trace_id 过滤的结构化日志，保留期都是 30 天，过期只能翻工单附件）。两条分布在不同会话，缺一答不全。",
+ "annotation_rationale": "查询用业务语言问'判断依据在哪查、留多久'，金标用实现术语回答（trace_id、hash、TTL、build_trace_report），词面几乎不重合，需要语义级检索。E1 定存储设计、E2 定查询入口与保留上限，分属两个会话。d1 是申诉量突增的另一次排查，d2 是被否决的缓存键方案，d3 是无关的依赖升级。"
+}

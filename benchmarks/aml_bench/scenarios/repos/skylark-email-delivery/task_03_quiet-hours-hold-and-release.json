@@ -1,0 +1,139 @@
+{
+ "task_slug": "quiet-hours-hold-and-release",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "Product greenlit quiet hours: non-urgent notifications — weekly summaries, low-priority receipts — should wait until morning in each recipient's own timezone instead of landing at 2am, while password resets and fraud alerts still go out immediately as today. I don't believe we have anything like this yet — where should a hold-and-release gate hook in, and how do we make sure held messages aren't lost or double-sent when the window opens?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Quota warning email storms",
+   "started_ts": 1760918400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "When a tenant ramps a launch, the 80%-of-quota warning email spams every admin on the account dozens of times a day. Make it fire once per rolling day and only past 95%, and keep the threshold read out of throttling/quotas.py so the ops runbook stays valid."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '48,66p' throttling/quotas.py\n    48  def usage_fraction(tenant_id: str) -> float:\n    49      row = quota_row(tenant_id)\n    50      return row.sent_today / row.daily_cap\n    52  def maybe_warn(tenant_id: str) -> bool:\n    53      if usage_fraction(tenant_id) >= 0.80:\n    54          notify_admins(tenant_id, \"quota at 80%\")\n    55          return True\n    56      return False\n\n$ grep -n \"warned_at\\|rolling\" throttling/quotas.py\nquota_row.warnings_today exists in schema v14"
+    },
+    {
+     "role": "assistant",
+     "content": "Added a warned_at stamp on the quota row and raised the trigger to 0.95 with a rolling-day guard, so admins get exactly one warning per day even during a ramp. The window keys off the quota row's own timestamp rather than a separate counter, so a row inserted mid-ramp still suppresses repeats until the day boundary rolls over. Unit test covers the double-fire case; nothing else in the quota path changed."
+    },
+    {
+     "role": "user",
+     "content": "Nice, that silences the launch-day storm."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "One-click List-Unsubscribe headers",
+   "started_ts": 1762300800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Mailbox providers are enforcing one-click List-Unsubscribe now. Add the List-Unsubscribe and List-Unsubscribe-Post headers to bulk-classified sends and make sure the POST endpoint flips the subscription row."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"List-Unsubscribe\" delivery/sender.py | head\n120:    headers[\"List-Unsubscribe\"] = f\"<https://subs.skylark-mail.example/u/{token}>\",\n121:    headers[\"List-Unsubscribe-Post\"] = \"List-Unsubscribe=One-Click\"\n\n$ pytest tests/test_delivery.py -q -k unsubscribe\n..        [100%]\n2 passed in 0.24s"
+    },
+    {
+     "role": "assistant",
+     "content": "Headers are now attached only to messages flagged bulk at classification time, and the /u/ endpoint handles the one-click POST by writing the subscription row and echoing 200. Two tests cover header presence and the endpoint round trip; transactional password-reset mail is deliberately excluded."
+    },
+    {
+     "role": "user",
+     "content": "Good, that closes the compliance ticket."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {
+   "session_id": "d1",
+   "message_indexes": [2],
+   "why": "This session batches the digest template at 08:00 recipient-local time, which superficially reads like 'we already send by the recipient's morning', but it is a fixed-hour sweep for one template with no hold state, no urgency classes and no release mechanism, so it cannot answer how to defer arbitrary non-urgent notifications."
+  },
+  {
+   "session_id": "d2",
+   "message_indexes": [2],
+   "why": "This session's UTC volume window throttles aggregate tenant throughput and drops nothing; it has no notion of recipient timezone or urgency, so treating it as the quiet-hours mechanism would build throttling instead of hold-and-release."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Digest sweep sends at 08:00 recipient-local",
+   "started_ts": 1757289600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Marketplace sellers complained the daily digest landed at random hours. Product agreed on a fixed morning slot in the seller's own timezone."
+    },
+    {
+     "role": "tool",
+     "content": "$ celery inspect scheduled | tail -6\n-> beat@skylark-jobs-1: OK\n    * digest_sweep  cron: 0 8 * * *  (per-profile tz offset applied in query)\n\n$ psql skylark -c \"select count(*), min(due_at), max(due_at) from digest_queue where sent_at is null;\"\n count |       min        |       max\n  4112 | 2025-09-08 06:00 | 2025-09-08 13:00"
+    },
+    {
+     "role": "assistant",
+     "content": "The digest sweep selects due rows by profile timezone offset and flushes the whole batch at 08:00 local per seller, so digests stopped arriving overnight. It is a batch job over one template with a dedicated queue table — it never touches live transactional sends, keeps no per-message hold state and has no urgency distinction. Batch flushes are recorded in the digest audit table, and any per-recipient deferral feature would need its own deferred state and release trigger, which this path simply does not model."
+    },
+    {
+     "role": "user",
+     "content": "Sellers are happy, leaving it as is."
+    }
+   ],
+   "why": "Looks like the closest prior art ('send in the recipient's morning') but it is a scheduled single-template batch with its own queue, not a hold-and-release gate for arbitrary notifications."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Afternoon volume smoothing window",
+   "started_ts": 1754870400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Relay peaks every afternoon push us against the provider contract. Cap each tenant to 20% of daily quota between 14:00 and 18:00 UTC so volume evens out."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '70,92p' throttling/quotas.py\n    70  def volume_window_fraction(now_utc) -> float:\n    71      if 14 <= now_utc.hour < 18:\n    72          return 0.20\n    73      return 1.0\n    74\n    75  def admit(tenant_id: str, now_utc) -> bool:\n    76      return sent_in_window(tenant_id) < daily_cap(tenant_id) * volume_window_fraction(now_utc)"
+    },
+    {
+     "role": "assistant",
+     "content": "Implemented as a UTC-hour multiplier on the tenant cap inside quotas.py: during the window the tenant may send at most 20% of its daily allowance and overflow simply waits as normal retry backoff. It smooths aggregate throughput; it neither knows recipient timezones nor distinguishes message urgency, and nothing is held in a deferred state. A per-recipient quiet-hours gate is a different mechanism with different state, so this window is no template for it."
+    }
+   ],
+   "why": "Time-of-day plus throttling vocabulary invites retrieval, but it is tenant-side UTC volume shaping with plain backoff — the opposite of a per-recipient quiet-hours hold."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Message table partitioning for retention",
+   "started_ts": 1764115200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The messages table is 1.9 TB and retention wants anything older than 400 days gone. Partitioning plan?"
+    },
+    {
+     "role": "assistant",
+     "content": "Monthly range partitions with a detach-and-drop job per retention policy; indexes rebuilt per partition during the migration window. Write throughput unchanged in the soak, and old partitions drop in seconds."
+    }
+   ],
+   "why": "Database housekeeping with no topical or lexical connection to notification scheduling."
+  }
+ ],
+ "expected_evidence": "No session in this repo addresses quiet hours, so the correct retrieval is empty: the digest sweep is a fixed-hour batch for one template with no hold state or urgency classes, and the volume window shapes aggregate tenant throughput in UTC without per-recipient deferral, so neither can serve as the hold-and-release mechanism the query asks to design.",
+ "annotation_rationale": "The query asks for a mechanism that does not exist yet; history contains only same-repo unrelated work (quota warning dedup, List-Unsubscribe headers) that legitimately cannot answer it. d1 is the hardest trap because it literally sends in the recipient-local morning, and d2 shares time-of-day and throttling vocabulary; both would mislead an implementer, which is why they are recorded as misleading evidence. No session carries an evidence mark and gold_evidence stays empty by design."
+}

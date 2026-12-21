@@ -1,0 +1,19 @@
+{
+ "repo_id": "tidepool-weather-ingest",
+ "language": "en",
+ "domain": "Weather station data ingestion and ETL: cron jobs pull station uploads from the landing zone, decode binary telemetry, flag quality issues, build hourly rollups with pandas and upsert everything into PostgreSQL",
+ "stack": ["Python 3.11", "pandas", "PostgreSQL 16", "cron"],
+ "layout": {
+  "tidepool/ingest/receive.py": "cron-driven scan of the landing zone: decodes station payloads and writes readings",
+  "tidepool/ingest/serial.py": "binary telemetry frame decoding with CRC verification",
+  "tidepool/ingest/quality.py": "QC flagging: pressure/temperature range, gust spike and persistence checks",
+  "tidepool/ingest/aggregate.py": "pandas hourly rollups upserted into the readings_hourly table",
+  "tidepool/ingest/db.py": "PostgreSQL pool plus insert/upsert helpers for readings and bucket refreshes",
+  "tidepool/ingest/stations.py": "station registry access and the on-disk station metadata cache",
+  "tidepool/ingest/fileutil.py": "landing-zone path building, resume index and filename helpers",
+  "tests/test_serial.py": "unit tests for frame decoding and checksum handling",
+  "tests/test_aggregate.py": "unit tests for hourly rollups and write ordering",
+  "tests/test_fileutil.py": "unit tests for landing paths and station name normalization"
+ },
+ "conventions": "cron is the only scheduler: entries live in /etc/cron.d/tidepool-* (the 15-minute ingest and the hourly rollup) and personal crontabs are forbidden since the March migration. Every bug fix ships with a regression test and a CHANGELOG entry, and fixes are proven on the staging host by replaying one week of landing files into a scratch database before the nightly jobs pick them up."
+}

@@ -1,0 +1,19 @@
+{
+ "repo_id": "bastion-secrets-broker",
+ "language": "en",
+ "domain": "Secrets broker in front of Vault: static secret reads, dynamic leases with renewal and revocation, scheduled rotation, and an append-only access audit trail",
+ "stack": ["Go 1.22", "SQLite (WAL)", "gRPC", "Vault KV v2 API", "protobuf + buf"],
+ "layout": {
+  "cmd/bastiond/main.go": "broker server bootstrap: config load, gRPC listener, background lease sweeper, graceful shutdown",
+  "cmd/bastionctl/main.go": "operator CLI that dials bastiond over gRPC for reads, lease grants and audit queries",
+  "go.mod": "Go module manifest pinning the grpc, vault api and sqlite driver versions",
+  "internal/broker/service.go": "BrokerService gRPC handlers: GetStaticSecret, GrantLease, RenewLease, RevokeLease, with per-path ACL checks",
+  "internal/lease/store.go": "SQLite persistence for lease rows: grant, extend, revoke, renewal tokens",
+  "internal/source/vault.go": "Vault KV v2 adapter that resolves the current static secret version for a path",
+  "internal/audit/recorder.go": "append-only JSONL audit writer that every RPC handler invokes before returning",
+  "internal/audit/store.go": "audit_events table schema, JSONL ingest upserts and compliance query helpers",
+  "internal/db/migrate.go": "schema migration runner keyed on PRAGMA user_version; migrations are versioned Go registry entries",
+  "pkg/bastionpb/broker.proto": "protobuf service and message definitions for the broker v1 API"
+ },
+ "conventions": "Code is formatted with gofumpt and CI runs staticcheck plus golangci-lint on every PR. Every bug fix lands with a regression test named after the incident, and schema changes ship as additive versioned entries in internal/db/migrate.go - never edited after a release. gRPC surface changes must pass buf lint and buf breaking against main, and anything touching bastionctl or the SDKs honors a two-release deprecation window. Audit coverage of every RPC is a release blocker; the weekly train cuts on Thursdays and each fix gets a changelog entry."
+}

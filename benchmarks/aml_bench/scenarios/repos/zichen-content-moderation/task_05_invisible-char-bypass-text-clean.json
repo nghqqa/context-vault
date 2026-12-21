@@ -1,0 +1,115 @@
+{
+ "task_slug": "invisible-char-bypass-text-clean",
+ "scenario": "same_name_different_module",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["same_name_different_module"],
+ "query": "安全扫描发现有人用看不见的特殊字符把违禁词拆开，整段居然全部放行了。规则引擎是拿原始文本直接匹配的吗？这种隐形字符的清洗之前有没有做过、是在送审链路的哪一步做的？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "零宽字符绕过的定位与修复",
+   "started_ts": 1797273600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "安全周报点名了：有人往评论里插零宽字符把违禁词隔开，全放了出去。帮忙确认规则匹配的入口拿的是不是原始文本，以及这种隐形字符该在哪一层处理。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -c \"from app.rules.engine import should_block; print(should_block('刷\\\\u200b单加\\\\u200b微\\\\u200b信'))\"\nFalse\n原始串直接进匹配引擎时返回 False，确认送审前未做任何预处理。"
+    },
+    {
+     "role": "assistant",
+     "content": "确认了：规则匹配一直在原始文本上进行，全程没有不可见字符处理。修复落在 app/core/text_clean.py 的 prep_content：先做 NFKC 归一化，再剥离所有零宽与不可见字符，然后才进规则引擎；pipeline 送审前统一经过这一步。回归复测：构造 200 条插入零宽字符的违禁样本全部命中，正常样本误伤为 0，已合入并灰度。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "好，就固定在文本清洗这一层，别散落到规则里去做。灰度要观察多久，这类清洗改动有没有踩过坑？"
+    },
+    {
+     "role": "assistant",
+     "content": "灰度窗口 48 小时，重点盯两类指标：正常文本的误伤率与规则引擎的匹配耗时。归一化会改写全角半角，语料里全角字母和符号不少，所以这两项都要按天对比基线；此前没有类似的专门清洗层，这次算是把第一道防线补上了。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["app/core/text_clean.py", "prep_content", "NFKC 归一化", "剥离所有零宽与不可见字符"],
+   "why": "清洗的发生位置（text_clean.py 的 prep_content）、处理手法（NFKC 归一化加剥离不可见字符）与验证结果都在这条消息里，是对'在哪一步清洗'的唯一回答"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d1",
+   "title": "image_prep 里的同名函数",
+   "started_ts": 1794249600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "图片链路也想统一收口，我看 image_prep.py 里也有个 prep_content，要不跟文本那边合并成一个公共函数？"
+    },
+    {
+     "role": "assistant",
+     "content": "不建议合并：image_prep.py 的 prep_content 做的是解码、EXIF 剥离和最长边缩放，与文本侧的同名函数只是历史上复制文件时留下的名字，语义完全不同；强行抽公共层会把两条链路耦在一起。维持各自实现，只统一命名规范。"
+    },
+    {
+     "role": "user",
+     "content": "那就在规范里写清楚同名不同义的来历。"
+    }
+   ],
+   "why": "与金标使用完全相同的标识符 prep_content，指的却是另一个模块里语义不同的图片处理函数，检索时极易被它带偏；它不含文本清洗的任何事实"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "形近字变体绕过词库",
+   "started_ts": 1790294400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "又有人用形近字绕词库，把平台名写成相近的字，规则一条没中。"
+    },
+    {
+     "role": "assistant",
+     "content": "这是字符替换而非隐形字符：形近字与原词在码点上完全不同，匹配前没有归音处理就永远不中。方案是给高频违禁词扩展形近变体并进词库，配合音近归并；它和隐形字符的清洗是两条独立的处理线。"
+    },
+    {
+     "role": "user",
+     "content": "先做高频词的变体表。"
+    }
+   ],
+   "why": "同为'绕过词库'的对抗手法，容易被当作同一修复；但它走词库扩充路线，不涉及不可见字符的处理，也不含修复位置的事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "预览组件卡顿",
+   "started_ts": 1792089600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "审核工作台的图片放大预览一打开就卡，值班同学抱怨半天了，这个归我们管吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "归前端：预览组件加载了原图未压缩版本，换成缩略图懒加载即可，与审核服务无涉，排进本周前端窗口。"
+    },
+    {
+     "role": "user",
+     "content": "好。"
+    }
+   ],
+   "why": "前端工作台性能小事，与文本匹配、隐形字符、清洗位置的词面完全不重合"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：规则匹配此前直接跑在原始文本上，修复落在 app/core/text_clean.py 的 prep_content，先 NFKC 归一化再剥离所有零宽与不可见字符，pipeline 送审前统一经过，200 条构造样本回归全部命中。返回 d1 的 image_prep.py 同名函数是错误模块，返回 d2 的形近字变体方案则是另一类绕过。",
+ "annotation_rationale": "查询问'隐形字符在哪一步清洗'，金标给出的位置与手法（text_clean.py 的 prep_content、NFKC 加剥离不可见字符）与 d1 中同名但语义不同的图片函数构成同名不同模块的陷阱：两者标识符完全一致，只有文件归属能区分。d2 是症状相似的形近字对抗，d3 是无关的前端问题。"
+}

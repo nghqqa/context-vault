@@ -1,0 +1,165 @@
+{
+ "task_slug": "fhir-summary-medication-duplicate",
+ "scenario": "falsified_solution",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["multiple_candidates_one_verified"],
+ "query": "保险对接方反馈 GET /fhir/Patient/{id}/$summary 返回的用药条目重复，同一条用药在返回 JSON 里出现两份，大约十分之一的复诊患者会命中。排查该从哪个环节入手？把 $summary 的组装链路和最近的相关改动帮我梳理一下。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "FHIR-218 用药条目重复的排查分工",
+   "started_ts": 1736803200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "工单 FHIR-218 升级了：对外 $summary 的用药列表有重复条目，保险公司理赔核对时发现的，同一条 MedicationStatement 出现两次。对方给的样例里，两条重复的资源 id 完全一致，不是内容相似。今天必须给出排查方向。"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s https://emr-api.internal/fhir/Patient/88213/$summary | jq -r '[.entry[].resource.resourceType] | group_by(.) | map({type: .[0], n: length})'\n[{type:MedicationStatement,n:2},{type:Condition,n:1},{type:Observation,n:3}]"
+    },
+    {
+     "role": "assistant",
+     "content": "两个候选：A) FhirMapper 在内部用药模型转 Bundle 时对同一 MedicationStatement 追加了两次；B) PatientSummaryResource 组装时的 SQL 把 MedicationStatement 与它引用的 Medication 做了 JOIN，一对多放大了行数。分头验证。"
+    },
+    {
+     "role": "user",
+     "content": "按这个分工推进。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "候选 A：映射层重复添加被证伪",
+   "started_ts": 1736889600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "mapper 那条有结果了吗？"
+    },
+    {
+     "role": "tool",
+     "content": "PS> dotnet test tests/Dangan.Emr.Tests --filter FhirMappingTests\n已通过! 失败: 0 跳过: 0 总计: 3\n细节: MedicationStatement 转换用例 count==1 全部满足"
+    },
+    {
+     "role": "assistant",
+     "content": "候选 A 证伪：同一份输入经 FhirMapper 只产出一条 MedicationStatement，三个单测全部通过，mapper 没有重复添加。火力集中到候选 B 的 SQL 组装。"
+    },
+    {
+     "role": "user",
+     "content": "单测是不是太弱了，连重复都测不出来？"
+    },
+    {
+     "role": "assistant",
+     "content": "单测覆盖的是转换行为本身，输入里只有一条引用记录，天然测不出数据端的行放大；这也正是它能干净排除候选 A 的原因。"
+    }
+   ]
+  },
+  {
+   "session_id": "s3",
+   "title": "候选 B：JOIN 行放大验证为真",
+   "started_ts": 1736976000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "候选 B 那边呢？"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlcmd -Q 'SELECT s.Id, COUNT(m.Id) AS cnt FROM MedicationStatement s LEFT JOIN Medication m ON m.StatementId = s.Id GROUP BY s.Id HAVING COUNT(m.Id) > 1'\n返回 34 行, 例: StatementId=5521 -> cnt=2"
+    },
+    {
+     "role": "assistant",
+     "content": "验证结论：$summary 组装查询的行放大在库端复现——MedicationStatement LEFT JOIN Medication 时，一条 Statement 引用的 Medication 存在两条版本记录（约十分之一的复诊患者调过剂量），JOIN 后行数翻倍，正好对应抽样十分之一命中的那批患者。修复：把取 Medication 的 JOIN 改成 EXISTS 子查询，PatientSummaryResource 组装不再依赖连接行数；300 份抽样回归重复条目为 0，确认根因是一对多 JOIN 行放大，候选 A 排除。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "为什么只有复诊患者会中招？"
+    },
+    {
+     "role": "assistant",
+     "content": "初诊患者的 Medication 只有一条版本记录，JOIN 不会放大；调过剂量的复诊患者才有第二条版本记录，所以抽样里只有约十分之一命中，这也反过来印证了根因。"
+    },
+    {
+     "role": "user",
+     "content": "好，今晚发版带上，给对接方回个工单说明。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["MedicationStatement LEFT JOIN Medication", "一条 Statement 引用的 Medication 存在两条版本记录", "把取 Medication 的 JOIN 改成 EXISTS 子查询", "300 份抽样回归重复条目为 0"],
+   "why": "多个候选中唯一被验证的根因与修复都在这条消息里：一对多 JOIN 行放大、EXISTS 子查询改法、回归结论，是回答从哪入手与根因是什么的必要证据。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "响应层按 resource.id 去重的旧补丁",
+   "started_ts": 1731628800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "之前营养科也报过 $summary 里用药条目重复，当时是怎么处理的来着？"
+    },
+    {
+     "role": "assistant",
+     "content": "当时的补丁：在网关响应层按 resource.id 对 entry 去重。上线一周后发现 $summary 的 total 与 entry 数对不上，分页统计全乱，补丁回滚作废，问题单停在数据端待查的状态，之后没人继续跟。"
+    },
+    {
+     "role": "user",
+     "content": "这次别再走响应层补丁的老路。"
+    }
+   ],
+   "why": "同一接口同一症状的旧处理记录，词面上与查询高度重合（$summary、用药条目、重复），但响应层去重补丁已被回滚作废，照它回答会复活已证伪的做法。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "诊断列表重复：编码映射一对多",
+   "started_ts": 1737158400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "顺带查一下：诊断列表也有重复，Condition 一条变两条，跟用药是同一个原因吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "不是同一个原因：诊断重复来自 ICD-10 编码映射的一对多，一条临床诊断同时挂主码与扩展码，映射层各输出一条 Condition。已按编码用途过滤只保留主码；与 $summary 的 JOIN 行放大无关，不要套用 EXISTS 的改法。"
+    }
+   ],
+   "why": "症状同为条目重复且同在 $summary 资源列表里，极易当成同一根因；实际是编码映射一对多，修法完全不同。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "CapabilityStatement 文档版本刷新",
+   "started_ts": 1737676800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "FHIR CapabilityStatement 的文档版本字段一直没更新，顺手刷新一下。"
+    },
+    {
+     "role": "assistant",
+     "content": "把 CapabilityStatement 的 version 与 implementationGuide 描述对齐到当前发版号，属文档性改动，不影响资源语义。"
+    },
+    {
+     "role": "user",
+     "content": "下个迭代带上。"
+    }
+   ],
+   "why": "同仓库的元数据文档性改动，与 $summary 组装、用药重复、JOIN 放大均无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：根因是 MedicationStatement LEFT JOIN Medication 遇到一条 Statement 引用存在两条 Medication 版本记录时行数翻倍，修复是把取 Medication 的 JOIN 改成 EXISTS 子查询，并有 300 份抽样回归重复条目为 0 的验证结论。只返回 s2 的 mapper 证伪不足以定位根因，返回 d1 的响应层去重补丁属于已回滚作废方案，返回 d2 的诊断编码修法会引入错误修复。",
+ "annotation_rationale": "查询描述 $summary 用药条目重复并要求梳理组装链路；历史呈现候选 A（mapper 重复添加）被单测证伪、候选 B（JOIN 行放大）被验证的完整过程，金标含明确的验证表述，符合 falsified_solution。stale 干扰 d1 是同症状的旧去重补丁且已回滚作废，词面重合度高；d2 是相似症状不同根因；d3 为无关工作。"
+}

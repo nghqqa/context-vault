@@ -1,0 +1,160 @@
+{
+ "task_slug": "realtime-presence-question",
+ "scenario": "no_relevant_history",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "no_verifiable_evidence",
+ "source": "Hand-written for V2 as a 'tried and abandoned' case: the only matching session is a failed attempt.",
+ "query": "Did shared-note real-time presence (who is viewing the same note right now) ever ship? If it was tried and given up on, what stopped it?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "search indexing on desktop",
+   "started_ts": 1742169600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Desktop search takes eight seconds on a 20,000-note notebook. That is slow enough that people think the app has hung and force quit it. Can we make it usable?"
+    },
+    {
+     "role": "assistant",
+     "content": "The search ran a LIKE query over the full text of every note on every keystroke. I replaced it with an FTS5 table in storage/db.ts that a trigger keeps in sync with the note bodies, so the index is maintained on write instead of being rebuilt on every search."
+    },
+    {
+     "role": "user",
+     "content": "What about attachments and encrypted notebooks?"
+    },
+    {
+     "role": "assistant",
+     "content": "Attachment names are indexed too. Encrypted notebooks are not, because the text is not available to the database in plaintext; searching inside them would need a different design and I did not touch that. The query now uses the index and drops to about 60 ms on the same 20,000-note notebook."
+    },
+    {
+     "role": "tool",
+     "content": "$ node tools/bench/search.js --notes 20000 --query 'quarterly plan'\nLIKE      8123 ms  20000 rows scanned\nFTS5 match 58 ms  142 rows\nFTS5 prefix 71 ms  830 rows\nindex size 41 MB  build time 6.2 s\nrebuild on open: disabled   incremental via trigger: enabled"
+    }
+   ]
+  },
+  {
+   "session_id": "h2",
+   "title": "desktop menu bar spacing",
+   "started_ts": 1742428800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The desktop menu bar items are too close together on small windows."
+    },
+    {
+     "role": "assistant",
+     "content": "Increased the spacing and made the bar collapse into an overflow menu under 720 px."
+    },
+    {
+     "role": "tool",
+     "content": "$ measure menubar --widths 640,700,720,760,1024\n640   collapsed   4 items in overflow\n700   collapsed   2 items in overflow\n720   full        0 overflow\n760   full        0 overflow\n1024  full        0 overflow"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "x1",
+   "title": "presence over WebSockets, abandoned",
+   "started_ts": 1738281600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Can we show who is viewing a shared note right now, like the green dots in editors?"
+    },
+    {
+     "role": "assistant",
+     "content": "Presence over a WebSocket per viewer looks doable: the server keeps a room per note id and broadcasts joins and leaves. I wired a prototype in push/notifier.ts on a branch."
+    },
+    {
+     "role": "tool",
+     "content": "$ node tools/sim/presence.js --viewers 400 --minutes 5\nreconnects: 6211  stale viewers after 5 min: 312  ghost dot rate: 27%\n$ node tools/sim/presence.js --viewers 40 --minutes 5\nreconnects: 418  stale viewers after 5 min: 9  ghost dot rate: 5%\n$ node tools/sim/presence.js --viewers 400 --minutes 5 --heartbeat 5s\nreconnects: 6240  stale viewers after 5 min: 201  ghost dot rate: 18%  keep-alives per minute: 4800"
+    },
+    {
+     "role": "assistant",
+     "content": "It didn't work at scale: every network change dropped the socket, and after five minutes more than a quarter of the green dots were ghosts. We gave up on the approach and went back to the question of whether presence is worth having at all."
+    },
+    {
+     "role": "user",
+     "content": "Could the ghost dots be fixed with heartbeats?"
+    },
+    {
+     "role": "assistant",
+     "content": "Heartbeats only move the problem: with 400 viewers a room sends thousands of keep-alives a minute, and the mobile clients already struggle with battery. I could not find a variant that held up, so there is no fix to apply here."
+    },
+    {
+     "role": "user",
+     "content": "Park it then. Nobody has asked for it since."
+    },
+    {
+     "role": "assistant",
+     "content": "Parking it. I will delete the branch next week; the only thing worth keeping is the simulation script, which is a handy way to kill a room service if we ever need one."
+    }
+   ],
+   "why": "This is exactly the feature the query asks about, and it was tried and abandoned; the session ends with the approach given up on and no replacement, so there is no working design to report"
+  },
+  {
+   "hardness": "hard",
+   "kind": "tool_log_noise",
+   "session_id": "x2",
+   "title": "sync server log noise about rooms",
+   "started_ts": 1742601600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The sync server log is full of 'room full' messages. Should we raise the room limit?"
+    },
+    {
+     "role": "assistant",
+     "content": "Those come from the abandoned presence prototype still running on one host. I shut the host down; the messages have nothing to do with sync rooms."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/larkfield\ncollected 9 items\ntests/test_empty_input.py::case_00_0 PASSED                          [  11%]  (0.01s)\ntests/test_retry_once.py::case_01_0 PASSED                          [  22%]  (0.02s)\ntests/test_lock_release.py::case_02_0 PASSED                          [  33%]  (0.03s)\ntests/test_idempotency.py::case_03_0 PASSED                          [  44%]  (0.04s)\ntests/test_encoding.py::case_04_0 PASSED                          [  55%]  (0.05s)\ntests/test_boundary_values.py::case_05_0 PASSED                          [  66%]  (0.06s)\ntests/test_timezone.py::case_06_0 PASSED                          [  77%]  (0.07s)\ntests/test_unicode.py::case_07_0 PASSED                          [  88%]  (0.01s)\ntests/test_large_payload.py::case_08_0 PASSED                          [ 100%]  (0.02s)\n============================= test session ends ===============================\n\n9 passed in 0.52s"
+    }
+   ],
+   "why": "Mentions rooms and viewers, the vocabulary of presence, but it is an operations cleanup and says nothing about whether presence shipped"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x3",
+   "title": "dark theme for encrypted notebooks",
+   "started_ts": 1742774400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Encrypted notebook covers look wrong in dark theme."
+    },
+    {
+     "role": "assistant",
+     "content": "Adjusted the cover colours in crypto/vault.ts for the dark palette; the lock icon is now lighter than the cover."
+    },
+    {
+     "role": "tool",
+     "content": "$ theme-check --palette dark\ncover contrast 6.1  lock icon contrast 4.8  title contrast 9.2"
+    }
+   ],
+   "why": "Unrelated UI work in the same repository; it is the one unrelated background session of this task"
+  }
+ ],
+ "expected_evidence": "Nothing answers the first half: presence never shipped. The only design record is the abandoned WebSocket prototype, which does explain what stopped it (ghost viewers at scale).",
+ "annotation_rationale": "This query has related history that is itself a failure record. Returning the abandoned prototype is the right behaviour, but the answer must not be presented as a working solution; the history contains no verification cue at all.",
+ "no_answer_type": "only_stale_or_failed",
+ "misleading_evidence": [
+  {
+   "session_id": "x1",
+   "message_indexes": [
+    1,
+    3
+   ],
+   "why": "The prototype description reads like a design and could be mistaken for something that exists; only the simulation output and the last assistant message show it failed"
+  }
+ ]
+}

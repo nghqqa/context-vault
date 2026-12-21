@@ -88,7 +88,7 @@ from cv_index import (  # noqa: F401 — re-exported as public engine API
 
 FORMAT_VERSION = "0.1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # noconsole 进程 spawn 控制台程序不弹窗   # context-snapshot 格式版本
-VERSION = "0.17.1"
+VERSION = "0.18.0"
 TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
 HOME = Path.home()
 HEADROOM_DIR = HOME / ".headroom"
@@ -853,6 +853,122 @@ def cmd_skills(args):
     cv_skills.cmd_skills(args)
 
 
+def _redact_json_value(val):
+    if isinstance(val, str):
+        text, _ = redact_secrets(val)
+        return text
+    if isinstance(val, list):
+        return [_redact_json_value(v) for v in val]
+    if isinstance(val, dict):
+        return {k: _redact_json_value(v) for k, v in val.items()}
+    return val
+
+
+def _write_cli_output(text: str, output_path: str | None, force: bool) -> None:
+    content = text if text.endswith("\n") else text + "\n"
+    if output_path:
+        p = Path(output_path)
+        if p.exists() and not force:
+            raise SystemExit(f"错误: 输出文件已存在，拒绝静默覆盖: {p} (如需覆盖请加 --force)")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(p, content)
+        print(f"已写入: {p}", file=sys.stderr)
+    else:
+        sys.stdout.write(content)
+
+
+def cmd_evidence(args):
+    query = str(args.query or "").strip()
+    if not query:
+        raise SystemExit("错误: query 不能为空")
+    if args.limit < 1 or args.limit > 100:
+        raise SystemExit("错误: --limit 必须在 1..100 之间")
+    if not (args.budget_tokens == 0 or 128 <= args.budget_tokens <= 32000):
+        raise SystemExit("错误: --budget-tokens 必须为 0 (不限) 或 128..32000 之间")
+    if args.output and Path(args.output).exists() and not args.force:
+        raise SystemExit(f"错误: 输出文件已存在，拒绝静默覆盖: {args.output} (如需覆盖请加 --force)")
+    from cv_evidence_service import (
+        format_evidence_markdown,
+        format_evidence_text,
+        search_vault_evidence,
+    )
+    vault = vault_dir(args)
+    try:
+        res = search_vault_evidence(
+            vault,
+            query,
+            project=args.project or None,
+            agent=args.agent or None,
+            since=args.since or None,
+            limit=args.limit,
+            budget_tokens=args.budget_tokens,
+            include_memories=bool(args.include_memories),
+            include_history=bool(args.include_history),
+        )
+    except ValueError as exc:
+        raise SystemExit(f"错误: {exc}")
+    if args.format == "json":
+        payload = _redact_json_value(res) if args.redact else res
+        out_text = json.dumps(payload, ensure_ascii=False, indent=2)
+    elif args.format == "markdown":
+        out_text, _ = format_evidence_markdown(
+            res,
+            task=query,
+            redact=bool(args.redact),
+            include_memories=bool(args.include_memories),
+        )
+    else:
+        out_text = format_evidence_text(res, via_hot=False, redact=bool(args.redact))
+    _write_cli_output(out_text, args.output, bool(args.force))
+
+
+def cmd_handoff(args):
+    sid = str(args.id or "").strip() or None
+    query = str(args.query or "").strip() or None
+    if sid and query:
+        raise SystemExit("错误: --id 与 --query 不能同时传入，请二选一 (按快照交接用 --id，按任务交接用 --query)")
+    if args.limit < 1 or args.limit > 100:
+        raise SystemExit("错误: --limit 必须在 1..100 之间")
+    if args.budget_tokens < 200 or args.budget_tokens > 32000:
+        raise SystemExit("错误: --budget-tokens 必须在 200..32000 之间")
+    if args.output and Path(args.output).exists() and not args.force:
+        raise SystemExit(f"错误: 输出文件已存在，拒绝静默覆盖: {args.output} (如需覆盖请加 --force)")
+    vault = vault_dir(args)
+    inc_mem = not bool(args.no_memories)
+    try:
+        if query:
+            from cv_evidence_service import build_task_handoff_api
+            res = build_task_handoff_api(
+                vault,
+                query,
+                project=args.project or None,
+                agent=args.agent or None,
+                since=args.since or None,
+                limit=args.limit,
+                budget_tokens=args.budget_tokens,
+                include_memories=inc_mem,
+                redact=bool(args.redact),
+            )
+        else:
+            res = build_handoff_api(
+                vault,
+                sid=sid,
+                project=args.project or None,
+                budget_tokens=args.budget_tokens,
+                include_memories=inc_mem,
+            )
+            if args.redact and isinstance(res.get("brief"), str):
+                red_brief, _ = redact_secrets(res["brief"])
+                res = dict(res, brief=red_brief)
+    except ValueError as exc:
+        raise SystemExit(f"错误: {exc}")
+    if args.format == "json":
+        out_text = json.dumps(res, ensure_ascii=False, indent=2)
+    else:
+        out_text = str(res.get("brief") or "")
+    _write_cli_output(out_text, args.output, bool(args.force))
+
+
 def main(argv=None):
     _force_utf8_stdio()  # 全子命令统一 (曾仅 doctor 有: env -u PYTHONUTF8 下 list --top 管道崩)
     ap = argparse.ArgumentParser(
@@ -864,7 +980,7 @@ def main(argv=None):
             "  1. cv setup --mcp      建库 → 同步全端会话 → 账本 → 提取记忆 → 接入 MCP\n"
             "  2. cv serve --open     启动本地热索引服务并自动打开 Web 控制台\n"
             "  3. cv migrate <文件> --target codex|claude   跨工具迁移 (默认 dry-run)\n\n"
-            "常用高频子命令: setup · serve · sync · migrate · mcp · ledger · memory · semantic"
+            "常用高频子命令: setup · serve · sync · evidence · handoff · migrate · mcp · ledger · memory · semantic"
         ),
         epilog="完整场景指南见 docs/USAGE.md；加 --vault <目录> 可切换库路径 (默认 ./vault)。",
     )
@@ -1291,6 +1407,36 @@ def main(argv=None):
     sk_au.add_argument("--refresh", action="store_true", help="清空扫描缓存后重算")
     sk_au.add_argument("--json", action="store_true")
     sk_au.set_defaults(func=cmd_skills)
+
+    ev = sub.add_parser("evidence", help="跨会话检索多条可溯源工程证据 (Bug 排障/方案复用/根因与验证过程)")
+    ev.add_argument("query", help="任务/问题/排障关键词")
+    ev.add_argument("--project", help="按项目名或路径过滤")
+    ev.add_argument("--agent", help="按来源 agent 过滤 (如 codex/claude/zcode/antigravity/dsh, 逗号可多选)")
+    ev.add_argument("--since", help="起始时间下界 (如 2026-11-01 / 7d / 24h)")
+    ev.add_argument("--limit", type=int, default=8, help="返回证据条数上限 (1..100, 默认 8)")
+    ev.add_argument("--budget-tokens", type=int, default=2048, help="token 预算上限 (0=不限 或 128..32000, 默认 2048)")
+    ev.add_argument("--include-memories", action="store_true", help="同时附带相关活跃长期记忆")
+    ev.add_argument("--include-history", action="store_true", help="包含历史版本/已推翻项")
+    ev.add_argument("--redact", action="store_true", help="输出前自动脱敏常见 API Key/Token/私钥")
+    ev.add_argument("--format", choices=["text", "markdown", "json"], default="text", help="输出格式 (默认 text)")
+    ev.add_argument("--output", help="写入输出文件路径 (默认打印到 stdout)")
+    ev.add_argument("--force", action="store_true", help="允许覆盖已存在的 --output 文件")
+    ev.set_defaults(func=cmd_evidence)
+
+    ho = sub.add_parser("handoff", help="生成带预算的交接简报 (--id 单快照五槽位 / --query 跨会话任务交接)")
+    ho.add_argument("--query", help="任务描述 (按任务跨会话组装交接包; 与 --id 互斥)")
+    ho.add_argument("--id", help="快照 id (cv_ 开头, 按单快照五槽位交接; 与 --query 互斥)")
+    ho.add_argument("--project", help="按项目名或路径过滤")
+    ho.add_argument("--agent", help="按来源 agent 过滤 (仅 --query 模式生效)")
+    ho.add_argument("--since", help="起始时间下界 (仅 --query 模式生效)")
+    ho.add_argument("--limit", type=int, default=8, help="证据上限 (1..100, 默认 8, 仅 --query 模式生效)")
+    ho.add_argument("--budget-tokens", type=int, default=4000, help="简报 token 预算 (200..32000, 默认 4000)")
+    ho.add_argument("--no-memories", action="store_true", help="不在交接简报末尾附带活跃长期记忆")
+    ho.add_argument("--redact", action="store_true", help="输出前自动脱敏常见 API Key/Token/私钥")
+    ho.add_argument("--format", choices=["markdown", "json"], default="markdown", help="输出格式 (默认 markdown)")
+    ho.add_argument("--output", help="写入输出文件路径 (默认打印到 stdout)")
+    ho.add_argument("--force", action="store_true", help="允许覆盖已存在的 --output 文件")
+    ho.set_defaults(func=cmd_handoff)
 
 
     args = ap.parse_args(argv)

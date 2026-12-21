@@ -10,7 +10,8 @@
     vault_snapshot(id)           单快照详情 (capture/stats/块分布/活上下文)
     vault_remember(query, limit) 跨会话长期记忆检索 (含演变链, 支持 project/since/kind 过滤)
     vault_memorize(content, ...) Agent 直接写入长期记忆 (支持置顶与 supersedes 推翻链)
-    vault_handoff(id|project...) 生成带预算的五槽位跨工具交接简报 (附项目有效记忆)
+    vault_handoff(id|query|...) 生成带预算的跨工具交接简报 (id 五槽位快照 / query 跨会话任务交接)
+    vault_evidence(query, ...)   跨会话多条可溯源工程证据检索 (Bug 排障/方案复用/根因与验证过程)
     vault_stats()                token 账本汇总 (本地多端直采)
 
 接入 (任一 MCP 客户端):
@@ -32,7 +33,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.17.1"
+SERVER_VERSION = "0.18.0"
 PROTO = "2025-06-18"
 SEARCH_CONTEXT_CHARS = 400  # vault_context 每个命中块返回的摘录长度
 MAX_TEXT_LEN = 2000
@@ -463,6 +464,15 @@ class _SvcRouteMissing(Exception):
     """旧版常驻服务缺少新增端点 (404 unknown route), 静默回退本地且不触发负缓存."""
 
 
+class _SvcAuthError(OSError):
+    """常驻服务鉴权失败 (401/403). 继承 OSError 以兼容旧工具回退语义, 供证据/任务交接严格拒绕过."""
+
+    def __init__(self, code: int, msg: str):
+        super().__init__(msg)
+        self.code = code
+        self.msg = msg
+
+
 def _svc_http_err_info(exc: urllib.error.HTTPError) -> tuple[str, dict | None]:
     try:
         raw = exc.read().decode("utf-8", errors="replace")
@@ -481,6 +491,8 @@ def _svc_request(req: urllib.request.Request, timeout: float):
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         msg, obj = _svc_http_err_info(exc)
+        if exc.code in (401, 403):
+            raise _SvcAuthError(exc.code, f"HTTP {exc.code}: {msg}") from exc
         if exc.code == 400 and isinstance(obj, dict) and isinstance(obj.get("error"), str):
             raise _SvcClientError(400, msg) from exc
         if exc.code == 404 and isinstance(obj, dict) and isinstance(obj.get("error"), str):
@@ -536,12 +548,44 @@ def _format_memorize_text(res: dict, via_hot: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _parse_int_strict(val, name: str) -> int:
+    if isinstance(val, bool):
+        raise ValueError(f"{name} 必须为整数, 不能是布尔值")
+    try:
+        return int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"无效的 {name}: {val!r}") from exc
+
+
+def _check_handoff_args(args_dict: dict) -> tuple[str | None, str | None]:
+    raw_id = str(args_dict.get("id") or "").strip() or None
+    raw_query = str(args_dict.get("query") or "").strip() or None
+    if raw_id and raw_query:
+        raise ValueError("id 与 query 不能同时传入: 请二选一 (按快照交接传 id，按任务交接传 query)")
+    return raw_id, raw_query
+
+
 def _format_handoff_text(res: dict, via_hot: bool = False) -> str:
     via = " · via 热索引" if via_hot else ""
     hdr = (
         f"[vault_handoff{via}] 快照 {res['id']} ({res.get('agent', '?')}"
         f" · 估算 {res.get('tokens_est', 0)}/{res.get('budget_tokens', 4000)} tok"
         f" · 附带记忆 {res.get('memories_count', 0)} 条)\n\n"
+    )
+    return hdr + str(res.get("brief") or "")
+
+
+def _format_task_handoff_text(res: dict, via_hot: bool = False) -> str:
+    via = " · via 热索引" if via_hot else ""
+    ev_cnt = res.get("evidence_count")
+    if ev_cnt is None:
+        ev_items = res.get("evidence") or res.get("items") or []
+        ev_cnt = len(ev_items) if isinstance(ev_items, list) else 0
+    hdr = (
+        f"[vault_handoff · 任务交接{via}] "
+        f"估算 {res.get('tokens_est', 0)}/{res.get('budget_tokens', 4000)} tok"
+        f" · 证据 {ev_cnt} 条"
+        f" · 附带记忆 {res.get('memories_count', 0)} 条\n\n"
     )
     return hdr + str(res.get("brief") or "")
 
@@ -635,12 +679,47 @@ def _via_service(name: str, args_dict: dict):
                 payload["supersedes"] = args_dict.get("supersedes")
             res = _svc_post("/memory/add", payload)
             return _format_memorize_text(res, via_hot=True)
+        if name == "vault_evidence":
+            raw_bt = args_dict.get("budget_tokens")
+            bt = 2048 if raw_bt is None else _parse_budget_tokens(raw_bt)
+            raw_lim = args_dict.get("limit")
+            lim = 8 if raw_lim is None else max(1, min(_parse_int_strict(raw_lim, "limit"), 100))
+            payload = {
+                "query": args_dict.get("query", ""),
+                "project": args_dict.get("project") or None,
+                "agent": args_dict.get("agent") or None,
+                "since": args_dict.get("since") or None,
+                "limit": lim,
+                "budget_tokens": bt,
+                "include_memories": bool(args_dict.get("include_memories", False)),
+                "include_history": bool(args_dict.get("include_history", False)),
+            }
+            res = _svc_post("/evidence/search", payload, timeout=3.0)
+            sys.path.insert(0, str(Path(__file__).parent))
+            from cv_evidence_service import format_evidence_text
+            return format_evidence_text(res, via_hot=True, redact=bool(args_dict.get("redact", False)))
         if name == "vault_handoff":
+            sid, query = _check_handoff_args(args_dict)
             raw_bt = args_dict.get("budget_tokens")
             bt = 4000 if raw_bt is None else _parse_budget_tokens(raw_bt)
             inc_mem = True if args_dict.get("include_memories") is None else bool(args_dict.get("include_memories"))
+            if query:
+                raw_lim = args_dict.get("limit")
+                lim = 8 if raw_lim is None else max(1, min(_parse_int_strict(raw_lim, "limit"), 100))
+                payload = {
+                    "query": query,
+                    "project": args_dict.get("project") or None,
+                    "agent": args_dict.get("agent") or None,
+                    "since": args_dict.get("since") or None,
+                    "limit": lim,
+                    "budget_tokens": bt,
+                    "include_memories": inc_mem,
+                    "redact": bool(args_dict.get("redact", False)),
+                }
+                res = _svc_post("/handoff/task", payload, timeout=3.0)
+                return _format_task_handoff_text(res, via_hot=True)
             qs = _qs({
-                "id": args_dict.get("id"),
+                "id": sid,
                 "project": args_dict.get("project"),
                 "budget_tokens": bt,
                 "include_memories": "1" if inc_mem else "0",
@@ -648,6 +727,14 @@ def _via_service(name: str, args_dict: dict):
             res = _svc_get(f"/handoff?{qs}", timeout=2.0)
             return _format_handoff_text(res, via_hot=True)
     except _SvcRouteMissing:
+        return None
+    except _SvcAuthError as exc:
+        strict_auth = name == "vault_evidence" or (
+            name == "vault_handoff" and bool(str(args_dict.get("query") or "").strip())
+        )
+        if strict_auth:
+            raise ValueError("常驻服务鉴权失败，已拒绝回退本地绕过 (请检查 CV_SERVE_TOKEN)") from exc
+        _svc_mark_down()
         return None
     except _SvcClientError as exc:
         if name == "vault_handoff" and exc.code == 404:
@@ -665,7 +752,7 @@ def _via_service(name: str, args_dict: dict):
 
 
 TOOLS = [
-    {"name": "vault_search", "description": "在 context-vault 的全部历史会话快照中搜索关键词, 返回命中的快照列表 (支持 project/agent/since 范围过滤)",
+    {"name": "vault_search", "description": "查找相关历史会话和快照 (在 context-vault 全部历史会话快照中按关键词搜索, 返回快照列表; 支持 project/agent/since 范围过滤)",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string", "description": "搜索词 (空格分多个词)"},
          "limit": {"type": "integer", "default": 5},
@@ -675,7 +762,7 @@ TOOLS = [
          "no_decay": {"type": "boolean", "default": False, "description": "true = 关闭时间衰减，按纯相关性检索远期历史"},
          "budget_tokens": {"type": "integer", "description": "可选 token 预算上限; 超出部分从尾部裁剪"}},
          "required": ["query"]}},
-    {"name": "vault_context", "description": "从历史会话中检索与当前任务相关的上下文摘录 (记忆检索, 建议在新任务/新会话开始时调用; 支持 project/agent/since 过滤)",
+    {"name": "vault_context", "description": "快速获取命中位置的简短摘录 (跨快照检索最相关的上下文片段; 支持 project/agent/since 过滤)",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string", "description": "当前任务/问题关键词"},
          "limit": {"type": "integer", "default": 3},
@@ -692,7 +779,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "id": {"type": "string", "description": "快照 id (cv_ 开头)"}},
          "required": ["id"]}},
-    {"name": "vault_remember", "description": "检索跨会话的长期记忆 (历史决策/项目结论/用户偏好/踩坑/架构红线; 默认只返回当前有效记忆; 支持 project/since/kind 过滤) — 新任务开始时先问一句'关于 X 我们之前定过什么'",
+    {"name": "vault_remember", "description": "检索明确保存的长期决策和记忆 (历史决策/项目结论/用户偏好/踩坑/架构红线; 默认只返回当前有效记忆; 支持 project/since/kind 过滤) — 新任务开始时先问一句'关于 X 我们之前定过什么'",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string", "description": "主题关键词 (如 'RBAC 方案' / 'dataset1 调参'; 空串返回最新)"},
          "limit": {"type": "integer", "default": 6},
@@ -713,12 +800,29 @@ TOOLS = [
          "pinned": {"type": "boolean", "default": False, "description": "true = 置顶优先返回并编入规则编译器"},
          "supersedes": {"type": "integer", "description": "可选被本条推翻的旧记忆 #id (标记其为 superseded)"}},
          "required": ["content"]}},
-    {"name": "vault_handoff", "description": "生成带预算的五槽位跨工具交接简报 (目标约束/已定裁决/踩坑/最近动作/活上下文尾部, 并可附带当前项目有效记忆) — 适合将进度带到新会话或其他 agent",
+    {"name": "vault_evidence", "description": "在处理 Bug、复用历史方案、追查根因、分析过去尝试及验证过程时，获取多条具有出处的工程证据 (含快照/块/时间出处与预算裁剪)",
      "inputSchema": {"type": "object", "properties": {
-         "id": {"type": "string", "description": "可选快照 id (cv_ 开头; 省略时自动选项目最新主对话)"},
-         "project": {"type": "string", "description": "可选项目名或路径 (未指定 id 时用于定位最新会话与项目记忆)"},
+         "query": {"type": "string", "description": "任务/问题/排障关键词"},
+         "project": {"type": "string", "description": "可选项目名或路径过滤"},
+         "agent": {"type": "string", "description": "可选来源客户端过滤 (如 codex/claude/zcode/antigravity/dsh, 逗号可多选)"},
+         "since": {"type": "string", "description": "如 2026-11-01 / 7d / 24h"},
+         "limit": {"type": "integer", "default": 8, "description": "返回证据条数上限 (默认 8)"},
+         "budget_tokens": {"type": "integer", "default": 2048, "description": "证据上下文 token 预算 (默认 2048)"},
+         "include_memories": {"type": "boolean", "default": False, "description": "是否同时附带相关活跃长期记忆"},
+         "include_history": {"type": "boolean", "default": False, "description": "是否包含历史版本或已推翻项"},
+         "redact": {"type": "boolean", "default": False, "description": "是否自动脱敏常见 API Key/Token/私钥"}},
+         "required": ["query"]}},
+    {"name": "vault_handoff", "description": "将当前任务上下文交接给其他会话或 Agent (传 id 按快照五槽位交接，传 query 按任务跨会话组装交接包；两者互斥)",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "string", "description": "可选快照 id (cv_ 开头; 与 query 互斥; 省略时自动选项目最新主对话)"},
+         "query": {"type": "string", "description": "可选任务描述 (按任务跨会话组装交接包; 与 id 互斥)"},
+         "project": {"type": "string", "description": "可选项目名或路径 (用于定位会话或过滤证据与项目记忆)"},
+         "agent": {"type": "string", "description": "可选来源客户端过滤 (仅 query 模式生效)"},
+         "since": {"type": "string", "description": "可选起始时间下界 (如 2026-11-01 / 7d / 24h; 仅 query 模式生效)"},
+         "limit": {"type": "integer", "default": 8, "description": "可选证据上限 (默认 8; 仅 query 模式生效)"},
          "budget_tokens": {"type": "integer", "default": 4000, "description": "简报 token 预算 (200..32000, 默认 4000)"},
-         "include_memories": {"type": "boolean", "default": True, "description": "是否在末尾附带当前项目活跃记忆"}}}},
+         "include_memories": {"type": "boolean", "default": True, "description": "是否在末尾附带当前项目活跃记忆"},
+         "redact": {"type": "boolean", "default": False, "description": "是否自动脱敏常见 API Key/Token/私钥 (仅 query 模式生效)"}}}},
     {"name": "vault_stats", "description": "token 账本汇总 (本地多端直采: 5h/24h 窗口/缓存命中率/快照数)",
      "inputSchema": {"type": "object", "properties": {}}},
 ]
@@ -816,9 +920,47 @@ def t_memorize(args_vault: Path, content: str, kind: str = "decision",
     return _format_memorize_text(res, via_hot=False)
 
 
-def t_handoff(args_vault: Path, sid: str | None = None, project: str | None = None,
-              budget_tokens: int = 4000, include_memories: bool = True) -> str:
+def t_evidence(args_vault: Path, query: str, *, project: str | None = None,
+               agent: str | None = None, since: str | None = None,
+               limit: int = 8, budget_tokens: int = 2048,
+               include_memories: bool = False, include_history: bool = False,
+               redact: bool = False) -> str:
     sys.path.insert(0, str(Path(__file__).parent))
+    from cv_evidence_service import format_evidence_text, search_vault_evidence
+    res = search_vault_evidence(
+        args_vault,
+        query,
+        project=project,
+        agent=agent,
+        since=since,
+        limit=limit,
+        budget_tokens=budget_tokens,
+        include_memories=include_memories,
+        include_history=include_history,
+    )
+    return format_evidence_text(res, via_hot=False, redact=redact)
+
+
+def t_handoff(args_vault: Path, sid: str | None = None, project: str | None = None,
+              budget_tokens: int = 4000, include_memories: bool = True,
+              *, query: str | None = None, agent: str | None = None,
+              since: str | None = None, limit: int = 8,
+              redact: bool = False) -> str:
+    sys.path.insert(0, str(Path(__file__).parent))
+    if query:
+        from cv_evidence_service import build_task_handoff_api
+        res = build_task_handoff_api(
+            args_vault,
+            query,
+            project=project,
+            agent=agent,
+            since=since,
+            limit=limit,
+            budget_tokens=budget_tokens,
+            include_memories=include_memories,
+            redact=redact,
+        )
+        return _format_task_handoff_text(res, via_hot=False)
     from cv_core import SnapshotNotFound
     from cv_migrate import build_handoff_api
     try:
@@ -840,6 +982,8 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
     _VAULT = vault  # 供 _resolve_base 读 vault/serve.json 发现服务实际地址
     if "budget_tokens" in args_dict:
         _parse_budget_tokens(args_dict.get("budget_tokens"))
+    if name == "vault_handoff":
+        _check_handoff_args(args_dict)
     svc = None if _svc_skip() else _via_service(name, args_dict)  # 负缓存期内直接冷路径 (修复3)
     if svc is not None:
         return svc
@@ -877,16 +1021,41 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
             pinned=bool(args_dict.get("pinned", False)),
             supersedes=args_dict.get("supersedes"),
         )
+    if name == "vault_evidence":
+        raw_bt = args_dict.get("budget_tokens")
+        bt = 2048 if raw_bt is None else _parse_budget_tokens(raw_bt)
+        raw_lim = args_dict.get("limit")
+        lim = 8 if raw_lim is None else max(1, min(_parse_int_strict(raw_lim, "limit"), 100))
+        return t_evidence(
+            vault,
+            args_dict.get("query", ""),
+            project=args_dict.get("project") or None,
+            agent=args_dict.get("agent") or None,
+            since=args_dict.get("since") or None,
+            limit=lim,
+            budget_tokens=bt,
+            include_memories=bool(args_dict.get("include_memories", False)),
+            include_history=bool(args_dict.get("include_history", False)),
+            redact=bool(args_dict.get("redact", False)),
+        )
     if name == "vault_handoff":
+        sid, query = _check_handoff_args(args_dict)
         raw_bt = args_dict.get("budget_tokens")
         bt = 4000 if raw_bt is None else _parse_budget_tokens(raw_bt)
         inc_mem = True if args_dict.get("include_memories") is None else bool(args_dict.get("include_memories"))
+        raw_lim = args_dict.get("limit")
+        lim = 8 if raw_lim is None else max(1, min(_parse_int_strict(raw_lim, "limit"), 100))
         return t_handoff(
             vault,
-            sid=args_dict.get("id") or None,
+            sid=sid,
             project=args_dict.get("project") or None,
             budget_tokens=bt,
             include_memories=inc_mem,
+            query=query,
+            agent=args_dict.get("agent") or None,
+            since=args_dict.get("since") or None,
+            limit=lim,
+            redact=bool(args_dict.get("redact", False)),
         )
     if name == "vault_stats":
         return t_stats(vault)
@@ -916,7 +1085,7 @@ def handle(msg: dict, vault: Path) -> dict | None:
         try:
             tool_name = params.get("name", "")
             text = dispatch(tool_name, params.get("arguments", {}) or {}, vault)
-            cap = 131072 if tool_name == "vault_handoff" else 12000
+            cap = 131072 if tool_name in ("vault_handoff", "vault_evidence") else 12000
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "content": [{"type": "text", "text": text[:cap]}], "isError": False}}
         except Exception as e:  # 工具错误按 MCP 规范返回 isError, 不炸 server

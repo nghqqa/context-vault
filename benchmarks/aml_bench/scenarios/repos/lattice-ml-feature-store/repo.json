@@ -1,0 +1,19 @@
+{
+  "repo_id": "lattice-ml-feature-store",
+  "language": "en",
+  "domain": "ML feature store serving online features: FastAPI reads over Redis hashes, Parquet-backed backfills, and versioned feature view schemas",
+  "stack": ["Python 3.11", "FastAPI", "Redis", "Parquet (pyarrow)", "polars", "pytest"],
+  "layout": {
+    "online/serve.py": "FastAPI endpoints that read online features for one scored entity",
+    "online/redis_client.py": "Redis connection handling and per-entity hash read helpers",
+    "online/versioning.py": "feature view registry: schema versions, read pins, alias resolution",
+    "offline/materialize.py": "scheduled job turning latest Parquet rows into online feature hashes",
+    "offline/backfill.py": "historical backfill jobs replaying Parquet partitions into online keys",
+    "offline/parquet_io.py": "Parquet schema casting, partition discovery, legacy vendor timestamp stamps",
+    "common/ts.py": "shared timestamp helpers: ISO-8601 parsing to UTC epoch micros",
+    "common/config.py": "settings: key prefixes, TTLs, registry path, environment switches",
+    "tests/test_materialize.py": "unit tests for latest-value selection and hash writes in materialize",
+    "tests/test_backfill.py": "unit tests for backfill reruns and event-time handling"
+  },
+  "conventions": "Team LATTICE runs one feature view per model family, versioned in a registry file that the platform guild reviews before any bump. Every fix lands with a regression test under tests/ and a changelog line; releases cut weekly on Thursdays. Redis is the only online store: one hash per entity per feature view, and nothing outside the jobs in offline/ may write to it. Parquet partitions arrive under dated dt=YYYY-MM-DD folders from the vendor feed, and code shares timestamp helpers from common/ts.py instead of hand-rolling parsers."
+}

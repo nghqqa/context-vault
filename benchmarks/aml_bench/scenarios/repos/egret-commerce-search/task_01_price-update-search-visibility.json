@@ -1,0 +1,152 @@
+{
+ "task_slug": "price-update-search-visibility",
+ "scenario": "falsified_solution",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["multiple_candidates_one_verified"],
+ "query": "客服那边反馈：商家改价成功后，搜索列表里的价格要等一分钟左右才变过来，下单页却已经是新价。是索引同步慢了，还是搜索结果缓存没过期？先别急着清缓存，帮我定位真正的原因。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "改价后搜索价格延迟更新定位",
+   "started_ts": 1754092800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "商家后台改价已经成功，App 和 Web 的搜索列表里还是老价格，大概一分钟后才刷新出来；比价用户炸锅了，客服已经升成 P2。先别上来就清缓存，清缓存只能糊一层皮，我要确凿的定位，不然明天还会再犯。"
+    },
+    {
+     "role": "assistant",
+     "content": "先分两条线查：同步链路有没有积压，以及结果缓存是不是把旧价格读出来了。两条都排除掉，剩下的就是索引可见性本身。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n refresh_interval index-sync/src/main/resources/product-index-settings.json\n    \"refresh_interval\": \"60s\",\n$ grep -rn \"refresh\\|Refresh\" index-sync/src/main/java/com/egret/sync/BulkWriter.java | head -3\n  // bulk 提交后不做显式 refresh，可见性交给索引默认刷新策略"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli GET \"sw:rs:v2:md5(无线耳机)&p=1\" | head -c 120\n  \"price\":12900,\"itemId\":\"P-88213\"\n$ redis-cli TTL \"sw:rs:v2:md5(无线耳机)&p=1\"\n  (integer) 263\n$ curl -s \"es-data-01:9200/products_v37/_search?q=itemId:P-88213&filter_path=hits.hits._source.price\"\n  {\"hits\":{\"hits\":[{\"_source\":{\"price\":12900}}]}}\n  （商家已改成 11900；绕过缓存直查 ES，拿到的仍是旧价）"
+    },
+    {
+     "role": "assistant",
+     "content": "缓存方向先证伪：绕过缓存直查 ES 也是旧价，说明问题出在索引可见性，不在结果缓存。剩下两个候选：写入积压、刷新策略。先看写入。"
+    },
+    {
+     "role": "tool",
+     "content": "$ kubectl logs deploy/sync-worker --since=30m | grep -E \"flush|lag\" | tail -4\n[2025-08-02T03:14:07Z] flush batch=512 lagMs=812 err=0\n[2025-08-02T03:14:17Z] flush batch=498 lagMs=764 err=0\n[2025-08-02T03:15:07Z] flush batch=507 lagMs=795 err=0\n[2025-08-02T03:15:17Z] flush batch=489 lagMs=801 err=0"
+    },
+    {
+     "role": "assistant",
+     "content": "定位到了：写入 lag 不到 1 秒、文档已经落盘，但 ES 里要等约 60 秒才可搜——根因是 6 月底压 CPU 时把 `product-index-settings.json` 里的 `refresh_interval` 从 1s 调到了 60s，改价走 bulk 写入后没有任何显式 refresh，只能干等下一个刷新周期。「缓存未过期」和「同步积压」两个候选都被证伪。修复：索引模板调回 1s；同时给改价这条低频链路在 BulkWriter 成功回调里对受影响文档发一次 `refresh=wait_for`，让商家改价后立刻可见。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "模板什么时候改的？我完全没印象。"
+    },
+    {
+     "role": "assistant",
+     "content": "6 月底那次 CPU 降本改的，当时评估说最长 60 秒可见延迟可接受，改价客诉一上来就暴露了。改动清单和回滚方案我发值班群。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "改价可见性修复验证",
+   "started_ts": 1754352000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "按你说的改完发灰度了，值班要一句能写进发布说明的验证结论，别再让商家当我们的监控了。"
+    },
+    {
+     "role": "assistant",
+     "content": "验证结论：灰度环境实测，商家改价后 2 秒内搜索列表即显示新价，连跑 20 次改价全部通过；`refresh=wait_for` 只挂在改价回调上，全量同步路径仍走默认刷新，集群 CPU 无抬头。回归用例已加进 index-sync 模块的单测，把「改价必须立即可见」也写成了断言，mvn verify 绿。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "可以，随周二灰度窗口发，发布说明我直接抄这段。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["refresh_interval 从 1s 调到了 60s", "`refresh=wait_for`", "改价这条低频链路"],
+   "why": "查询在缓存与同步两个候选方向之间摇摆，这条消息给出被验证的根因（索引模板里 refresh_interval 被调到 60s）与修复（改价链路显式刷新），是唯一完整答案"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["2 秒内搜索列表即显示新价", "全量同步路径仍走默认刷新"],
+   "why": "查询要真实原因与可靠结论，这条消息给出灰度实测结果，证明修复生效且不影响全量同步"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "6 月底写入侧 CPU 降本调优",
+   "started_ts": 1751068800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "搜索集群 CPU 长期 70% 以上，先做一轮写入侧降本，别动查询；省不下来再谈扩容，预算卡得紧。"
+    },
+    {
+     "role": "assistant",
+     "content": "方案：把商品索引 `refresh_interval` 从 1s 调到 60s，bulk 攒批从 200 条放宽到 500 条；评估过对搜索可见性的影响是「最长 60 秒延迟，可接受」，先观察一周。"
+    },
+    {
+     "role": "user",
+     "content": "先这样，观察一周出份报告。要是后面证明这个可见性影响不可接受，这版调优就作废，改用缩分片的路子省 CPU。"
+    }
+   ],
+   "why": "正是把 refresh_interval 调到 60s 的来源会话，词面上与查询的改价、价格更新高度相关；但它是一版调优而非 bug 结论，其可见性代价已被本次客诉证伪，照它回答等于把根因当成方案"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "新品中文标题搜不到",
+   "started_ts": 1748736000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营说昨天上新的 200 个商品，用中文标题词一半搜不到，英文型号反而能搜到，客诉已经堆到值班群了，优先看。"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s \"es-data-02:9200/products_v33/_mapping/product?filter_path=properties.title\"\n  {\"title\":{\"type\":\"text\",\"analyzer\":\"ik_max_word\",\"search_analyzer\":\"ik_smart\"}}\n$ curl -s \"es-data-02:9200/products_v34/_mapping/product?filter_path=properties.title\"\n  {\"title\":{\"type\":\"text\"}}   ← v34 重建时没套模板，分词器退回 standard"
+    },
+    {
+     "role": "assistant",
+     "content": "根因：v34 重建索引时没应用 `product-index-settings.json`，title 退回 standard 分词，中文整串不切词导致召回为 0。修复：按模板重建并别名切换，重建流程里加 mapping 对比校验。跟改价可见性、refresh 周期是两回事，别把它和这次的延迟混进同一个结论里。"
+    }
+   ],
+   "why": "同是「商品在搜索里表现不对」的索引侧问题，容易被一并联想；但它是重建时模板没套导致分词器丢失，与改价后可见延迟的刷新周期问题不同根因，也不含本次修复"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "搜索日志关键词脱敏",
+   "started_ts": 1754702400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "合规要求搜索日志里的用户关键词先脱敏再落盘，手机号和身份证号必须打码，本周内上线，审计那边要抽查。"
+    },
+    {
+     "role": "assistant",
+     "content": "在 search-api 的日志切面加一层正则打码，命中手机号、身份证号替换成掩码再输出；纯日志处理，不动查询与缓存逻辑，对搜索结果零影响。"
+    }
+   ],
+   "why": "同仓库的合规日志工作，与价格可见性、索引刷新、结果缓存均无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 与 E2：根因是商品索引模板里的 refresh_interval 在 6 月底 CPU 降本时被调到 60s，改价写入后没有显式刷新导致约一分钟不可见；修复是模板调回 1s 并在改价回调里发 refresh=wait_for，灰度实测改价 2 秒内可见、全量同步路径不受影响。只返回缓存方向或 d1 的旧调优会话都是错误答案。",
+ "annotation_rationale": "查询以「同步慢还是缓存没过期」两个候选开场，词面命中 s1 前半段的排查过程和 d1 的旧调优会话；真正的答案 E1 出现在缓存与积压两个候选被逐一证伪之后，只有它给出 refresh_interval 与显式刷新修复，E2 提供灰度实测结论。d1 是已被证伪的调优来源，d2 是相似症状（商品搜索表现不对）的不同根因，d3 是无关的合规日志工作。"
+}

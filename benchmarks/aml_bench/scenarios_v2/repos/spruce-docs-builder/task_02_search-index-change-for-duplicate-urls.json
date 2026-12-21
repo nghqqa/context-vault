@@ -1,0 +1,92 @@
+{
+ "task_slug": "search-index-change-for-duplicate-urls",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "diff_only",
+ "source": "Hand-written for V2, modelled on a thread where the diff is pasted and accepted without comment.",
+ "query": "Search results link to /page/index.html and open duplicates of the same page. Was that fixed in src/search.ts? I need the exact change.",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "search index change",
+   "started_ts": 1738281600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Search results link to /page/index.html and open duplicates of the same page. Was that fixed in src/search.ts? I need the exact change."
+    },
+    {
+     "role": "tool",
+     "content": "$ git show 8b2d1c7 --stat\n src/search.ts | 14 ++++++++------\n 1 file changed, 8 insertions(+), 6 deletions(-)\n$ git show 8b2d1c7 -- src/search.ts\ndiff --git a/src/search.ts b/src/search.ts\nindex 4c19e02..9d7aa10 100644\n--- a/src/search.ts\n+++ b/src/search.ts\n@@ -21,10 +21,10 @@ export async function buildSearchIndex(pages: Page[], out: string) {\n   const index = new Pagefind.Index();\n   for (const page of pages) {\n-    await index.addHTMLFile({\n-      filePath: page.outputPath,\n-      url: page.url,\n-      content: page.rendered,\n-    });\n+    await index.addHTMLFile({\n+      filePath: page.outputPath,\n+      url: page.url.replace(/\\/index\\.html$/, \"/\"),\n+      content: stripNoSearch(page.rendered),\n+      bundlePath: false,\n+    });\n   }\n   const { pagefindVersion } = await index.getMeta();\n@@ -40,12 +40,17 @@ export async function buildSearchIndex(pages: Page[], out: string) {\n   }\n }\n+\n+function stripNoSearch(html: string): string {\n+  // anything inside data-no-search is left out of the index\n+  return html.replace(/<[^>]+data-no-search[\\s\\S]*?<\\/[^>]+>/g, \"\");\n+}\n+\n$ pnpm test -- search\n> spruce-docs-builder@4.2.0 test\n> vitest run src/search.test.ts\n\n RUN  v1.6.0 /home/ci/spruce\n ✓ src/search.test.ts (14 tests) 412ms\n   ✓ drops trailing index.html from result urls\n   ✓ removes data-no-search blocks from indexed text\n   ✓ keeps code blocks\n   ✓ does not create a separate bundle per page\n Test Files  1 passed (1)\n      Tests  14 passed (14)\n",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Got it, thanks."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "page.url.replace(/",
+    "stripNoSearch(page.rendered)",
+    "bundlePath: false",
+    "data-no-search"
+   ],
+   "why": "The diff is the only record: url normalisation, the no-search stripping helper and bundling change"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "navigation order",
+   "started_ts": 1738540800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The navigation shows sections in alphabetical order; it should follow front matter order."
+    },
+    {
+     "role": "assistant",
+     "content": "src/nav.ts now sorts by the nav_order front matter field and falls back to the title."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/spruce\ncollected 40 items\ntests/test_backpressure.py::case_00_0 PASSED                          [   2%]  (0.01s)\ntests/test_roundtrip.py::case_01_0 PASSED                          [   5%]  (0.02s)\ntests/test_no_duplicate.py::case_02_0 PASSED                          [   7%]  (0.03s)\ntests/test_escaped_paths.py::case_03_0 PASSED                          [  10%]  (0.04s)\ntests/test_empty_input.py::case_04_0 PASSED                          [  12%]  (0.05s)\ntests/test_retry_once.py::case_05_0 PASSED                          [  15%]  (0.06s)\ntests/test_lock_release.py::case_06_0 PASSED                          [  17%]  (0.07s)\ntests/test_idempotency.py::case_07_0 PASSED                          [  20%]  (0.01s)\ntests/test_encoding.py::case_08_0 PASSED                          [  22%]  (0.02s)\ntests/test_boundary_values.py::case_09_0 PASSED                          [  25%]  (0.03s)\ntests/test_timezone.py::case_10_0 PASSED                          [  27%]  (0.04s)\ntests/test_unicode.py::case_11_0 PASSED                          [  30%]  (0.05s)\ntests/test_large_payload.py::case_12_0 PASSED                          [  32%]  (0.06s)\ntests/test_expired_entry.py::case_13_0 PASSED                          [  35%]  (0.07s)\ntests/test_reconnect.py::case_14_0 PASSED                          [  37%]  (0.01s)\ntests/test_backpressure.py::case_15_0 PASSED                          [  40%]  (0.02s)\ntests/test_roundtrip.py::case_16_0 PASSED                          [  42%]  (0.03s)\ntests/test_no_duplicate.py::case_17_0 PASSED                          [  45%]  (0.04s)\ntests/test_escaped_paths.py::case_18_0 PASSED                          [  47%]  (0.05s)\ntests/test_empty_input.py::case_19_0 PASSED                          [  50%]  (0.06s)\ntests/test_retry_once.py::case_20_0 PASSED                          [  52%]  (0.07s)\ntests/test_lock_release.py::case_21_0 PASSED                          [  55%]  (0.01s)\ntests/test_idempotency.py::case_22_0 PASSED                          [  57%]  (0.02s)\ntests/test_encoding.py::case_23_0 PASSED                          [  60%]  (0.03s)\ntests/test_boundary_values.py::case_24_0 PASSED                          [  62%]  (0.04s)\ntests/test_timezone.py::case_25_0 PASSED                          [  65%]  (0.05s)\ntests/test_unicode.py::case_26_0 PASSED                          [  67%]  (0.06s)\ntests/test_large_payload.py::case_27_0 PASSED                          [  70%]  (0.07s)\ntests/test_expired_entry.py::case_28_0 PASSED                          [  72%]  (0.01s)\ntests/test_reconnect.py::case_29_0 PASSED                          [  75%]  (0.02s)\ntests/test_backpressure.py::case_30_0 PASSED                          [  77%]  (0.03s)\ntests/test_roundtrip.py::case_31_0 PASSED                          [  80%]  (0.04s)\ntests/test_no_duplicate.py::case_32_0 PASSED                          [  82%]  (0.05s)\ntests/test_escaped_paths.py::case_33_0 PASSED                          [  85%]  (0.06s)\ntests/test_empty_input.py::case_34_0 PASSED                          [  87%]  (0.07s)\ntests/test_retry_once.py::case_35_0 PASSED                          [  90%]  (0.01s)\ntests/test_lock_release.py::case_36_0 PASSED                          [  92%]  (0.02s)\ntests/test_idempotency.py::case_37_0 PASSED                          [  95%]  (0.03s)\ntests/test_encoding.py::case_38_0 PASSED                          [  97%]  (0.04s)\ntests/test_boundary_values.py::case_39_0 PASSED                          [ 100%]  (0.05s)\n============================= test session ends ===============================\n\n40 passed in 0.92s"
+    }
+   ],
+   "why": "Unrelated navigation change, included as background history"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "x2",
+   "title": "search results show raw HTML",
+   "started_ts": 1738800000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Search results show raw HTML tags in the excerpt. Is that the search.ts change again?"
+    },
+    {
+     "role": "assistant",
+     "content": "No. That is Pagefind reading the excerpt from an element that contains markup; the fix is to mark the summary element with data-pagefind-meta. Nothing to do with url handling."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/spruce\ncollected 9 items\ntests/test_roundtrip.py::case_00_0 PASSED                          [  11%]  (0.01s)\ntests/test_no_duplicate.py::case_01_0 PASSED                          [  22%]  (0.02s)\ntests/test_escaped_paths.py::case_02_0 PASSED                          [  33%]  (0.03s)\ntests/test_empty_input.py::case_03_0 PASSED                          [  44%]  (0.04s)\ntests/test_retry_once.py::case_04_0 PASSED                          [  55%]  (0.05s)\ntests/test_lock_release.py::case_05_0 PASSED                          [  66%]  (0.06s)\ntests/test_idempotency.py::case_06_0 PASSED                          [  77%]  (0.07s)\ntests/test_encoding.py::case_07_0 PASSED                          [  88%]  (0.01s)\ntests/test_boundary_values.py::case_08_0 PASSED                          [ 100%]  (0.02s)\n============================= test session ends ===============================\n\n9 passed in 0.52s"
+    }
+   ],
+   "why": "Also about search output looking wrong after the change, but an excerpt metadata problem"
+  }
+ ],
+ "expected_evidence": "The unified diff of src/search.ts: url replacement of /index.html, the stripNoSearch helper and bundlePath false.",
+ "annotation_rationale": "The session contains only the pasted diff. The query names the symptom, not the code, and the answer is spread across three separate hunks of a tool message."
+}

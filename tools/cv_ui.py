@@ -16,6 +16,7 @@ _CONSOLE_JS_PARTS = (
     "console_overview.js",
     "console_memory.js",
     "console_snapshots.js",
+    "console_evidence.js",
     "console_reader.js",
     "console_migrate.js",
     "console_skills.js",

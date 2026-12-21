@@ -14,14 +14,28 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 DESKTOP = Path(__file__).resolve().parent
 ROOT = DESKTOP.parent
+
+EXPECTED_MCP_TOOLS = frozenset({
+    "vault_search",
+    "vault_context",
+    "vault_recent",
+    "vault_snapshot",
+    "vault_remember",
+    "vault_memorize",
+    "vault_handoff",
+    "vault_stats",
+    "vault_evidence",
+})
 
 
 def _load_py_modules(pyproject_path: Path | None = None) -> list[str]:
@@ -105,36 +119,99 @@ def check_version_alignment(ver: str) -> Path:
     return notes
 
 
-def smoke_test_exe(ver: str) -> None:
-    exe = ROOT / "dist" / "ContextVault.exe"
-    sums = ROOT / "dist" / "SHA256SUMS.txt"
+def _isolated_smoke_env(sandbox: Path) -> dict[str, str]:
+    """为 EXE 发布冒烟构造隔离环境 (不读真实 HOME/配置, 不连生产 8791)。"""
+    home = sandbox / "home"
+    cfg = sandbox / "config"
+    cache = sandbox / "cache"
+    tmp = sandbox / "tmp"
+    for d in (home, cfg, cache, tmp):
+        d.mkdir(parents=True, exist_ok=True)
+    env = {
+        k: v for k, v in os.environ.items()
+        if not k.upper().startswith(("CV_",)) and k.upper() != "HEADROOM_DIR"
+    }
+    env.update({
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "APPDATA": str(cfg),
+        "LOCALAPPDATA": str(cache),
+        "XDG_CONFIG_HOME": str(cfg),
+        "XDG_CACHE_HOME": str(cache),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
+        "TMP": str(tmp),
+        "TEMP": str(tmp),
+        "TMPDIR": str(tmp),
+        "CV_VAULT_SVC": "http://127.0.0.1:1",
+        "CV_SERVE_NEG_TTL": "0",
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+    })
+    return env
+
+
+def smoke_test_exe(ver: str, *, dist_dir: Path | None = None) -> None:
+    target_dist = Path(dist_dir).resolve() if dist_dir is not None else (ROOT / "dist")
+    exe = target_dist / "ContextVault.exe"
+    sums = target_dist / "SHA256SUMS.txt"
     if not exe.is_file() or not sums.is_file():
-        raise FileNotFoundError("dist/ContextVault.exe 或 dist/SHA256SUMS.txt 不存在，请先构建")
+        raise FileNotFoundError(f"{exe} 或 {sums} 不存在，请先构建")
 
     covered = check_exe_module_coverage(exe, ROOT / "pyproject.toml")
 
-    chk = subprocess.run([str(exe), "--check"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if chk.returncode != 0 or "自检结论: OK" not in chk.stdout:
-        raise RuntimeError(f"EXE --check 自检失败 (rc={chk.returncode}): {chk.stdout}\n{chk.stderr}")
+    with tempfile.TemporaryDirectory(prefix="cv_release_smoke_") as td:
+        sandbox = Path(td)
+        iso_vault = sandbox / "vault"
+        iso_vault.mkdir(parents=True, exist_ok=True)
+        iso_env = _isolated_smoke_env(sandbox)
 
-    mcp_in = "\n".join([
-        json.dumps({
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "release", "version": ver}},
-        }),
-        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-    ]) + "\n"
-    mcp_res = subprocess.run(
-        [str(exe), "--mcp"], input=mcp_in, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25
-    )
-    if mcp_res.returncode != 0:
-        raise RuntimeError(f"EXE --mcp 失败 (rc={mcp_res.returncode}): {mcp_res.stderr}")
-    frames = [json.loads(ln) for ln in mcp_res.stdout.splitlines() if ln.strip()]
-    init_ver = frames[0]["result"]["serverInfo"]["version"]
-    tools = frames[1]["result"]["tools"]
-    if init_ver != ver or len(tools) != 8:
-        raise RuntimeError(f"EXE --mcp 元数据异常: version={init_ver}, tools={len(tools)}")
-    print(f"[release] EXE smoke OK: v{ver}, {exe.stat().st_size:,} bytes, {len(covered)} py-modules, 8 MCP tools")
+        chk = subprocess.run(
+            [str(exe), "--check", "--vault", str(iso_vault), "--port", "0"],
+            cwd=str(sandbox),
+            env=iso_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        if chk.returncode != 0 or "自检结论: OK" not in chk.stdout:
+            raise RuntimeError(f"EXE --check 隔离自检失败 (rc={chk.returncode}): {chk.stdout}\n{chk.stderr}")
+        if f"version: {ver}" not in chk.stdout:
+            raise RuntimeError(f"EXE --check 版本号不匹配 (期望 {ver}): {chk.stdout}")
+
+        mcp_in = "\n".join([
+            json.dumps({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "release", "version": ver}},
+            }),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        ]) + "\n"
+        mcp_res = subprocess.run(
+            [str(exe), "--mcp", "--vault", str(iso_vault)],
+            cwd=str(sandbox),
+            env=iso_env,
+            input=mcp_in,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=25,
+        )
+        if mcp_res.returncode != 0:
+            raise RuntimeError(f"EXE --mcp 失败 (rc={mcp_res.returncode}): {mcp_res.stderr}")
+        frames = [json.loads(ln) for ln in mcp_res.stdout.splitlines() if ln.strip()]
+        init_ver = frames[0]["result"]["serverInfo"]["version"]
+        tools = frames[1]["result"]["tools"]
+        tool_names = {t["name"] for t in tools}
+        if init_ver != ver or tool_names != EXPECTED_MCP_TOOLS:
+            missing = sorted(EXPECTED_MCP_TOOLS - tool_names)
+            extra = sorted(tool_names - EXPECTED_MCP_TOOLS)
+            raise RuntimeError(
+                f"EXE --mcp 元数据异常: version={init_ver}, tools={len(tools)}, "
+                f"missing={missing}, extra={extra}"
+            )
+    print(f"[release] EXE isolated smoke OK: v{ver}, {exe.stat().st_size:,} bytes, {len(covered)} py-modules, {len(EXPECTED_MCP_TOOLS)} MCP tools")
 
 
 def ensure_pages_deployed(head_sha: str, wait_sec: int = 90) -> None:
@@ -168,8 +245,10 @@ def ensure_pages_deployed(head_sha: str, wait_sec: int = 90) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Automated Context Vault release & site sync pipeline")
-    ap.add_argument("--version", required=True, help="Release semver without leading 'v', e.g. 0.15.1")
+    ap.add_argument("--version", required=True, help="Release semver without leading 'v', e.g. 0.18.0")
+    ap.add_argument("--distpath", default=None, help="Directory holding ContextVault.exe and SHA256SUMS.txt (default: dist/)")
     ap.add_argument("--skip-build", action="store_true", help="Skip pyinstaller build (still smoke-tests dist EXE)")
+    ap.add_argument("--no-kill", action="store_true", help="Pass --no-kill to desktop/build.py")
     ap.add_argument("--skip-git", action="store_true", help="Skip clean check, tagging, and git push")
     ap.add_argument("--skip-release", action="store_true", help="Skip gh release create")
     ap.add_argument("--skip-site", action="store_true", help="Skip Pages wait and vault.nghqqa.cn sync")
@@ -190,9 +269,13 @@ def main(argv: list[str] | None = None) -> int:
             ], cwd=str(ROOT), check=True)
         return 0
 
+    dist_dir = Path(args.distpath).resolve() if args.distpath else (ROOT / "dist")
     if not args.skip_build:
-        subprocess.run([sys.executable, str(DESKTOP / "build.py"), "--version", ver], cwd=str(ROOT), check=True)
-    smoke_test_exe(ver)
+        build_cmd = [sys.executable, str(DESKTOP / "build.py"), "--version", ver, "--distpath", str(dist_dir)]
+        if args.no_kill:
+            build_cmd.append("--no-kill")
+        subprocess.run(build_cmd, cwd=str(ROOT), check=True)
+    smoke_test_exe(ver, dist_dir=dist_dir)
 
     head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(ROOT), text=True).strip()
     if not args.skip_git:
@@ -209,8 +292,8 @@ def main(argv: list[str] | None = None) -> int:
         if exists.returncode != 0:
             subprocess.run([
                 "gh", "release", "create", tag,
-                str(ROOT / "dist" / "ContextVault.exe"),
-                str(ROOT / "dist" / "SHA256SUMS.txt"),
+                str(dist_dir / "ContextVault.exe"),
+                str(dist_dir / "SHA256SUMS.txt"),
                 "--title", f"Context Vault {tag}",
                 "--notes-file", str(notes),
             ], cwd=str(ROOT), check=True)

@@ -1,0 +1,144 @@
+{
+  "task_slug": "black-poster-fade-in",
+  "scenario": "falsified_solution",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": ["multiple_candidates_one_verified"],
+  "query": "Posters for the Circuits 201 batch render as solid black images while the recordings themselves play fine. We had several competing explanations floating around. Which candidate was actually verified when we ran this down, and what change did we make in transcoder/thumbnails.py?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Black posters: three theories, one verdict",
+      "started_ts": 1738454400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Instructors flagged the new Circuits 201 batch: every poster on the course page is pure black. The recordings themselves play fine. Slack has three theories going: (a) we are grabbing a cover-art stream instead of the camera video, (b) the seek lands before the first real frame, (c) the lectures just open on something dark. Settle it with evidence and fix the poster step."
+        },
+        {
+          "role": "assistant",
+          "content": "Each theory is testable in minutes with ffprobe and a luma check. I will falsify or confirm them one at a time on the worst offender, lec-0501."
+        },
+        {
+          "role": "tool",
+          "content": "$ ffprobe -v error -show_entries stream=index,codec_name,codec_type:stream_disposition=attached_pic -of compact sources/circuits201/lec-0501.mp4\nstream|index=0|codec_name=h264|codec_type=video|disposition:attached_pic=0\nstream|index=1|codec_name=aac|codec_type=audio|disposition:attached_pic=0"
+        },
+        {
+          "role": "assistant",
+          "content": "Theory (a) is out: exactly one video stream, no attached cover art. Next, the frame content itself — measure mean luma at the start under both seek orders."
+        },
+        {
+          "role": "tool",
+          "content": "$ ffmpeg -v error -ss 0 -i sources/circuits201/lec-0501.mp4 -frames:v 1 -vf signalstats,metadata=print:key=lavfi.signalstats.YAVG -f null - 2>&1 | grep YAVG\nlavfi.signalstats.YAVG=5.8\n$ ffmpeg -v error -i sources/circuits201/lec-0501.mp4 -ss 0 -frames:v 1 -vf signalstats,metadata=print:key=lavfi.signalstats.YAVG -f null - 2>&1 | grep YAVG\nlavfi.signalstats.YAVG=5.8"
+        },
+        {
+          "role": "tool",
+          "content": "$ for t in 0 2 4 6; do ffmpeg -v error -ss $t -i sources/circuits201/lec-0501.mp4 -frames:v 1 -vf signalstats,metadata=print:key=lavfi.signalstats.YAVG -f null - 2>&1 | grep YAVG; done\nlavfi.signalstats.YAVG=5.8\nlavfi.signalstats.YAVG=41.7\nlavfi.signalstats.YAVG=109.2\nlavfi.signalstats.YAVG=112.6"
+        },
+        {
+          "role": "assistant",
+          "content": "Verdict: theory (c) confirmed, the other two falsified. The new lecture template opens with a fade-in from black — mean luma is 5.8 at the start and climbs past 100 by t=4, so the poster grab at frame 0 captures a genuinely black picture. The stream inventory shows a single video stream (no cover art), and both seek orders return identical frames, so theories (a) and (b) are dead. Fix in transcoder/thumbnails.py: move the poster grab to the 4-second mark via a new poster_seek_seconds setting (default 4.0), and add a luma guard that walks forward in 2-second steps whenever the grabbed frame's mean luma stays under 16, capped at 10 s.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "That is a verdict I can put in the changelog. Wire the guard in and regenerate the batch."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Poster regeneration and regression guard",
+      "started_ts": 1738627200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Regenerated posters look right on the course pages. Lock it in with a test before the 3.2.3 tag."
+        },
+        {
+          "role": "assistant",
+          "content": "Added a regression case in tests/test_thumbnails.py: a fixture recording synthesized with a 3-second fade filter must yield a poster whose mean luma exceeds 60 — the old frame-0 grab fails it, the new poster_seek_seconds grab passes it. All 34 batch posters regenerated; every one now shows slide content instead of black.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "tool",
+          "content": "$ python -m pytest tests/test_thumbnails.py -v\ntest_poster_uses_seek_setting PASSED\ntest_luma_guard_walks_forward PASSED\ntest_poster_black_fade_fixture PASSED\ntest_sprite_grid_layout PASSED\ntest_poster_key_format PASSED\n5 passed in 1.84s"
+        },
+        {
+          "role": "user",
+          "content": "Perfect, closing the instructor ticket."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["fade-in from black", "poster_seek_seconds", "mean luma stays under 16"],
+      "why": "被验证成立的候选 (新模板片头 3 秒淡入导致第 0 帧真的是黑的) 与修复 (poster_seek_seconds 默认取 4 秒帧 + 亮度低于 16 时前向步进) 都只在这条金标消息里; 查询只问哪个候选被验证, 不含这些事实。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["tests/test_thumbnails.py", "mean luma exceeds 60"],
+      "why": "给出回归用例位置与判定阈值 (淡入 fixture 的海报平均亮度须超过 60), 与 E1 分属两个会话, 补全验证方式。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d1",
+      "title": "Fixed 10-second poster grab policy",
+      "started_ts": 1731628800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Complaint cycle: posters taken at frame 0 sometimes show the lecturer mid-blink or the desk before the slides load. New policy: grab every poster at a fixed 10-second mark. Deterministic and boring."
+        },
+        {
+          "role": "assistant",
+          "content": "Implemented the fixed 10-second grab for all sources in the 3.1 config. Note for later: this no longer works once recordings open with long cold opens — we will revisit grab-point selection when that happens."
+        }
+      ],
+      "why": "旧的固定 10 秒取帧策略, 已被注明不再适用; 它同样讨论取帧时点, 但与本次黑帧根因 (片头淡入) 无关, 也不含 poster_seek_seconds 方案。"
+    },
+    {
+      "hardness": "hard",
+      "kind": "failed_solution",
+      "session_id": "d2",
+      "title": "Cover-art stream swap attempt",
+      "started_ts": 1738281600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Before you dug in, I quick-tried fixing the black posters by grabbing stream 1 explicitly (-map 0:v:1). Posters stayed black, and two recordings now error with 'Stream map matches no streams'. Revert?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yes, revert. On these recordings stream 1 is audio, and on the few with embedded cover art the attached pic is a slide image, not black — so the stream-selection theory was already dead: lec-0501 has exactly one video stream. The problem is wrong frame content, not the wrong stream."
+        }
+      ],
+      "why": "失败尝试: 换流抓取没有解决黑帧还被回滚; 它与金标共享 poster/frame/black 等词, 但被证伪的流选择理论不是答案。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Poster CDN cache purge cron",
+      "started_ts": 1737936000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Marketing noticed stale posters lingering on the marketing site for hours after we regenerate. Add a cache purge cron?"
+        },
+        {
+          "role": "assistant",
+          "content": "The CDN holds poster assets for 24 h with no purge hook. A nightly purge of the posters/ prefix right after the batch window is enough; no transcoder changes."
+        }
+      ],
+      "why": "CDN 缓存清理的运维计划, 与黑帧成因或取帧逻辑无关。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1 (三个候选中只有淡入被验证: 片头 fade-in from black 使第 0 帧平均亮度 5.8, 修复是 transcoder/thumbnails.py 引入 poster_seek_seconds 默认取 4 秒帧, 并在 mean luma stays under 16 时前向步进) 和 E2 (tests/test_thumbnails.py 的淡入 fixture 用例, 判定阈值为平均亮度超过 60)。返回 d1 的固定 10 秒策略或 d2 的换流尝试都不算答对。",
+  "annotation_rationale": "查询只问哪个候选最终被验证、改了什么, 刻意不列出三个候选的措辞, 因此词面与金标几乎不重合; E1 出现在两次证伪的探测输出之后。d1 是已弃用的固定 10 秒取帧旧方案 (stale), d2 是已被证伪并回滚的换流尝试, 与金标共享 poster/frame 词汇, 正好满足 multiple_candidates_one_verified 的候选干扰条件; d3 是无关的 CDN 清理计划。E1/E2 的关键事实 (fade-in from black、poster_seek_seconds、mean luma stays under 16、tests/test_thumbnails.py、mean luma exceeds 60) 未出现在查询与任何干扰会话中, 可唯一区分金标。"
+}

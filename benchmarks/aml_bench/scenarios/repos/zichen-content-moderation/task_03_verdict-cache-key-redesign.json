@@ -1,0 +1,144 @@
+{
+ "task_slug": "verdict-cache-key-redesign",
+ "scenario": "superseded_plan",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["stale_stronger_keyword_match"],
+ "query": "线上审核结果的缓存现在用的到底是什么方案？我印象里旧版是把文本 md5 直接当缓存键、结论存 24 小时、命中就直接返回不再送检，这套做法现在还在不在？另外规则库热更新之后，旧缓存会不会把已经改过的判定结果继续放出去？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "缓存方案重设计定稿",
+   "started_ts": 1792435200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "模型调用量降不下来，缓存这块得重新立规矩。之前那版整键长时效的做法毛病太多，这次把键设计、哪些结论允许落缓存、失效策略一次定死。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n 'ttl\\|expire\\|EXPIRE' app/cache/verdict_cache.py | head -6\n27: DEFAULT_TTL = 86400\n48: async def get_verdict(key): ...\n55: async def put_verdict(key, verdict, ttl=DEFAULT_TTL): ...\n——键结构里没有版本维度，时效写死一天。"
+    },
+    {
+     "role": "assistant",
+     "content": "新方案定稿：只有明确通过与明确拒绝两类确定性结论才允许落缓存，灰区一律重判；键从裸摘要升级为 verdict:{md5}:{ruleset_rev}，ruleset_rev 是规则库版本号，词表或正则每次发布都自增，旧键随版本切换自然失联，不再依赖长时效兜底；过期时间收紧到 7200 秒。改动集中在 app/cache/verdict_cache.py 与 pipeline 的读写顺序。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "键里带版本号，内存会不会翻倍？"
+    },
+    {
+     "role": "assistant",
+     "content": "版本切换后旧键由时效自然淘汰，重叠期只有两小时左右，实测内存增幅在 5% 以内；相比旧键绕过新规则的风险完全值得。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "灰度期的失效验证",
+   "started_ts": 1794422400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "灰度跑了几天，规则库连发了三版，给个能写进复盘的验证结论。"
+    },
+    {
+     "role": "assistant",
+     "content": "验证口径：规则库发新版本后，取一批仍带旧版本键的历史样本实测，全部触发重判，没有任何一条读到旧值；灰区样本重判比例 100%，连续三轮发布表现一致，回归通过后才放量。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "可以，按这个放量。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["verdict:{md5}:{ruleset_rev}", "灰区一律重判", "收紧到 7200 秒"],
+   "why": "现行缓存方案的完整定义（键带规则库版本、只缓存确定性结论、时效收紧）只在这条消息里，是对'现在用什么方案'的直接回答"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["全部触发重判", "没有任何一条读到旧值", "连续三轮发布表现一致"],
+   "why": "查询问'规则库更新后旧缓存会不会放旧结果'，这条消息给出灰度期的实测口径与结论，是对第二问的依据"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "旧版：裸 md5 整键长缓存",
+   "started_ts": 1786732800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "省模型调用量，审核结果的缓存先简单做：每条文本怎么存？"
+    },
+    {
+     "role": "assistant",
+     "content": "旧方案：每条文本审核结果的缓存键直接用文本 md5，写 Redis 后设 24 小时 TTL，命中缓存就直接返回结论，不再过规则和模型；规则库更新不需要处理，靠过期自然刷新就保证最终一致，当时灰区样本也一并缓存了。这套方案后来在规则热更新场景暴露了旧判定继续放行的问题，整版废弃。"
+    },
+    {
+     "role": "user",
+     "content": "先这样顶一阵，出问题再改。"
+    }
+   ],
+   "why": "与查询逐词对应的正是这个已被整体废弃的旧方案：裸 md5 键、24 小时、命中直接返回；照它回答会给出过时做法，且它恰恰是热更新绕过新规则的祸源"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "热点键集中过期引发惊群",
+   "started_ts": 1789689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚模型 QPS 突刺，怀疑是缓存批量过期造成的，查一下。"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s 'http://metrics.local/api/query?expr=model_invoke&span=5m'\n[{\"t\":\"21:55\",\"v\":1180},{\"t\":\"22:00\",\"v\":4610},{\"t\":\"22:05\",\"v\":1520},{\"t\":\"22:10\",\"v\":1090}]\n尖峰集中在 22:00 单个窗口。"
+    },
+    {
+     "role": "assistant",
+     "content": "根因是同一批热点文本的键在同一秒集中过期，瞬时请求全压到推理服务；给热点键的时效加了随机抖动并引入单飞重建，突刺消失。键结构没改，与版本号无关。"
+    },
+    {
+     "role": "user",
+     "content": "把抖动策略写进缓存模块的注释里。"
+    }
+   ],
+   "why": "同属审核缓存子系统且同样出现'过期'字样，但解决的是惊群时序问题，不回答键设计或规则版本失效的问题"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "web 框架升级排期",
+   "started_ts": 1795804800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "安全扫描要求下月前把 web 框架升到受支持版本，审核接口这边有兼容风险吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "接口层只用了路由与参数校验，升级影响面小；灰度节点先跑接口契约用例，通过再全量。"
+    },
+    {
+     "role": "user",
+     "content": "排进下个迭代。"
+    }
+   ],
+   "why": "框架升级例行事项，与缓存方案、规则版本、模型调用的词面不重合"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（现行方案：键 verdict:{md5}:{ruleset_rev} 带规则库版本号、只有确定性结论落缓存、灰区一律重判、时效收紧到 7200 秒）和 E2（失效验证：发新版后带旧版本键的样本全部触发重判、没有任何一条读到旧值）。返回 d1 的裸 md5 加 24 小时方案是已废弃的错误答案。",
+ "annotation_rationale": "查询复述的恰是旧方案的字眼（md5、24 小时、命中直接返回），因此 stale 的 d1 与查询的词面重合度高于金标，需要靠时间与废弃标记排除它。E1 回答现行键设计与缓存范围，E2 回答规则库更新后旧键的行为，两者覆盖查询的两问。d2 是同子系统的惊群问题，d3 是无关的框架升级。"
+}

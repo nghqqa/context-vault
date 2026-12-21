@@ -1,0 +1,18 @@
+{
+ "repo_id": "qingwu-survey-platform",
+ "language": "zh",
+ "domain": "在线问卷投放与回收平台：问卷编辑、渠道投放、答卷回收、数据导出与异步统计",
+ "stack": ["Python 3.11", "Django 4.2", "PostgreSQL 15", "Celery 5", "Redis"],
+ "layout": {
+  "surveys/models.py": "问卷、题目与版本快照模型，发布状态流转",
+  "surveys/views.py": "问卷编辑、发布、复制与预览接口",
+  "distribute/links.py": "投放链接生成、渠道参数白名单与签名校验",
+  "distribute/scheduler.py": "定时投放与问卷到期自动关闭的调度逻辑",
+  "responses/ingest.py": "答卷回收入库、判重与渠道归因",
+  "responses/export.py": "回收数据流式导出（CSV / Excel）",
+  "tasks/statistics.py": "答卷统计汇总与重建的 Celery 任务",
+  "tasks/celery_app.py": "Celery 应用、beat 调度表与队列路由",
+  "config/settings/prod.py": "生产配置：时区、数据库与 Celery 参数"
+ },
+ "conventions": "团队约定：批量计算一律进 tasks/ 下的 Celery 任务，请求线程不做重活；时间字段统一存 UTC，展示层再转北京时间；每个修复必须带回归测试进 tests/，合并前以 pytest 通过为门槛；提交说明用中文、标识符与命令保留英文；排查线上问题先用只读账号开 psql 会话取证，再动代码。"
+}

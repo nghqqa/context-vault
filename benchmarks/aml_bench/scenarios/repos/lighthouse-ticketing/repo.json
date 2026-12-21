@@ -1,0 +1,19 @@
+{
+ "repo_id": "lighthouse-ticketing",
+ "language": "zh",
+ "domain": "客服工单系统：工单流转、SLA 计时、坐席分派、附件批量导入与日报统计",
+ "stack": ["Python 3.11", "Django", "MySQL 8", "Redis"],
+ "layout": {
+  "services/ticket_flow/engine.py": "工单状态机：创建、流转、暂停恢复、关闭与回退",
+  "services/ticket_flow/sla_timer.py": "SLA 计时：起算、剩余时长、暂停恢复与超时自动升级",
+  "services/assignment/round_robin.py": "坐席轮询取号与批量手工转派",
+  "services/assignment/skill_match.py": "按技能组与当前负载匹配坐席",
+  "services/attachment/importer.py": "客户附件压缩包批量导入与清单校验",
+  "services/report/daily_stats.py": "日报统计口径与聚合落库",
+  "services/report/exporter.py": "工单列表与报表的分页导出（CSV/Excel）",
+  "api/views/ticket_views.py": "工单 HTTP 接口层（DRF 视图与序列化）",
+  "ops/celery_tasks.py": "异步与定时任务：SLA 刷新、自动升级、日报重算",
+  "tests/test_ticket_flow.py": "工单流转、分派与升级的单元测试"
+ },
+ "conventions": "工单状态机与 SLA 的每次行为变更，先在 tests/ 下补对应单测再动实现；Redis 键统一用冒号分段、键名常量定义在各模块内，TTL 一律走 settings 常量、禁止写死在业务代码里；异步任务必须可幂等重跑；发布说明由当次修改负责人用中文撰写，标识符、命令与报错原文保留英文；每天早 09:30 值班例会核对日报指标，口径争议以 report 模块落库值为准。"
+}

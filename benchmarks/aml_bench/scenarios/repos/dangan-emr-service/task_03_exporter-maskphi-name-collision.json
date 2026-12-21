@@ -1,0 +1,140 @@
+{
+ "task_slug": "exporter-maskphi-name-collision",
+ "scenario": "same_name_different_module",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["same_name_different_module"],
+ "query": "出大事了：外发给保险公司的理赔病案导出包里，患者姓名和身份证号是明文，没有脱敏，文件已经流出去了。脱敏不是早就做了吗？把导出的脱敏处理链路查一遍，找出明文漏出去的原因。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "外发病案明文泄漏：同名方法误用",
+   "started_ts": 1737244800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "保险公司风控电话已经打到科里：这批批量外发的理赔病案，姓名、身份证号全是明文。导出链路之前做过一轮重构，先查那块的调用关系，快点。"
+    },
+    {
+     "role": "tool",
+     "content": "grep -rn 'MaskPhi' src/Dangan.Emr.Export/DeidentifiedExporter.cs\ngrep -rn 'using Dangan.Emr' src/Dangan.Emr.Export/DeidentifiedExporter.cs\n14:using Dangan.Emr.Audit;\n87:var masked = AccessAuditLogger.MaskPhi(rawText);   // 12 月清理重构时改的\n91:// var masked = MaskPhi(rawText);                  // 本模块实现, 已被注释"
+    },
+    {
+     "role": "assistant",
+     "content": "根因定位：DeidentifiedExporter.cs 在 12 月的清理重构里，脱敏调用被指向了审计模块的同名方法 AccessAuditLogger.MaskPhi。两个方法同名但语义不同：审计版只把操作工号替换成 ***，姓名与身份证号原样保留，那是给审计员核对原文用的；病案外发必须走本模块的 MaskPhi（DeidentifiedExporter.cs 内实现），姓名替换为 ***，身份证号与手机号按段打码。调用已改回本模块并删除误用的 using，同时补了 ExportMaskingTests 防回归。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "怎么会指到审计那个方法上？"
+    },
+    {
+     "role": "assistant",
+     "content": "重构时两个方法重名，IDE 自动补了 Audit 命名空间的 using，编译器不报错；旧测试只断言返回非空，发现不了打码差异，于是一直没暴露。这是同名方法跨模块的典型事故。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "脱敏修复的复测结论",
+   "started_ts": 1737331200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "修复发出去之前，把复测结果给我。"
+    },
+    {
+     "role": "assistant",
+     "content": "复测通过：对当批外发清单抽样 200 份导出文件，用姓名字典与身份证号正则做全量扫描，明文命中 0 处；审计页面的工号打码展示不受影响。事故经过已写入发布说明，外发流程加了一道脱敏抽检。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "好，同步给保险公司那边。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["脱敏调用被指向了审计模块的同名方法 AccessAuditLogger.MaskPhi", "审计版只把操作工号替换成 ***，姓名与身份证号原样保留", "病案外发必须走本模块的 MaskPhi"],
+   "why": "明文泄漏的根因（同名方法误用）、两个同名方法的语义差异、正确调用对象都在这条消息里，缺一无法解释与修复。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["抽样 200 份导出文件", "明文命中 0 处"],
+   "why": "修复是否有效依赖这条复测结论（抽样规模与零命中），与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d1",
+   "title": "审计侧新增 MaskPhi：只打码工号",
+   "started_ts": 1735171200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "等保检查提了整改：审计列表里操作员工号不能明文展示，处理一下。"
+    },
+    {
+     "role": "tool",
+     "content": "git show --stat HEAD~1 -- src/Dangan.Emr.Audit/AccessAuditLogger.cs\nAccessAuditLogger.cs | 18 +++++++---\n1 file changed, 14 insertions(+), 4 deletions(-)"
+    },
+    {
+     "role": "assistant",
+     "content": "在 AccessAuditLogger.cs 里新增 MaskPhi：只把工号与姓名首字替换为 ***，病历正文与操作时间原样保留——审计员核对记录需要看原文，审计场景不能全量脱敏。该实现仅限审计展示使用。"
+    },
+    {
+     "role": "user",
+     "content": "行，审计侧先用这版。"
+    }
+   ],
+   "why": "它就是与导出脱敏同名的 MaskPhi 的出处：同名标识符、不同文件、不同语义。只看 MaskPhi 脱敏很容易把它当成导出链路的答案，但它明确仅限审计展示，不含外发脱敏的任何事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "术语校验 ValueSet 展开超时调优",
+   "started_ts": 1738022400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "字典科反馈 FHIR 术语校验偶发超时，ValueSet 展开太慢。"
+    },
+    {
+     "role": "assistant",
+     "content": "ValueSet 全量展开在术语服务端本来就重，网关侧改成只传 coding、展开交给术语服务缓存即可，与导出、审计无交集。"
+    },
+    {
+     "role": "user",
+     "content": "先观察一周。"
+    }
+   ],
+   "why": "同仓库的术语服务调优，与脱敏导出、MaskPhi、明文泄漏均无关系。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d3",
+   "title": "外发 PDF 中文显示为方块",
+   "started_ts": 1736323200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "外发的病案 PDF 在对方电脑上中文全是方块，是不是脱敏也出问题了？"
+    },
+    {
+     "role": "assistant",
+     "content": "与脱敏无关：导出容器缺 SimSun 字体，PDF 字体嵌入失败导致字形缺失。容器里内置字体并显式 embed 后恢复，脱敏链路当时没有改动。"
+    }
+   ],
+   "why": "同属外发病案导出问题，用户又会主动联想到脱敏，但根因是字体嵌入，完全不涉及明文与 MaskPhi。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（根因：清理重构把脱敏调用指向了审计模块的同名方法 AccessAuditLogger.MaskPhi，审计版只打码工号而保留姓名与身份证号，病案外发必须走本模块的 MaskPhi）和 E2（复测：抽样 200 份导出文件，明文命中 0 处）。只返回 d1 会把仅限审计展示的同名方法当成修复方案，返回 d3 则是字体问题的错误归因。",
+ "annotation_rationale": "查询只描述明文泄漏现象；金标解释了同名 MaskPhi 在两个模块中的语义差异与正确调用，d1 是同名标识符在审计模块的原始实现（same_api_other_module），与金标谈的是不同文件，是本任务最硬的干扰；d3 症状同属外发导出，d2 为无关工作。"
+}

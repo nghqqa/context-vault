@@ -1,0 +1,154 @@
+{
+ "task_slug": "metadata-path-encoding",
+ "scenario": "file_path_encoding",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [
+  "stale_stronger_keyword_match",
+  "tool_log_buried"
+ ],
+ "query": "The plant's Windows bastion can't boot the broker since we added the Steiner upstream — it dies with UnicodeDecodeError: 'utf-8' codec can't decode byte 0xfc in position 214: invalid start byte while loading its metadata from disk. Works fine on my Mac. Those metadata files ride along inside the air-gapped image, so whatever is corrupting them, I need the durable fix — not another hand-edited file.",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Bastion boot crash on the Steiner metadata file",
+   "started_ts": 1791244800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Adding the Steiner plant upstream (entity ID https://idp.steiner-müller.example/saml) bricked the Windows bastion at boot:\n\nUnicodeDecodeError: 'utf-8' codec can't decode byte 0xfc in position 214: invalid start byte\n  File \"switchyard/auth/metadata_store.py\", line 96, in load\n    xml = path.read_text()\n\nMy Mac boots the same image happily. The bastion runs a German locale and the metadata files ship inside the air-gapped image. Something about how we persist these documents is not portable."
+    },
+    {
+     "role": "assistant",
+     "content": "Loading with the platform default encoding and a non-ASCII entity ID is my prime suspect. Checking the store code and the actual bytes on disk."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,64p' switchyard/auth/metadata_store.py\nMETADATA_DIR = Path(os.environ.get(\"SWITCHYARD_METADATA_DIR\", \"var/metadata\"))\n\ndef stored_name(entity_id: str) -> str:\n    # last path segment of the entity ID as the on-disk name\n    return entity_id.rsplit(\"/\", 1)[-1].lower() + \".xml\"\n\ndef save(entity_id: str, xml: str) -> None:\n    path = METADATA_DIR / stored_name(entity_id)\n    path.write_text(xml)               # locale default encoding!\n\ndef load(entity_id: str) -> str:\n    path = METADATA_DIR / stored_name(entity_id)\n    return path.read_text()            # locale default encoding!\n\ndef list_stored() -> list[str]:\n    return sorted(p.stem for p in METADATA_DIR.glob(\"*.xml\"))\n\ndef refresh_from_upstream(entity_id: str, fetch):\n    save(entity_id, fetch(entity_id))  # nightly refresher goes through save()"
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nfrom pathlib import Path\nimport locale\np = next(Path(\"var/metadata\").glob(\"steiner*.xml\"))\nb = p.read_bytes()\nprint(repr(b[200:232]))\nprint(\"0xfc at offset\", b.find(b\"\\xfc\"))\nprint(\"locale prefers:\", locale.getpreferredencoding())\nPY\nb'...<md:EntityDescriptor ID=\"_steiner_m\\xfc\" ...'\n0xfc at offset 214\nlocale prefers: cp1252"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"read_text\\|write_text\" switchyard/auth/ | grep -v __pycache__\nswitchyard/auth/metadata_store.py:88:    path.write_text(xml)               # locale default encoding!\nswitchyard/auth/metadata_store.py:96:    return path.read_text()            # locale default encoding!\nswitchyard/auth/upstream_oidc.py:71:    doc = resp.text                    # network path decodes per RFC headers, unaffected"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed on both ends: save() and load() rely on the locale default — cp1252 wrote the ü as byte 0xFC and strict UTF-8 loading then explodes. And stored_name() takes the raw descriptor tail, so a name like 'steiner-müller' lands non-ASCII on disk and two upstreams whose descriptors end identically would collide."
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "Root cause: metadata_store.py writes and reads with the platform default encoding (cp1252 on the bastion): the ü in the entity ID round-trips as byte 0xFC and strict UTF-8 loading explodes; stored_name() also derives the file from the raw descriptor tail, which is not ASCII-safe. Fix: pass `encoding=\"utf-8\"` explicitly on every read_text and write_text, build the stored name with `urllib.parse.quote(entity_id, safe=\"\")` so any entity ID maps to one ASCII filename, and ship a one-time repair re-reading legacy files through a cp1252 fallback and rewriting them as UTF-8."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Fixture round-trips and repair idempotency",
+   "started_ts": 1791331200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prove it on the fixtures we ship — including the Nagano one — and that the repair will not mangle anything already in the field."
+    },
+    {
+     "role": "assistant",
+     "content": "Round-tripped both shipped fixtures and ran the repair twice over a copy of the bastion's metadata directory."
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m switchyard.auth.metadata_store --selfcheck var/metadata-fixture\nsteiner: stored as idp.steiner-m%C3%BCller.example%2Fsaml.xml — utf-8 round-trip OK\nnagano: stored as idp.nagano-%E9%9B%BB%E5%8A%9B.example%2Fmetadata.xml — utf-8 round-trip OK\nlegacy repair: 3 files re-encoded via cp1252 fallback, 0 skipped\n$ python -m switchyard.auth.metadata_store --selfcheck var/metadata-fixture\nlegacy repair: 0 files rewritten — second run rewrites nothing"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "Verified: both shipped fixtures — Steiner's ü and the Nagano Japanese entity ID — round-trip byte-identical through save/load with explicit UTF-8, and each entity ID maps to exactly one ASCII filename. A copy of the bastion's directory came through the cp1252 fallback repair with zero loss, and the repair is idempotent: second run rewrites nothing. Metadata suite 12 passed, and a broker boot against the fixture dir lists all 14 upstreams."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "encoding=\"utf-8\"",
+    "quote(entity_id, safe=\"\")",
+    "cp1252 fallback"
+   ],
+   "why": "Names both defects (locale-default encoding, descriptor-tail filenames) and the adopted fix (explicit encoding on every read/write, percent-encoded stored names, cp1252 repair pass); stated only here."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "Nagano Japanese entity ID",
+    "second run rewrites nothing"
+   ],
+   "why": "Verification across non-ASCII fixtures and proof the field repair is idempotent, recorded in a later session."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "June's ASCII-strip workaround (reverted)",
+   "started_ts": 1786665600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Throwback for the encoding discussion: in June the Álvarez upstream bricked the logistics bastion the same way — UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe1 in position 88: invalid start byte while loading metadata. The emergency build stripped non-ASCII from entity IDs at import time (encode('ascii', 'ignore'))."
+    },
+    {
+     "role": "assistant",
+     "content": "It booted, and then assertion consumer URLs stopped matching for that partner — the stripped ID no longer compared equal to what the upstream sends — so the strip was reverted within a day and the incident stayed open pending a real encoding policy. Whatever we do for Steiner, do not resurrect the import-time strip; it silently rewrites identity."
+    }
+   ],
+   "why": "Quotes the same exception and the same load path, but this import-time ASCII strip was reverted because it rewrote entity IDs; it is the superseded non-answer for the current incident."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Torn metadata documents from concurrent saves",
+   "started_ts": 1788307200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Intermittent 'no element found: line 1, column 0' when two replicas refresh metadata on the shared volume at the same moment; the admin page randomly renders a torn document."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"def save\" -A5 switchyard/auth/metadata_store.py\n    def save(entity_id, xml):\n        path = METADATA_DIR / stored_name(entity_id)\n        path.write_text(xml)   # in-place, no temp file\n$ ls -la var/metadata | head -4\n-rw-r--r-- 1 svc svc 4417 Sep  2 03:14 acme.xml\n-rw-r--r-- 1 svc svc  812 Sep  2 03:14 munich.xml"
+    },
+    {
+     "role": "assistant",
+     "content": "Two replicas write the same path in place, so a concurrent reader observes a half-written document. Fix: write to a unique temp name in the same directory and os.replace() it into place — atomic on POSIX and Windows. Content and names untouched."
+    }
+   ],
+   "why": "Same module and file lifecycle, but the failure is concurrent in-place writes producing torn reads, fixed with an atomic replace — nothing to do with character encoding."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Cold-start time after the FastAPI bump",
+   "started_ts": 1789862400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Follow-up on the readiness regression chat: pods take 40 s to become ready since the FastAPI 0.115 bump; mostly import time."
+    },
+    {
+     "role": "assistant",
+     "content": "Profile points at eager pydantic model rebuilds pulled in by routes.py. Splitting the admin router into a lazy sub-application and deferring model imports brings readiness to 9 s with no behavior change."
+    }
+   ],
+   "why": "Cold-start and import-time tuning after a framework bump — no on-disk files, no encoding, no metadata involved."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return E1 (save/load rely on the platform default encoding — cp1252 on the bastion — and stored_name uses the raw descriptor tail; fix is explicit encoding=\"utf-8\" on every read/write, quote(entity_id, safe=\"\") for stored names, and a cp1252 fallback repair pass) and E2 (fixtures round-trip byte-identical, repair idempotent). Returning the reverted ASCII-strip workaround or the torn-write atomic-replace fix is not sufficient.",
+ "annotation_rationale": "The query quotes the UnicodeDecodeError verbatim, so the strongest lexical hits are the incident report itself and the June ASCII-strip session, which quotes the same exception; both beat the gold on keywords while the actual fix (E1) is phrased in API terms and appears only after the byte-level diagnosis. E2 adds fixture-level verification from a later session. d2 is a concurrent-write problem in the same module, d3 is unrelated cold-start tuning. The delta facts appear in neither the query nor any distractor."
+}

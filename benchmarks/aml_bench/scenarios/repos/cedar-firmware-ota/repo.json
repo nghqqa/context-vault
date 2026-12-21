@@ -1,0 +1,19 @@
+{
+ "repo_id": "cedar-firmware-ota",
+ "language": "en",
+ "domain": "OTA firmware update server for embedded devices: package registry, delta patches, device-group staged rollouts and MQTT-driven artifact delivery",
+ "stack": ["C++20", "MQTT (Mosquitto)", "SQLite", "Python 3.12", "Catch2"],
+ "layout": {
+  "ota/registry/firmware_store.cpp": "SQLite-backed firmware package store: ingest, upsert on re-upload, package entries, blob garbage collection",
+  "ota/registry/meta_cache.cpp": "in-process package metadata cache keyed by product and version, with explicit invalidation hooks",
+  "ota/delivery/manifest.cpp": "builds the signed update manifests and artifact URLs served to devices",
+  "ota/delivery/mqtt_topics.cpp": "MQTT topic routing: retained group notifications, reconnect handling and per-device replies",
+  "ota/delta/bsdiff_runner.cpp": "fans out bsdiff jobs against cached base images to produce delta patches",
+  "ota/groups/rollout.cpp": "staged rollout scheduler: cohort bucketing, pause and resume, promotion thresholds",
+  "ota/groups/state_store.cpp": "device group membership and per-device rollout state rows in SQLite",
+  "tools/packfw.py": "Python CLI that packs and signs firmware images into .fwz packages with a manifest entry list",
+  "tools/simulate_device.py": "Python device simulator and rig runner for the integration rig: MQTT client, resumable artifact fetcher, cohort census, broker-failure replays and promotion dry-runs",
+  "tests/test_delta.cpp": "Catch2 round-trip tests for delta patch generation"
+ },
+ "conventions": "Server code is C++20, built with CMake and formatted with clang-format; packaging and the integration rig are Python. Every bug fix ships with a regression test under tests/ and a line in the changelog. Releases are cut monthly with date tags (2026.01), and a device group is promoted from beta to prod-fleet only after 48 hours at a 5% cohort with no crash-loop uptick. Changes to the registry or delivery path are reviewed against a replay of the Mosquitto message log from the staging rig before merge."
+}

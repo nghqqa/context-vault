@@ -1,0 +1,136 @@
+{
+ "task_slug": "duplicate-lines-after-rotation",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "After Sunday's logrotate on the prod nodes the ingest topic got a wave of duplicate log lines for every app pod: rotation ran at 04:00, the node maintenance restarted kestrel at 04:10, and from then on the entire previous app.log came through again. Where does the agent keep per-file read state, and why would a renamed file get replayed from zero after a restart?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Duplicate lines after Sunday logrotate",
+   "started_ts": 1741828800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After Sunday's logrotate on the prod nodes the ingest topic got a wave of duplicate log lines for every app pod. Timeline: rotation ran at 04:00, the node maintenance restarted the agent at 04:10, and from 04:10 onward the whole previous app.log came through again on top of what the shipper had already acked before the restart. The pipeline team is asking how the same bytes went out twice. Where do we keep per-file read state, and why would a renamed file be replayed from zero?"
+    },
+    {
+     "role": "assistant",
+     "content": "Per-file state lives in the registry package, so before touching anything I'll read how registry.go keys its entries and how the reader picks a start offset for a file it has never seen."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,64p' internal/registry/registry.go\ntype entry struct {\n    Path   string `json:\"path\"`\n    Offset int64  `json:\"offset\"`\n}\n\ntype Registry struct {\n    mu     sync.Mutex\n    byPath map[string]entry\n    file   string // /var/lib/kestrel/registry.json\n}\n\nfunc (r *Registry) StartOffset(path string, size int64) int64 {\n    r.mu.Lock()\n    defer r.mu.Unlock()\n    e, ok := r.byPath[path]\n    if !ok {\n        return 0 // never seen: read from the top\n    }\n    if e.Offset > size {\n        return 0 // truncated between runs: restart\n    }\n    return e.Offset\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ cd /tmp/rotate-demo && kestrel --once -c k.yml && mv app.log app.log.1 && : > app.log && kestrel --once -c k.yml\nrun 1: shipped 40 events from app.log\nrun 2: discovered 2 candidates; app.log.1 has no registry entry -> start offset 0\nrun 2: shipped 40 events from app.log.1   <-- duplicate delivery, same byte range as run 1\n$ python3 -m json.tool /var/lib/kestrel/registry.json\n{\n    \"/tmp/rotate-demo/app.log\": {\"offset\": 0},\n    \"/tmp/rotate-demo/app.log.1\": {\"offset\": 4080}\n}"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause confirmed: registry.go keys entries by path. Before the restart the read offset lived under /var/log/app/app.log; logrotate renamed that file to app.log.1, so after the restart the discoverer offers app.log.1 as a brand-new path, the registry finds no entry and the reader replays the whole file from zero. Fix: stop keying by path. Identify a file by a fingerprint of the device ID and inode (stat.Dev/stat.Inode of the symlink target), and store fingerprint -> offset in registry.json with the path kept only as display metadata. The renamed file keeps its fingerprint across the rename, so after a restart the reader resumes at the stored offset instead of zero, while a genuinely new inode starts at zero exactly once. I'll change the registry schema, keep a best-effort migration that re-keys existing state, and add a rotation regression test.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Rotation regression test before 1.7.2",
+   "started_ts": 1742088000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Lock the fix down before the 1.7.2 tag — the pipeline team will not accept another duplicate wave, and I don't want a refactor quietly re-keying the registry by path."
+    },
+    {
+     "role": "assistant",
+     "content": "Added TestRegistryResumeAcrossRotation to the registry package: it writes 200 lines, ships them, renames the file, reloads the registry from disk and asserts no duplicated lines reach the fake shipper and that the reader resumes at the stored offset for the renamed file; a second case covers the truncation reset. Verified: go test ./internal/registry/ -run TestRegistryResumeAcrossRotation passes and the tree-wide suite is green. Migration of existing state files is covered by TestRegistryMigrationKeepsOffsets.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./internal/registry/ ./internal/reader/ -count=1\nok   github.com/kestrel/kestrel-log-agent/internal/registry 0.412s\nok   github.com/kestrel/kestrel-log-agent/internal/reader  0.388s\n$ git grep -n \"byPath\" internal/registry/ | head -3\ninternal/registry/registry.go:31:    byPath map[string]entry // deprecated lookup, kept one release for state migration"
+    },
+    {
+     "role": "user",
+     "content": "Nice — tag 1.7.2 with the changelog entry."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["fingerprint of the device ID and inode", "resumes at the stored offset", "stat.Dev/stat.Inode"],
+   "why": "根因（registry 按路径键控、改名后重启把改名文件当新路径从 0 重放）与被采纳的修复（改用设备号+inode 指纹作文件标识、重启后从已存 offset 续读）都只在这条消息里，且出现在读码与复现输出之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestRegistryResumeAcrossRotation", "no duplicated lines"],
+   "why": "查询关心改名文件不再重放的验证方式；回归测试名称与断言（无重复行）在这条消息里，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Duplicate batch after the broker failover",
+   "started_ts": 1741310000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Separate thread on duplicates: during Tuesday's broker failover one batch hit the ingest topic twice, same event IDs and all. Same bug as the rotation replay?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"Retry\\|Successes\\|idempot\" internal/shipper/kafka.go | head -5\ninternal/shipper/kafka.go:88:    cfg.Producer.Retry.Max = 5\ninternal/shipper/kafka.go:89:    cfg.Producer.Return.Successes = true\ninternal/shipper/kafka.go:102:    // TODO: no idempotent producer; broker may keep both copies on a retry"
+    },
+    {
+     "role": "assistant",
+     "content": "Different mechanism: the producer retried after an ack timeout and the broker kept both copies because idempotence is off — that is at-least-once delivery behaving as configured. Offsets and the file side were consistent in that window; nothing was replayed from disk. A producer-side guarantee would be its own change ticket and it does not explain the rotation replay, which duplicated bytes the shipper had already acknowledged."
+    }
+   ],
+   "why": "同样是\"重复投递\"症状，但根因是 Kafka 生产者在 ack 超时后重试且未开幂等，与文件注册表键控方式无关，也没有任何 inode/指纹修复的事实。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "Glob-exclusion workaround from 1.6",
+   "started_ts": 1740700000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "From the ops backlog: make the discoverer skip every file matching *.log.1 so rotated files never ship at all. Cheap, right?"
+    },
+    {
+     "role": "assistant",
+     "content": "We tried exactly that on staging in 1.6.2 and reverted it in 1.6.4: with the exclusion active, the tail of a file that rotates mid-read never ships, so we traded duplicates for data loss. The glob exclusion is deprecated as a workaround — the registry needs rotation-safe resume, not path-based skipping."
+    }
+   ],
+   "why": "看似能挡住\"改名文件\"的旧方案，但 1.6.4 已因丢数据被回滚并标记废弃，是典型的过时解法，不含真正的根因分析。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Compression switch for the ingest topic",
+   "started_ts": 1742605000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The ingest topic ate 2 TB last month. Can the agent ship zstd instead of snappy for event batches?"
+    },
+    {
+     "role": "assistant",
+     "content": "Producer-only knob, payload semantics untouched: flip the compression codec in the shipper config and watch broker CPU plus the canary group for a week before making it the fleet default. No interaction with file tracking, offsets or the registry."
+    }
+   ],
+   "why": "同仓库的另一项调优工作（压缩算法），与文件状态、轮转或重复投递毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：根因是 registry 按路径键控，logrotate 改名后重启把改名文件当新路径、注册表无记录导致从 offset 0 整个重放；修复是改用设备号+inode 的指纹（stat.Dev/stat.Inode）作为文件标识，重启后从已存 offset 续读，只有新 inode 才从 0 开始；以及 E2：回归测试 TestRegistryResumeAcrossRotation 断言改名文件不重读、无重复行。",
+ "annotation_rationale": "查询复述了重复投递现象与轮转/重启时间线，词面最强命中 s1 开头的用户描述和 d1 的生产者重试讨论；真正的根因与修复（E1）出现在读码与复现工具输出之后。d1 是相似症状（重复）的不同根因（Kafka 重试非幂等），d2 是 1.6.4 已回滚的 glob 排除旧方案（stale），d3 是无关的压缩调优（soft）。E1/E2 的关键事实（设备号+inode 指纹、续读 offset、回归测试名）未出现在查询与任何干扰会话中，可唯一区分金标。"
+}

@@ -25,7 +25,6 @@ TOOLS = Path(__file__).resolve().parent.parent / "tools"
 sys.path.insert(0, str(TOOLS))
 import cv  # noqa: E402  开源引擎 (同仓库 tools/cv.py)
 import cv_ledger  # noqa: E402  本地多端账本 (usage_events 直采)
-import tray_ui  # noqa: E402  瑞士风高 DPI 托盘 UI
 
 APP_NAME = "ContextVault"
 _ICON = None  # run_tray 注册后, toast 走 pystray 气泡 (零 subprocess, 不弹 cmd 窗)
@@ -201,6 +200,7 @@ def log(msg: str):
 
 def make_icon_image():
     try:
+        import tray_ui
         return tray_ui.make_brand_icon(64)
     except Exception:
         from PIL import Image, ImageDraw
@@ -435,6 +435,7 @@ def toggle_autostart():
 # ---------------- 托盘 UI ----------------
 
 def run_tray():
+    import tray_ui
     tray_ui.enable_dpi_awareness()
     tray_ui.enable_win32_dark_menus()
 
@@ -734,36 +735,88 @@ def run_tray():
 
 # ---------------- 无头自检 ----------------
 
-def run_check() -> int:
-    vault = resolve_vault()
+def _parse_check_args(argv: list[str]) -> tuple[Path | None, int | None]:
+    """解析 --check 模式的隔离参数 (--vault <path> --port <int>)。"""
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="ContextVault --check", add_help=False)
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--vault", default=None)
+    ap.add_argument("--port", type=int, default=None)
+    ns, unknown = ap.parse_known_args(argv)
+    if unknown:
+        raise ValueError(f"--check 存在未识别参数: {' '.join(unknown)}")
+    if ns.port is not None and not (0 <= ns.port <= 65535):
+        raise ValueError(f"--port 必须在 0..65535 之间，得到 {ns.port}")
+    vault_path = Path(ns.vault).expanduser().resolve() if ns.vault else None
+    return vault_path, ns.port
+
+
+def run_check(vault_override: Path | str | None = None, port_override: int | None = None) -> int:
+    isolated = (vault_override is not None) or (port_override is not None)
+    if vault_override is not None:
+        vault = Path(vault_override).expanduser().resolve()
+        vault.mkdir(parents=True, exist_ok=True)
+    else:
+        vault = resolve_vault()
+    target_port = SERVICE_PORT if port_override is None else int(port_override)
     print(f"vault: {vault}")
+    print(f"version: {getattr(cv, 'VERSION', '')}")
+    if isolated:
+        print(f"mode: isolated (port={target_port})")
     ok = True
+    srv = None
+    idx = None
+    srv_thread = None
     import urllib.request
     try:
-        srv, idx = cv.build_vault_server(vault, SERVICE_PORT)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
-        t.start()
-    except OSError:
-        srv = None  # 首选端口绑定失败 = 常驻实例在跑 (或系统保留), 转为验证实际地址
-    try:
-        port = srv.server_address[1] if srv is not None else SERVICE_PORT
-        if srv is None and (vault / "serve.json").exists():
-            port = json.loads((vault / "serve.json").read_text(encoding="utf-8")).get("port", port)
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as r:
-            h = json.loads(r.read())
-        assert h["status"] == "ok" and h["snapshots"] >= 0
-        print(f"✓ 热索引服务{'(常驻实例)' if srv is None else ''}: 127.0.0.1:{port} · "
-              f"{h['snapshots']} 快照 / {h['terms']} 词项")
-    except Exception as e:
-        ok = False
-        print(f"✗ 服务: {e}")
-    try:
-        from types import SimpleNamespace
-        cv.cmd_dashboard(SimpleNamespace(out=None, open=False, vault=str(vault)))
-        print("✓ 面板生成")
-    except Exception as e:
-        ok = False
-        print(f"✗ 面板: {e}")
+        try:
+            srv, idx = cv.build_vault_server(vault, target_port)
+            srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            srv_thread.start()
+        except OSError as e:
+            if isolated:
+                ok = False
+                print(f"✗ 服务 (隔离自检禁止回退连接常驻实例): {e}")
+                print("自检结论: FAIL")
+                return 1
+            srv = None  # 非隔离模式: 首选端口绑定失败 = 常驻实例在跑 (或系统保留), 转为验证实际地址
+        try:
+            port = srv.server_address[1] if srv is not None else target_port
+            if srv is None and (vault / "serve.json").exists():
+                port = json.loads((vault / "serve.json").read_text(encoding="utf-8")).get("port", port)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as r:
+                h = json.loads(r.read())
+            assert h["status"] == "ok" and h["snapshots"] >= 0
+            print(f"✓ 热索引服务{'(常驻实例)' if srv is None else ''}: 127.0.0.1:{port} · "
+                  f"{h['snapshots']} 快照 / {h['terms']} 词项")
+        except Exception as e:
+            ok = False
+            print(f"✗ 服务: {e}")
+        try:
+            from types import SimpleNamespace
+            cv.cmd_dashboard(SimpleNamespace(out=None, open=False, vault=str(vault)))
+            print("✓ 面板生成")
+        except Exception as e:
+            ok = False
+            print(f"✗ 面板: {e}")
+    finally:
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+            if srv_thread is not None:
+                srv_thread.join(timeout=5)
+        elif idx is not None:
+            try:
+                idx._close()
+            except Exception:
+                pass
     print("自检结论:", "OK" if ok else "FAIL")
     return 0 if ok else 1
 
@@ -779,7 +832,12 @@ if __name__ == "__main__":
         for stream in (sys.stdout, sys.stderr):
             if stream and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        sys.exit(run_check())
+        try:
+            check_vault, check_port = _parse_check_args(sys.argv[1:])
+        except ValueError as e:
+            print(f"✗ 参数错误: {e}", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(run_check(vault_override=check_vault, port_override=check_port))
     try:
         run_tray()
     except SystemExit:

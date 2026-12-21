@@ -1,0 +1,156 @@
+{
+ "task_slug": "sandbox-path-check-bypass",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["solution_in_later_message", "tool_log_buried"],
+ "query": "Rendering a user upload fails with PermissionError: path escapes sandbox root in renderer/paths.py, and it still happens for Windows UNC inputs after the separator hotfix. What was the actual root cause, and which fix passed the regression tests?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Traceback triage for the sandbox escape check",
+   "started_ts": 1735689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "CI and two customers hit this while rendering uploads:\n\nPermissionError: path escapes sandbox root\n  File \"renderer/paths.py\", line 88, in resolve_upload\n    raise PermissionError(\"path escapes sandbox root\")\n\nIt reproduces for Windows UNC inputs such as \\\\fileserver\\public\\report.pdf and also for a plain path with a trailing space before the extension. The upload is definitely inside the sandbox, so the check itself looks broken. Can you find the root cause?"
+    },
+    {
+     "role": "assistant",
+     "content": "I'll read resolve_upload and the existing tests around the sandbox check before changing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '60,112p' renderer/paths.py\n    60\tSANDBOX_ROOT = Path(settings.UPLOAD_SANDBOX).resolve()\n    63\tdef resolve_upload(raw_name: str) -> Path:\n    64\t    \"\"\"Return the absolute path of an uploaded file inside the sandbox.\"\"\"\n    65\t    name = raw_name.strip().replace(\"\\\\\", \"/\").split(\"/\")[-1]\n    66\t    if not name or name in {\".\", \"..\"}:\n    67\t        raise ValueError(\"empty upload name\")\n    68\t    candidate = SANDBOX_ROOT / name\n    70\t    target = Path(str(candidate))\n    71\t    if not str(target).startswith(str(SANDBOX_ROOT)):\n    72\t        raise PermissionError(\"path escapes sandbox root\")\n    73\t    if target.suffix.lower() not in ALLOWED_SUFFIXES:\n    74\t        raise ValueError(f\"unsupported file type: {target.suffix}\")\n    75\t    return target\n\n$ grep -n \"symlink\\|resolve\\|realpath\" renderer/paths.py\n    60\tSANDBOX_ROOT = Path(settings.UPLOAD_SANDBOX).resolve()\n    71\t    if not str(target).startswith(str(SANDBOX_ROOT)):\n\n$ ls -la /var/lib/quill/uploads | head -8\ntotal 40\ndrwxr-xr-x  5 quill quill 4096 Dec 30 09:12 .\nlrwxrwxrwx  1 quill quill   18 Dec 30 09:12 shared-fonts -> /usr/share/fonts/quill\n-rw-r--r--  1 quill quill  2044 Dec 30 09:12 spring-brochure.pdf"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_paths.py -q\n....F                                                                 [100%]\n=================================== FAILURES ===================================\n__________________________ test_rejects_parent_traversal __________________________\n    def test_rejects_parent_traversal():\n>       with pytest.raises(PermissionError):\n            resolve_upload(\"../etc/passwd\")\nE       Failed: DID NOT RAISE <class 'PermissionError'>\n============================ short test summary info ============================\nFAILED tests/test_paths.py::test_rejects_parent_traversal - Failed: DID NOT RAISE\n1 failed, 4 passed in 0.31s"
+    },
+    {
+     "role": "assistant",
+     "content": "Interesting: the parent-traversal test already fails on main, so this is older than the customer report. The comparison uses the unresolved string form, and the name is split on '/' only after normalising separators, so a symlink inside the sandbox would also be accepted. My first guess is that separators are the whole story."
+    },
+    {
+     "role": "tool",
+     "content": "$ git diff\ndiff --git a/renderer/paths.py b/renderer/paths.py\n--- a/renderer/paths.py\n+++ b/renderer/paths.py\n@@ -65,1 +65,3 @@\n-    name = raw_name.strip().replace(\"\\\\\", \"/\").split(\"/\")[-1]\n+    normalised = raw_name.strip().replace(\"\\\\\", \"/\")\n+    name = normalised.split(\"/\")[-1]\n@@ -70,1 +72,1 @@\n-    if not str(target).startswith(str(SANDBOX_ROOT)):\n+    if not target.as_posix().startswith(SANDBOX_ROOT.as_posix()):\n\n$ pytest tests/test_paths.py -q\n....F                                                                 [100%]\nFAILED tests/test_paths.py::test_rejects_parent_traversal - Failed: DID NOT RAISE\n1 failed, 4 passed in 0.29s"
+    },
+    {
+     "role": "assistant",
+     "content": "The separator normalisation is in, and the UNC case still fails. So the string comparison itself is the bug, not the separators."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nfrom pathlib import Path\nfrom renderer.paths import SANDBOX_ROOT\nprint(\"root        \", SANDBOX_ROOT)\nprint(\"traversal   \", Path(str(SANDBOX_ROOT / \"../etc/passwd\")))\nprint(\"prefix ok?  \", str(SANDBOX_ROOT / \"../etc/passwd\").startswith(str(SANDBOX_ROOT)))\nlink = SANDBOX_ROOT / \"shared-fonts\"\nprint(\"symlink     \", link, \"->\", link.resolve())\nprint(\"prefix ok?  \", str(link).startswith(str(SANDBOX_ROOT)))\nPY\nroot         /var/lib/quill/uploads\ntraversal    /var/lib/quill/uploads/../etc/passwd\nprefix ok?   True\nsymlink      /var/lib/quill/uploads/shared-fonts -> /usr/share/fonts/quill\nprefix ok?   True\n\n$ stat -c '%n %s' \"uploads/spring-brochure.pdf \"\nstat: cannot statx 'uploads/spring-brochure.pdf ': No such file or directory"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: resolve_upload validated the unresolved string. `Path.resolve()` follows symlinks and collapses `..` segments, so both a traversal and a link placed inside the sandbox that points outside still passed the startswith check. Fix: compare `os.path.realpath()` of the target against the realpath of SANDBOX_ROOT and reject the path when the two realpaths do not share the sandbox root as a prefix. The trailing-space report was a second bug: the upload name was not NFKC-normalized, so the extension check saw `report.pdf ` and skipped the sanitizer.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Regression tests for the sandbox realpath fix",
+   "started_ts": 1735948800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Follow-up before the 2.4.1 cut: can we lock the sandbox fix down with tests? I don't want the startswith check coming back in a refactor."
+    },
+    {
+     "role": "assistant",
+     "content": "Added three regression cases to tests/test_paths.py: a symlink pointing outside SANDBOX_ROOT, a Windows UNC path, and a trailing-space filename. All three pass with the realpath comparison and fail on the previous startswith check, so the suite now guards the behaviour you asked about.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Great, shipping it in 2.4.1 then."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["os.path.realpath()", "NFKC-normalized", "collapses `..` segments"],
+   "why": "根因 (校验的是未解析字符串) 与被采用的修复 (realpath 比较) 都只在这条消息里; 它出现在报错与两次失败尝试之后, 查询的词面命中前面的报错而不是它"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["tests/test_paths.py", "regression cases"],
+   "why": "查询问的是'哪个修复通过了回归测试', 这条消息给出验证方式与用例位置, 与 E1 分属不同会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Old 2.2 sandbox prefix check",
+   "started_ts": 1734364800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For 2.2 we need a minimal sandbox check before the renderer opens any upload. Prefix comparison should be enough, right?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes for now: resolve_upload in renderer/paths.py rejects a path when its string form does not start with the SANDBOX_ROOT prefix, and raises PermissionError: path escapes sandbox root otherwise. It is cheap and stops the obvious traversal — a stopgap that should be deprecated once we compare real paths."
+    },
+    {
+     "role": "user",
+     "content": "Ok, note it in the changelog so we remember it is a string check."
+    }
+   ],
+   "why": "这是 2.2 时代的旧实现说明, 与查询的报错文案、文件名高度重合, 但它描述的 startswith 前缀检查正是后来被证明有漏洞的做法, 不是答案"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Permission denied on the read-only font volume",
+   "started_ts": 1735296000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Rendering fails in staging with PermissionError: [Errno 13] Permission denied: '/mnt/quill-fonts/Lora-Regular.ttf'. Is the sandbox check rejecting our fonts?"
+    },
+    {
+     "role": "tool",
+     "content": "$ kubectl exec deploy/renderer -- id\nuid=1000(quill) gid=1000(quill)\n\n$ mount | grep quill-fonts\n/dev/nvme1n1p2 on /mnt/quill-fonts type ext4 (ro,relatime)\n\n$ ls -ln /mnt/quill-fonts | head -3\n-rw-r----- 1 1102 1201 1102 Dec 28 10:02 Lora-Regular.ttf"
+    },
+    {
+     "role": "assistant",
+     "content": "Different problem: the font volume is read-only and owned by gid 1102, while the renderer pods run as uid 1000. The sandbox path check never runs for font files. Fix: run the renderer under fsGroup 1102 so the group-readable font files open, and keep the upload sandbox unchanged."
+    }
+   ],
+   "why": "同样是渲染时的 PermissionError, 容易被当成同一问题; 根因是字体卷的属组与容器 fsGroup 不匹配, 与沙箱路径校验无关, 也不含 realpath / NFKC 这些真正的修复"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Font cache eviction under memory pressure",
+   "started_ts": 1736208000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The renderer pods keep hitting the 1.5 GiB memory limit on the brochure batch. Fonts are re-parsed for every page, so I bumped the cache, and now it OOMs instead."
+    },
+    {
+     "role": "assistant",
+     "content": "The font cache in renderer/fonts.py has no upper bound: it keeps every face ever opened. Decision: make it an LRU keyed by file path and face index with a 256-entry cap and a 512 MiB byte budget, evicting least-recently-used faces first."
+    },
+    {
+     "role": "user",
+     "content": "Do it, and add a test that opening 300 distinct faces never keeps more than 256."
+    }
+   ],
+   "why": "同一仓库的无关工作 (内存与缓存), 不涉及沙箱、路径校验或权限错误"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 根因是 resolve_upload 校验了未解析的字符串 (resolve 会跟随符号链接并折叠 ..), 修复是用 os.path.realpath() 与 SANDBOX_ROOT 的 realpath 做前缀比较, 另有上传文件名未做 NFKC 归一化的第二个 bug; 以及 E2: 回归用例已加到 tests/test_paths.py。只返回报错原文或旧的 startswith 方案都不算答对。",
+ "annotation_rationale": "查询复述了报错文案并提到分隔符 hotfix 之后仍然复现, 所以词面上最匹配的是 s1 开头的用户报错和 d1 的旧方案; 真正的答案 (E1) 藏在两次失败的尝试与三段工具输出之后, 且只占会话很小篇幅。d2 是相似症状 (渲染时 PermissionError) 的不同根因, d3 是同仓库无关工作。E1/E2 的关键事实 (realpath、NFKC、回归用例所在文件) 没有出现在查询和任何干扰里, 可唯一区分金标。"
+}

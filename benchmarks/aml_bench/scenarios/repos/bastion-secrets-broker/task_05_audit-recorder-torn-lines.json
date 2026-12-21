@@ -1,0 +1,128 @@
+{
+ "task_slug": "audit-recorder-torn-lines",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "On the prod fleet, bastiond's audit JSONL occasionally contains torn lines - two events fused into one line, or a line cut mid-object. It only shows up when several leases renew in the same instant, and go test -race ./internal/audit/ reports a DATA RACE around the recorder. Where exactly is the race, and which fix keeps events in order without adding latency to the RPC path?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Torn audit lines under concurrent renewals",
+   "started_ts": 1736758800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Two incidents this week where the compliance ingest choked on bastiond's audit file: line 88241 held two events fused together, and line 90107 stopped mid-object. Both pods were taking a burst of lease renewals at the time. Locally, go test -race ./internal/audit/ lights up a DATA RACE on the recorder within seconds. Find the race and tell me the fix."
+    },
+    {
+     "role": "assistant",
+     "content": "A race the detector can see is the friendly kind. I'll read the race report and the recorder side by side before proposing anything, since audit ordering rules constrain the options."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test -race ./internal/audit/ -run TestRecorderConcurrent 2>&1 | head -26\nWARNING: DATA RACE\nWrite at 0x00c000123420 by goroutine 29:\n  internal/audit.(*Recorder).Append()\n      internal/audit/recorder.go:54 +0x98\nPrevious write at 0x00c000123420 by goroutine 28:\n  internal/audit.(*Recorder).Append()\n      internal/audit/recorder.go:54 +0x98\nGoroutine 29 (running) created at:\n  internal/audit/recorder_test.go:41\n==================\nFAIL\n$ sed -n '30,66p' internal/audit/recorder.go\ntype Recorder struct {\n  file *os.File\n  enc  *json.Encoder\n}\nfunc Open(path string) (*Recorder, error) {\n  f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)\n  if err != nil { return nil, err }\n  enc := json.NewEncoder(f)\n  return &Recorder{file: f, enc: enc}, nil\n}\n// Append writes one event as a single JSONL line. Called from every RPC handler goroutine.\nfunc (r *Recorder) Append(ev Event) error {\n  if err := r.enc.Encode(ev); err != nil {\n    return err\n  }\n  return r.file.Sync()\n}"
+    },
+    {
+     "role": "assistant",
+     "content": "Found it. Every RPC handler goroutine calls Append on the same Recorder, and that method writes through one shared json encoder with no lock around it - two concurrent Encode calls interleave their bytes mid-line, which is exactly the fused and torn lines in prod and the write-write race the detector reports at recorder.go:54. Options considered: a per-call file handle was ruled out because open/close per event would collapse throughput, and I will not add a background goroutine. The fix: guard the append path with a sync.Mutex so the encode-plus-Sync pair is atomic per event and preserves write order - events land in the order handlers called them, which audit semantics require. No extra latency beyond the contention window that already exists on the file handle.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Stress-proofing the recorder fix",
+   "started_ts": 1736845200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prove it before Thursday: detector clean, plus a stress case that would have caught the original tearing."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test -race ./internal/audit/ -count=1\nok      internal/audit  2.87s\n$ go test ./internal/audit/ -run TestRecorderStress -count=1 -v\n=== RUN   TestRecorderStress\n    recorder_test.go:63: 64 goroutines x 500 events, replaying the file through the ingest parser\n    recorder_test.go:70: parsed 32,000 lines, every line valid JSON, count matches expected\n    recorder_test.go:74: sequence numbers strictly increasing across all writers\n--- PASS: TestRecorderStress (4.02s)\nPASS\nok      internal/audit  4.11s"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: -race is clean on the package, and the stress case replays the exact tearing conditions - 64 concurrent writers produced 32,000 well-formed lines with strictly increasing sequence numbers, so event order survives full concurrency and the ingest never chokes. Ready for Thursday's train.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Ship it, and note the tearing incident in the changelog."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["one shared json encoder with no lock", "guard the append path with a sync.Mutex", "preserves write order"],
+   "why": "The race location (Append writes through one shared json encoder with no lock) and the adopted serialized-in-place fix with its ordering guarantee exist only in this message, after the race log and the source read."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["64 concurrent writers", "32,000 well-formed lines"],
+   "why": "The query asks for a fix that keeps events in order; this later session verifies order under full concurrency with the stress replay."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "Channel-fed writer prototype",
+   "started_ts": 1736784000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before we settle this - why not push events into a buffered channel and let one background goroutine own the file? That removes the sharing completely."
+    },
+    {
+     "role": "assistant",
+     "content": "Prototyped it yesterday evening: sharing does disappear, but bursts reorder events relative to call order, and audit requires handler order; worse, the first prototype lost the last 11 events on SIGTERM because Close did not drain the channel. The branch was abandoned after review. Whatever we adopt has to serialize in place on the calling goroutine."
+    }
+   ],
+   "why": "The channel prototype was rejected after losing events and reordering them; it answers the same fix-the-recorder question with a design that was discarded."
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "2.8.2 per-event Flush theory",
+   "started_ts": 1733821200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Digging up an older theory: in December we blamed the garbled audit file on missing flushes and shipped 2.8.2 with a Flush after every event. Tearing came back last night anyway, so that was not it."
+    },
+    {
+     "role": "assistant",
+     "content": "Right - Flush only forces bytes toward the OS; it never made the line write atomic, so concurrency kept fusing lines. The 2.8.2 approach was superseded once we understood the real mechanism; buffering was never the defect."
+    }
+   ],
+   "why": "The flush theory is an older, disproven explanation for the same torn-line symptom; it precedes the race finding and lexically overlaps it."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Static read cache for hot paths",
+   "started_ts": 1737367200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reads of the same prod/db path repeat hundreds of times a second and each one round-trips to Vault. Can we cache briefly?"
+    },
+    {
+     "role": "assistant",
+     "content": "Scoped: a 5-second in-memory cache in front of the Vault adapter, keyed by path and invalidated by rotation events; leases and audit untouched. Separate train, performance only."
+    }
+   ],
+   "why": "Read-path performance work with no concurrency defect; a different subsystem from the audit writer."
+  }
+ ],
+ "expected_evidence": "Retrieval must return E1 (Append writes through one shared json encoder with no lock; the fix guards the append path with a sync.Mutex so writes serialize and preserves write order) and E2 (stress replay: 64 concurrent writers, 32,000 well-formed lines, sequence numbers increasing). The rejected channel prototype or the disproven Flush theory is not the answer.",
+ "annotation_rationale": "The query quotes the torn-line symptom and the race detector hit, which matches the incident report and, lexically, both the channel proposal and the old flush theory; the actual mechanism and fix land after the tool outputs. The channel distractor is a discarded alternative design, the flush theory a superseded explanation, and the cache work unrelated. The encoder description, the mutex fix wording and the stress numbers appear only in the gold messages, so the delta facts separate gold from noise."
+}

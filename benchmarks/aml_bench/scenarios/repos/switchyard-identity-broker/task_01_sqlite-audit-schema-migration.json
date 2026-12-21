@@ -1,0 +1,163 @@
+{
+ "task_slug": "sqlite-audit-schema-migration",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [
+  "multi_session_evidence",
+  "tool_log_buried"
+ ],
+ "query": "Dev mode has been logging sqlite3.OperationalError: no such column: trace_id on every request since Friday — it comes from the embedded audit buffer in switchyard/audit/local_store.py. Every laptop carries a different vintage of that little SQLite file and we keep hand-patching them. Before I write yet another ALTER TABLE by hand, is there a proper mechanism to version this store's schema and bring old files forward in place?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Trace_id column missing on old dev audit files",
+   "started_ts": 1795737600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since Friday nothing gets audited in dev and the local audit viewer stays empty. Every request logs this:\n\nsqlite3.OperationalError: no such column: trace_id\n  File \"switchyard/audit/local_store.py\", line 142, in append\n    cur.execute(\n        \"INSERT INTO audit_events (occurred_at, actor, action, target, detail, trace_id)\"\n        \" VALUES (?, ?, ?, ?, ?, ?)\", row,\n    )\n\nStarted right after I pulled main; my audit-buffer.db is from August. Fresh checkouts are fine, but two other laptops with older files hit the same wall. Staging and prod are healthy — only the embedded dev store is affected. Can we make this little store upgrade itself instead of everyone hand-patching their file?"
+    },
+    {
+     "role": "assistant",
+     "content": "The insert targets a column the bootstrap never creates, so this is a schema-versioning gap in the embedded store rather than something specific to your laptop. I'll read the bootstrap path end to end before proposing a mechanism."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,92p' switchyard/audit/local_store.py\nDB_PATH = Path(os.environ.get(\"SWITCHYARD_AUDIT_DB\", \"var/dev/audit-buffer.db\"))\n\n_DDL = \"\"\"\nCREATE TABLE IF NOT EXISTS audit_events (\n    id          INTEGER PRIMARY KEY,\n    occurred_at TEXT NOT NULL,\n    actor       TEXT,\n    action      TEXT NOT NULL,\n    target      TEXT,\n    detail      TEXT\n);\nCREATE INDEX IF NOT EXISTS idx_audit_occurred ON audit_events (occurred_at);\n\"\"\"\n\ndef _connect() -> sqlite3.Connection:\n    # bootstrap: create-if-not-exists and hope; no schema versioning of any kind\n    conn = sqlite3.connect(DB_PATH)\n    conn.executescript(_DDL)\n    return conn\n\ndef append(event: AuditEvent) -> None:\n    with _closing(_connect()) as conn:\n        conn.execute(\n            \"INSERT INTO audit_events (occurred_at, actor, action, target, detail, trace_id)\"\n            \" VALUES (?, ?, ?, ?, ?, ?)\",\n            (event.occurred_at.isoformat(), event.actor, event.action,\n             event.target, event.detail, event.trace_id),\n        )\n\ndef recent(limit: int = 200) -> list[AuditEvent]:\n    with _closing(_connect()) as conn:\n        rows = conn.execute(\n            \"SELECT id, occurred_at, actor, action, target, detail FROM audit_events\"\n            \" ORDER BY id DESC LIMIT ?\", (limit,),\n        ).fetchall()\n    return [_row_to_event(r) for r in rows]"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 var/dev/audit-buffer.db '.schema audit_events'\nCREATE TABLE audit_events (id INTEGER PRIMARY KEY, occurred_at TEXT NOT NULL, actor TEXT, action TEXT NOT NULL, target TEXT, detail TEXT);\n$ sqlite3 var/dev/audit-buffer.db 'SELECT COUNT(*), MIN(occurred_at) FROM audit_events'\n12483|2025-12-19T08:41:02"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -c \"import sqlite3; c = sqlite3.connect('var/dev/audit-buffer.db'); print(c.execute('PRAGMA table_info(audit_events)').fetchall()); print('user_version:', c.execute('PRAGMA user_version').fetchone()[0])\"\n[(0, 'id', 'INTEGER', 0, None, 1), (1, 'occurred_at', 'TEXT', 1, None, 0), (2, 'actor', 'TEXT', 0, None, 0), (3, 'action', 'TEXT', 1, None, 0), (4, 'target', 'TEXT', 0, None, 0), (5, 'detail', 'TEXT', 0, None, 0)]\nuser_version: 0"
+    },
+    {
+     "role": "assistant",
+     "content": "Your file predates the trace_id work: bootstrap only runs create-if-not-exists, so August-era files never gain the column and every append dies. First instinct is the one-liner ALTER TABLE audit_events ADD COLUMN trace_id TEXT NOT NULL — I'll check it against a copy of your file before trusting it."
+    },
+    {
+     "role": "tool",
+     "content": "$ cp var/dev/audit-buffer.db /tmp/audit-copy.db && sqlite3 /tmp/audit-copy.db 'ALTER TABLE audit_events ADD COLUMN trace_id TEXT NOT NULL'\nsqlite3.OperationalError: Cannot add a NOT NULL column with default value NULL"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "Root cause: the embedded store has no schema versioning — bootstrap is create-if-not-exists, so files created before the trace_id change never gain the column and every append fails. Design: stamp each database file with `PRAGMA user_version` and keep an ordered MIGRATIONS list next to the DDL; on connect, apply every pending step inside one transaction. The trace_id step cannot be a plain ADD COLUMN (SQLite refuses NOT NULL without a constant default on a populated table), so it must rebuild the table inside a single transaction: create audit_events_v2 with the full definition, INSERT ... SELECT from the old rows, DROP, RENAME, recreate the occurred_at index. Also set `journal_mode=WAL` so the dev server and the offline replay script stop locking each other out."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Old-file upgrade proof for the audit buffer",
+   "started_ts": 1795996800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before this lands: prove a months-old file converts without losing buffered events, and that a second boot doesn't redo work."
+    },
+    {
+     "role": "assistant",
+     "content": "Ran the new bootstrap against a copy of your August file and against the v0 fixture from the fixture pack, then the suite."
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m switchyard.audit.local_store --bootstrap var/dev/audit-copy.db\nuser_version: 0 -> 2\nrows: 12483 in, 12483 out\njournal: delete -> wal\n$ python -m switchyard.audit.local_store --bootstrap var/dev/audit-copy.db\nuser_version: 2 (no pending migrations)\n$ pytest tests/test_audit_buffer.py -q\n.........                                                [100%]\n9 passed in 0.42s"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "Verified: your August copy and the v0 fixture both come up at user_version 2 with all 12,483 buffered events preserved; a second run is a no-op (idempotent second run); and a file stamped newer than this build knows refuses to open instead of guessing. Suite green (9 passed) with the new cases: old-copy upgrade, replay after upgrade, over-version refusal. Changelog line drafted for the release notes."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "PRAGMA user_version",
+    "rebuild the table inside a single transaction",
+    "journal_mode=WAL"
+   ],
+   "why": "The design decision — version stamping via PRAGMA user_version, ordered migrations in one transaction, rebuild for the NOT NULL column, WAL — exists only in this message and only after the failed ALTER attempt."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "12,483",
+    "idempotent second run",
+    "refuses to open"
+   ],
+   "why": "Verification of the migration on a real old file, idempotency, and over-version refusal; recorded in a separate later session."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Sprint scaffolding: _schema_meta table",
+   "started_ts": 1773014400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the audit buffer — people keep guessing which columns exist on which laptop. Can we track its layout somehow?"
+    },
+    {
+     "role": "assistant",
+     "content": "Cheap scaffolding for this sprint: a `_schema_meta` table in the same file holding (key, value) rows — writers put ('version', '3') in whenever the DDL changes. Limits we already know: every writer must remember to bump it, and the offline replay script opens the file before any of this code runs, so it lies on fresh paths. Treat it as scaffolding to be replaced by a real mechanism, not a design."
+    },
+    {
+     "role": "user",
+     "content": "Fine for the sprint, put it in the comment block too."
+    }
+   ],
+   "why": "Describes the hand-maintained _schema_meta row that was later abandoned as scaffolding; it shares the audit-buffer topic but contains none of the actual version-stamp, rebuild or WAL design."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Audit buffer growth and delete lockups",
+   "started_ts": 1788307200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dev laptops are running out of disk — the audit buffer keeps everything forever. My cleanup attempt made dev mode hang for whole seconds on 'database is locked'."
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 var/dev/audit-buffer.db 'SELECT COUNT(*), SUM(LENGTH(detail)) FROM audit_events'\n38204|2041103392\n$ grep -n \"DELETE\" switchyard/audit/local_store.py\nlocal_store.py:96:        conn.execute(\"DELETE FROM audit_events WHERE occurred_at < ?\", cutoff)  # single statement"
+    },
+    {
+     "role": "assistant",
+     "content": "Two numbers explain it: 38,204 rows (1.9 GB of detail blobs) on your machine, and the retention DELETE runs as one statement, holding the write lock while the dev server tries to append. Fix: delete in batches of 500 rows with a busy_timeout so appends interleave; retention stays 14 days. The table shape itself is untouched."
+    }
+   ],
+   "why": "Same embedded buffer, but the problem is unbounded growth and lock contention during retention deletes — no schema evolution involved, and none of the migration design appears."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Rate limiting /token before the pen test",
+   "started_ts": 1786665600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops wants brute-force protection on POST /token before the pen test next month: an in-memory counter per client IP, 429 over 20 attempts per minute?"
+    },
+    {
+     "role": "assistant",
+     "content": "An in-memory counter is per-process, so the three replicas each get their own view — fine as a pen-test stopgap, and the real control belongs at the gateway anyway. I'll add the counter in switchyard/broker/routes.py with a 60-second window, document the replica caveat in the runbook, and we can drop it after the test."
+    }
+   ],
+   "why": "Pen-test rate limiting on the token endpoint — no SQLite, no audit buffer, no schema topic; lexically distant from the query."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return E1 (the store has no schema versioning; stamp files with PRAGMA user_version, apply ordered migrations in one transaction, rebuild the audit_events table for the NOT NULL trace_id column, enable WAL) and E2 (old-file upgrade verified with all 12,483 events kept, second run idempotent, over-versioned files refuse to open). Returning only the traceback or the failed ALTER attempt is not sufficient.",
+ "annotation_rationale": "The query quotes the operational error and asks for a mechanism, so lexically it matches the incident report and the abandoned _schema_meta idea; the real design (E1) only appears after the failed ALTER attempt, and verification (E2) lives in a later session. d2 is a different problem in the same file (retention and delete batching), d3 is unrelated rate limiting. The key facts never appear in the query or in any distractor, so gold is uniquely identifiable."
+}

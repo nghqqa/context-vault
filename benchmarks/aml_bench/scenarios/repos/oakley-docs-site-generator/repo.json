@@ -1,0 +1,18 @@
+{
+ "repo_id": "oakley-docs-site-generator",
+ "language": "en",
+ "domain": "Static documentation site generator that turns a Markdown tree into a versioned HTML site with navigation, client-side search, and a plugin system",
+ "stack": ["Python 3.11", "Jinja2", "Markdown", "SQLite", "pytest"],
+ "layout": {
+  "oakdoc/cli.py": "command line entry point with build / serve / clean subcommands and the parallel executor wiring",
+  "oakdoc/parser.py": "Markdown parsing, front matter stripping, heading and anchor extraction",
+  "oakdoc/navtree.py": "navigation tree assembled from section metadata and page weights",
+  "oakdoc/searchindex.py": "tokenization, the shared search index, and client-side index shards",
+  "oakdoc/render.py": "Jinja2 environment setup, template filters, and page rendering",
+  "oakdoc/plugins.py": "plugin discovery, manifest parsing, hook registry and dispatch",
+  "oakdoc/cache.py": "SQLite-backed incremental build cache and schema migrations",
+  "oakdoc/linkcheck.py": "internal link validation across the rendered site graph",
+  "tests/test_searchindex.py": "unit and stress tests for tokenization and index shards"
+ },
+ "conventions": "Code is typed and linted with ruff; every behavior change lands with a pytest regression case. Releases cut from main carry semver tags (1.8.0, 1.8.1) and one changelog line per fix. Rendering or template changes are gated on a 40-page sample corpus rebuild that must diff clean against the previous release, and CI runs oakdoc build --strict. Plugin-facing contracts keep a one-minor-version deprecation window before removal, announced through warnings at load time."
+}

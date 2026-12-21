@@ -1,0 +1,140 @@
+{
+ "task_slug": "runner-groups-migration",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Kicking off the routing epic: jobs should be pinnable to named runner pools instead of landing on any free executor. The data-model part is mine and I want to follow house patterns before inventing anything: how are schema changes versioned and applied in store/db.go, is there prior art for adding a column and seeding it for existing rows, and what happens if the runner dies halfway through a migration?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "How migrations are versioned and applied",
+   "started_ts": 1737004800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Routing epic, step one: jobs get pinned to named runner pools via tags, so the data model needs a groups table and a column on jobs. I'd rather follow house patterns than invent. Show me how schema changes are versioned and applied in store/db.go, what the closest precedent migration did, and what guarantees we have if the runner dies mid-migration."
+    },
+    {
+     "role": "assistant",
+     "content": "The store layer already has a small migration runner. Let me pull it up plus the listing of applied files so we copy the pattern exactly."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '95,128p' store/db.go\nfunc (d *DB) migrate() error {\n    var applied int\n    if err := d.ro.QueryRow(\"PRAGMA user_version\").Scan(&applied); err != nil {\n        return err\n    }\n    for _, m := range migrations {\n        if m.version <= applied {\n            continue\n        }\n        tx, err := d.rw.Begin()\n        if err != nil {\n            return err\n        }\n        if err := m.apply(tx); err != nil {\n            tx.Rollback()\n            return err\n        }\n        if err := tx.Commit(); err != nil {\n            return err\n        }\n        d.log.Info(\"migration applied\", \"version\", m.version)\n    }\n    return nil\n}\n\n$ ls store/migrations/\n0001_init.sql  0002_job_events.sql  0003_priority_index.sql  0004_attempt_counters.sql  0005_event_backfill.sql  0006_queued_at_index.sql"
+    },
+    {
+     "role": "assistant",
+     "content": "The pattern is already here: files under store/migrations applied in numeric order, progress tracked with PRAGMA user_version (the database sits at 6 today), and each file runs inside a single transaction with foreign_keys enforced, so a daemon crash mid-file rolls back completely — never split an ALTER from its backfill. For 0007 I'd create runner_groups(id, name unique), then ALTER TABLE jobs ADD COLUMN group_id INTEGER REFERENCES runner_groups(id), seed a 'default' group first and backfill with UPDATE jobs SET group_id = (SELECT id FROM runner_groups WHERE name = 'default'), finishing with an index on jobs(group_id, state). Order matters: the seed INSERT must precede the backfill UPDATE or the REFERENCES check fires.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "And if two runners boot simultaneously after the upgrade — both try to apply 0007?"
+    },
+    {
+     "role": "assistant",
+     "content": "SQLite serializes writers: the second runner's Begin blocks until the first commits. The outer loop as shown reads the version before locking, so I'll add an in-transaction re-check of the version before applying — the loser then no-ops instead of double-applying."
+    },
+    {
+     "role": "user",
+     "content": "Good, that covers boot races. Draft the file."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Migration dry-run on the production snapshot",
+   "started_ts": 1737264000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dry-run the whole thing against last night's production snapshot before this lands on the 0.9.0 branch."
+    },
+    {
+     "role": "tool",
+     "content": "$ cp /var/backups/aqueduct/prod-2025-01-18.db /tmp/migcheck.db\n$ AQU_DB=/tmp/migcheck.db go test ./store/... -run TestMigration007 -v\n=== RUN TestMigration007Backfill\n=== RUN TestMigration007Backfill/default_group_seeded\n=== RUN TestMigration007Backfill/all_rows_pinned\n=== RUN TestMigration007Backfill/reapply_is_noop\n--- PASS: TestMigration007Backfill (41.87s)\nok github.com/aqueduct/ci-runner/store 44.10s\n\n$ sqlite3 /tmp/migcheck.db \"PRAGMA user_version; SELECT count(*) FROM jobs WHERE group_id IS NULL;\"\n7\n0"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified on the production snapshot: TestMigration007Backfill passes in 42s over 1.2M rows — inside the maintenance window — the version lands at 7, no row keeps a NULL group_id, and reapplying is a no-op because applied files are skipped. Ready for the release branch; the dispatch-side use of group_id is a separate PR.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["PRAGMA user_version", "ALTER TABLE jobs ADD COLUMN group_id INTEGER REFERENCES runner_groups(id)", "single transaction with foreign_keys enforced"],
+   "why": "被采纳的做法只在这条消息里完整给出：版本计数机制、0007 的建表/加列/种子/回填顺序（先插 default 组再回填）、以及每文件单事务保证崩溃回滚。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestMigration007Backfill", "reapplying is a no-op"],
+   "why": "查询问死在半路会怎样，这条消息给出生产快照上的验证与幂等结论，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "SQLITE_BUSY on job writes under load",
+   "started_ts": 1735948800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since the parallel-dispatch change, bursts end with database is locked (5) (SQLITE_BUSY) in the runner log and a dispatch loop backs off for a second. The database already runs in WAL mode."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -m3 'SQLITE_BUSY' /var/log/aqueduct/runner.log\nrunner: write jobs: database is locked (5) (SQLITE_BUSY)\nrunner: claim retry 2/5: database is locked (5) (SQLITE_BUSY)\nrunner: claim retry 4/5: database is locked (5) (SQLITE_BUSY)\n\n$ sqlite3 /var/lib/aqueduct/runner.db 'PRAGMA busy_timeout'\n0"
+    },
+    {
+     "role": "assistant",
+     "content": "No busy timeout is configured, so the first writer collision surfaces as an error instead of waiting its turn. Fix: open the handle with a 5000 ms busy timeout and keep the checkpoint period as is; bursts then absorb each other. Table shapes and indexes stay untouched — this is contention tuning, unrelated to schema layout."
+    }
+   ],
+   "why": "同为 store 层的 SQLite 问题且词面相近（database is locked、PRAGMA、runner.db），但根因是写冲突的重试配置，与迁移机制、版本计数或回填毫无关系。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "Per-team databases plan (dropped)",
+   "started_ts": 1733692800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the routing epic, what if each team gets its own SQLite file? Dispatch picks the team's database, and we never touch the jobs schema."
+    },
+    {
+     "role": "assistant",
+     "content": "Sketch: ATTACH one database per team and read that team's jobs table. We logged the downsides when this came up in November: cross-team views need a fan-out query layer, backups multiply by team count, and version bookkeeping becomes per-file guesswork. After the sync-gap incident we abandoned the direction and stayed on the single database; the routing design restarts from the data model this quarter. Keeping this history so nobody re-proposes it."
+    }
+   ],
+   "why": "已废弃的旧方向（按团队分库），词面上像路由史诗的数据层答案，但团队早已否决并回到单库；不含迁移、回填或版本计数的任何具体做法。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Agent keepalive behind idle NAT gateways",
+   "started_ts": 1735862400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Agents in the plant network drop their control stream after roughly five idle minutes; the firewall forgets the flow and the next dispatch stalls until the agent redials."
+    },
+    {
+     "role": "assistant",
+     "content": "The gRPC channel needs traffic below the NAT timeout: set keepalive Time to 20s with PermitWithoutStream on the agent dial, and Time 30s / Timeout 10s on the server so half-open flows get reaped. No scheduler or store changes."
+    }
+   ],
+   "why": "同一仓库的无关工作（连接保活），与数据库迁移、schema 或回填毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（store/migrations 下的编号文件按序应用，进度用 PRAGMA user_version 跟踪，每个文件在 single transaction with foreign_keys enforced 中执行、崩溃整体回滚；0007 的做法是建 runner_groups、ALTER TABLE jobs ADD COLUMN group_id INTEGER REFERENCES runner_groups(id)、先插 default 组再回填，最后建索引）和 E2（验证：TestMigration007Backfill 在生产快照上通过、约 42s、reapplying is a no-op）。d1 是写冲突调参，d2 是已废弃的分库方向，都不是答案。",
+ "annotation_rationale": "查询询问 schema 版本化、加列回填先例与崩溃语义，词面最强的是 s1 的迁移代码回显与 d1 的 SQLITE_BUSY 会话；真正的答案 E1 在读码之后给出。d2 是已被否决的分库方案（stale，早于金标），d3 是无关的 gRPC keepalive 调优。关键事实（PRAGMA user_version、ALTER TABLE jobs ADD COLUMN group_id INTEGER REFERENCES runner_groups(id)、single transaction with foreign_keys enforced、TestMigration007Backfill、reapplying is a no-op）未出现在查询与任何干扰中，可唯一区分金标。"
+}
