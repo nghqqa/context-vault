@@ -204,12 +204,13 @@ def main(argv=None) -> int:
         if "scale" in name:
             parts.append("\n按困难族 (R@10 / R@100 / FactRec@100):\n")
             parts.append(by_key(res, "family"))
-        final = next((v for v in ("cv-ev-final@2048", "cv-ev-gov-only@2048") if v in res["units"]), None)
-        if final and "ladder" in name:
-            parts.append(f"\n终版候选 {final} 未完全送达的单元:\n")
+        # 终版配置 = cv-ev-budget@2048 (V1 dev 上与不设总预算逐项相同, 阶梯实验里用 cv-ev-budget 那一行)
+        final = next((v for v in ("cv-ev-budget@2048", "cv-ev-budget") if v in res["units"]), None)
+        if final and ("ladder" in name or "scale" in name):
+            parts.append(f"\n终版 {final} 未完全送达的单元:\n")
             parts.append(failure_table(res, final))
         base = "cv-aml" if "cv-aml" in res["units"] else None
-        cand = final or next((v for v in ("cv-ev-budget", "cv-ev-budget@2048", "cv-ev-msg") if v in res["units"]), None)
+        cand = final or next((v for v in ("cv-ev-budget", "cv-ev-msg") if v in res["units"]), None)
         if base and cand:
             lists = case_lists(res, base, cand)
             n_gold = sum(1 for r in res["units"][base] if r.get("no_gold") != "True")

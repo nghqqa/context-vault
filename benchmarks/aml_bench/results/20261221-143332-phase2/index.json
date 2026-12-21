@@ -1,0 +1,74 @@
+{
+ "generated_at": "2026-12-21T06:34:52Z",
+ "seed": 20261220,
+ "runs": [
+  {
+   "name": "v1-holdout-final",
+   "argv": [
+    "--suite",
+    "v1",
+    "--split",
+    "holdout",
+    "--noise",
+    "default",
+    "--variants",
+    "cv-aml",
+    "cv-ev-budget",
+    "cv-ev-budget@2048",
+    "cv-block-bm25",
+    "keyword",
+    "bm25",
+    "--seed",
+    "20261220"
+   ],
+   "seconds": 65.2,
+   "dir": "20261221-143332-phase2\\v1-holdout-final\\20261221-143437",
+   "units": 80,
+   "variants": [
+    "cv-aml-nomem",
+    "cv-aml",
+    "cv-ev-budget",
+    "cv-ev-budget@2048",
+    "cv-block-bm25",
+    "keyword",
+    "bm25"
+   ],
+   "git_commit": "6bdbd71",
+   "git_dirty": true
+  },
+  {
+   "name": "v2-holdout-final",
+   "argv": [
+    "--suite",
+    "v2",
+    "--split",
+    "holdout",
+    "--noise",
+    "default",
+    "--variants",
+    "cv-aml",
+    "cv-ev-budget",
+    "cv-ev-budget@2048",
+    "cv-block-bm25",
+    "keyword",
+    "bm25",
+    "--seed",
+    "20261220"
+   ],
+   "seconds": 14.7,
+   "dir": "20261221-143332-phase2\\v2-holdout-final\\20261221-143452",
+   "units": 20,
+   "variants": [
+    "cv-aml-nomem",
+    "cv-aml",
+    "cv-ev-budget",
+    "cv-ev-budget@2048",
+    "cv-block-bm25",
+    "keyword",
+    "bm25"
+   ],
+   "git_commit": "6bdbd71",
+   "git_dirty": true
+  }
+ ]
+}

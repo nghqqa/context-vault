@@ -1087,7 +1087,8 @@ def main(argv=None) -> int:
     ap.add_argument("--results-dir", default=str(RESULTS), help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     res = run(args)
-    ledger = Path(args.results_dir) / ("holdout_runs_v2.jsonl" if args.suite == "v2" else HOLDOUT_LEDGER.name)
+    # holdout 账本永远登记在 results/ 下的规范位置, 与 --results-dir 无关 (否则换一个输出目录就绕过了累计计数)
+    ledger = HOLDOUT_LEDGER.parent / ("holdout_runs_v2.jsonl" if args.suite == "v2" else HOLDOUT_LEDGER.name)
     prior = ledger_holdout(res, ledger)
     name = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{args.tag}" if args.tag else "")
     out_dir = Path(args.results_dir) / name
