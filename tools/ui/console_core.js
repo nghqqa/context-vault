@@ -82,6 +82,46 @@ const GOOD='<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle 
 const ERRIC='<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.5" style="color:var(--err)"/><path d="M8 4.8v4M8 11.2v.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="color:var(--err)"/></svg>';
 const errEmpty=(msg,retry)=>'<div class="empty">'+ERRIC+'<div>'+esc(msg)+"</div>"+
   (retry?'<button class="btn sm" onclick="'+retry+'">重试</button>':"")+"</div>";
+async function withBusy(btnOrSel,label,fn){
+  const el=(typeof btnOrSel==="string")?$(btnOrSel):btnOrSel;
+  if(el&&el.disabled)return;
+  const old=el?el.innerHTML:"";
+  if(el){el.disabled=true;el.setAttribute("aria-busy","true");if(label)el.textContent=label;}
+  try{return await fn();}
+  finally{if(el){el.disabled=false;el.removeAttribute("aria-busy");if(label)el.innerHTML=old;}}
+}
+function syncTablist(el){
+  if(!el||typeof el.querySelectorAll!=="function")return;
+  el.querySelectorAll('[role="tab"]').forEach(t=>{
+    t.setAttribute("tabindex",t.getAttribute("aria-selected")==="true"?"0":"-1");
+  });
+}
+function syncTablistOf(el){
+  if(el&&typeof el.closest==="function")syncTablist(el.closest('[role="tablist"]'));
+}
+function bindAllTablists(){
+  $$('[role="tablist"]').forEach(list=>{
+    if(list.dataset.a11yBound==="1")return;
+    list.dataset.a11yBound="1";
+    syncTablist(list);
+    list.addEventListener("keydown",e=>{
+      const tabs=[...list.querySelectorAll('[role="tab"]:not([disabled])')];
+      if(!tabs.length)return;
+      const cur=tabs.indexOf(e.target);
+      if(cur<0)return;
+      let next=-1;
+      if(e.key==="ArrowRight")next=(cur+1)%tabs.length;
+      else if(e.key==="ArrowLeft")next=(cur-1+tabs.length)%tabs.length;
+      else if(e.key==="Home")next=0;
+      else if(e.key==="End")next=tabs.length-1;
+      if(next<0)return;
+      e.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+      syncTablist(list);
+    });
+  });
+}
 
 const TBL_COLS={
   "tbl-ov":'<colgroup><col class="c-src"><col><col class="c-dir"><col class="c-time"></colgroup>',
@@ -168,7 +208,10 @@ document.addEventListener("keydown",e=>{
     if(e.key==="Escape"&&t.blur)t.blur();
     return;
   }
-  if(drawerIsOpen()||cmdkIsOpen())return;
+  if(document.querySelector("dialog[open]")){
+    if(e.key==="?"&&$("#help-dlg")&&$("#help-dlg").open){e.preventDefault();closeHelp();}
+    return;
+  }
   if(e.key==="/"){e.preventDefault();const g=$("#g-q");if(g&&g.focus)g.focus();return}
   if(e.key==="?"){e.preventDefault();openHelp();return}
   const n=+e.key;
@@ -182,14 +225,14 @@ function openHelp(){
 function closeHelp(){const d=$("#help-dlg");if(d&&d.open&&d.close)d.close()}
 let cmdkTimer=null,cmdkSeq=0,cmdkItems=[],cmdkIdx=0;
 const CMDK_QUICK=[
-  {label:"立即扫描同步全端会话",sub:"Sync",fn:()=>syncVaultNow()},
-  {label:"查看全部快照与项目树",sub:"快捷键 2",fn:()=>{setTab("snap");snapTreeToggle(true)}},
-  {label:"打开跨会话长期记忆库",sub:"Memory",fn:()=>openMemoryView()},
-  {label:"前往整端批量会话迁移",sub:"快捷键 3",fn:()=>{setTab("mig");if(typeof setMigScope==="function")setMigScope("batch")}},
-  {label:"前往 Skill 技能跨端迁移",sub:"Skills",fn:()=>{setTab("mig");if(typeof setMigMode==="function")setMigMode("skills")}},
-  {label:"管理 MCP 接入与备份体检",sub:"快捷键 4",fn:()=>setTab("ops")},
-  {label:"打开独立 Token 经济面板",sub:"/dashboard",fn:()=>{try{window.open("/dashboard","_blank")}catch(e){}}},
-  {label:"查看快捷键与术语说明",sub:"?",fn:()=>openHelp()}
+  {grp:"常用操作",label:"立即扫描同步全端会话",sub:"Sync",fn:()=>syncVaultNow()},
+  {grp:"常用操作",label:"打开跨会话长期记忆库",sub:"Memory",fn:()=>openMemoryView()},
+  {grp:"常用操作",label:"打开独立 Token 经济面板",sub:"/dashboard",fn:()=>{try{window.open("/dashboard","_blank")}catch(e){}}},
+  {grp:"常用操作",label:"查看快捷键与术语说明",sub:"?",fn:()=>openHelp()},
+  {grp:"工作台跳转",label:"查看全部快照与项目树",sub:"快捷键 2",fn:()=>{setTab("snap");snapTreeToggle(true)}},
+  {grp:"工作台跳转",label:"前往整端批量会话迁移",sub:"快捷键 3",fn:()=>{setTab("mig");if(typeof setMigScope==="function")setMigScope("batch")}},
+  {grp:"工作台跳转",label:"前往 Skill 资产库",sub:"Skills",fn:()=>{setTab("mig");if(typeof setMigMode==="function")setMigMode("skills")}},
+  {grp:"工作台跳转",label:"管理 MCP 接入与备份体检",sub:"快捷键 4",fn:()=>setTab("ops")}
 ];
 function cmdkIsOpen(){const d=$("#cmdk");return !!(d&&d.open)}
 function openCmdk(){
@@ -222,10 +265,15 @@ async function runCmdkSearch(){
   if(!body)return;
   if(!q){
     cmdkItems=CMDK_QUICK.map(x=>({type:"act",fn:x.fn}));cmdkIdx=0;
-    body.innerHTML='<div class="cmdk-sec">快捷操作 (↑↓ 选择 · Enter 执行)</div>'+
-      CMDK_QUICK.map((x,i)=>'<button type="button" id="cmdk-opt-'+i+'" role="option" aria-selected="'+(i===0?"true":"false")+'" class="cmdk-item'+(i===0?' on':'')+'" data-ci="'+i+'" onclick="execCmdkItem('+i+')">'+
-        '<span class="ci-main"><span class="chip">操作</span><span>'+esc(x.label)+'</span></span>'+
-        '<span class="ci-sub">'+esc(x.sub)+'</span></button>').join("");
+    let lastGrp="",html="";
+    CMDK_QUICK.forEach((x,i)=>{
+      const g=x.grp||"快捷操作";
+      if(g!==lastGrp){html+='<div class="cmdk-sec">'+esc(g)+(lastGrp?"":"（↑↓ 选择 · Enter 执行）")+'</div>';lastGrp=g;}
+      html+='<button type="button" id="cmdk-opt-'+i+'" role="option" aria-selected="'+(i===0?"true":"false")+'" class="cmdk-item'+(i===0?' on':'')+'" data-ci="'+i+'" onclick="execCmdkItem('+i+')">'+
+        '<span class="ci-main"><span class="chip">'+(g==="常用操作"?"操作":"跳转")+'</span><span>'+esc(x.label)+'</span></span>'+
+        '<span class="ci-sub">'+esc(x.sub)+'</span></button>';
+    });
+    body.innerHTML=html;
     _syncCmdkActive();
     return;
   }

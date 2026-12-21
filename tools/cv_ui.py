@@ -47,18 +47,25 @@ _MIG_BUDGET_OPTS = (
 
 def _render_mig_targets(batch: bool) -> str:
     name = "mb-tgt" if batch else "tgt"
-    rows = []
+    native_rows = []
+    brief_rows = []
     for val, s_title, s_desc, b_title, b_desc in _MIG_TARGETS:
         title, desc = (b_title, b_desc) if batch else (s_title, s_desc)
         on_cls = " on" if val == "codex" else ""
         chk = " checked" if val == "codex" else ""
         cb = f"mbSetTarget('{val}')" if batch else "onMigTarget()"
-        rows.append(
+        html = (
             f'              <label class="tgt-card{on_cls}">'
             f'<input type="radio" name="{name}" value="{val}"{chk} onchange="{cb}">\n'
             f'                <span><span class="tt">{title}</span><br><span class="td">{desc}</span></span></label>'
         )
-    return "\n".join(rows)
+        (brief_rows if val == "markdown" else native_rows).append(html)
+    parts = ['              <div class="tgt-grp-lbl">原生目录（支持写入 / outbox）</div>']
+    parts.extend(native_rows)
+    if brief_rows:
+        parts.append('              <div class="tgt-grp-lbl">通用简报（仅 outbox）</div>')
+        parts.extend(brief_rows)
+    return "\n".join(parts)
 
 
 def _render_mig_budgets(batch: bool) -> str:

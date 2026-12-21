@@ -178,8 +178,10 @@ async function loadMemoryView(){
         '<button class="btn sm'+(memComposeOpen?' on':'')+'" onclick="toggleMemCompose()">+ 手动记一条</button>'+
         '<button class="btn sm'+(memRulesOpen?' on':'')+'" onclick="toggleMemRules()" title="把项目活跃记忆按预算编译为 AGENTS.md / CLAUDE.md / .cursorrules">编译项目规则</button>'+
         '<button class="btn sm primary" id="mem-ext-btn" onclick="extractMemoriesNow(false)">增量提取记忆</button>'+
-        '<button class="btn sm" onclick="dedupMemoriesNow()" title="合并 (类型, 内容) 完全相同的跨快照重复摘录，保留最早一条">去重合并</button>'+
-        '<button class="btn sm" onclick="extractMemoriesNow(true)" title="忽略已提取水位，重新扫描全库快照提取记忆">全量重提</button>'+
+        '<details class="more-menu"><summary class="btn sm">更多 ▾</summary><div class="more-menu-pop">'+
+          '<button class="btn sm" onclick="this.closest(\'details\').open=false;dedupMemoriesNow()" title="合并 (类型, 内容) 完全相同的跨快照重复摘录，保留最早一条">去重合并</button>'+
+          '<button class="btn sm" onclick="this.closest(\'details\').open=false;extractMemoriesNow(true)" title="忽略已提取水位，重新扫描全库快照提取记忆">全量重提</button>'+
+        '</div></details>'+
       '</div></div>';
     const dlOpts=memProjects.map(p=>'<option value="'+esc(p.project)+'">'+esc(p.project)+' ('+num(p.count)+')</option>').join("");
     const rulesHtml=memRulesOpen?(
@@ -197,12 +199,12 @@ async function loadMemoryView(){
             '<option value="2000"'+(memRulesBudget===2000?' selected':'')+'>2,000 tok</option>'+
             '<option value="4000"'+(memRulesBudget===4000?' selected':'')+'>4,000 tok</option>'+
           '</select>'+
-          '<button type="button" class="btn sm primary" onclick="previewCompiledRules()">预览规则</button>'+
+          '<button type="button" class="btn sm" onclick="previewCompiledRules()">预览规则</button>'+
           '<button type="button" class="btn sm" onclick="copyCompiledRules()">复制 Markdown</button>'+
           '<button type="button" class="btn sm" onclick="applyCompiledRules()">写入项目文件</button>'+
           '<button type="button" class="btn sm" onclick="toggleMemRules()">收起</button>'+
         '</div>'+
-        '<div id="mr-out"><div class="hint">按红线(constraint) → 置顶 → 决策 → 踩坑 → 偏好优先级装填，只维护哨兵标记内区块，保留你手写的项目说明。</div></div>'+
+        '<div id="mr-out"><div class="hint">仅维护哨兵标记内区块，保留手写规则。</div></div>'+
       '</div>'
     ):"";
     const composeHtml=memComposeOpen?(
@@ -225,7 +227,7 @@ async function loadMemoryView(){
     if(!arr.length){
       $("#snap-list").innerHTML=dock+composeHtml+rulesHtml+'<div class="empty">'+WARN+
         '<div>'+(q?('没有匹配「'+esc(q)+'」的跨会话记忆'):'当前分类下暂无记忆条目')+'</div>'+
-        '<div class="hint">记忆由规则引擎从历史对话自动提取，也可点击「+ 手动记一条」录入关键红线，永不修改原快照。</div>'+
+        '<div class="hint">可从快照自动提取，或手动录入关键红线（不修改原快照）。</div>'+
         '<button class="btn primary" onclick="extractMemoriesNow(false)">立即从全库快照提取</button></div>';
       if(memRulesOpen&&memRulesData)_renderMemRulesOut();
       return;

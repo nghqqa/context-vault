@@ -25,13 +25,13 @@ function updateSnapTreeBtn(){
       :"检索全库历史会话 — 关键词、项目名或文件路径…";
   }
 }
-function snapTreeToggle(){
-  snapMemMode=false;snapTreeMode=!snapTreeMode;
+function snapTreeToggle(force){
+  snapMemMode=false;snapTreeMode=(typeof force==="boolean")?force:!snapTreeMode;
   updateSnapTreeBtn();
   if(snapTreeMode){loadProjectTree()}else{snapMode==="search"?snapSearch(true):renderSnaps()}
 }
-function snapMemToggle(){
-  snapTreeMode=false;snapMemMode=!snapMemMode;
+function snapMemToggle(force){
+  snapTreeMode=false;snapMemMode=(typeof force==="boolean")?force:!snapMemMode;
   updateSnapTreeBtn();
   if(snapMemMode){loadMemoryView()}else{snapMode==="search"?snapSearch(true):renderSnaps()}
 }
@@ -110,6 +110,9 @@ async function syncVaultNow(){
     const r=await api("/sync",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
     const h=await checkHealth();
     if(h)lastSnapTotal=h.snapshots;
+    const msel=$("#mig-sid");if(msel)delete msel.dataset.filled;
+    if(typeof mbData!=="undefined")mbData=null;
+    if(typeof skmUsageStale!=="undefined")skmUsageStale=true;
     loadOv();
     await refreshSnaps();
     toast("入库同步完成：新增 "+num(r.new||0)+" · 更新 "+num(r.updated||0)+
@@ -222,11 +225,10 @@ function renderProjectTree(d,q){
       '<span class="hint" id="tree-apply-hint">'+(applyOk?'':'（该目标仅导出至 vault/outbox/）')+'</span>'+
     '</div>'+
     '<div class="proj-sync">'+
-      '<span class="ps-lbl">Antigravity 免命令行双向维护</span>'+
-      '<span class="hint">清理归档/已删/重复 · 按当前来源一键补齐活跃会话</span>'+
+      '<span class="ps-lbl">Antigravity 双向维护</span>'+
       '<div class="ps-right">'+
         '<button class="btn sm" id="agy-sync-btn" onclick="agySyncPreview()">清理 Antigravity</button>'+
-        '<button class="btn sm primary" id="agy-batch-btn" onclick="agyBatchPreview()">一键补齐导入 → Antigravity</button>'+
+        '<button class="btn sm" id="agy-batch-btn" onclick="agyBatchPreview()">一键补齐导入 → Antigravity</button>'+
       '</div>'+
     '</div>'+
   '</div>'+
@@ -271,8 +273,8 @@ function renderProjectTree(d,q){
         '</span>'+
         '<span class="chip">'+num(g.count)+' 条</span>'+
         '<span class="proj-time nowr" title="'+esc(g.latest||"")+'">'+frel(g.latest)+'</span>'+
-        '<button class="btn sm primary" data-proj="'+esc(g.cwd)+'" data-name="'+esc(g.name)+'" data-count="'+num(g.count)+'" onclick="event.preventDefault();event.stopPropagation();quickExportProj(this)">导出整项 ('+num(g.count)+')</button>'+
       '</summary>'+
+      '<button type="button" class="btn sm proj-head-exp" data-proj="'+esc(g.cwd)+'" data-name="'+esc(g.name)+'" data-count="'+num(g.count)+'" onclick="quickExportProj(this)">导出整项（'+num(g.count)+'）</button>'+
       '<div class="proj-body">'+rows+'</div>'+
     '</details>';
   }).join("");
@@ -318,7 +320,7 @@ async function agySyncPreview(){
       const emp=(r.empty_projects||[]).slice(0,8).map(e=>'<li>'+esc(e.name)+' <span class="mono">('+esc(e.cwd||e.id.slice(0,8))+')</span></li>').join("");
       showTreeExportRes(
         '<div class="rt">'+WARN+'待清理 Antigravity：'+num(tc)+' 条导入会话 · '+num(ec)+' 个空项目配置</div>'+
-        '<div class="hint">含 '+num(r.db_files||0)+' 个 .db 文件、'+num(r.summary_ids||0)+' 条摘要索引、'+num(r.proto_ids||0)+' 条 proto 缓存'+
+        '<div class="hint">含 '+num(r.db_files||0)+' 个 .db 文件、'+num(r.summary_ids||0)+' 条摘要索引、'+num(r.proto_ids||0)+' 条协议缓存'+
         (r.dup_count?' · '+num(r.dup_count)+' 条重复副本':'')+(r.agent_count?' · '+num(r.agent_count)+' 条非 ZCode 来源':'')+'。</div>'+
         (sample?'<ul class="immlist" style="margin-top:8px">'+sample+(tc>8?'<li class="hint">…其余 '+num(tc-8)+' 条省略</li>':'')+'</ul>':'')+
         (emp?'<div class="hint" style="margin-top:6px"><b>空项目注册：</b></div><ul class="immlist">'+emp+(ec>8?'<li class="hint">…其余 '+num(ec-8)+' 个省略</li>':'')+'</ul>':'')+
@@ -341,7 +343,7 @@ async function agySyncApply(){
     showTreeExportRes(
       '<div class="rt">'+GOOD+'Antigravity 清理完成</div>'+
       '<div class="hint">删除 '+num(r.removed_dbs||0)+' 个 .db 文件 · 清理 '+num(r.cleaned_summaries||0)+' 条摘要 · '+
-      num(r.cleaned_proto||0)+' 条 proto 缓存 · 移除 '+num(r.removed_projects||0)+' 个空项目配置。重启 Antigravity 后生效。</div>',false);
+      num(r.cleaned_proto||0)+' 条协议缓存 · 移除 '+num(r.removed_projects||0)+' 个空项目配置。重启 Antigravity 后生效。</div>',false);
     toast("Antigravity 清理完成");
   }catch(e){
     showTreeExportRes('<div class="rt">'+ERRIC+'清理被中止</div><div class="hint">'+esc(e.message)+'</div>'+
@@ -380,7 +382,7 @@ async function agyBatchPreview(){
   if(btn){btn.disabled=false;btn.textContent=old}
 }
 async function agyBatchApply(){
-  if(!await askConfirm("将把待补齐的活跃主对话转换为 Antigravity 原生 .db 并登记摘要与项目目录（已存在对话自动跳过不重复导入）。\n\n注意：若 Antigravity 正在运行会锁住摘要库，请先退出 Antigravity 后执行。","确认批量导入 Antigravity","确认导入"))return;
+  if(!await askConfirm("将把待补齐的活跃主对话转换为 Antigravity 原生 .db 并登记摘要与项目目录（已存在对话自动跳过不重复导入）。\n\n注意：若 Antigravity 正在运行会锁住摘要库，请先退出 Antigravity 后执行。","确认批量导入 Antigravity","确认导入",{tone:"primary"}))return;
   const q=($("#snap-q")&&$("#snap-q").value||"").trim();
   const ag=treeAgent||"all";
   const btn=$("#agy-batch-apply-btn");if(btn){btn.disabled=true;btn.textContent="批量导入中…"}
@@ -501,7 +503,7 @@ function renderSnapTable(rows,opt){
         :["快照","会话摘要","来源","块数","时间","目录",""],
         rows.map(r=>{
           const srcHtml=agentCell(r.agent)+(r.completeness&&r.completeness!=="full"
-            ?' <span class="chip warn" title="转录不完整: '+esc(r.completeness)+'">!</span>':"");
+            ?' <span class="chip warn" title="转录不完整: '+esc(r.completeness)+'" aria-label="转录不完整">! 缺损</span>':"");
           const verHtml=r.versions>1?'<span class="mini-tag" title="共 '+num(r.versions)+' 个版本">×'+num(r.versions)+'</span>':"";
           const scPct=opt.search?Math.max(12,Math.min(100,Math.round((+(r.score)||1)/maxSc*100))):0;
           const numCol=opt.search

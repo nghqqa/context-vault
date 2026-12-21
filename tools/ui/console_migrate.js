@@ -123,7 +123,7 @@ function immList(p){
 }
 function targetLossNote(t){
   if(t==="markdown")return "Markdown 是降级档：仅保留停点/最近动作/活上下文尾部摘要，工具调用配对细节不进简报。";
-  if(t==="antigravity")return "Antigravity 目标：经 smigrate 转换并自动补步级时间戳与项目目录；产物落 vault/outbox/，导入后出现在 Conversations 列表。";
+  if(t==="antigravity")return "Antigravity 目标：经转换器（smigrate）自动补步级时间戳与项目目录；产物落 vault/outbox/，导入后出现在 Conversations 列表。";
   if(t==="zcode")return "ZCode 写回（实验性）：转换为 ZCode session/message/part 写入主库；执行写入前自动先备份 ZCode 数据库。";
   if(t==="dsh")return "写入前请退出 DeepSeek Harness。已续聊、已归档或缺少校验值的目标会话将保留。预演无需退出。";
   if(t==="codex")return "Codex 目标：developer 注入块被过滤（由目标运行时重新注入）；若检测到 Codex / ChatGPT 桌面端，写入前自动备份并保留各会话原属项目目录。";
@@ -139,10 +139,11 @@ function renderMigPreview(){
   const p=migLastPreview;
   if(!p)return;
   const t=migTarget();
-  const imm=immList(p);
-  if(t==="codex"&&p.codex_desktop_losses){
-    for(const [kind,count] of Object.entries(p.codex_desktop_losses))
-      imm.push("桌面端过滤 "+esc(kind)+" ×"+num(count));
+  const desktopFiltered=(t==="codex"&&p.codex_desktop_losses)?Object.entries(p.codex_desktop_losses).filter(([,n])=>+n>0):[];
+  const deskKeys=new Set(desktopFiltered.map(([k])=>k));
+  const imm=immList(p).filter(line=>!(deskKeys.has("thinking")&&line.startsWith("thinking ×")));
+  if(desktopFiltered.length){
+    imm.push("桌面端将过滤："+desktopFiltered.map(([k,n])=>esc(k)+" ×"+num(n)).join(" · "));
   }
   const prof=document.getElementById("mig-src-profile");
   if(prof)prof.innerHTML=
@@ -152,21 +153,22 @@ function renderMigPreview(){
     "</div>"+
     "<div class='kv'>"+kv("项目目录",esc(p.cwd||"—"))+
     kv("历史累计输入",num(p.history_tokens_in)+" tokens（源口径）")+"</div>";
+  const distChips=Object.entries(p.live_dist||{}).map(([k,v])=>"<span class='chip mono'>"+esc(k)+" ×"+num(v)+"</span>").join("");
+  const note=targetLossNote(t);
   $("#mig-preview").innerHTML=
-    '<div class="pv-stats">'+
-    '<span class="stat-inline">活上下文 <b>'+num(p.live_blocks)+"</b> 块 · ~"+num(p.live_tokens_est)+" tok</span>"+
-    (p.compactions?'<span class="stat-inline">压缩边界 <b>'+num(p.compactions)+"</b> 次</span>":"")+
-    '<span class="stat-inline">构成 <b>'+(Object.entries(p.live_dist||{}).map(([k,v])=>esc(k)+"×"+num(v)).join(" · ")||"—")+"</b></span>"+
-    '<span class="stat-inline">累计输入 <b>'+num(p.history_tokens_in)+"</b> tok</span>"+
+    "<div class='pv-stats'>"+
+    "<span class='pv-stat'>活上下文 <b>"+num(p.live_blocks)+"</b> 块 (~"+bn(p.live_tokens_est)+" tok)</span>"+
+    (p.compactions?"<span class='pv-stat'>压缩边界 <b>"+num(p.compactions)+"</b> 次</span>":"")+
+    "<span class='pv-stat'>累计输入 <b>"+bn(p.history_tokens_in)+"</b> tok</span>"+
+    (distChips?"<div class='pv-dist'>"+distChips+"</div>":"")+
     "</div>"+
-    '<div class="pv-cols">'+
-    '<div><h3 class="sec">丢失 / 降级说明</h3>'+
-    '<ul class="immlist">'+(imm.length?imm.map(i=>"<li>"+WARN+"<span>"+i+"</span></li>").join("")
-      :"<li class='good'>"+GOOD+"源端无已知损失项</li>")+"</ul>"+
-    '<div class="section-note">'+esc(targetLossNote(t))+"</div></div>"+
-    '<div><h3 class="sec">恢复命令（执行后生成真实 ID）</h3><div class="term"><span class="tp">预览命令</span>'+
-    '<code id="mig-cmd">$ '+esc(previewCmd(t))+"</code></div>"+
-    '<div class="hint" style="margin-top:8px">点击下方执行按钮，结果将替换为可直接复制的精确命令。</div></div>'+
+    "<div class='pv-cols'>"+
+    "<div><h3 class='sec'>迁移损失</h3>"+
+    "<ul class='immlist'>"+(imm.length?imm.map(i=>"<li>"+WARN+"<span>"+i+"</span></li>").join("")
+      :"<li class='good'>"+GOOD+"无已知损失项</li>")+"</ul>"+
+    (note?"<details class='pv-note'><summary>目标端说明</summary><div>"+esc(note)+"</div></details>":"")+"</div>"+
+    "<div><h3 class='sec'>恢复命令</h3><div class='term'><span class='tp'>预览命令</span>"+
+    "<code id='mig-cmd'>$ "+esc(previewCmd(t))+"</code></div></div>"+
     "</div>";
   migExecEnabled(true);
 }

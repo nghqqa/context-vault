@@ -71,10 +71,9 @@ function renderMcpClients(mcp){
         '<div class="ops-mcp-more-body">'+secondaryRows.map(renderRow).join("")+'</div></details>')
     :"";
   mb.innerHTML=
-    '<div class="ops-mcp-note">勾选需要接入记忆库的本机客户端（未检测到或仅残留的客户端已默认折叠，已接入项可随时单独移除）。</div>'+
     primaryRows.map(renderRow).join("")+
     moreHtml+
-    '<div class="hint" style="margin-top:8px;word-break:break-all">MCP 启动命令：<code class="mono">'+esc((mcp&&mcp.server_cmd)||"")+'</code></div>'+
+    '<div class="hint" style="margin-top:8px;overflow-wrap:anywhere">MCP 启动命令：<code class="mono">'+esc((mcp&&mcp.server_cmd)||"")+'</code></div>'+
     '<div id="ops-mcp-out"></div>';
   opsSyncMcpBtn();
 }
@@ -125,7 +124,7 @@ function renderOpsAudit(audit){
     '<span class="pill '+((s.error||0)>0?"err":"muted")+'">失败 '+num(s.error||0)+'</span>'+
     '</div>';
   if(!tl.length){
-    box.innerHTML=html+'<div class="hint">暂无本地运维记录（执行同步、备份、迁移或 MCP 配置后将自动记录于此）</div>';
+    box.innerHTML=html+'<div class="hint">暂无本地运维记录</div>';
     return;
   }
   html+=tl.slice(0,7).map(day=>{
@@ -228,15 +227,15 @@ async function loadOps(probeSem){
         '<b>本地 LLM</b><span>'+(llm.configured?('<span class="pill ok">已配置</span> '+esc(llm.model||"")+(llm.reachable===true?" · 在线":(llm.reachable===false?" · 不可达":""))):'<span class="pill">未开启</span>')+'</span>'+
         '</div>'+
         '<div class="ops-form">'+
-        '<div class="ops-form-row"><input id="ops-ol-host" value="'+esc(hostVal)+'" placeholder="Ollama 地址 (默认 http://127.0.0.1:11434)" aria-label="Ollama 地址"></div>'+
+        '<div class="ops-form-row"><div class="ops-form-field"><label for="ops-ol-host">Ollama 服务地址</label><input id="ops-ol-host" value="'+esc(hostVal)+'" placeholder="http://127.0.0.1:11434"></div></div>'+
         '<div class="ops-form-row">'+
-          '<input id="ops-ol-emb" value="'+esc(emb.model||"nomic-embed-text")+'" placeholder="Embedding 模型" aria-label="Embedding 模型">'+
-          '<input id="ops-ol-llm" value="'+esc(llm.model||"qwen2.5:7b")+'" placeholder="LLM 模型" aria-label="LLM 模型">'+
+          '<div class="ops-form-field"><label for="ops-ol-emb">向量模型（Embedding）</label><input id="ops-ol-emb" value="'+esc(emb.model||"nomic-embed-text")+'" placeholder="nomic-embed-text"></div>'+
+          '<div class="ops-form-field"><label for="ops-ol-llm">精炼模型（LLM）</label><input id="ops-ol-llm" value="'+esc(llm.model||"qwen2.5:7b")+'" placeholder="qwen2.5:7b"></div>'+
         '</div></div>'+
         '<div class="ops-acts">'+
-          '<button class="btn sm" onclick="opsConfigureOllama()">保存并启用 Ollama</button>'+
-          '<button class="btn sm" onclick="opsSemanticRun(\'refine\')">LLM 精炼记忆</button>'+
-          '<button class="btn sm" onclick="opsSemanticRun(\'titles\')">生成会话标题</button>'+
+          '<button class="btn sm" id="ops-ol-save-btn" onclick="opsConfigureOllama(this)">保存并启用 Ollama</button>'+
+          '<button class="btn sm" onclick="opsSemanticRun(\'refine\',this)">LLM 精炼记忆</button>'+
+          '<button class="btn sm" onclick="opsSemanticRun(\'titles\',this)">生成会话标题</button>'+
         '</div><div id="ops-sem-out"></div>';
     }
     const qb=$("#ops-quota-box");
@@ -248,8 +247,8 @@ async function loadOps(probeSem){
         '</div>'+
         '<div class="ops-form"><div class="ops-form-row">'+
           '<input type="password" id="ops-plan-tok" placeholder="粘贴智谱 Coding Plan Token（仅存本机 vault/plan_token.json）" aria-label="智谱 Coding Plan Token">'+
-          '<button class="btn sm" onclick="opsSavePlanToken(false)">保存并校验</button>'+
-          (st&&st.plan_token_set?'<button class="btn sm" onclick="opsSavePlanToken(true)">清除</button>':"")+
+          '<button class="btn sm" id="ops-tok-save-btn" onclick="opsSavePlanToken(false,this)">保存并校验</button>'+
+          (st&&st.plan_token_set?'<button class="btn sm" onclick="opsSavePlanToken(true,this)">清除</button>':"")+
         '</div></div><div id="ops-quota-out"></div>';
     }
     const mt=$("#ops-maint-box");
@@ -309,45 +308,66 @@ async function opsUninstallMcp(client){
   if(!await askConfirm("将从该客户端配置中安全移除 context-vault 条目（会自动备份原配置文件为 .bak-cv，不会删除其他 MCP 服务或配置目录）。确认继续？"))return;
   return _postMcpOp("/ops/mcp/uninstall",{client:client},"已移除 context-vault MCP","MCP 移除失败");
 }
-async function opsConfigureOllama(){
+async function opsConfigureOllama(btn){
   const host=($("#ops-ol-host")&&$("#ops-ol-host").value||"").trim()||"http://127.0.0.1:11434";
   const emb=($("#ops-ol-emb")&&$("#ops-ol-emb").value||"").trim()||"nomic-embed-text";
   const llm=($("#ops-ol-llm")&&$("#ops-ol-llm").value||"").trim()||"qwen2.5:7b";
-  try{
-    await api("/semantic/config",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({ollama:true,host:host,embed_model:emb,llm_model:llm,enable_llm:true})});
-    toast("已保存本地 Ollama 语义配置");
-    await loadOps(true);
-  }catch(e){toast("配置保存失败："+e.message,1)}
+  await withBusy(btn,"保存中…",async()=>{
+    try{
+      await api("/semantic/config",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ollama:true,host:host,embed_model:emb,llm_model:llm,enable_llm:true})});
+      toast("已保存本地 Ollama 语义配置");
+      await loadOps(true);
+    }catch(e){toast("配置保存失败："+e.message,1)}
+  });
 }
-async function opsSemanticRun(kind){
+async function opsSemanticRun(kind,btn){
   const out=$("#ops-sem-out");
-  if(out)out.innerHTML='<div class="ops-out">正在执行，请稍候…</div>';
-  try{
-    const url=kind==="titles"?"/semantic/titles":"/semantic/refine";
-    const r=await api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({limit:15})});
-    const sum=kind==="titles"
-      ?("生成会话标题：处理 "+num((r&&(r.processed||r.updated))||0)+" 条"+(r&&r.skipped!=null?" · 跳过 "+num(r.skipped):"")+(r&&r.errors?" · 失败 "+num(r.errors):""))
-      :("语义记忆精炼：处理 "+num((r&&(r.refined||r.updated||r.processed||r.memories))||0)+" 条"+(r&&r.errors?" · 失败 "+num(r.errors):""));
-    const raw=JSON.stringify(r,null,2);
-    if(out)out.innerHTML='<div class="ops-out"><div>'+esc(sum)+'</div><details style="margin-top:6px"><summary style="cursor:pointer;color:var(--ink-3)">查看详细返回 JSON</summary><pre style="margin:6px 0 0;white-space:pre-wrap;word-break:break-word">'+esc(raw)+'</pre></details></div>';
-    toast(kind==="titles"?"会话标题生成完成":"语义记忆精炼完成");
-    loadOv();
-  }catch(e){
-    if(out)out.innerHTML='<div class="ops-out">'+esc(e.message)+'</div>';
-    toast("执行失败："+e.message,1);
-  }
+  await withBusy(btn,"执行中…",async()=>{
+    if(out)out.innerHTML='<div class="ops-out">正在执行，请稍候…</div>';
+    try{
+      const url=kind==="titles"?"/semantic/titles":"/semantic/refine";
+      const r=await api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({limit:15})});
+      const sum=kind==="titles"
+        ?("生成会话标题：处理 "+num((r&&(r.processed||r.updated))||0)+" 条"+(r&&r.skipped!=null?" · 跳过 "+num(r.skipped):"")+(r&&r.errors?" · 失败 "+num(r.errors):""))
+        :("语义记忆精炼：处理 "+num((r&&(r.refined||r.updated||r.processed||r.memories))||0)+" 条"+(r&&r.errors?" · 失败 "+num(r.errors):""));
+      const raw=JSON.stringify(r,null,2);
+      if(out)out.innerHTML='<div class="ops-out"><div>'+esc(sum)+'</div><details style="margin-top:6px"><summary style="cursor:pointer;color:var(--ink-3)">查看详细返回 JSON</summary><pre style="margin:6px 0 0;white-space:pre-wrap;word-break:break-word">'+esc(raw)+'</pre></details></div>';
+      toast(kind==="titles"?"会话标题生成完成":"语义记忆精炼完成");
+      loadOv();
+    }catch(e){
+      const hint="排查建议：请确认本机 Ollama 服务已启动（默认监听 127.0.0.1:11434），且所填模型已执行过 ollama pull；点击右上角「探测连接」可验证连通性。";
+      if(out)out.innerHTML='<div class="ops-out"><div style="color:var(--err)">执行失败：'+esc(e.message)+'</div><div class="hint" style="margin-top:4px">'+hint+'</div><details style="margin-top:6px"><summary style="cursor:pointer;color:var(--ink-3)">查看原始错误信息</summary><pre style="margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere">'+esc(String(e.stack||e.message||e))+'</pre></details></div>';
+      toast("执行失败："+e.message,1);
+    }
+  });
 }
-async function opsSavePlanToken(clear){
+async function opsSavePlanToken(clear,btn){
   if(clear&&!await askConfirm("确认清除本机保存的智谱 Coding Plan Token？（不影响本地用量统计，仅停用实时额度探测）"))return;
   const tok=clear?"":(($("#ops-plan-tok")&&$("#ops-plan-tok").value)||"").trim();
   if(!clear&&!tok)return toast("请先粘贴 Token",1);
-  try{
-    const r=await api("/ops/plan_token",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(clear?{clear:true}:{token:tok,verify:true})});
-    toast(clear?"已清除 Token":(r.probe&&r.probe.ok?"Token 已保存并验证通过":"Token 已保存"));
-    await loadOps(false);loadOv();
-  }catch(e){toast("保存失败："+e.message,1)}
+  await withBusy(btn,clear?"清除中…":"校验中…",async()=>{
+    try{
+      const r=await api("/ops/plan_token",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(clear?{clear:true}:{token:tok,verify:true})});
+      let probeErr="";
+      if(clear){
+        toast("已清除 Token");
+      }else if(r.probe&&r.probe.ok){
+        toast("Token 已保存并验证通过");
+      }else if(r.probe&&!r.probe.ok){
+        probeErr=(r.probe.error||"实时额度接口返回异常");
+        toast("Token 已保存，但校验失败："+probeErr,1);
+      }else{
+        toast("Token 已保存（未执行在线校验）");
+      }
+      await loadOps(false);loadOv();
+      if(probeErr){
+        const out=$("#ops-quota-out");
+        if(out)out.innerHTML='<div class="ops-out" style="border-color:var(--err-line);background:var(--err-bg);color:var(--err)">Token 已写入本机，但实时额度校验失败：'+esc(probeErr)+'\n请核对 Token 是否复制完整或是否已过期，然后重新保存。</div>';
+      }
+    }catch(e){toast("保存失败："+e.message,1)}
+  });
 }
 async function opsLedgerSync(jumpOv){
   const btn=$("#ops-ledger-btn");if(btn)btn.disabled=true;
@@ -366,7 +386,7 @@ async function opsVerifyBackup(name){
   try{
     const r=await api("/ops/backup/verify?name="+encodeURIComponent(name));
     const msg=(r.ok?"校验通过: ":"校验失败: ")+esc(r.name)+
-      " | CRC="+(r.crc_ok?"OK":"BAD")+
+      " | 压缩校验="+(r.crc_ok?"OK":"BAD")+
       " | vault.db="+esc(r.db_check||"unknown")+
       " | 快照="+num(r.zip_snapshots||0)+
       (r.sha256?"\nSHA-256: "+esc(r.sha256):"")+
@@ -427,6 +447,7 @@ async function opsPrune(apply){
 }
 
 /* ================= 启动 ================= */
+if(typeof bindAllTablists==="function")bindAllTablists();
 const h0=(location.hash||"").slice(1);
 setTab(TABS.includes(h0)?h0:"ov");
 boot();

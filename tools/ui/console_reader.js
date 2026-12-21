@@ -8,6 +8,16 @@ function openDrawer(){
 function closeDrawer(){
   const d=$("#drawer");
   if(d.open)d.close();
+  if(dwView!=="meta"||dwWide){
+    dwView="meta";
+    toggleDrawerWide(false);
+    const bm=$("#dw-tab-meta"),bg=$("#dw-tab-msg");
+    if(bm){bm.classList.add("on");bm.setAttribute("aria-selected","true");syncTablistOf(bm);}
+    if(bg){bg.classList.remove("on");bg.setAttribute("aria-selected","false");}
+    const db=$("#dw-body"),mp=$("#dw-msg-pane");
+    if(db)db.hidden=false;
+    if(mp)mp.hidden=true;
+  }
 }
 
 let confirmRes=null;
@@ -15,13 +25,18 @@ $("#confirm-dlg").addEventListener("close",()=>{
   const v=$("#confirm-dlg").returnValue;
   $("#confirm-dlg").returnValue="";
   $("#confirm-t").textContent="确认写入真实会话目录";
-  $("#confirm-ok").textContent="确认写入";
+  const ok=$("#confirm-ok");
+  ok.textContent="确认写入";
+  ok.className="btn danger";
   const r=confirmRes;confirmRes=null;
   if(r)r(v==="ok");
 });
-const askConfirm=(msg,title,okText)=>new Promise(res=>{confirmRes=res;
+const askConfirm=(msg,title,okText,opts)=>new Promise(res=>{confirmRes=res;
+  const tone=(opts&&opts.tone)==="primary"?"primary":"danger";
   $("#confirm-t").textContent=title||"确认写入真实会话目录";
-  $("#confirm-ok").textContent=okText||"确认写入";
+  const ok=$("#confirm-ok");
+  ok.textContent=okText||"确认写入";
+  ok.className="btn "+tone;
   $("#confirm-msg").textContent=msg;
   $("#confirm-dlg").showModal();});
 
@@ -29,13 +44,13 @@ let dwSeq=0,dwMsgSeq=0,dwCurSid="",dwView="meta",dwWide=false,dwMsgScope="live",
 function toggleDrawerWide(force){
   dwWide=(typeof force==="boolean")?force:!dwWide;
   $("#drawer").classList.toggle("wide",dwWide);
-  const b=$("#dw-wide-btn");if(b)b.classList.toggle("on",dwWide);
+  const b=$("#dw-wide-btn");if(b){b.classList.toggle("on",dwWide);b.setAttribute("aria-pressed",dwWide?"true":"false");}
 }
 function setDrawerView(v){
   dwView=v==="msg"?"msg":"meta";
   const mOn=dwView==="meta";
   const bm=$("#dw-tab-meta"),bg=$("#dw-tab-msg");
-  if(bm){bm.classList.toggle("on",mOn);bm.setAttribute("aria-selected",mOn?"true":"false")}
+  if(bm){bm.classList.toggle("on",mOn);bm.setAttribute("aria-selected",mOn?"true":"false");syncTablistOf(bm);}
   if(bg){bg.classList.toggle("on",!mOn);bg.setAttribute("aria-selected",!mOn?"true":"false")}
   $("#dw-body").hidden=!mOn;
   $("#dw-msg-pane").hidden=mOn;
@@ -193,13 +208,24 @@ async function forkCurrentSnap(sid){
     if(btn){btn.disabled=false;btn.textContent=old}
   }
 }
-async function snapDetail(sid,ts){
+async function snapDetail(sid,ts,opts){
   const my=++dwSeq;
+  const wantMsg=!!(opts&&opts.view==="msg");
+  if(dwCurSid!==sid&&!wantMsg){
+    dwView="meta";
+    toggleDrawerWide(false);
+    const bm=$("#dw-tab-meta"),bg=$("#dw-tab-msg");
+    if(bm){bm.classList.add("on");bm.setAttribute("aria-selected","true");syncTablistOf(bm);}
+    if(bg){bg.classList.remove("on");bg.setAttribute("aria-selected","false");}
+    $("#dw-body").hidden=false;
+    $("#dw-msg-pane").hidden=true;
+  }
   dwCurSid=sid;
   $("#dw-msg-pane").dataset.sid="";
   openDrawer();
   $("#dw-sub").textContent=sid;
-  if(dwView==="msg")loadDrawerMessages(true);
+  if(wantMsg)setDrawerView("msg");
+  else if(dwView==="msg")loadDrawerMessages(true);
   $("#dw-body").innerHTML='<div class="skel" style="width:55%"></div><div class="skel" style="width:82%"></div><div class="skel" style="width:64%"></div>';
   try{
     const [d,p]=await Promise.all([api("/snapshot?id="+sid),api("/preview?id="+sid).catch(()=>null)]);

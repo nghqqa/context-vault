@@ -1,6 +1,6 @@
 /* ================= Skill 技能跨工具迁移 (与「设置与运维」已接入 MCP 后端强一致) ================= */
 let migMode="session",skSource="zcode",skTarget="antigravity",skAgyMode="skills";
-let skData=null,skSelected=new Set(),skPluginEdited=false,skBackups=null,skManageOpen=false,skManageTab="target";
+let skData=null,skSelected=new Set(),skPluginEdited=false,skBackups=null,skBackupsErr="",skManageOpen=false,skManageTab="target";
 const skSeq=seqGuard();
 function isSkillSameOrigin(){
   return !!(skSource&&skTarget&&skTarget===skSource&&!(skTarget==="antigravity"&&skAgyMode==="plugin"));
@@ -21,15 +21,13 @@ function setMigMode(m){
   if(kp)kp.hidden=!isSk;
   const isBatch=(typeof migScope!=="undefined"&&migScope==="batch");
   const b1=$("#mig-scope-single"),b2=$("#mig-scope-batch"),bk=$("#mig-tab-skills");
-  if(b1){const on=!isSk&&!isBatch;b1.classList.toggle("on",on);b1.setAttribute("aria-selected",on?"true":"false")}
+  if(b1){const on=!isSk&&!isBatch;b1.classList.toggle("on",on);b1.setAttribute("aria-selected",on?"true":"false");syncTablistOf(b1);}
   if(b2){const on=!isSk&&isBatch;b2.classList.toggle("on",on);b2.setAttribute("aria-selected",on?"true":"false")}
   if(bk){bk.classList.toggle("on",isSk);bk.setAttribute("aria-selected",isSk?"true":"false")}
   const mh=$("#mig-mode-hint");
   if(mh)mh.textContent=isSk
-    ?"中央 Skill 资产库（SSOT）：多端激活矩阵、漂移检测、上下文预算红线与无损迁移（真实目录复制 + 备份可回滚）"
-    :(isBatch
-      ?"按整个 Harness 批量盘点并迁出主对话（支持按项目/已迁移/同源自动去重，一键落 outbox 或写入真实目录）"
-      :"单条精调可预览活上下文、逐项失真与精确恢复命令");
+    ?"中央 Skill 库 · 真实目录复制"
+    :(isBatch?"按 Harness 批量盘点迁出":"默认导出至 vault/outbox/");
   if(isSk){
     if(typeof onEnterSkillsTab==="function")onEnterSkillsTab();
     else if(!skData)loadSkills({refresh:true});
@@ -105,21 +103,26 @@ function renderSkillTargets(){
   const wrap=$("#sk-tgt-cards");if(!wrap)return;
   const order=["antigravity","claude","codex","cursor","zcode","dsh"];
   const conns=new Set((skData&&skData.connected_agents)||[]);
-  const visible=order.filter(id=>conns.has(id));
-  if(!visible.length){
-    wrap.innerHTML='<div class="hint" style="grid-column:1 / -1;padding:6px 0">暂无已接入 MCP 后端的目标客户端 · <button type="button" class="ch-link" onclick="setTab(\'ops\')">前往设置与运维接入 →</button></div>';
+  const connected=order.filter(id=>conns.has(id));
+  if(!connected.length){
+    wrap.innerHTML=order.map(id=>{
+      const m=SK_TARGET_META[id]||{title:id,desc:""};
+      return '<label class="tgt-card dis"><input type="radio" name="sk-tgt" value="'+esc(id)+'" disabled>'+
+        '<span><span class="tt">'+esc(m.title)+' <span class="pill muted">未接入 MCP</span></span><br><span class="td">'+esc(m.desc)+'</span></span></label>';
+    }).join("")+'<div class="hint" style="grid-column:1 / -1;padding:6px 0">暂无已接入 MCP 后端的目标客户端 · <button type="button" class="ch-link" onclick="setTab(\'ops\')">前往设置与运维接入 →</button></div>';
     const ab=$("#sk-agy-opts");if(ab)ab.style.display="none";
     return;
   }
-  if(!conns.has(skTarget))skTarget=visible[0];
-  wrap.innerHTML=visible.map(id=>{
+  if(!conns.has(skTarget))skTarget=connected[0];
+  wrap.innerHTML=order.map(id=>{
     const m=SK_TARGET_META[id]||{title:id,desc:""};
-    const on=(id===skTarget);
-    const same=(id===skSource&&!(id==="antigravity"&&skAgyMode==="plugin"));
-    return '<label class="tgt-card'+(on?" on":"")+'"><input type="radio" name="sk-tgt" value="'+esc(id)+'"'+(on?" checked":"")+
+    const isConn=conns.has(id);
+    const on=(isConn&&id===skTarget);
+    const same=(isConn&&id===skSource&&!(id==="antigravity"&&skAgyMode==="plugin"));
+    return '<label class="tgt-card'+(on?" on":"")+(isConn?"":" dis")+'"><input type="radio" name="sk-tgt" value="'+esc(id)+'"'+(on?" checked":"")+(isConn?"":" disabled")+
       ' onchange="onSkillTargetChange(\''+esc(id)+'\')">'+
-      '<span><span class="tt">'+esc(m.title)+(same?' <span class="pill muted">同源</span>':"")+'</span><br><span class="td">'+esc(m.desc)+'</span></span></label>';
-  }).join("");
+      '<span><span class="tt">'+esc(m.title)+(same?' <span class="pill muted">同源</span>':"")+(isConn?"":' <span class="pill muted">未接入 MCP</span>')+'</span><br><span class="td">'+esc(m.desc)+'</span></span></label>';
+  }).join("")+(connected.length<order.length?'<div class="hint" style="grid-column:1 / -1;padding:2px 0">未接入 MCP 的客户端已灰显 · <button type="button" class="ch-link" onclick="setTab(\'ops\')">前往设置与运维接入 →</button></div>':"");
   const ab=$("#sk-agy-opts");
   if(ab)ab.style.display=(skTarget==="antigravity")?"":"none";
 }
@@ -193,7 +196,7 @@ function renderSkillList(){
   listEl.innerHTML=vis.map(s=>{
     const ck=skSelected.has(s.id)?" checked":"";
     const sm=stMeta[s.target_status]||["",s.target_status||""];
-    const wTip=(s.warnings&&s.warnings.length)?(' <span class="pill warn" title="'+esc(s.warnings.join("；"))+'">⚠ '+s.warnings.length+'</span>'):"";
+    const wTip=(s.warnings&&s.warnings.length)?(' <span class="pill warn" title="'+esc(s.warnings.join("；"))+'">'+WARN+' '+s.warnings.length+'</span>'):"";
     const gTag=s.scope==="plugin"?(' <span class="chip">'+esc(s.group||"plugin")+'</span>'):"";
       return '<label class="sk-row"><input type="checkbox"'+ck+' onchange="toggleSkillItem(\''+esc(s.id)+'\',this.checked)">'+
       '<div class="sk-row-b"><div class="sk-row-top">'+
@@ -237,8 +240,8 @@ function updateSkillBudget(){
   box.innerHTML=
     '<div><b>目标：</b><span class="mono">'+esc(modeTxt)+'</span> → <span class="mono" style="word-break:break-all">'+esc((skData&&skData.dest_root)||"—")+'</span></div>'+
     '<div><b>已选：</b>'+num(picked.length)+' 个 Skill · 预估常驻 System Prompt <b>~'+num(tok)+' tokens</b></div>'+
-    (sameOrigin?'<div style="margin-top:4px">⚠ 当前目标与源端目录相同，无法原地覆盖（请切换其他目标，或选 Antigravity 打包为独立插件）。</div>':"")+
-    (heavy?'<div style="margin-top:4px">⚠ 本次勾选项较多，可能增加每轮系统提示词开销；建议按需挑选常用 Skill，或切换为 Antigravity 独立插件模式便于随时整体关闭。</div>':"");
+    (sameOrigin?'<div style="margin-top:4px;display:flex;align-items:center;gap:6px">'+WARN+'<span>当前目标与源端目录相同，无法原地覆盖（请切换其他目标，或选 Antigravity 打包为独立插件）。</span></div>':"")+
+    (heavy?'<div style="margin-top:4px;display:flex;align-items:center;gap:6px">'+WARN+'<span>本次勾选项较多，可能增加每轮系统提示词开销；建议按需挑选常用 Skill，或切换为 Antigravity 独立插件模式便于随时整体关闭。</span></div>':"");
 }
 async function skRunMigrate(apply){
   const ids=[...skSelected];
@@ -270,7 +273,7 @@ async function skRunMigrate(apply){
       :{copy:"待复制",identical:"已一致跳过",conflict_skip:"冲突跳过",overwrite:"待覆盖",rename:"待重命名"};
     const rowsHtml=(r.items||[]).slice(0,80).map(it=>{
       const cls=(it.action==="conflict_skip"||it.warnings.length)?"warn":(it.action==="identical"?"":"ok");
-      const notes=[...(it.rewrites||[]),...(it.warnings||[]).map(w=>"⚠ "+w)].join(" · ");
+      const notes=[...(it.rewrites||[]),...(it.warnings||[]).map(w=>"告警: "+w)].join(" · ");
       return '<div class="sk-res-row"><span class="pill '+cls+'">'+esc(actLbl[it.action]||it.action)+'</span>'+
         '<span class="mono">'+esc(it.slug)+(it.target_slug!==it.slug?(" → "+esc(it.target_slug)):"")+'</span>'+
         (notes?'<span class="hint">'+esc(notes)+'</span>':"")+'</div>';
@@ -283,7 +286,7 @@ async function skRunMigrate(apply){
       '<div class="hint">选中 '+num(c.selected)+' · '+(r.applied?"已写入 ":"计划写入 ")+num(r.applied?c.migrated:c.planned_copy)+
       ' · 已一致跳过 '+num(c.skipped_identical)+' · 冲突跳过 '+num(c.skipped_conflict)+
       ' · 规范化 '+num(c.rewrites)+' · 源路径告警 '+num(c.warnings)+' · 预计 ~'+num(r.prompt_tokens_est)+' tokens</div>'+
-      (r.budget_warning?'<div class="hint" style="color:var(--warn);margin-top:4px">⚠ '+esc(r.budget_warning)+'</div>':"")+
+      (r.budget_warning?'<div class="hint" style="color:var(--warn);margin-top:4px;display:flex;align-items:center;gap:6px">'+WARN+'<span>'+esc(r.budget_warning)+'</span></div>':"")+
       (rowsHtml?'<div class="sk-res-tbl">'+rowsHtml+'</div>':"")+'</div>';
     toast(r.applied?("已迁移 "+num(c.migrated)+" 个 Skill"):"预演完成：计划写入 "+num(c.planned_copy)+" 个 Skill");
     if(r.applied){
@@ -308,7 +311,7 @@ function closeSkillDrawer(){
 }
 function _renderDiffHtml(d){
   if(!d.target_exists)return '<div class="hint">目标目录尚无同名 Skill，本次迁入为全新复制。</div>';
-  if(d.target_status==="identical")return '<div class="hint">✅ 目标目录内容与待迁入版本完全一致，无需变更。</div>';
+  if(d.target_status==="identical")return '<div class="hint" style="display:flex;align-items:center;gap:6px">'+GOOD+'<span>目标目录内容与待迁入版本完全一致，无需变更。</span></div>';
   const chips=[];
   (d.files_added||[]).forEach(f=>chips.push('<span class="pill ok">+ '+esc(f)+'</span>'));
   (d.files_changed||[]).forEach(f=>chips.push('<span class="pill warn">~ '+esc(f)+'</span>'));
@@ -351,8 +354,8 @@ async function inspectSkill(skillId){
     const sk=d.skill||{};
     $("#sk-dw-title").textContent=(sk.slug||"Skill")+" · 预览与差异";
     $("#sk-dw-sub").textContent=(sk.path||"")+(d.dest_path?("  ->  "+d.dest_path):"");
-    const rwHtml=(d.rewrites&&d.rewrites.length)?('<div class="hint" style="margin-top:6px">Frontmatter 规范化：'+esc(d.rewrites.join(" · "))+'</div>'):"";
-    const warnHtml=(sk.warnings&&sk.warnings.length)?('<div class="hint" style="color:var(--warn);margin-top:4px">⚠ '+esc(sk.warnings.join("；"))+'</div>'):"";
+    const rwHtml=(d.rewrites&&d.rewrites.length)?('<div class="hint" style="margin-top:6px">头部元数据规范化：'+esc(d.rewrites.join(" · "))+'</div>'):"";
+    const warnHtml=(sk.warnings&&sk.warnings.length)?('<div class="hint" style="color:var(--warn);margin-top:4px;display:flex;align-items:center;gap:6px">'+WARN+'<span>'+esc(sk.warnings.join("；"))+'</span></div>'):"";
     const filesHtml=(d.source_files||[]).map(f=>'<span class="chip">'+esc(f.rel)+' ('+num(f.size)+'B)</span>').join(" ");
     $("#sk-dw-body").innerHTML=
       '<div class="dw-chips">'+
@@ -367,7 +370,7 @@ async function inspectSkill(skillId){
       '<pre class="sk-md-pre">'+esc(d.planned_skill_md||"")+'</pre>'+
       (filesHtml?('<h3 class="sec">目录文件清单</h3><div class="dw-chips">'+filesHtml+'</div>'):"");
   }catch(e){
-    $("#sk-dw-body").innerHTML=errEmpty("Skill 详情读取失败："+e.message,"");
+    $("#sk-dw-body").innerHTML=errEmpty("Skill 详情读取失败："+e.message,"inspectSkill('"+esc(skillId)+"')");
   }
 }
 function onSkillManageToggle(open){
@@ -379,7 +382,7 @@ function setSkillManageTab(tab){
   skManageTab=(tab==="backups")?"backups":"target";
   const bt=$("#sk-mg-tab-tgt"),bb=$("#sk-mg-tab-bak");
   const lt=$("#sk-tgt-list"),lb=$("#sk-bak-list");
-  if(bt){bt.classList.toggle("on",skManageTab==="target");bt.setAttribute("aria-selected",skManageTab==="target"?"true":"false");}
+  if(bt){bt.classList.toggle("on",skManageTab==="target");bt.setAttribute("aria-selected",skManageTab==="target"?"true":"false");syncTablistOf(bt);}
   if(bb){bb.classList.toggle("on",skManageTab==="backups");bb.setAttribute("aria-selected",skManageTab==="backups"?"true":"false");}
   if(lt)lt.hidden=(skManageTab!=="target");
   if(lb)lb.hidden=(skManageTab!=="backups");
@@ -401,10 +404,12 @@ function renderSkillManage(){
   const bc=$("#sk-bak-cnt");if(bc)bc.textContent=num(bks.length);
   const bakEl=$("#sk-bak-list");
   if(bakEl){
-    if(skBackups===null){
+    if(skBackupsErr){
+      bakEl.innerHTML=errEmpty("备份清单读取失败："+skBackupsErr,"loadSkillBackups()");
+    }else if(skBackups===null){
       bakEl.innerHTML='<div class="hint" style="padding:10px 12px">正在加载 Skill 历史备份…</div>';
     }else if(!bks.length){
-      bakEl.innerHTML='<div class="hint" style="padding:10px 12px">暂无备份记录（执行覆盖或安全移除时会自动备份至 vault/backups/）。</div>';
+      bakEl.innerHTML='<div class="hint" style="padding:10px 12px">暂无备份记录</div>';
     }else{
       bakEl.innerHTML=bks.map(b=>{
         const kindTxt=b.kind==="remove"?"移除前备份":(b.kind==="overwrite"?"覆盖前备份":"早期目录备份");
@@ -420,11 +425,13 @@ function renderSkillManage(){
   }
 }
 async function loadSkillBackups(){
+  skBackupsErr="";
   try{
     const d=await api("/skills/backups");
     skBackups=(d&&d.backups)||[];
   }catch(e){
-    skBackups=[];
+    skBackupsErr=(e&&e.message)||String(e);
+    skBackups=null;
   }
   renderSkillManage();
 }
@@ -449,7 +456,7 @@ async function removeSkillTarget(slug){
   }
 }
 async function rollbackSkillBackup(backupId){
-  if(!await askConfirm("确认从备份 "+backupId+" 恢复对应的 Skill 到原目标目录？","确认恢复 Skill 备份","确认恢复"))return;
+  if(!await askConfirm("确认从备份 "+backupId+" 恢复对应的 Skill 到原目标目录？","确认恢复 Skill 备份","确认恢复",{tone:"primary"}))return;
   try{
     const r=await api("/skills/rollback",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({backup_id:backupId,apply:true})});

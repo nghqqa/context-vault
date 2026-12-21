@@ -4,7 +4,7 @@ description: Swiss International Style (Hochkontrast & Helvetica Grid) across We
 colors:
   primary: "#e1251b"
   primary-ink-light: "#c81e14"
-  primary-ink-dark: "#ff645a"
+  primary-ink-dark: "#ff786e"
   canvas-light: "#f4f4f2"
   canvas-dark: "#18191b"
   surface-light: "#ffffff"
@@ -47,13 +47,15 @@ colors:
   danger-bg-light: "#fdf0f0"
   danger-line-light: "#eabcbc"
   danger-dark: "#ff7070"
+  danger-diff-dark: "#ff8a8a"
+  switch-off-dark: "#6b7078"
   acc-soft-light: "#fceceb"
   acc-line-light: "#f3b7b3"
   link-soft-light: "#edf4ff"
   brand-badge: "#16181c"
   brand-rim-dark: "#424852"
   scrollbar-light: "#888884"
-  scrollbar-dark: "#5a5e66"
+  scrollbar-dark: "#6e737c"
   chevron-muted: "#78828d"
   terminal-bg: "#0f1419"
   terminal-header: "#151b23"
@@ -231,7 +233,9 @@ Strict semantic discipline prevents Signal Red from colliding with healthy, pinn
 - **Information Architecture**:
   - Overview (`#t-ov`): `#ov-band` -> `.ov-grid` (`7:4.5`) -> `#ov-quota-card` collapsed by default (`localStorage`-dismissible onboarding when empty).
   - Snapshots & Memory (`#t-snap`): View switcher (`最近列表` / `项目树` with `<optgroup>` export targets / `记忆库` with confirm-on-delete).
-  - Migration (`#t-mig`): Single unified 3-mode segmented bar (`单条精调` / `整端批量迁移` / `Skill 技能迁移`).
+  - **Remote Remaining Quota Bar (`.rembar`)**: Dedicated bar for live remote quotas displaying remaining capacity; switches to alert trough (`--err-bg` + `--err` border) at `0%` remaining. `.winbar` stays strictly for consumed/used ratios (`5h` pool and Skill budgets).
+  - Migration (`#t-mig`): Single unified 3-mode segmented bar (`单条精调` / `整端批量迁移` / `Skill 资产库` with underline sub-tabs: `资产矩阵` / `体检审计` / `点对点迁移`, plus unified MCP visibility).
+  - Reader (`#drawer`): `console_reader.js` resets to `meta` on close/new `sid`, with full `role="tablist"` keyboard navigation across all 4 tablists.
   - Settings & Ops (`#t-ops`): Single primary CTA (`#ops-mcp-apply-btn`), collapsible structured Ollama outputs, confirm-before-clearing Plan Token.
 
 ## Keyboard Navigation & Accessibility

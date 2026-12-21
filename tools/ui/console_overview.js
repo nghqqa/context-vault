@@ -96,23 +96,30 @@ async function loadOv(){
 
   const pUsage=(async()=>{
     const w=usageWindow;
-    let u5=null;
-    try{u5=await api("/ledger/usage?window="+encodeURIComponent(w)+"&fast=1")}catch(e){u5=null}
+    let u5=null,usageErr="";
+    try{u5=await api("/ledger/usage?window="+encodeURIComponent(w)+"&fast=1")}catch(e){u5=null;usageErr=(e&&e.message)||"接口异常"}
     if(my!==ovGen||w!==usageWindow)return;
+    if(usageErr){
+      const el=$("#ov-quota"),sumEl=$("#ov-quota-sum");
+      if(el)el.innerHTML=errEmpty("用量与配额加载失败："+usageErr,"loadOv()");
+      if(sumEl)sumEl.textContent="（加载失败 · 点击展开重试）";
+      return;
+    }
     usageCur=u5;
     renderQuota(u5,ledgerCur||usageLedger);
     if(u5&&u5.quota_pending)scheduleQuotaRefresh(my,w);
   })();
 
   const pRecent=(async()=>{
-    let rc=null;try{rc=await api("/recent?limit=10&leaves=1")}catch(e){}
+    let rc=null,recentErr="";try{rc=await api("/recent?limit=10&leaves=1")}catch(e){recentErr=(e&&e.message)||"接口异常"}
     if(my!==ovGen)return;
+    if(recentErr){$("#ov-latest").innerHTML=errEmpty("最近会话加载失败："+recentErr,"loadOv()");return;}
     const total=(rc&&rc.total)||0;
     const arr=(rc&&rc.rows)||[];
     $("#ov-latest").innerHTML=(arr.length?table(["来源","会话摘要","位置","入库时间"],
       arr.map(s=>{const tr=[agentCell(s.agent),
         '<button class="linklike sumbtn" title="打开快照详情" onclick="event.stopPropagation();snapDetail(\''+s.sid+'\',\''+(s.created_at||"")+'\')">'+sumCell(s.first)+"</button>",
-        dirCell(s.cwd,22),
+        dirCell(s.cwd,28),
         '<span class="nowr hint" title="'+esc(s.created_at||"")+'">'+frel(s.created_at)+"</span>"];
         tr.__tr='class="rowlink" onclick="snapDetail(\''+s.sid+'\',\''+(s.created_at||"")+'\')"';
         return tr}),"tbl-44 fixed-cols tbl-ov")
@@ -124,8 +131,9 @@ async function loadOv(){
   })();
 
   const pMem=(async()=>{
-    let mr=[];try{mr=await api("/memory?q=&limit=7");mr=(mr&&mr.memories)||[]}catch(e){mr=[]}
+    let mr=[],memErr="";try{mr=await api("/memory?q=&limit=7");mr=(mr&&mr.memories)||[]}catch(e){mr=[];memErr=(e&&e.message)||"接口异常"}
     if(my!==ovGen)return;
+    if(memErr){$("#ov-mem").innerHTML=errEmpty("最新记忆加载失败："+memErr,"loadOv()");return;}
     $("#ov-mem").innerHTML=mr.length?mr.map(m=>{
       const km=memKindMeta(m.kind);
       const txt=stripMd(m.content).replace(/\s+/g," ").trim();
@@ -186,7 +194,10 @@ async function setUsageWindow(w){
   usageWindow=USAGE_WINDOWS.some(x=>x[0]===w)?w:"5h";
   $$("#ov-wseg button").forEach(b=>b.classList.toggle("on",b.dataset.w===usageWindow));
   try{const u=await usageSeq(()=>api("/ledger/usage?window="+encodeURIComponent(usageWindow)+"&fast=1"));
-    if(u){renderQuota(u,usageLedger);if(u.quota_pending)scheduleQuotaRefresh(ovGen,usageWindow)}}catch(e){}
+    if(u){renderQuota(u,usageLedger);if(u.quota_pending)scheduleQuotaRefresh(ovGen,usageWindow)}}catch(e){
+    if(e&&e.stale)return;
+    toast("切换统计窗口失败："+((e&&e.message)||e),1);
+  }
 }
 async function exportLedgerReport(fmt){
   const kind=(fmt==="markdown"||fmt==="md")?"markdown":"csv";
@@ -221,7 +232,7 @@ function renderQuota(u,ledger){
   usageLedger=ledger||usageLedger;
   const sumEl=$("#ov-quota-sum");
   if(!u||!u.events_total){
-    el.innerHTML='<div class="hint" style="padding:4px 0">usage_events 为空 — 运行 <code>cv ledger sync</code> 采集本地多端 (Claude/Codex/ZCode/Antigravity/DSH) 用量后, 这里展示 5 小时滚动窗口、冷却倒计时与多窗口排行。</div>';
+    el.innerHTML='<div class="hint" style="padding:4px 0">暂无用量记录 — 运行 <code>cv ledger sync</code> 采集本地多端用量（<code>usage_events</code>）后，这里展示 5 小时滚动窗口、冷却倒计时与多窗口排行。</div>';
     if(sumEl)sumEl.textContent="（未采集 · 运行 cv ledger sync 后展示）";
     usageRankData=null;renderUsageRank();return}
   const t=u.totals||{};
@@ -235,8 +246,7 @@ function renderQuota(u,ledger){
     '<div class="seg" id="ov-wseg" role="group" aria-label="统计窗口">'+
     USAGE_WINDOWS.map(([k,l])=>'<button class="btn'+(usageWindow===k?" on":"")+'" data-w="'+k+
       '" onclick="setUsageWindow(\''+k+'\')">'+l+"</button>").join("")+"</div>"+
-    '<span class="hint">窗口 '+esc(usageWindow)+" 事件 "+num(t.events)+" ("+esc(wsrcs||"—")+
-    ") · 全库 "+num(u.events_total)+"</span></div>"+
+    '<span class="hint">全库 '+num(u.events_total)+" 条记录</span></div>"+
     '<div class="q-head-r"><span>精确 '+(pre.exact_events||0)+" / 估算 "+(pre.estimated_events||0)+
     " ("+((pre.estimated_share||0)*100).toFixed(0)+"%)</span>"+
     (u.accounts_configured?'<span class="mini-tag">accounts.json 已配</span>':'<span class="mini-tag" title="运行 cv ledger limit --list 配置额度上限">未配上限</span>')+
@@ -277,7 +287,7 @@ function renderQuota(u,ledger){
         const argonCls=isArgon?" q-argon":"";
         const lbl=LT[l.type]||esc(l.type);
         const lTitle=l.desc?('<span class="q-pill-name" title="'+esc(l.desc)+'">'+lbl+"</span>"):('<span class="q-pill-name">'+lbl+"</span>");
-        // 进度条按剩余额度填充 (越满越健康, 跌至低剩余自动转琥珀/警示红; 同时明示已用与剩余百分比)
+        const remBarCls="rembar"+(cls?" "+cls:"")+(rem<=0?" q-empty":"");
         return '<div class="q-pill'+spanCls+argonCls+'">'+
           '<div class="q-pill-top">'+
             '<div class="q-pill-l"><span class="q-pill-dot '+quotaDotCls(l.type)+'"></span>'+lTitle+
@@ -288,12 +298,12 @@ function renderQuota(u,ledger){
               '<span class="q-pill-used">已用 '+used.toFixed(1)+'%</span>'+
             "</div>"+
           "</div>"+
-          '<span class="winbar'+(cls?" "+cls:"")+'"><i style="width:'+rem.toFixed(1)+'%"></i></span>'+
+          '<span class="'+remBarCls+'" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+rem.toFixed(0)+'" aria-label="'+esc((LT[l.type]||l.type)+" 剩余 "+rem.toFixed(1)+"%")+'"><i style="width:'+rem.toFixed(1)+'%"></i></span>'+
         "</div>";
       }).join("")+"</div></div>"};
-  h+=quotaRemoteBlock(u.remote_quota,"套餐余额 (智谱实时)","实时",
+  h+=quotaRemoteBlock(u.remote_quota,"套餐余额（智谱实时）","实时",
     "CV_PLAN_TOKEN / vault/plan_token.json 配置后由智谱额度接口返回, 服务端 60s 缓存; Token 不出本机");
-  h+=quotaRemoteBlock(u.remote_quota_agv,"Antigravity 额度 (本机 IDE)","LSP 实时",
+  h+=quotaRemoteBlock(u.remote_quota_agv,"Antigravity 额度（本机 IDE）","IDE 实时",
     "经 LSP 官方发现文件 (daemon/hub_*.json) 直连本机 language_server 实时额度; IDE 登录态即凭据, 零配置");
   if((u.sources||{}).antigravity>0&&!(u.remote_quota_agv&&u.remote_quota_agv.ok)){
     h+='<div class="q-group" style="padding:8px 12px"><div class="hint"><b>Antigravity 额度 (本机 IDE)</b> — 暂不可用 ('+
@@ -323,7 +333,7 @@ function renderQuota(u,ledger){
     const usageS=isLim?(num(a.used_weighted)+" / "+num(a.limit)+" ("+esc(a.weight||"total_tokens")+")")
       :(bn(a.used_weighted)+" tok");
     let line='<div class="quota-row"><span class="qn" title="'+esc(a.account)+'">'+esc(a.account)+"</span>"+
-      '<span class="'+barCls+'"><i style="width:'+wPct.toFixed(1)+'%"></i></span>'+
+      '<span class="'+barCls+'" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.round(wPct)+'" aria-label="'+esc(a.account+" 已用 "+pctS)+'"><i style="width:'+wPct.toFixed(1)+'%"></i></span>'+
       '<span class="mono">'+pctS+"</span>"+
       '<span class="hint">'+usageS+"</span></div>";
     const subParts=[];
@@ -377,8 +387,8 @@ function renderQuota(u,ledger){
   if(zkeys.length){
     const zcalls=zkeys.reduce((s,k)=>s+(zu[k].n||0),0);
     const zline=zkeys.map(k=>esc(k)+" "+bn(zu[k].tin||0)).join(" · ");
-    h+='<div class="section-note" style="margin-top:10px">ZCode 历史累计库 (~/.zcode/cli/db model_usage, 全量调用真相源): '+
-      zline+" · 共 "+num(zcalls)+" 次调用 · 当前窗口实时消耗见上方 usage_events 账本</div>"}
+    h+='<div class="section-note" style="margin-top:10px">ZCode 历史累计库（<code>model_usage</code>）：'+
+      zline+" · 共 "+num(zcalls)+" 次调用</div>"}
   el.innerHTML=h;
   usageRankData=u;
   renderUsageRank();

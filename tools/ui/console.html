@@ -7,14 +7,7 @@
 /*__CONSOLE_CSS__*/
 </style></head><body>
 <a class="skip-link" href="#main-content">跳到主内容</a>
-<!--
-THESIS: Swiss International Typographic Ledger — crisp 1px architectural grid lines over neutral paper (#f4f4f2 / #0a0a0a dark), Neo-Grotesque typography, zero card shadows, and SBB Swiss Signal Red (#e1251b) wayfinding accents.
-OWN-WORLD: Neutral archival paper (#f4f4f2 / #0a0a0a dark), pure white structural panes bounded by crisp hairline rules, deep carbon ink, tabular monospace IDs, semantic status indicators, zero shadow stacks.
-STORY: Operators verify real vault tallies in one top ledger bar, inspect clean session headlines without horizontal overflow, expand projects/sync Antigravity in one consolidated dock, and filter-search any snapshot into a single-screen dual-pane migration workbench.
-FIRST VIEWPORT: Topbar houses section heading, `/` global search, quick sync, and service health pill; Overview puts the 4-cell KPI ledger directly above the 7:5 session table and clean right rail (probe health, formatted memory highlights, audit grid).
-FORM: Candidate 4 (Swiss Typographic Ledger), raised via hairline grid clarity, explicit wayfinding junctions, dual-leg migration coupon preview, and zero-clipping @container tables.
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
--->
+<!-- Context Vault Local Web Console — Swiss International Typographic Ledger -->
 
 <aside class="sidebar">
   <div class="brand">
@@ -49,7 +42,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         </svg>
         本地回环 · 不出机器
       </span>
-      <button type="button" class="help-link" onclick="openHelp()" title="快捷键与术语说明 (?)">?</button>
+      <button type="button" class="help-link" onclick="openHelp()" aria-label="快捷键与术语说明" title="快捷键与术语说明 (?)">?</button>
     </div>
     <div class="theme-sw" role="group" aria-label="界面主题">
       <button type="button" data-theme="light dark" aria-pressed="true" onclick="setTheme('light dark')">跟随</button>
@@ -112,7 +105,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     </div>
 
     <details class="card" id="ov-quota-card" style="margin-top:14px">
-      <summary><svg class="tw" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>用量与配额窗口<span class="sub" id="ov-quota-sum">（5h 滚动窗口 · 冷却倒计时 · 多窗口 KPI 与排行 · 点击展开/收起）</span></summary>
+      <summary><svg class="tw" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>用量与配额窗口<span class="sub" id="ov-quota-sum">（5h 窗口 · 点击展开）</span></summary>
       <div class="card-b" id="ov-quota" style="padding:12px 16px 16px"><div class="skel" style="width:40%"></div></div>
     </details>
   </section>
@@ -157,14 +150,14 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
   <section id="t-mig" style="display:none" aria-label="迁移工作台">
     <div class="mig-modebar">
       <div class="seg" role="tablist" aria-label="迁移工作模式">
-        <button type="button" role="tab" class="btn on" id="mig-scope-single" aria-selected="true" onclick="setMigScope('single')">单条精调</button>
-        <button type="button" role="tab" class="btn" id="mig-scope-batch" aria-selected="false" onclick="setMigScope('batch')">整端批量迁移</button>
-        <button type="button" role="tab" class="btn" id="mig-tab-skills" aria-selected="false" onclick="setMigMode('skills')">Skill 资产库</button>
+        <button type="button" role="tab" class="btn on" id="mig-scope-single" aria-selected="true" aria-controls="mig-single-shell" onclick="setMigScope('single')">单条精调</button>
+        <button type="button" role="tab" class="btn" id="mig-scope-batch" aria-selected="false" aria-controls="mig-batch-shell" onclick="setMigScope('batch')">整端批量迁移</button>
+        <button type="button" role="tab" class="btn" id="mig-tab-skills" aria-selected="false" aria-controls="mig-skills-pane" onclick="setMigMode('skills')">Skill 资产库</button>
       </div>
-      <span class="hint" id="mig-mode-hint">单条精调可预览活上下文、逐项失真与精确恢复命令</span>
+      <span class="hint" id="mig-mode-hint">默认导出至 vault/outbox/</span>
     </div>
     <div id="mig-session-pane">
-    <div id="mig-single-shell">
+    <div id="mig-single-shell" role="tabpanel" aria-labelledby="mig-scope-single">
     <div class="mig-shell">
       <div class="mig-col">
         <div class="mig-step">
@@ -172,7 +165,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
           <div class="card-b">
             <div class="mig-src-search">
               <div class="ctl-search">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
                 <input type="search" id="mig-search" placeholder="搜全库会话：关键词、项目名或 cv_ ID…" aria-label="搜索迁移源快照"
                   oninput="onMigFilterInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();migSearchPool(true)}">
               </div>
@@ -185,7 +178,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         </div>
 
         <div class="mig-step">
-          <div class="card-h"><span class="ch-l"><span class="stepno">2</span>目标格式</span><span class="sub">写入位置在右侧第 4 步选择</span></div>
+          <div class="card-h"><span class="ch-l"><span class="stepno">2</span>目标格式</span></div>
           <div class="card-b">
             <div class="tgt-cards" id="tgt-cards" role="radiogroup" aria-label="迁移目标">
 <!--__MIG_SINGLE_TARGETS__-->
@@ -206,8 +199,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <div class="mig-step">
           <div class="card-h"><span class="ch-l"><span class="stepno">3</span>迁移保真度预演</span><span class="sub">按当前源与目标实时测算</span></div>
           <div class="card-b"><div id="mig-preview">
-            <div class="mig-idle">在左侧选中或检索源快照后，这里展示<b>保真度预演</b>：活上下文块数、tokens 估算、损失说明与恢复命令。<br>
-              采用 stateless replay —— 压缩边界之后为活上下文，摘要注入为新会话首条消息。</div>
+            <div class="mig-idle">选中源快照后自动预演损失项与恢复命令。</div>
           </div></div>
         </div>
 
@@ -220,14 +212,13 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               <span class="hint" id="mig-exec-hint"></span>
             </div>
             <div id="mig-result" style="margin-top:12px" aria-live="polite"></div>
-            <div class="section-note">写入真实目录后，对应 agent 重启或使用恢复命令即可续写；默认写入 <code>vault/outbox/</code> 零副作用。</div>
           </div>
         </div>
       </div>
     </div>
     </div>
 
-    <div id="mig-batch-shell" class="sk-shell" hidden>
+    <div id="mig-batch-shell" class="sk-shell" role="tabpanel" aria-labelledby="mig-scope-batch" hidden>
       <div class="mig-col">
         <div class="mig-step">
           <div class="card-h">
@@ -302,36 +293,45 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               <button type="button" class="btn danger" id="mb-apply" onclick="mbRun(true)">批量写入目标会话目录</button>
             </div>
             <div id="mb-result" style="margin-top:12px" aria-live="polite"></div>
-            <div class="section-note">单条失败不会中断整批；相同会话重复迁移采用确定性 ID 原位覆盖并登记 <code>migrations.jsonl</code>。</div>
+            <div class="section-note">单条失败不中断整批 · 重复迁移按确定性 ID 覆盖并登记 <code>migrations.jsonl</code></div>
           </div>
         </div>
       </div>
     </div>
     </div>
 
-    <div id="mig-skills-pane" hidden>
+    <div id="mig-skills-pane" role="tabpanel" aria-labelledby="mig-tab-skills" hidden>
       <div class="skm-subbar">
-        <div class="sk-manage-tabs" role="tablist" aria-label="Skill 工作台视图">
-          <button type="button" role="tab" id="sk-tab-matrix" class="on" aria-selected="true" onclick="setSkTab('matrix')">资产矩阵</button>
-          <button type="button" role="tab" id="sk-tab-audit" aria-selected="false" onclick="setSkTab('audit')">体检审计</button>
-          <button type="button" role="tab" id="sk-tab-migrate" aria-selected="false" onclick="setSkTab('migrate')">点对点迁移</button>
+        <div class="sk-subtabs" role="tablist" aria-label="Skill 工作台视图">
+          <button type="button" role="tab" id="sk-tab-matrix" class="on" aria-selected="true" aria-controls="sk-pane-matrix" onclick="setSkTab('matrix')">资产矩阵</button>
+          <button type="button" role="tab" id="sk-tab-audit" aria-selected="false" aria-controls="sk-pane-audit" onclick="setSkTab('audit')">体检审计</button>
+          <button type="button" role="tab" id="sk-tab-migrate" aria-selected="false" aria-controls="sk-pane-migrate" onclick="setSkTab('migrate')">点对点迁移</button>
         </div>
-        <span class="hint" id="skm-summary">正在读取 Vault 中央库…</span>
+        <div class="skm-sub-r">
+          <span class="hint" id="skm-summary">正在读取 Vault 中央库…</span>
+          <button type="button" class="help-link" onclick="openHelp()" aria-label="查看 Skill 资产库术语说明" title="查看 Skill 资产库术语说明 (?)">?</button>
+        </div>
       </div>
 
-      <div id="sk-pane-matrix">
+      <div id="sk-pane-matrix" role="tabpanel" aria-labelledby="sk-tab-matrix">
         <div class="skm-budget-bar" id="skm-budget-bar" aria-label="各端上下文预算红线"><div class="skel" style="width:100%;height:56px"></div></div>
+        <div class="skm-pending-bar" id="skm-pending-bar" hidden></div>
         <div class="card" style="margin-top:12px">
           <div class="card-h" style="flex-wrap:wrap">
             <span class="ch-l">Skill × Harness 激活矩阵 <span class="hint" id="skm-sel-cnt">已选 0</span></span>
             <div class="skm-toolbar-acts">
-              <button type="button" class="btn xs" onclick="skmAdoptAll(false)">纳管预演</button>
-              <button type="button" class="btn xs" onclick="skmAdoptAll(true)">从各端纳管</button>
-              <button type="button" class="btn xs" onclick="skmImportLegacy(true)">导入 .agents</button>
-              <button type="button" class="btn xs" onclick="skmSync(false)">预演同步</button>
-              <button type="button" class="btn xs primary" onclick="skmSync(true)">执行同步</button>
-              <button type="button" class="btn xs" onclick="skmArchive()">归档已选</button>
-              <button type="button" class="btn xs" onclick="loadSkillVault({refresh:true})">刷新</button>
+              <button type="button" class="btn sm" onclick="skmSync(false)">预演同步</button>
+              <button type="button" class="btn sm primary" id="skm-sync-btn" onclick="skmSync(true)">执行同步</button>
+              <button type="button" class="btn sm" onclick="loadSkillVault({refresh:true})">刷新</button>
+              <details class="more-menu">
+                <summary class="btn sm">纳管与维护 ▾</summary>
+                <div class="more-menu-pop">
+                  <button type="button" class="btn sm" onclick="this.closest('details').open=false;skmAdoptAll(false)">纳管预演</button>
+                  <button type="button" class="btn sm" onclick="this.closest('details').open=false;skmAdoptAll(true)">从各端纳管</button>
+                  <button type="button" class="btn sm" onclick="this.closest('details').open=false;skmImportLegacy(true)">导入 .agents</button>
+                  <button type="button" class="btn sm" onclick="this.closest('details').open=false;skmArchive()">归档已选</button>
+                </div>
+              </details>
             </div>
           </div>
           <div class="card-b">
@@ -350,17 +350,17 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             </div>
             <div id="skm-result" style="margin-top:10px" aria-live="polite"></div>
             <div id="skm-matrix-wrap" style="margin-top:10px" aria-live="polite"><div class="skel" style="width:70%"></div></div>
-            <div class="hint" style="margin-top:8px">图例：<code>✓</code> 已一致 · <code>Δ↑</code> 磁盘较新 · <code>Δ↓</code> Vault 较新 · <code>!</code> 缺失 · <code>+</code> 未纳管 · <code>⛓</code> 软链/Junction（落盘仅用真实目录复制）。</div>
+            <div class="hint" style="margin-top:8px">图例：<code>·</code> 未启用 · <code>✓</code> 已一致 · <code>Δ↑</code> 磁盘较新 · <code>Δ↓</code> Vault 较新 · <code>Δ≠</code> 双方分歧 · <code>!</code> 缺失 · <code>+</code> 未纳管 · <code>⛓</code> 软链/目录联接（落盘仅用真实目录复制）。</div>
           </div>
         </div>
       </div>
 
-      <div id="sk-pane-audit" hidden>
+      <div id="sk-pane-audit" role="tabpanel" aria-labelledby="sk-tab-audit" hidden>
         <div id="skm-zombie-box"></div>
         <div id="skm-audit-body"><div class="skel" style="width:65%"></div></div>
       </div>
 
-      <div id="sk-pane-migrate" hidden>
+      <div id="sk-pane-migrate" role="tabpanel" aria-labelledby="sk-tab-migrate" hidden>
       <div class="sk-shell">
         <div class="mig-col">
           <div class="mig-step">
@@ -420,7 +420,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                   </select>
                 </label>
                 <label class="sk-chk-inline" style="align-self:end;height:var(--ctl-h)">
-                  <input type="checkbox" id="sk-norm" checked>规范化 Frontmatter（name slug / description）
+                  <input type="checkbox" id="sk-norm" checked>规范化头部元数据（name / description）
                 </label>
               </div>
             </div>
@@ -439,11 +439,11 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 <summary>目标端已安装 Skill 管理 &amp; 备份回滚</summary>
                 <div class="sk-manage-body">
                   <div class="sk-manage-tabs" role="tablist" aria-label="Skill 管理视图">
-                    <button type="button" role="tab" id="sk-mg-tab-tgt" class="on" aria-selected="true" onclick="setSkillManageTab('target')">目标已安装 (<span id="sk-tgt-cnt">0</span>)</button>
-                    <button type="button" role="tab" id="sk-mg-tab-bak" aria-selected="false" onclick="setSkillManageTab('backups')">历史备份 (<span id="sk-bak-cnt">0</span>)</button>
+                    <button type="button" role="tab" id="sk-mg-tab-tgt" class="on" aria-selected="true" aria-controls="sk-tgt-list" onclick="setSkillManageTab('target')">目标已安装（<span id="sk-tgt-cnt">0</span>）</button>
+                    <button type="button" role="tab" id="sk-mg-tab-bak" aria-selected="false" aria-controls="sk-bak-list" onclick="setSkillManageTab('backups')">历史备份（<span id="sk-bak-cnt">0</span>）</button>
                   </div>
-                  <div id="sk-tgt-list" class="sk-mg-list"></div>
-                  <div id="sk-bak-list" class="sk-mg-list" hidden></div>
+                  <div id="sk-tgt-list" class="sk-mg-list" role="tabpanel" aria-labelledby="sk-mg-tab-tgt"></div>
+                  <div id="sk-bak-list" class="sk-mg-list" role="tabpanel" aria-labelledby="sk-mg-tab-bak" hidden></div>
                 </div>
               </details>
             </div>
@@ -525,11 +525,11 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 <dialog class="drawer" id="drawer" aria-labelledby="dw-title" closedby="any">
   <div class="dw-head">
     <div style="min-width:0">
-      <h3 id="dw-title">快照详情</h3>
+      <h2 id="dw-title">快照详情</h2>
       <p class="dw-sub" id="dw-sub"></p>
     </div>
     <div class="dw-head-acts">
-      <button class="dw-close" id="dw-wide-btn" type="button" aria-label="切换宽屏阅读" title="切换宽屏阅读" onclick="toggleDrawerWide()">
+      <button class="dw-close" id="dw-wide-btn" type="button" aria-pressed="false" aria-label="切换宽屏阅读" title="切换宽屏阅读" onclick="toggleDrawerWide()">
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M6 3.5H3.2v9H6M10 3.5h2.8v9H10M5.2 8h5.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <button class="dw-close" id="dw-close" aria-label="关闭详情" autofocus onclick="closeDrawer()">
@@ -538,11 +538,11 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     </div>
   </div>
   <div class="dw-tabs" role="tablist" aria-label="快照详情视图">
-    <button type="button" role="tab" id="dw-tab-meta" class="on" aria-selected="true" onclick="setDrawerView('meta')">元数据与谱系</button>
-    <button type="button" role="tab" id="dw-tab-msg" aria-selected="false" onclick="setDrawerView('msg')">对话正文</button>
+    <button type="button" role="tab" id="dw-tab-meta" class="on" aria-selected="true" aria-controls="dw-body" onclick="setDrawerView('meta')">元数据与谱系</button>
+    <button type="button" role="tab" id="dw-tab-msg" aria-selected="false" aria-controls="dw-msg-pane" onclick="setDrawerView('msg')">对话正文</button>
   </div>
-  <div id="dw-body"></div>
-  <div id="dw-msg-pane" hidden></div>
+  <div id="dw-body" role="tabpanel" aria-labelledby="dw-tab-meta"></div>
+  <div id="dw-msg-pane" role="tabpanel" aria-labelledby="dw-tab-msg" hidden></div>
 </dialog>
 <dialog class="cmdk" id="cmdk" aria-label="快速命令检索" closedby="any">
   <div class="cmdk-hd">
@@ -552,8 +552,8 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
   </div>
   <div class="cmdk-body" id="cmdk-body" role="listbox"><div class="cmdk-empty">输入关键词同时检索长期记忆与全库快照</div></div>
 </dialog>
-<dialog id="confirm-dlg" aria-labelledby="confirm-t">
-  <h3 id="confirm-t">确认写入真实会话目录</h3>
+<dialog id="confirm-dlg" aria-labelledby="confirm-t" closedby="any">
+  <h2 id="confirm-t">确认写入真实会话目录</h2>
   <p id="confirm-msg"></p>
   <form method="dialog">
     <button class="btn" value="cancel" autofocus>取消</button>
@@ -562,7 +562,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 </dialog>
 <dialog id="help-dlg" aria-labelledby="help-title" closedby="any">
   <div class="help-hd">
-    <h3 id="help-title">快捷键与术语说明</h3>
+    <h2 id="help-title">快捷键与术语说明</h2>
     <button type="button" class="dw-close" aria-label="关闭帮助" onclick="closeHelp()">
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3.5 3.5l9 9m0-9-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
@@ -579,14 +579,22 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
   <div class="help-kv">
     <b>内容寻址快照</b><span>不可变的供应商中立 JSON 记录，绝不改写 Agent 原文件</span>
     <b>Lineage 谱系</b><span>同一对话延续或压缩分叉的版本链，“仅最新版本”仅列每条链终点</span>
+    <b>分叉节点</b><span>基于某个不可变快照派生出的独立新分支，保留原历史可回溯</span>
     <b>活上下文 / outbox</b><span>迁移先导出至本地 <code>vault/outbox/</code> 预览，“写入真实目录”前会二次确认</span>
     <b>含估算</b><span>来源日志缺少精确 usage 字段时按文本字节估算，不与精确事件混标</span>
+  </div>
+  <div class="help-sec">Skill 资产库与体检</div>
+  <div class="help-kv">
+    <b>中央库（单一真相源）</b><span>Vault 集中保管 Skill 本体与启用清单（<code>manifest.json</code>），各端目录为同步副本</span>
+    <b>版本漂移</b><span><code>Δ↑</code> 磁盘较新 · <code>Δ↓</code> Vault 较新 · <code>Δ≠</code> 双方均有改动（分歧）</span>
+    <b>软链 / 目录联接</b><span>部分 CLI 扫描器会静默跳过符号链接或 Junction；同步时统一采用真实目录复制</span>
+    <b>僵尸 Skill</b><span>长期未被实际读取或调用、却持续占用各端系统提示词预算的已装 Skill</span>
   </div>
 </dialog>
 <dialog class="drawer wide" id="sk-drawer" aria-labelledby="sk-dw-title" closedby="any">
   <div class="dw-head">
     <div style="min-width:0">
-      <h3 id="sk-dw-title">Skill 预览与差异对比</h3>
+      <h2 id="sk-dw-title">Skill 预览与差异对比</h2>
       <p class="dw-sub" id="sk-dw-sub"></p>
     </div>
     <div class="dw-head-acts">

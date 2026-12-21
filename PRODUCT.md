@@ -25,7 +25,7 @@ Unlike ephemeral one-shot session converters, Context Vault acts as a permanent,
 
 ## Operating Context
 
-- Self-contained UI templates under `tools/ui/` (`console.html`, `console.css`, `console_core.js`, `console_overview.js`, `console_snapshots.js`, `console_memory.js`, `console_migrate.js`, `console_skills.js`, `console_ops.js`, `dashboard.html`) assembled by `tools/cv_ui.py` with **zero third-party runtime dependencies** (no npm bundle, no external CDNs, works completely offline on loopback).
+- Self-contained UI templates under `tools/ui/` (`console.html`, `console.css`, `console_core.js`, `console_overview.js`, `console_snapshots.js`, `console_memory.js`, `console_reader.js`, `console_migrate.js`, `console_skills.js`, `console_skills_vault.js`, `console_ops.js`, `dashboard.html`) assembled by `tools/cv_ui.py` with **zero third-party runtime dependencies** (no npm bundle, no external CDNs, works completely offline on loopback).
 - Standalone Windows tray UI in `desktop/tray_ui.py` & `desktop/tray_app.py` (Swiss high-DPI layered popover with `Tab`/`Up`/`Down`/`Space`/`Enter` keyboard navigation and `Vault Core` multi-DPI `.ico`).
 - Public product & release portal at `docs/site/index.html` (`https://vault.nghqqa.cn/`), sharing the exact same Swiss design tokens.
 - Loopback security enforcement in HTTP server: Host/Origin must resolve to `127.0.0.1` / `localhost` / `::1`; `POST` requires `application/json`; optional `CV_SERVE_TOKEN` strips query token into an `HttpOnly` cookie on initial load.
@@ -35,7 +35,7 @@ Unlike ephemeral one-shot session converters, Context Vault acts as a permanent,
 - **Core Console Sections (`TABS = ["ov", "snap", "mig", "ops"]`)**:
   - Overview (`ov`): 4-cell KPI ledger, recent sessions, multi-agent distribution, latest memory highlights, and collapsible 5h quota & multi-window usage card (`/ledger/usage` + CSV/Markdown export).
   - Snapshot Assets (`snap`): searchable snapshot table (`@container` responsive without column overlap), Project Tree (`Antigravity` cleanup & batch import), and Long-Term Memory library (compose, pin/unpin, confirm-before-delete, dedup, rule compiler).
-  - Migration Workbench (`mig`): unified 3-mode control — Single Session (`#mig-scope-single`), Batch Harness Migration (`#mig-scope-batch`), and Cross-Tool Skill Migration (`#mig-tab-skills`).
+  - Migration Workbench (`mig`): unified 3-mode control — Single Session (`#mig-scope-single`), Batch Harness Migration (`#mig-scope-batch`), and Skill Asset Vault (`#mig-tab-skills` with matrix, budget guardrails, zombie usage audit, and peer-to-peer migration).
   - Settings & Ops (`ops`): On-demand MCP client management (install/uninstall with `.bak-cv`), optional local Ollama embeddings & LLM refinement, quota token config (confirm-before-clear), zip backup creation/verification, version pruning, and audit timeline.
 - **HTTP API Contracts** (served on loopback):
   - Read: `/healthz`, `/ledger`, `/ledger/usage`, `/ledger/export`, `/recent`, `/search`, `/projects`, `/snapshot`, `/preview`, `/timeline`, `/memory`, `/memory/compile_rules`, `/skills`, `/skills/inspect`, `/skills/backups`, `/migrate/batch/list`, `/audit`, `/ops/mcp`, `/ops/status`, `/ops/backups`, `/ops/backup/verify`.
