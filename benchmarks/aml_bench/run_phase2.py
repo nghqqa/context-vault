@@ -42,8 +42,9 @@ EXPERIMENTS = {
     "v1-dev-ladder": ["--suite", "v1", "--split", "dev", "--noise", "default",
                       "--variants", *LADDER, "cv-ev-abstain-observe", "cv-block-bm25", "keyword", "bm25"],
     "v1-dev-budget": ["--suite", "v1", "--split", "dev", "--noise", "default",
-                      "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-budget-mem@2048",
-                      "cv-ev-gov@2048", "keyword@2048", "bm25@2048"],
+                      "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-budget-mem@1024",
+                      "cv-ev-budget-mem@2048", "cv-ev-budget-mem@4096", "cv-ev-gov-only@2048", "cv-ev-full@2048",
+                      "keyword@2048", "bm25@2048"],
     "v1-dev-fulltext": ["--suite", "v1", "--split", "dev", "--noise", "default",
                         "--variants", "cv-ev-budget", "cv-ev-full", "cv-ev-full@2048"],
     "v1-dev-noise": ["--suite", "v1", "--split", "dev", "--noise", "all",
@@ -52,8 +53,8 @@ EXPERIMENTS = {
                       "--variants", "cv-aml", "cv-ev-msg", "cv-ev-nb", "cv-ev-merge", "cv-ev-budget", "cv-ev-full",
                       "cv-ev-gov-only", "cv-ev-abstain-observe", "cv-block-bm25", "keyword", "bm25"],
     "v2-dev-budget": ["--suite", "v2", "--split", "dev", "--noise", "default",
-                      "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-full@2048",
-                      "cv-ev-gov@2048", "keyword@2048", "bm25@2048"],
+                      "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-budget-mem@2048",
+                      "cv-ev-gov-only@2048", "cv-ev-full@2048", "keyword@2048", "bm25@2048"],
 }
 for _n in (10, 50, 100, 500):
     EXPERIMENTS[f"scale-{_n}"] = ["--suite", "scale", "--scale-size", str(_n),
