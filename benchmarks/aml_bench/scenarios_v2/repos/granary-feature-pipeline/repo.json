@@ -1,0 +1,23 @@
+{
+ "repo_id": "granary-feature-pipeline",
+ "language": "en",
+ "domain": "Batch feature computation for a recommendation model: reads warehouse tables, writes parquet features",
+ "stack": [
+  "Python 3.11",
+  "Airflow",
+  "PySpark",
+  "Parquet on S3",
+  "PostgreSQL"
+ ],
+ "layout": {
+  "jobs/backfill.py": "historical feature backfill",
+  "jobs/daily.py": "daily incremental feature job",
+  "io/snapshot.py": "snapshot id resolution for warehouse tables",
+  "io/manifest.py": "run manifest written next to the outputs",
+  "checks/preflight.py": "checks that run before a job reads anything",
+  "transforms/window.py": "time window aggregations",
+  "publish/sink.py": "publishes feature tables for the model",
+  "notify/pager.py": "alert routing for pipeline failures"
+ },
+ "conventions": "DAGs live in dags/ and are deployed with the repository. Every job writes a run manifest. Changes to io/ or checks/ need a backfill dry run in the sandbox account. The team writes short decision records in the pull request description and discusses incidents in chat."
+}

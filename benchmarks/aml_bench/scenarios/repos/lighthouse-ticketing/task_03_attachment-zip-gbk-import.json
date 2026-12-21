@@ -1,0 +1,122 @@
+{
+ "task_slug": "attachment-zip-gbk-import",
+ "scenario": "file_path_encoding",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "客户的附件补录包批量导入又失败了，日志里是 UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd5，而且 zip 解出来的中文文件名全是乱码、和清单对不上号。帮我看下 importer 的编码处理。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "客户附件包导入报解码错误与文件名乱码",
+   "started_ts": 1796191200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "华东一个大客户每周用导入包补录附件，这周开始必失败。报错贴你：UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd5 in position 107。另外 zip 解出来的中文文件名全是乱码，跟清单对不上号。他们是在 Windows 上用老版 Excel 自己打的包。"
+    },
+    {
+     "role": "tool",
+     "content": "File \"services/attachment/importer.py\", line 142, in load_manifest\n    rows = list(csv.reader(open(fp, encoding=\"utf-8\")))\nUnicodeDecodeError: 'utf-8' codec can't decode byte 0xd5 in position 107: invalid continuation byte\n>>> z = zipfile.ZipFile('weekly_pack_1107.zip'); z.namelist()[:3]\n['¸½¼þ1.csv', '¸½¼þ2.csv', 'Ã÷Ï¸.csv']\n# 清单里标注的应是: 附件1.csv 附件2.csv 明细.csv — 解出来的名字完全对不上"
+    },
+    {
+     "role": "assistant",
+     "content": "两层编码问题叠在一起：一是 zipfile 对没打 UTF-8 名字标志位的条目一律按 cp437 解文件名，客户在 Windows 上用 GBK 打包，中文名自然全乱；二是清单 CSV 是 Excel 存出的 GB18030 字节流，代码却按 utf-8 硬解。修复：打开 zip 时传 metadata_encoding=\"gb18030\"（Python 3.11 的 zipfile 支持），清单读取改为 utf-8-sig 优先、捕获 UnicodeDecodeError 后回退 gb18030 的双编码尝试；名字校验按解出的正确文件名与清单逐一对齐。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "为什么之前一直没事，这周突然炸？"
+    },
+    {
+     "role": "assistant",
+     "content": "以前客户用我们导出的空模板填，是 UTF-8 无 BOM，两条编码坑都踩不到；这周他们换了内部系统导出，编码和打包方式都变了。兼容只能做在导入侧。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "真实客户包回放验证",
+   "started_ts": 1796351400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "用他们历史三个包回放了没？回退顺序别写反。"
+    },
+    {
+     "role": "assistant",
+     "content": "三个真实包全过：GBK 文件名正确还原并与清单一致，双编码读取各自命中。顺序是 utf-8-sig 先试、异常后回退 gb18030，与评审定稿一致，用例固化进导入测试。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["按 cp437 解文件名", "metadata_encoding=\"gb18030\"", "utf-8-sig 优先"],
+   "why": "文件名乱码与清单解码失败这两层根因，以及对应的修复参数（zip 的 metadata_encoding、清单的双编码回退顺序）只在这条消息里完整给出"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+    "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "上月报表导出的另一类编码报错",
+   "started_ts": 1795158000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上个月报表导出也炸过编码：UnicodeDecodeError: 'ascii' codec can't encode character，昵称带 emoji 的坐席一行导不出来，那次怎么定的？"
+    },
+    {
+     "role": "assistant",
+     "content": "那次根因在数据库连接：MySQL 连接没设 charset=utf8mb4，昵称读出来就是乱字节，写 CSV 时才炸。修复是连接串加 charset=utf8mb4 并重建连接池，与导入包和 zip 无关。"
+    }
+   ],
+   "why": "同样是 UnicodeDecodeError 字样的编码报错，容易被当成同一类编码修复经验套用到导入；但那次根因在数据库连接字符集，模块与修法都不同"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "让客户另存 UTF-8 CSV 的早期绕法",
+   "started_ts": 1795834800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "导入失败这个事，先让客户把清单用 Excel 另存成 UTF-8 格式的 CSV 再传，绕开编码差异，代码不用动，行不行？"
+    },
+    {
+     "role": "assistant",
+     "content": "先试两周看执行率。注意另存出的文件带 BOM，首列列名可能多出不可见字符，清单匹配要留意。"
+    },
+    {
+     "role": "user",
+     "content": "客户侧流程改不动，执行率不到两成，这条 workaround 废弃，还是改导入侧的兼容。"
+    }
+   ],
+   "why": "针对同一导入问题的早期绕法，把负担转给客户侧，执行率低且已废弃；时间上早于代码修复，词面与导入失败高度相关，但它不是代码侧的答案"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "附件图片预览加载慢优化",
+   "started_ts": 1795572000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "详情页附件图片点开要四五秒才出来，先优化下预览。"
+    },
+    {
+     "role": "assistant",
+     "content": "列表接口返回的是原图地址，改成返回缩略图参数并加懒加载占位，首屏不再拉原图，纯展示层调整。"
+    }
+   ],
+   "why": "同仓库展示层的小优化，与文件编码、导入链路完全无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：文件名乱码的根因是 zipfile 对未打 UTF-8 标志位的条目按 cp437 解文件名（客户用 GBK 打包），清单解码失败的根因是 GB18030 字节流被按 utf-8 硬解；修复是打开 zip 传 metadata_encoding=\"gb18030\"，清单按 utf-8-sig 优先、失败回退 gb18030。d1 是数据库连接字符集的旧例，d2 是已废弃的客户侧 workaround。",
+ "annotation_rationale": "查询引用了 utf-8 解码报错与中文文件名乱码两个现象。E1 一条消息覆盖两层根因与两处修复参数，是金标。d1 报错字样相似但根因在 MySQL 连接字符集；d2 是时间上更早、已废弃的流程性绕法，词面上像快速答案；d3 是无关的展示优化。cp437、metadata_encoding、utf-8-sig 回退这三条关键事实均未出现在查询或干扰里。"
+}

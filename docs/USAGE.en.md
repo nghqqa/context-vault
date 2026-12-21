@@ -110,13 +110,16 @@ cv ledger export --format csv --window 30d --out ledger.csv  # export CSV / Mark
 cv ledger limit --list               # optional custom quota caps in vault/accounts.json
 ```
 
-### Unified AML Add/Search Adapter & Docker
-`cv serve` natively mounts `/aml/add` and `/aml/search` (tenant-isolated via `user_id`, idempotent via `request_id` / `Idempotency-Key` with `409 Conflict` detection). Standalone server:
+### AML Add/Search Contract & Docker
+Context Vault implements the AML **synchronous Add / Search contract** ([official API guide](https://agentmemoryleaderboard.ai/api-guide), verified 2026-12-20; rules baseline: Cycle 2 — re-check once Cycle 3 rules are published). One protocol implementation (`tools/aml_protocol.py`) serves every entry point: `request_id` / `messages` / `user_id` / `session_id` are required on Add (`200 {"success": true, ...}` with all three IDs echoed byte for byte only after the write is searchable); same `request_id` + same payload replays idempotently across restarts while a different payload returns `409`; Search returns `{"data": [{"id", "content", "score", "created_at"}]}` ranked by relevance within `top_k` (empty -> `{"data": []}`). `user_id` is the only retrieval boundary (per-tenant vault / index / memory; missing -> `422`, so AML traffic never touches your personal vault). Auth accepts `Token` / `Bearer` / `X-Api-Key`; `GET /health` is public.
 ```bash
-cv-aml --serve --port 8792 --vault ./vault
-# or container: docker build -f Dockerfile.aml -t context-vault-aml .
+cv-aml --serve --vault ./aml-vault --port 8792          # token from CV_AML_TOKEN or --token
+python competition/aml/deployment/smoke_check.py --url http://127.0.0.1:8792   # official-style pre-submit check
+# container (0.0.0.0:8000; isolated volume, never mount your personal vault/)
+docker build -f Dockerfile.aml -t context-vault-aml .
+docker run -p 8000:8000 -e CV_AML_TOKEN="$CV_AML_TOKEN" -v aml-vault:/data/aml context-vault-aml
 ```
-
+`cv serve` mounts the same contract at `/aml/add` and `/aml/search` for local verification only (console token, loopback-guarded).
 ### Optional Local Semantic Layer (Ollama / Local LLM)
 Off by default (zero outbound traffic unless explicitly configured):
 ```bash

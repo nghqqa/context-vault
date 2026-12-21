@@ -1,0 +1,22 @@
+{
+ "repo_id": "qingshan-inventory",
+ "language": "zh",
+ "domain": "电商平台的库存中心：可售库存、预留、出入库与每日库存快照",
+ "stack": [
+  "Go 1.22",
+  "PostgreSQL",
+  "Redis",
+  "Kafka",
+  "Kubernetes"
+ ],
+ "layout": {
+  "outbound/reserve.py": "下单时的库存预留与扣减",
+  "outbound/hold.py": "预留的挂起与恢复",
+  "inbound/receive.py": "采购收货入库",
+  "snapshot/build.py": "每日库存快照任务",
+  "query/service.py": "对外库存查询接口",
+  "adjust/ledger.py": "库存调整流水",
+  "sync/upstream.py": "与上游商品系统的数据同步"
+ },
+ "conventions": "主干开发，改动走合并请求，涉及扣减逻辑的改动必须两个人评审。每次上线前在预发环境回放一天的订单；库存相关的排查记录都留在项目群的排查频道里，没有单独写文档的习惯。"
+}

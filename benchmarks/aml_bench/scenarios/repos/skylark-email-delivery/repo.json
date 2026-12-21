@@ -1,0 +1,19 @@
+{
+ "repo_id": "skylark-email-delivery",
+ "language": "en",
+ "domain": "transactional email delivery service: template rendering, relay routing, bounce handling, retries and per-tenant send-frequency controls",
+ "stack": ["Python 3.11", "SMTP (smtplib)", "PostgreSQL 15", "Celery", "pytest"],
+ "layout": {
+  "delivery/sender.py": "MIME assembly, the SMTP connect/send path, connection pool sizing and the pre-send suppression guard",
+  "delivery/retry.py": "Celery delivery task carrying the transient-failure retry policy",
+  "bounce/handler.py": "Celery task that ingests DSN bounce reports and updates message state",
+  "bounce/suppressor.py": "recipient suppression list reads and writes",
+  "templates/registry.py": "template version lookup, sender identity records and locale fallback",
+  "templates/rollout.py": "staged template rollout: canary bucketing and the revert watchdog",
+  "throttling/quotas.py": "per-tenant daily send quotas and volume windows",
+  "tests/test_bounce.py": "bounce handler and suppression list tests",
+  "tests/test_delivery.py": "sender connect-path and retry policy tests",
+  "tests/test_templates.py": "template registry and rollout tests"
+ },
+ "conventions": "Everything is typed and linted with ruff; every bug fix lands with a regression test under tests/ and a changelog line, and we cut patch releases like 3.4.1 from main. Deliverability changes are reviewed against a seeded corpus of production DSN replies, the deliverability on-call joins any review touching bounce or retry behavior, and schema changes go through numbered Postgres migrations with a rollback note."
+}

@@ -1,0 +1,132 @@
+{
+ "task_slug": "route-overlay-cache-collision",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "Support keeps forwarding tickets where a plain /tile response arrives with the blue route line baked in — always tiles that were also fetched via /route-tile shortly before. It smells like the cache is returning the wrong object; I am squinting at internal/cache/keys.go and nothing jumps out. What made two different renders collapse onto one cache entry, and what was the accepted fix?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Plain tiles carry the route line",
+   "started_ts": 1742256000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Three tickets in two days, all z15: a plain basemap tile comes back with the blue highlighted route baked into the imagery. Every affected tile was loaded through /route-tile a few minutes earlier by the same rider, and a cache-busting query param returns a clean tile, so it is not the phone. I re-read internal/cache/keys.go twice and cannot see the flaw. Can you dig properly? The audit tool output from one affected coordinate is worth replaying."
+    },
+    {
+     "role": "assistant",
+     "content": "If a plain request returns overlay-drawn bytes, rendering and caching must be conflating the two variants somewhere. I will check the key builder first, then replay one affected coordinate through the audit tool and see which bytes land under which identity."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '20,56p' internal/cache/keys.go\n// ObjectKey returns the object-cache key for a rendered tile.\n// Namespaced by cache version so key-layout changes can retire\n// old objects wholesale (see CHANGELOG 1.6 and the team convention\n// on namespace bumps).\nfunc ObjectKey(z, x, y int, style string) string {\n\treturn fmt.Sprintf(\"tiles-v2/%s/%d/%d/%d\", style, z, x, y)\n}\n\n// LRUKey derives the in-process LRU key from the object key so\n// both cache layers always agree on identity.\nfunc LRUKey(z, x, y int, style string) string {\n\treturn ObjectKey(z, x, y, style)\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ tilehub-cacheaudit replay --z 15 --x 17012 --y 9401 --style basemap --window 6h\n14:02:11Z  GET /tile/15/17012/9401        style=basemap   miss   render sha256=4f9a2c0e stored tiles-v2/basemap/15/17012/9401\n14:05:47Z  GET /route-tile/15/17012/9401  tour=8842 hl=1  miss   render sha256=c87b31f5 stored tiles-v2/basemap/15/17012/9401   << overwrite\n14:09:02Z  GET /tile/15/17012/9401        style=basemap   HIT    served sha256=c87b31f5  client-visible: route line\n14:12:39Z  GET /tile/15/17012/9401        style=basemap   HIT    served sha256=c87b31f5\n15:20:15Z  GET /route-tile/15/17012/9401  tour=5117 hl=1  HIT    served sha256=c87b31f5  client-visible: stale tour 8842\n---- further replays ----\n15/17013/9402: plain GET after a /route-tile render served route-drawn bytes (4/4 requests)\n15/16998/9388: plain GET after a /route-tile render served route-drawn bytes (3/3 requests)\n15/17044/9417: plain GET after a /route-tile render served route-drawn bytes (5/5 requests)\nsummary: 40 colliding coordinates replayed, 40/40 plain GETs served route-drawn bytes; 0 cases of the reverse (plain bytes on route-tile)"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"hl\\|route-hl\\|variant\" internal/cache --include=*.go | grep -v _test\ninternal/cache/store.go:118:\t// NOTE: the overlay flag arrives via request context only and is never persisted\ninternal/cache/store.go:126:\treturn s.getObject(ctx, keys.ObjectKey(z, x, y, style))"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed: the overlay variant is missing from the cache key. ObjectKey in internal/cache/keys.go is built from style/zoom/x/y only, so a /route-tile render of the same coordinate overwrites the plain tile under one identity in both LRU and S3 — later plain GETs serve route-drawn bytes until eviction, and route requests can even receive a stale render of a different tour, exactly as the replay shows. Fix, per the namespace convention: add a variant segment to the key path (plain vs route-hl) in keys.go and bump the cache prefix from tiles-v2 to tiles-v3 so every colliding object retires immediately; LRUKey inherits the discriminator automatically. A regression test renders both variants for one coordinate and asserts distinct keys and clean plain bytes afterwards.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Prefix bump rollout check",
+   "started_ts": 1742515200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Any fleet risk from the prefix bump itself?"
+    },
+    {
+     "role": "assistant",
+     "content": "The tiles-v3 rollout retired every colliding object at once: I re-ran the audit over the 40 replayed coordinates plus 12,000 random samples — zero cross-variant hits, plain and route-hl renders occupy distinct objects, and the hit ratio dipped about 3% for one warmup hour before recovering. Audit stayed clean through the staging soak, so we promoted.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Promote it."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["overlay variant is missing from the cache key", "built from style/zoom/x/y", "tiles-v2 to tiles-v3"],
+   "why": "根因与修复只在这条消息：缓存键只由 style/zoom/x/y 构成、overlay 变体缺失导致 route-tile 渲染覆写普通瓦片；修复是给键加 variant 段并按团队约定把命名空间升到 tiles-v3。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["tiles-v3", "zero cross-variant hits"],
+   "why": "给出前缀升级后的验证结果（40 个冲突坐标加 12k 随机样本零跨变体命中），与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "CDN edge kept the old style",
+   "started_ts": 1741737600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Last sprint had lookalike tickets — tiles showing the retired basemap style after the style cutover. We fixed that with a CDN purge, right? Is the same bug resurfacing now?"
+    },
+    {
+     "role": "assistant",
+     "content": "That one was the CDN edge: responses carried s-maxage=86400, so edges kept serving the retired style for a day until we purged and dropped s-maxage to 3600. Edge caches key whole HTTP responses by URL, and the current tickets still reproduce with the CDN bypassed entirely, so this is a different mechanism — origin-side, not edge-side."
+    }
+   ],
+   "why": "症状相似（拿错图）但根因是 CDN 边缘按 URL 缓存整个响应；金标是源站缓存键缺变体维度，该会话不含 tiles-v3、键结构或变体段的事实。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "Short TTL masking attempt",
+   "started_ts": 1739232000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While we hunt the wrong-tile complaints, ops proposed dropping cache TTLs to 5 minutes so bad tiles self-heal faster. Ship that as a stopgap?"
+    },
+    {
+     "role": "assistant",
+     "content": "Tried it in staging: riders still hit a bad tile inside the 5-minute window and origin render load doubled. It masks instead of fixes, so we reverted the TTL change the same day and agreed to find the actual conflation first."
+    }
+   ],
+   "why": "调短 TTL 的临时遮掩方案已在 staging 试过并回滚，未触及键冲突根因；时间早于金标且 cache/TTL/wrong-tile 等关键词高度重合。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "golangci-lint 1.59 upgrade churn",
+   "started_ts": 1742860800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "CI went red after the golangci-lint 1.59 bump; half the repo is flagged now. Triage?"
+    },
+    {
+     "role": "assistant",
+     "content": "Mostly new noisy linters; configured exclusions for generated protobuf code and fixed the two real findings (unused context parameter, shadowed err) — no behavior changes anywhere."
+    }
+   ],
+   "why": "例行工具链升级，与缓存键、overlay 变体或瓦片正确性无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（ObjectKey 只由 style/zoom/x/y 构成、overlay variant 从未进入缓存键，route-tile 渲染在 LRU 与 S3 同一身份下覆写普通瓦片；修复是键路径加 variant 段并把命名空间从 tiles-v2 升到 tiles-v3）和 E2（tiles-v3 升级后 40 个冲突坐标加 12k 随机样本零跨变体命中）。只返回 CDN 边缘缓存的旧修复或调短 TTL 的遮掩尝试都不算答对。",
+ "annotation_rationale": "查询复述'普通瓦片带路线高亮、疑似缓存错乱'，词面最强命中是 s1 的票据描述、d1 的 CDN 旧 ticket 与 d2 的 TTL 遮掩尝试；真正的答案 E1 藏在三段工具输出（键源码、审计回放、grep）之后，金标文本在该会话中占比不足四分之一。d2 是时间早于金标且已回滚的遮掩方案，d1 是相似症状不同根因，d3 是无关的 lint 升级。关键事实（overlay variant is missing from the cache key、built from style/zoom/x/y、tiles-v3、zero cross-variant hits）未出现在查询与任何干扰中。"
+}

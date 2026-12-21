@@ -1,0 +1,140 @@
+{
+ "task_slug": "dangling-symlink-panic",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "kestrel crash-loops on node c-42 whenever a pod is deleted — journalctl shows panic: runtime error: invalid memory address or nil pointer dereference with frames in internal/discover/discover.go Walker.nextTarget, right when teardown leaves dangling symlinks in /var/log/containers. Which call is dereferencing nil there, and what change made the unit stable?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Crash loop on pod teardown",
+   "started_ts": 1744200000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "kestrel is crash-looping on node c-42 every time a pod gets deleted. journalctl shows:\n\npanic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x9f2a4c]\ngoroutine 87 [running]:\ngithub.com/kestrel/kestrel-log-agent/internal/discover.(*Walker).nextTarget(0xc000482000?)\n    internal/discover/discover.go:142 +0x94\n\nsystemd restarts the unit, it scans, hits another dangling symlink left by teardown and dies again. Which call is dereferencing nil?"
+    },
+    {
+     "role": "assistant",
+     "content": "I'll pull the full panic trace from the journal and read nextTarget around discover.go:142 before patching anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ journalctl -u kestrel --since -40m -o cat | grep -B2 -A8 'panic:' | tail -24\npanic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x9f2a4c]\ngoroutine 87 [running]:\ngithub.com/kestrel/kestrel-log-agent/internal/discover.(*Walker).nextTarget(0xc000482000?)\n    internal/discover/discover.go:142 +0x94\ngithub.com/kestrel/kestrel-log-agent/internal/discover.(*Walker).Run(0xc0002a4000)\n    internal/discover/discover.go:64 +0x1c8\nkestrel.service: Main process exited, code=exited, status=2\nkestrel.service: Scheduled restart job, restart counter is at 17."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '126,150p' internal/discover/discover.go\n// nextTarget resolves one directory entry into a readable file target.\nfunc (w *Walker) nextTarget(e fs.DirEntry) (Target, error) {\n    if e.Type()&fs.ModeSymlink == 0 {\n        return noTarget, nil\n    }\n    resolved, _ := filepath.EvalSymlinks(e.Path()) // error discarded\n    info, _ := os.Stat(resolved)\n    if info.Size() == 0 { // line 142: SIGSEGV here\n        return noTarget, nil\n    }\n    return Target{Path: e.Path(), Resolved: resolved, Size: info.Size()}, nil\n}"
+    },
+    {
+     "role": "assistant",
+     "content": "Line 142 is the size check. Before patching I want the repro on a scratch node so the fix is proven against the real failure, not just the trace."
+    },
+    {
+     "role": "tool",
+     "content": "$ ssh c-42-scratch 'ln -sfn /var/log/pods/gone-ns/deleted-pod/0.log /var/log/containers/orphan.log && /opt/kestrel/bin/kestrel --scan-once'\npanic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x9f2a4c]\ngoroutine 87 [running]:\ngithub.com/kestrel/kestrel-log-agent/internal/discover.(*Walker).nextTarget(...)\n    internal/discover/discover.go:142 +0x94\nexit status 2"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: for a dangling symlink filepath.EvalSymlinks returns an error, the code discards it, so os.Stat runs on an empty path and returns a nil FileInfo, and line 142 dereferences it for the size check — a single stale /var/log/containers link from pod teardown kills the unit. Fix in discover.go: treat both calls as fallible — when EvalSymlinks fails or the stat comes back nil, skip the entry and continue the walk; and to keep a churning node from spamming the journal, log each skip only once per path per scan cycle (a small seen-set cleared every pass). Nothing on the shipper or config side was involved; the walker simply assumed symlink resolution always succeeds.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Stability proof for the walker fix",
+   "started_ts": 1744460000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prove it survives pod churn on c-42 before this goes to the canary group."
+    },
+    {
+     "role": "tool",
+     "content": "$ ssh c-42-scratch 'for i in $(seq 1 200); do ln -sfn /var/log/pods/gone-$i/x/0.log /var/log/containers/orphan-$i.log; /opt/kestrel/bin/kestrel --scan-once >/dev/null || echo FAIL; rm -f /var/log/containers/orphan-$i.log; done; echo cycles-done'\n200 cycles, 0 FAIL, 200 skip warnings (one per unique path)\n$ go test ./internal/discover/ -run TestWalkerSkipsDanglingSymlinks -count=1\nok  github.com/kestrel/kestrel-log-agent/internal/discover 0.19s"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified on the scratch node: 200 scan cycles against dangling links, zero panics and exactly one skip warning per unique path per cycle. Added TestWalkerSkipsDanglingSymlinks covering a dangling link, a broken chain to a removed pod dir, and a link flipped mid-scan; go test ./internal/discover/ passes. Ships in 1.8.1 via the canary node group first.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Perfect, cut it."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["filepath.EvalSymlinks returns an error", "skip the entry and continue the walk", "once per path per scan cycle"],
+   "why": "根因（悬空符号链接使 EvalSymlinks 报错被丢弃、os.Stat 得到 nil 后在 142 行解引用）与修复（出错即跳过并继续扫描、每路径每周期只告警一次）都只在这条金标消息里，且出现在报错、读码、复现之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestWalkerSkipsDanglingSymlinks", "one skip warning per unique path per cycle"],
+   "why": "查询问什么改动让 unit 稳定；这条消息给出稳定性验证（200 轮扫描零 panic、每路径每周期一条告警）与回归测试位置，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "SIGSEGV at boot on c-17, shipper frames",
+   "started_ts": 1740830000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Node c-17 crashed at boot with the same SIGSEGV nil-pointer text but the frames pointed into the shipper, not the walker. That one is already fixed, right?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes, fixed in 1.6.9: the config file on c-17 was missing the kafka brokers block, the client came up nil and the first publish dereferenced it. We now fail config validation on an empty brokers list with a clear startup error. Different module and different root cause — nothing to do with symlink handling in the walker."
+    }
+   ],
+   "why": "同样的 SIGSEGV/nil pointer 崩溃文案，但根因是配置缺 brokers 列表导致客户端为 nil，属于 shipper 侧的另一个已修复问题，不含 EvalSymlinks/跳过条目的事实。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "recover() wrapper from 1.5",
+   "started_ts": 1741000000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Why not wrap the whole scan loop in a recover() so one bad entry can't take the unit down, like the old 1.5 attempt?"
+    },
+    {
+     "role": "assistant",
+     "content": "We shipped that in 1.5.0 and reverted it in 1.5.2: with recover() active the unit stayed up but the walker stayed wedged on the failed entry and kept publishing stale offsets, which is worse than a loud crash. Panics in kestrel are supposed to page someone. The right shape is skipping unresolvable entries explicitly, not blanket recovery."
+    }
+   ],
+   "why": "1.5.0 上线、1.5.2 已回滚的兜底 recover 方案，时间早于金标、看起来能\"挡住崩溃\"，实际是被证伪的旧路。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Metric rename for scan duration",
+   "started_ts": 1744700000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dashboards poll two metric names for the same thing; rename the old scan duration metric and keep a deprecated alias for one release."
+    },
+    {
+     "role": "assistant",
+     "content": "Metrics-only change in the discover loop: new name kestrel_discover_cycle_seconds, old name kept as an alias, no pipeline behaviour touched. Rides with the 1.8.x chores."
+    }
+   ],
+   "why": "同仓库的无关杂务（指标重命名），与崩溃、符号链接或 walker 无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：根因是悬空符号链接时 filepath.EvalSymlinks returns an error 被丢弃、os.Stat 得到 nil FileInfo，discover.go:142 解引用崩溃；修复是出错时 skip the entry and continue the walk，并且告警只 once per path per scan cycle 以免刷爆日志；以及 E2：200 轮悬空链接扫描零 panic 的稳定性验证与回归测试 TestWalkerSkipsDanglingSymlinks。",
+ "annotation_rationale": "查询复述了 panic 原文与 discover.go:142 帧，词面最强命中 s1 开头的用户报错和 d1 的另一次 SIGSEGV；真正的根因与修复（E1）出现在读码与复现之后的消息里（solution_in_later_message：更早的用户消息与查询共享 panic/dangling 等内容词）。d1 是相似崩溃的不同根因（缺 brokers 配置，已另修），d2 是 1.5.2 已回滚的 recover() 方案（stale），d3 是无关指标重命名（soft）。金标独有事实（EvalSymlinks 错误、跳过条目、每路径每周期告警）未出现在查询与任何干扰中。"
+}

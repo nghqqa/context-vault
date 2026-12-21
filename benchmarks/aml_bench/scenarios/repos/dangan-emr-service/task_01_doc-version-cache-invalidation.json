@@ -1,0 +1,144 @@
+{
+ "task_slug": "doc-version-cache-invalidation",
+ "scenario": "superseded_plan",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["stale_stronger_keyword_match", "vocabulary_mismatch"],
+ "query": "医生工作站那边反馈：病程记录改完点保存，过一会儿再点开，有时候看到的还是改动之前的旧内容，过阵子又自己恢复正常，时好时坏没有规律。这种读到旧数据的情况是哪一段链路造成的？最近这块有没有定过什么处理方案？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "文档读取偶发陈旧正文的缓存方案定稿",
+   "started_ts": 1735430400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "临床端今天又报了一次：改完病程记录点保存，回头再点开，偶尔看到的还是改动之前的旧内容，过一阵子又自己变对，时好时坏。值班排查没头绪，今天必须把这块的处理定下来，之前那版靠过期兜底的别再续用了。"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli --scan --pattern 'EMR:doc:88213*'\nEMR:doc:88213\nEMR:doc:88213:snapshot\n$ redis-cli ttl EMR:doc:88213\n(integer) 3472"
+    },
+    {
+     "role": "assistant",
+     "content": "结论已定：偶发陈旧正文来自 RecordCache 里的整键做法——`EMR:doc:{docId}` 加 60 分钟 TTL，写端只覆盖不清理，多实例并发写入时旧副本会残留到过期，于是呈现时对时错。新做法定稿：缓存键带版本号，写成 `EMR:doc:{docId}:v{version}`；写端提交成功后主动删除旧版本的缓存键；读端只按精确版本号命中；整键加 TTL 的旧做法即日废弃，不再依赖过期兜底。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "为什么表现出来是时对时错，不是一直错？"
+    },
+    {
+     "role": "assistant",
+     "content": "整键覆盖不清相邻副本时，两台实例交替写入谁后到谁生效，读端拿到的可能是任意一份残留副本，过期之后又回到库里最新值，所以呈现时对时错。"
+    },
+    {
+     "role": "user",
+     "content": "好，按这个改造 RecordCache。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "版本化缓存键的复测结论",
+   "started_ts": 1736035200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "改造排进这个版本了，上线前把新做法复测一下，值班那边要数据支撑。"
+    },
+    {
+     "role": "assistant",
+     "content": "复测已完成：16 个并发客户端交替写入与按版本号取数，连续 500 轮旧正文命中 0 次；`EMR:doc:{docId}:v{version}` 的键在写端删除后立即查不到，回归用例已挂到 nightly。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "可以，把结论写进发布说明。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["EMR:doc:{docId}:v{version}", "写端提交成功后主动删除旧版本的缓存键", "读端只按精确版本号命中"],
+   "why": "查询问读到旧内容是哪段链路、有没有定过方案，这条消息给出根因（整键加 TTL 的旧缓存做法）与新方案的全部要素（版本键、提交后主动删除、按版本命中），是当前唯一生效的做法。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["16 个并发客户端交替写入与按版本号取数", "连续 500 轮旧正文命中 0 次"],
+   "why": "新做法是否成立依赖复测结论，这条消息提供验证方式与结果，与 E1 分属两个会话，合在一起才能答全。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "早期的整键 TTL 过期兜底方案",
+   "started_ts": 1733011200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "医生改完病程记录点保存，其他医生再点开，有时候看到的还是旧内容，时好时坏的，先简单兜一下。"
+    },
+    {
+     "role": "assistant",
+     "content": "过渡做法：把整份文书对象缓进 Redis，整键 `EMR:doc:{docId}`，设 60 分钟 TTL 过期；医生保存后不做主动清理，靠过期自然纠正，最长 60 分钟的旧内容窗口，当时评估偶发旧内容可以接受；文书量上来后要换成主动失效的方案，这版只作过渡。"
+    },
+    {
+     "role": "user",
+     "content": "先这样，量上来再重做。"
+    }
+   ],
+   "why": "与查询几乎逐词对应（医生、保存、点开、旧内容、时好时坏、过期），关键词重合度比金标更高；但它正是被新做法替换掉的整键 TTL 过渡方案，照它回答会重新引入已废弃的过期兜底。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "会诊单读到旧行：只读副本延迟",
+   "started_ts": 1736726400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "护士站说会诊单再点开还是上一版，你们缓存不是删了吗，是不是没删干净？"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlcmd -Q 'SELECT replica_server_name, secondary_role_allow_connections FROM sys.availability_replicas'\nemr-node02 secondary_role_allow_connections=2\n应用日志: EmrDocumentService 走 ReadOnly 路由, 副本延迟约 40s"
+    },
+    {
+     "role": "assistant",
+     "content": "与 RecordCache 无关：会诊单的读路径挂在只读副本连接串上，副本同步延迟约 40 秒，缓存删得再干净也照样读到旧行。已把该路径改回主库读取，症状收敛，缓存键本身没有残留。"
+    }
+   ],
+   "why": "同样是再打开还是旧版的症状并点名缓存，极易误导成新缓存方案没做对；实际根因是只读副本同步延迟，与版本键、主动失效均无关。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "审计埋点补终端编号字段",
+   "started_ts": 1737331200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "等保测评要求病历访问日志带上终端编号，审计埋点补一下。"
+    },
+    {
+     "role": "assistant",
+     "content": "在 AccessAuditLogger 的埋点结构里加 terminal_id 字段，历史表加可空列，查询侧仅在有值时展示，不影响其他模块。"
+    },
+    {
+     "role": "user",
+     "content": "周五前上。"
+    }
+   ],
+   "why": "同仓库另一条线的常规合规需求，与旧正文、缓存键、版本失效、副本延迟都不相干，词面上也几乎不与查询重合。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（生效方案：缓存键带版本号 EMR:doc:{docId}:v{version}，写端提交成功后主动删除旧版本的缓存键，读端只按精确版本号命中，整键加 TTL 的旧做法已废弃）和 E2（复测：16 个并发客户端交替写入与按版本号取数，连续 500 轮旧正文命中 0 次）。只返回 d1 的整键 TTL 过期兜底是已被推翻的旧方案，只返回 d2 的只读副本结论则答非所问。",
+ "annotation_rationale": "查询用业务语言描述改完保存后再打开偶尔是旧内容，与金标的实现术语（版本键、主动失效、按版本命中）几乎无词面重合，构成 vocabulary_mismatch；stale 干扰 d1 逐词复述了查询的症状与旧方案，关键词重合度高于金标，必须结合时间与废弃表述排除。d2 是相似症状不同根因（副本延迟），d3 是无关工作。"
+}

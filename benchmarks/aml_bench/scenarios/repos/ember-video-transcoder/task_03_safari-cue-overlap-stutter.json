@@ -1,0 +1,144 @@
+{
+  "task_slug": "safari-cue-overlap-stutter",
+  "scenario": "cross_session_experience",
+  "task_type": "bug_fix",
+  "difficulty": "medium",
+  "difficulty_tags": ["multi_session_evidence"],
+  "query": "Students on Safari say the caption track stutters and snaps back when they scrub through long lectures. I remember we chased this across more than one session last month. What did we conclude about how our VTT files are produced, and what change did we land in subtitles/extract.py?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Safari caption stutter reproduction",
+      "started_ts": 1734566400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Support escalated a caption bug: on Safari 17, students scrubbing through lecture recordings see the caption line stutter for half a second and then restart. Chrome and Firefox are unaffected. All affected recordings share the same caption vendor. Tell me what is actually wrong on our side."
+        },
+        {
+          "role": "assistant",
+          "content": "A player-side first impression would blame Safari, but if only this vendor's tracks misbehave, our converted VTT is the suspect. Plan: convert one affected recording, then probe the cue timeline for anything Chrome forgives and Safari does not."
+        },
+        {
+          "role": "tool",
+          "content": "$ python -m subtitles.extract --srt fixtures/captions/lec-1187.srt --vtt /tmp/lec-1187.vtt\nwrote 9123 cues\n$ grep -n \" --> \" /tmp/lec-1187.vtt | sed -n '210,218p'\n216:00:41:03.200 --> 00:41:07.900\n221:00:41:05.400 --> 00:41:09.300\n226:00:41:09.300 --> 00:41:12.850\n231:00:41:11.000 --> 00:41:14.700"
+        },
+        {
+          "role": "tool",
+          "content": "$ python - <<'PY'\nlines = open(\"/tmp/lec-1187.vtt\").read().splitlines()\nprev_end = None\nbad = []\nfor ln in lines:\n    if \" --> \" in ln:\n        start, end = ln.split(\" --> \")\n        if prev_end and prev_end > start:\n            bad.append((start, end))\n        prev_end = end\nprint(\"non-monotonic starts:\", len(bad))\nprint(\"first:\", bad[0] if bad else None)\nPY\nnon-monotonic starts: 612\nfirst: ('00:41:05.400', '00:41:09.300')"
+        },
+        {
+          "role": "assistant",
+          "content": "Found it: 612 non-monotonic intervals in a single lecture. The vendor's SRT routinely contains overlapping timestamps — an editor stretches a line's end past the point where the next line already starts — and subtitles/extract.py copies timestamps verbatim into the VTT. Safari's text track engine restarts cue rendering whenever the timeline runs backwards, which is exactly the stutter students see; Chrome just draws both cues, so nobody noticed there. The conversion step owns the repair, not the vendor files.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "So Safari chokes on backwards cue order. Can we just bulk-fix the vendor files?"
+        },
+        {
+          "role": "assistant",
+          "content": "We could chase the vendor, but 4,000 legacy SRTs will not be re-exported this quarter. Conversion-time repair is the robust place for it — next session I will land that."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Conversion-time repair lands",
+      "started_ts": 1735866000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Happy new year — let us land the converter fix for the Safari stutter. What exactly did you have in mind?"
+        },
+        {
+          "role": "assistant",
+          "content": "Landed in subtitles/extract.py: during SRT-to-VTT conversion, clamp each cue end to the next cue's start minus 1 ms so every interval is monotonic, and drop cues whose duration becomes zero or negative. Vendor SRTs stay untouched on disk; every regenerated VTT is timeline-clean. Rebuilt the caption tracks for the sample corpus and re-checked the whole set: zero overlapping intervals remain.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "tool",
+          "content": "$ python -m subtitles.extract --check-only fixtures/captions/*.vtt | tail -4\nchecked 12 files, 18443 cues\nnon-monotonic intervals: 0\nzero-length cues: 0"
+        },
+        {
+          "role": "user",
+          "content": "Zero left. Ship it in 3.1.4 and tell support to retest on the affected lectures."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["612 non-monotonic intervals", "overlapping timestamps", "copies timestamps verbatim"],
+      "why": "根因 (供应商 SRT 时间戳重叠、转换器原样拷贝进 VTT、Safari 遇到回退时间轴就重启渲染) 只在这条金标消息里; 查询只描述 Safari 卡顿现象, 词面与它几乎不重合。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["clamp each cue end to the next cue's start minus 1 ms", "zero overlapping intervals"],
+      "why": "查询问最终落地了什么改动, 这条消息给出修复 (clamp 到下一条 start 减 1 ms、丢弃零长 cue) 与全量复检结果, 与 E1 分属两个会话。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d1",
+      "title": "Double captions on Android Chrome",
+      "started_ts": 1734739200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Separate caption complaint from the Android app: Chrome shows every line twice, stacked. Same lectures the Safari folks complain about, coincidentally."
+        },
+        {
+          "role": "tool",
+          "content": "$ curl -s https://media.examplecdn.com/hls/lec-1187/master.m3u8 | grep -i -A1 subtitles\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"en\",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"subtitles/eng/prog_index.m3u8\"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs2\",NAME=\"en\",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"subtitles/eng/prog_index.m3u8\""
+        },
+        {
+          "role": "assistant",
+          "content": "Not the cue data: the master playlist declares the same subtitle rendition under two groups (subs and subs2), a leftover from the November playlist template change. Chrome auto-selects both groups; Safari picks one. The fix is in the playlist template — dedupe the groups. Unrelated to cue timestamps entirely."
+        }
+      ],
+      "why": "同属字幕链路、同一批录像, 但根因是 master playlist 里重复的 subtitle 分组导致 Chrome 双重渲染, 与 cue 时间轴回退无关。"
+    },
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d2",
+      "title": "Timeline shift hack for caption sync",
+      "started_ts": 1735190400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Interim idea while we wait for the converter work: shift every caption 1.5 s later in the converter so the stutter lands where nobody is reading. Cheap enough?"
+        },
+        {
+          "role": "assistant",
+          "content": "Tried it on a branch: the shift does nothing for the restart behavior, and it desyncs captions against speech for the first minute of every lecture. Abandoned the branch — a global offset cannot repair a backwards cue timeline. We go back to repairing the interval order at conversion time."
+        }
+      ],
+      "why": "金标发现之后出现的一次全局时间偏移方案, 已明确被放弃; 它同样谈论 caption 时间轴, 但偏移时间戳修不了非单调 cue, 也不含 clamp 修复的具体事实。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Worker pool tuning for transcode.lo",
+      "started_ts": 1734480000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Ops wants transcode.lo drained faster overnight. Can we bump worker concurrency on that queue in worker/celery_app.py from 4 to 8?"
+        },
+        {
+          "role": "assistant",
+          "content": "Concurrency alone just CPU-throttles the ffmpeg processes; better to raise prefetch to 2 and pin the lo queue to the big-memory nodes. worker/celery_app.py gets the prefetch change, no code path changes."
+        }
+      ],
+      "why": "队列并发调优的日常运维工作, 与字幕转换、cue 时间轴或 Safari 完全无关。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须同时返回两个会话: E1 (供应商 SRT 常见时间戳重叠, subtitles/extract.py 原样拷贝进 VTT, Safari 遇到回退时间轴会重启 cue 渲染, Chrome 容忍所以只有 Safari 用户看到) 和 E2 (修复为转换时 clamp each cue end to the next cue's start minus 1 ms 并丢弃零长 cue, 复检后 zero overlapping intervals)。只返回 d1 的 playlist 分组问题或 d2 的偏移尝试都不算答对。",
+  "annotation_rationale": "查询用播放器侧的语言描述卡顿并明确说答案分散在多个会话, 词面上与任何单条金标消息都不重合; E1 在 s1 的复现脚本之后, E2 在 s2。d1 是相似症状 (字幕异常) 的不同根因 (playlist 分组重复), d2 是已放弃的全局偏移方案, d3 是无关的队列调优。E1/E2 的关键事实 (612 non-monotonic intervals、copies timestamps verbatim、clamp 措辞、zero overlapping intervals) 没有出现在查询与任何干扰会话中, 可唯一区分金标。"
+}

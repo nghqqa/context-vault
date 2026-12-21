@@ -1,0 +1,16 @@
+{
+ "repo_id": "lantern-rtc-signaling",
+ "language": "zh",
+ "domain": "多人音视频通话的信令服务：房间管理、成员状态与消息广播",
+ "stack": ["Go 1.22", "Redis 7", "NATS", "etcd", "gRPC"],
+ "layout": {
+  "internal/room/manager.go": "房间生命周期：创建、关闭、成员进出事件",
+  "internal/room/members.go": "成员列表读写与在线人数统计",
+  "internal/signal/hub.go": "信令广播与订阅管理",
+  "internal/signal/nats.go": "NATS JetStream 订阅、重连与回放",
+  "internal/elect/leader.go": "基于 etcd 的选主与租约续期",
+  "internal/api/v2/rooms.proto": "对外 gRPC 房间接口定义",
+  "tests/integration/members_test.go": "成员一致性集成测试"
+ },
+ "conventions": "所有对外行为变更都要先在 RFC 文档里写清取舍再动代码；集成测试跑在真实 Redis 与 NATS 上，不能用 mock 代替一致性相关的用例；发布说明由当次修改的负责人写，中文为主，标识符与命令保留英文。"
+}

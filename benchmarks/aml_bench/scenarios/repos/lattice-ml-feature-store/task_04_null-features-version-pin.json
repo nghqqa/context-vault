@@ -1,0 +1,160 @@
+{
+  "task_slug": "null-features-version-pin",
+  "scenario": "falsified_solution",
+  "task_type": "bug_fix",
+  "difficulty": "hard",
+  "difficulty_tags": ["multiple_candidates_one_verified", "solution_in_later_message"],
+  "query": "Since this morning's registry bump the ranking service reads null feature values for roughly 8% of entities — no errors, the fields just come back missing. Eviction got blamed first and ruled out. What actually breaks the field lookups, and which remedy was verified before rollout?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Nulls for 8% of entities after the registry bump",
+      "started_ts": 1770109200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Since this morning's registry bump the ranking service gets null feature values for roughly 8% of entities — no errors anywhere, the fields just come back missing. Someone in the incident channel already blamed Redis evictions. Where do we actually look? Scoring is blocked until this is understood."
+        },
+        {
+          "role": "assistant",
+          "content": "Three candidates worth separating: (1) evictions dropping whole hashes, (2) a field-name mismatch after the version bump, (3) the response serializer dropping Nones. Checking the cheapest one first, then the version resolution code."
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -n \"read_version\\|latest\\|pin\" online/serve.py online/versioning.py | head -12\nonline/serve.py:38:    read_v = versioning.resolve_read_version(view)\nonline/versioning.py:71:def resolve_read_version(view: str) -> str:\nonline/versioning.py:73:    return registry.latest_version(view)\nonline/versioning.py:76:def pin_read_version(view: str, version: str) -> None:\nonline/versioning.py:78:    registry.set_override(view, version)\n$ grep -rn \"ctr_rank\" common/config.py\nread_version_overrides: {}"
+        },
+        {
+          "role": "tool",
+          "content": "$ redis-cli CONFIG GET maxmemory-policy maxmemory\n1) \"maxmemory-policy\"\n2) \"noeviction\"\n3) \"maxmemory\"\n4) \"6gb\"\n$ redis-cli EXISTS fv:ctr_rank:u_88123\n(integer) 1\n$ redis-cli HLEN fv:ctr_rank:u_88123\n(integer) 64\n$ curl -s \"localhost:8000/features?entity_id=u_88123&view=ctr_rank\" | python -m json.tool\n{\n    \"entity_id\": \"u_88123\",\n    \"view\": \"ctr_rank\",\n    \"features\": {\"ctr_1h\": null, \"ctr_7d\": null, \"profile_age\": \"312d\", \"device_ios\": \"0.42\"}\n}"
+        },
+        {
+          "role": "assistant",
+          "content": "Eviction is ruled out — the policy is noeviction and the hash is present with all 64 fields, and the serializer is fine too (the fields come back absent, not stripped Nones). Real cause: the registry bump moved ctr_rank to v3 at 08:00, and serve.py resolves the read version by following the newest registry entry, while the writer still emits v2-suffixed field names — lookups for the renamed fields miss. Adopted fix: during migration windows the writer double-writes each field under both the v2 and v3 names, and reads are pinned to explicit versions instead of following the registry's newest entry.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "OK — put the double-write on the canary pods and give me numbers."
+        },
+        {
+          "role": "assistant",
+          "content": "Canary flag is wired for ctr_rank; enabling the dual-name writes for the migration window and setting read overrides in config — numbers tomorrow morning."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Canary verdict on the double-write fix",
+      "started_ts": 1770163200000,
+      "messages": [
+        {
+          "role": "assistant",
+          "content": "Verified on the canary over 24 hours: the null rate held at zero across 41M reads with the double-write under both v2 and v3 field names enabled, and reads are pinned to explicit versions in common/config.py now instead of following the registry's newest entry. Full-fleet rollout is scheduled for Thursday's release.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Add the pin to the runbook and ship Thursday."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["newest registry entry", "double-writes each field under both the v2 and v3 names", "v2-suffixed field names"],
+      "why": "三个候选假设中被采纳的根因（serve.py 跟随 registry 的 newest entry 读 v3 字段名，而写端仍输出 v2-suffixed field names）与修复方向（迁移窗口双写 v2/v3 两个字段名、读取版本显式 pin）只在这条消息里。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["null rate held at zero", "pinned to explicit versions"],
+      "why": "查询问'哪个修复被验证过'，这条消息给出 canary 24 小时 null 率为 0 的验证结论与版本 pin 的落地位置，与 E1 分属两个会话。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "stale",
+      "kind": "failed_solution",
+      "session_id": "d1",
+      "title": "Eviction hypothesis, reverted",
+      "started_ts": 1770102000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Ranking gets nulls for a chunk of entities — my money is on evictions dropping hashes under load. Bump maxmemory on staging and watch."
+        },
+        {
+          "role": "tool",
+          "content": "$ redis-cli INFO stats | grep -E \"evicted_keys\"\nevicted_keys:0\n$ redis-cli CONFIG GET maxmemory-policy\n1) \"maxmemory-policy\"\n2) \"noeviction\"\n$ redis-cli INFO memory | grep used_memory_human\nused_memory_human:4.81G"
+        },
+        {
+          "role": "assistant",
+          "content": "Reverted that idea — evicted_keys is zero and the policy was already noeviction, so evictions were never the cause. The nulls persist while the keys are fully present, so the hypothesis is abandoned; look elsewhere (field naming, serialization)."
+        }
+      ],
+      "why": "被证伪并回滚的 eviction 假设，与查询和金标共享大量词面（evictions、noeviction、nulls、keys），但它是候选之一而非最终验证过的修复。"
+    },
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d2",
+      "title": "November nulls: '+' in entity ids",
+      "started_ts": 1762300800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Nulls again on the ranking endpoints — but only for entities whose ids contain '+'. Same failure class as today?"
+        },
+        {
+          "role": "tool",
+          "content": "$ curl -s \"localhost:8000/features?entity_id=a+13&view=ctr_rank\"\n{\"features\": {}}\n$ python - <<'PY'\nfrom urllib.parse import parse_qsl\nprint(parse_qsl(\"entity_id=a+13\"))\nPY\n[('entity_id', 'a 13')]"
+        },
+        {
+          "role": "assistant",
+          "content": "Different root cause: query params were parsed with parse_qsl, which turns '+' into a space, so lookups for ids containing '+' missed. Fixed by switching the endpoint to percent-encoded ids. Nothing to do with versions or evictions."
+        },
+        {
+          "role": "user",
+          "content": "Was that fix ever changelogged?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yes — 1.6.3, 'percent-encode entity ids in feature lookups'. Those nulls were confined to plus-signed ids and are unrelated to version renames."
+        }
+      ],
+      "why": "11 月相似 null 症状的不同根因（'+' 被解析成空格），修复在参数解析，与版本字段名、双写、canary 验证都无关。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Staging Redis upgrade scheduling",
+      "started_ts": 1770336000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Platform wants to take staging Redis to 7.2 next week — anything we should stage first?"
+        },
+        {
+          "role": "assistant",
+          "content": "No feature-store dependency on 7.2-only behaviour; the online client pins nothing version-specific. Schedule it after the vendor drop and rerun the staging load replay once for sanity."
+        },
+        {
+          "role": "user",
+          "content": "Anything we should re-verify afterwards?"
+        },
+        {
+          "role": "assistant",
+          "content": "Just the load replay and the usual field-parity spot checks; nothing on our side depends on 7.2-only features."
+        },
+        {
+          "role": "user",
+          "content": "Noted, going ahead next Tuesday."
+        }
+      ],
+      "why": "同仓库的无关工作（staging Redis 版本升级排期），与 null 字段、版本字段名、验证流程都无关。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因：serve.py 跟随 registry 的 newest entry 解析读取版本，读 v3 字段名，而写端仍输出 v2-suffixed field names，重命名字段的查找落空；修复：迁移窗口内写端对每个字段同时写 v2 与 v3 两个名字，读取版本改为显式 pin）和 E2（canary 24 小时验证 null rate held at zero，读取已 pinned to explicit versions）。eviction 假设是被证伪回滚的候选，不能作为答案。",
+  "annotation_rationale": "三个候选假设（eviction、字段名版本不匹配、序列化丢字段）中只有双写加版本 pin 的方案最终通过 canary 验证（multiple_candidates_one_verified，金标含 Verified 表述，且与 stale 候选 d1 共享 ≥2 个内容词）。查询先复述现象与已被否定的 eviction，方案出现在其后（solution_in_later_message）。d1 是被证伪回滚的候选（stale），d2 是 11 月相似症状的不同根因，d3 是升级排期的无关工作。关键事实（newest registry entry、double-writes each field、null rate held at zero）未出现在查询与任何干扰会话中。"
+}

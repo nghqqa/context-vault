@@ -1,0 +1,160 @@
+{
+ "task_slug": "meta-cache-stale-after-reupload",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["solution_in_later_message", "tool_log_buried"],
+ "query": "We re-uploaded the 4.2.1 image for the solar controller line — same version tag, rebuilt blob with the fixed signing chain. Devices still fetch the old artifact and keep reporting signature_check_failed, while the registry row clearly shows the new sha. What keeps serving the stale record, and what was the fix that cleared it?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Re-signed rebuild keeps failing the signature check",
+   "started_ts": 1767830400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "We re-signed the solar controller 4.2.1 image after the intermediate cert expired mid-week and re-uploaded it under the same version tag (the release playbook allows in-place re-upload for signature-only rebuilds). Since then the rollout dashboard shows a wall of signature_check_failed for that group. I checked the registry — the row now carries the new sha256 and the rebuilt blob is on the artifact host. Why are devices still being served the old image?"
+    },
+    {
+     "role": "assistant",
+     "content": "The manifest that devices fetch is assembled from cached package metadata, not read straight from the store on every request. I'll trace where the sha in a served manifest comes from and compare it with the registry row."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"MetaCache\\|sha256\\|artifact\" ota/delivery/manifest.cpp | head -12\n27:// Manifests are assembled from MetaCache records; the store is only a fallback.\n32:    auto meta = registry::MetaCache::lookup(product_id, version);\n33:    if (!meta) meta = registry::firmware_store_fetch(product_id, version);\n41:    out[\"sha256\"] = meta->sha256;\n42:    out[\"artifact_url\"] = artifact_base + \"/\" + meta->blob_key;"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 /var/lib/cedar/registry.db \"SELECT version, sha256, blob_key, signed_at FROM packages WHERE product_id='solar-ctrl' ORDER BY signed_at DESC LIMIT 3\"\n4.2.1|9f1c2d8e4a77b013|art/solar-ctrl/4.2.1/rebuild-b8.bin|2026-01-07T18:44:02Z\n4.2.0|51ab90fe0e3c4417|art/solar-ctrl/4.2.0/img-final.bin|2025-12-18T09:12:55Z\n4.1.9|77ee01ba55c89032|art/solar-ctrl/4.1.9/img-final.bin|2025-11-30T14:03:10Z\n\n$ curl -s https://ota.staging.example/v1/manifest/solar-ctrl/4.2.1 | python3 -m json.tool\n{\n  \"product\": \"solar-ctrl\",\n  \"version\": \"4.2.1\",\n  \"sha256\": \"3b0a5d92c4e1f780\",\n  \"artifact_url\": \"https://art.cdn.example/solar-ctrl/4.2.1/img-b2.bin\"\n}"
+    },
+    {
+     "role": "assistant",
+     "content": "Registry says rebuild-b8 with sha 9f1c2d8e…, but every served manifest still carries img-b2 with the expired-cert sha 3b0a5d92…. So the stale record sits between the store and the manifest builder. Two suspects: a CDN cache in front of the endpoint, or the in-process metadata cache. I'll bypass the edge first to rule the CDN out."
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s http://10.42.7.31:8087/v1/manifest/solar-ctrl/4.2.1 | grep -E 'sha256|artifact_url'\n  \"sha256\": \"3b0a5d92c4e1f780\",\n  \"artifact_url\": \"https://art.cdn.example/solar-ctrl/4.2.1/img-b2.bin\",\n\n$ grep -rn \"invalidate\" ota/registry ota/delivery | grep -v test\nota/registry/meta_cache.cpp:78:void MetaCache::invalidate(const std::string& product_id, const std::string& version)\nota/registry/firmware_store.cpp:214:    MetaCache::invalidate(product_id, version);  // delete_package only\n\n$ grep -n \"INSERT OR REPLACE\\|upsert\" ota/registry/firmware_store.cpp | head -6\n142:    // Same-version re-upload lands here.\n147:    INSERT OR REPLACE INTO packages (product_id, version, sha256, blob_key, signed_at)\n155:    // No cache hook on this branch."
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: the same-version re-upload goes through the upsert branch with INSERT OR REPLACE, but MetaCache::invalidate is only wired into the delete path — the upsert path skips the invalidation hook, so MetaCache::lookup keeps returning the pre-re-upload record and manifest.cpp keeps stamping the old sha and the old, expired-cert blob into every manifest. Fix: call MetaCache::invalidate(product_id, version) on the upsert branch right after the row is replaced (and after blob GC, so a concurrent reader cannot repopulate the entry from the dying blob); the next lookup then falls back to a fresh store fetch.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So every device that asked between the re-upload and the next process restart got the ghost record. That matches the dashboard timeline exactly."
+    },
+    {
+     "role": "assistant",
+     "content": "Exactly — and restarting the pod would only paper over it, because the cache would repopulate from whatever row is current at startup. The hook on the upsert branch is the durable fix; a restart is just an accidental cache flush."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Rig replay after wiring the invalidation",
+   "started_ts": 1767916800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The patch is on staging. Before I ask ops to re-trigger the cohort, prove the served manifest now carries the rebuilt blob."
+    },
+    {
+     "role": "assistant",
+     "content": "Replayed the exact sequence on the integration rig: ingest the expired-cert build, let a device fetch once, re-upload the rebuild in place, fetch again."
+    },
+    {
+     "role": "tool",
+     "content": "$ python3 tools/simulate_device.py --product solar-ctrl --scenario reupload_replay\n[fetch#1 ] manifest sha=3b0a5d92c4e1f780 blob=img-b2.bin   -> signature_check_failed (cert chain expired)\n[reupload] packages row -> sha=9f1c2d8e4a77b013 blob=rebuild-b8.bin\n[fetch#2 ] manifest sha=9f1c2d8e4a77b013 blob=rebuild-b8.bin -> signature ok, apply scheduled\nrig verdict: PASS (2 fetches, 1 in-place re-upload, 0 stale hits)"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed: after wiring the invalidation into the re-upload branch, the second fetch serves the rebuilt blob and the sha check passes. I also grepped the delivery logs for stale hits over a 30-minute soak window on staging — zero. Ops can re-trigger the 5% cohort without a version bump, and the delete-path hook is untouched.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good — note it in the changelog and close the dashboard ticket."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["MetaCache::invalidate", "the upsert path skips the invalidation hook", "INSERT OR REPLACE"],
+   "why": "Root cause and adopted fix live only here: same-version re-upsert uses INSERT OR REPLACE but never calls MetaCache::invalidate (the hook exists only on the delete path), so the cache keeps returning the expired-cert record. The query only restates the symptom, so lexical hits land on the report and the old tool output instead."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["the second fetch serves the rebuilt blob", "stale hits over a 30-minute soak"],
+   "why": "Verification of the adopted fix: the rig replay shows the second fetch serving the rebuilt blob and a soak with zero stale hits, which is what 'what was the fix that cleared it' needs. It sits in a separate session from the diagnosis."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Rebuild policy: bump the tag, never re-upload",
+   "started_ts": 1764547200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Planning note for the December window: signature-only rebuilds keep causing confusion. Proposal: when a blob must be rebuilt, always bump to the next patch tag and treat same-version re-upload as unsupported; the metadata cache only clears on process restart, so in-place refresh is not safe today."
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed for now: document the bump rule (4.2.1 must become 4.2.2) and leave the cache as invalidate-on-restart only. Cheaper than touching the registry before the holidays."
+    },
+    {
+     "role": "user",
+     "content": "Noted in the release playbook: in-place re-upload banned, bump instead. — Later addendum: ops rejected the bump rule because version-pinned installers in the field break, so the playbook line was abandoned and in-place re-upload stays supported. The cache question is reopened for January."
+    }
+   ],
+   "why": "December release policy that was explicitly abandoned: it matches the query's re-upload and version-tag framing and even names the same version family, but bumping the tag was rejected and it contains no invalidation-hook fact."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Devices never offered 4.2.1 after the group re-key",
+   "started_ts": 1768262400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Separate oddity on the same fleet: about three hundred solar-ctrl units were never offered 4.2.1 at all — no signature errors, the notify simply never reached them. It started right after the fleet-migration group re-key."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"cohort\\|bucket\\|hash\" ota/groups/rollout.cpp | head -8\n31:// Cohort bucketing: stable hash of (device_id, rollout_id) modulo 100.\n34:    bucket = stable_hash(device_id + \":\" + rollout_id) % 100;\n41:    eligible = bucket < state.threshold_percent;\n\n$ python3 tools/simulate_device.py --mode cohort_census --group solar-prod --rollout 4.2.1\neligible in dashboard: 5,412   eligible by recomputation: 5,118   orphaned: 294"
+    },
+    {
+     "role": "assistant",
+     "content": "Different failure, same dashboard smell: bucketing hashes (device_id, rollout_id), and the re-key changed rollout_id for migrated units, so they landed above the 5% threshold and were never eligible — nothing to do with package metadata or re-upload handling. Fix: carry the bucket seed across the re-key so cohorts stay stable."
+    }
+   ],
+   "why": "Same fleet and a similar 'devices stuck on the old image' reading of the dashboard, but the cause is cohort bucketing after a group re-key, not the metadata cache; it contains none of the invalidation or upsert facts."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Keep-alive tuning for the LoRa backhaul",
+   "started_ts": 1768521600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "LoRa-linked gateways keep dropping their MQTT sessions when the backhaul is congested; the 60 s keep-alive is too aggressive for them."
+    },
+    {
+     "role": "assistant",
+     "content": "Raised the keep-alive to 240 s for LoRa-linked groups in mqtt_topics.cpp and capped in-flight QoS1 messages at 8 per client; rollout and manifest behavior unchanged."
+    }
+   ],
+   "why": "Broker transport tuning elsewhere in the delivery stack; unrelated to package metadata, manifests or the re-upload flow."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return E1 (re-upload takes the INSERT OR REPLACE upsert branch, MetaCache::invalidate is only wired into the delete path, the upsert path skips the invalidation hook, so manifests keep carrying the old expired-cert sha; fix is calling MetaCache::invalidate on the upsert branch after the row is replaced) and E2 (rig replay confirms the second fetch serves the rebuilt blob and a 30-minute soak shows zero stale hits). Returning only the symptom report, the old tool output or the abandoned bump-the-tag policy does not answer the query.",
+ "annotation_rationale": "The query restates the symptom in business terms, so lexical matches concentrate on the user report and the tool echoes inside s1 while the actual root cause is a short assistant message buried after roughly 1900 characters of tool output (tool_log_buried). d1 is the stale December bump-the-tag policy that shares re-upload vocabulary but was abandoned; d2 is a same-subsystem cohort bucketing issue with a similar dashboard smell; d3 is unrelated transport tuning. The key facts (MetaCache::invalidate, the upsert hook gap, INSERT OR REPLACE, the rig verification) never occur in the query or any distractor, so they uniquely separate gold from noise."
+}

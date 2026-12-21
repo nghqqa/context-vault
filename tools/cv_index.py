@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import os
@@ -52,6 +53,8 @@ from cv_rank import (  # noqa: F401
     _DedupSql,
     block_text,
     block_role_of,
+    make_block_text,
+    TextCaps,
     DEFAULT_WEIGHTS,
     UNIFORM,
     IDENT_BOOST,
@@ -97,7 +100,8 @@ from cv_rank import (  # noqa: F401
 
 # ================================================================ SQLite 持久层
 
-INDEX_VER = 6  # 5→6: sid_mtimes 升级为 (mtime_ns, size) 修复同秒改写漏检
+INDEX_VER = 7  # 6→7: 增量 postings 改为「主块 + 追加尾块」(term_tail), 追加不再重写整条 posting 表
+TAIL_MIN_POSTINGS = 512   # 尾块至少积累这么多 posting 才折回主块 (小表少写几次, 大表摊还代价为常数)
 INDEX_NAME = "search_index.db"
 LEGACY_PKL = "index_cache.pkl"
 
@@ -107,6 +111,7 @@ CREATE TABLE IF NOT EXISTS sids(
 CREATE TABLE IF NOT EXISTS sid_rows(sid TEXT PRIMARY KEY, row_json BLOB);
 CREATE TABLE IF NOT EXISTS sid_mtimes(sid TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER);
 CREATE TABLE IF NOT EXISTS terms(term TEXT PRIMARY KEY, df INTEGER, docs BLOB, tfs BLOB);
+CREATE TABLE IF NOT EXISTS term_tail(term TEXT PRIMARY KEY, docs BLOB, tfs BLOB);
 CREATE TABLE IF NOT EXISTS blockhash(h INTEGER, sid_ord INTEGER, doc INTEGER);
 CREATE INDEX IF NOT EXISTS idx_blockhash_h ON blockhash(h);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value BLOB);
@@ -163,11 +168,63 @@ def _fp_from(mtimes: dict) -> str:
         "|".join(f"{sid}:{m[0]}:{m[1]}" for sid, m in sorted(mtimes.items())).encode()).hexdigest()
 
 
+def _decode_postings(docs_b, tfs_b) -> tuple:
+    """(docs 数组, tfs 数组 | None) — tfs 为 NULL 表示全 1 tf。"""
+    docs = array(_I)
+    docs.frombytes(_unz(docs_b))
+    if tfs_b is None:
+        return docs, None
+    tfs = array(_H)
+    tfs.frombytes(_unz(tfs_b))
+    return docs, tfs
+
+
+def _concat_tfs(a, b, n_a: int, n_b: int):
+    """拼接两段 tf; 任一侧为 None (全 1) 时先显式化; 结果仍然全 1 则返回 None (省 2B/posting)。"""
+    if a is None and b is None:
+        return None
+    if a is None:
+        a = array(_H, [1] * n_a)
+    if b is None:
+        b = array(_H, [1] * n_b)
+    out = a + b
+    return None if max(out, default=0) <= 1 else out
+
+
+def _dir_mtime(path) -> int | None:
+    """目录的修改时间 (纳秒): 快照目录里有文件被创建 / 删除 / 改名时它一定会变 — O(1) 的「目录是否被外部
+    改动」信号。原地改写文件内容不会改变它, 所以它只用来让对账更及时, 不能替代周期性的全目录扫描。"""
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
 def _is_transient_db_error(exc: BaseException) -> bool:
     """瞬时错误 (他进程 BEGIN EXCLUSIVE 持锁 / busy / OOM): 库文件可能完全健康,
     绝不允许 purge/truncate; 仅结构性损坏 (DatabaseError malformed / not-a-database、
     blob 解码失败等) 才允许删库重建。"""
     return isinstance(exc, (sqlite3.OperationalError, MemoryError))
+
+
+class _OwnerLedger:
+    """_DedupSql 的写侧包装: 新块入账时同时登记归属 (指纹 → (快照, doc))。同一批里后到的文件据此认出
+    「前面的文件刚索引的块」, 与跨批的既有归属走同一条比较规则。doc 在代内不变, 归属迁移只换快照。"""
+    __slots__ = ("dedup", "owners", "sid")
+
+    def __init__(self, dedup, owners: dict):
+        self.dedup, self.owners, self.sid = dedup, owners, None
+
+    def dup(self, fp: int) -> bool:
+        return self.dedup.dup(fp)
+
+    def add(self, fp: int, ord_: int, doc: int):
+        self.dedup.add(fp, ord_, doc)
+        self.owners.setdefault(fp, (self.sid, doc))
+
+    @property
+    def rows(self) -> list:
+        return self.dedup.rows
 
 
 # ================================================================ 热索引
@@ -185,11 +242,13 @@ class VaultIndex:
     def __init__(self, vault: Path, block_text_fn=block_text, tokenizer=tokenize,
                  weights=DEFAULT_WEIGHTS, ident_boost: float = IDENT_BOOST,
                  half_life: float | None = None, code_aware: bool = True,
-                 config_id: str | None = None, readonly: bool = False):
+                 config_id: str | None = None, readonly: bool = False,
+                 text_caps: TextCaps | None = None):
         self.vault = Path(vault)
         self.block_text = block_text_fn
         self.tokenizer = tokenizer
         self.code_aware = code_aware
+        self.text_caps = text_caps or TextCaps()
         self.weights = weights
         self.ident_boost = IDENT_BOOST if ident_boost is None else ident_boost
         self.half_life = default_half_life() if half_life is None else half_life
@@ -206,12 +265,23 @@ class VaultIndex:
                 "ib": round(float(self.ident_boost), 3),
                 "hl": round(float(self.half_life), 3),
                 "ca": bool(code_aware), "cid": config_id or "", "sv": 2,
+                # 索引词上限与块文本函数只在非默认时入指纹: 默认配置的指纹与历史版本保持一致,
+                # 老用户升级后不会被迫全量重建
+                **({"caps": self.text_caps.as_dict()} if not self.text_caps.is_default else {}),
+                **({"bt": block_text_fn} if getattr(block_text_fn, "is_custom_block_text", False) else {}),
             }, sort_keys=True, default=str)
             self.config_fp = hashlib.sha256(cfg_src.encode("utf-8")).hexdigest()[:16]
         except (TypeError, ValueError):
             self.config_fp = "custom"
         self.fingerprint = None
+        self.tail_min = TAIL_MIN_POSTINGS   # 尾块折回主块的阈值 (只影响存储布局, 不影响查询结果)
         self._mtimes = {}       # 写侧账本: 成功索引文件 → (mtime_ns, size) (读者不读)
+        self._dedup_seen = None  # 块指纹去重账本的内存镜像 (写侧专用; None = 下次使用时从 blockhash 表装载)
+        self._dedup_owner = {}    # 指纹 → (归属快照, doc); 与去重镜像一起装载
+        self._lineage = None     # 链走序排名结构 (写侧专用; None = 下次使用时重建; 见 _chain_rank)
+        self._fp_keys = None     # 指纹缓存: 按 sid 排序的账本键与 "sid:mtime:size" 片段 (None = 下次使用时重建)
+        self._fp_parts = None
+        self._dir_stamp = None   # 上次扫描 / 追加之后快照目录的修改时间
         self._next_doc = 0      # 写侧游标 (读者不读)
         self._store_lock = threading.RLock()  # 多线程 serve 共用一条 sqlite 连接 (写临界区内可嵌套)
         self._env_lock = threading.Lock()     # 快照 LRU 缓存专用锁 (读者并发)
@@ -222,6 +292,7 @@ class VaultIndex:
         self._rebuild_pending = False
         self._last_rebuild = 0.0
         self.stats = {"full": 0, "incr": 0, "cache_load": 0}
+        self.counters = {"fast": 0, "tail_merge": 0}   # 第二阶段增量路径的计数 (不进 stats: 其键集是既有契约)
         if self._readonly:
             # 只读模式 (MCP 冷路径直查 search_index.db): 装载失败不重建/不落盘/不删文件
             if not self._load_db(readonly=True):
@@ -311,6 +382,7 @@ class VaultIndex:
                 mtimes[sid] = (int(st.st_mtime_ns), int(st.st_size))
             except OSError:
                 continue
+        self._dir_stamp = _dir_mtime(self.vault / "snapshots")
         return _fp_from(mtimes), files, mtimes
 
     # ---------------- 装载 / 持久化 ----------------
@@ -396,6 +468,7 @@ class VaultIndex:
         """读者可见态整体复位为空代 (构造失败回退用; 单引用换装, 不清读者正在用的对象)。"""
         self._state = self._empty_state()
         self._next_doc = 0
+        self._fp_keys = None
 
     def _purge_db_file(self):
         """删除派生索引文件 — 仅限 _load_db 判定的结构性损坏 (瞬时错误绝不走到这里);
@@ -458,6 +531,8 @@ class VaultIndex:
             self._store = conn
             self._next_doc = len(arrays[0])
             self._mtimes = mtimes
+            self._fp_keys = None       # 换代: 账本整体换掉
+            self._reset_write_cache()   # 换代: 旧代的写侧缓存作废
             self.fingerprint = hdr.get("fp")
             self.stats["cache_load"] += 1
             return True
@@ -490,7 +565,8 @@ class VaultIndex:
                 "sids": {}, "sid_list": [], "sid_rows": {}, "parents": {}, "mtimes": {},
                 "next_doc": 0 if full else self._next_doc}
 
-    def _index_one(self, f: Path, staging: dict, dedup=None, parent: str | None = None) -> bool:
+    def _index_one(self, f: Path, staging: dict, dedup=None, parent: str | None = None,
+                   on_dup=None) -> bool:
         """解析并索引单个快照 → staging。dedup 为全局块指纹去重后端 (_DedupSet/_DedupSql),
         演进链累积副本不入索引 (冷路径同规则 → 冷热等价)。失败返回 False 且不留残迹。"""
         try:
@@ -527,6 +603,8 @@ class VaultIndex:
                 continue
             fp = block_fingerprint(text)
             if dedup is not None and dedup.dup(fp):
+                if on_dup is not None:
+                    on_dup(fp, i, text, block_role_of(b))
                 continue  # 全局重复块: 演进链累积副本不入索引 (冷路径同规则)
             bt, role = block_role_of(b)
             doc = staging["next_doc"]
@@ -538,7 +616,7 @@ class VaultIndex:
             staging["doc_len"].append(min(len(text), LEN_CAP))
             staging["doc_w"].append(block_weight(bt, role, self.weights))
             counts: dict = {}
-            for t in block_index_terms(text, bt, self.tokenizer, self.code_aware):
+            for t in block_index_terms(text, bt, self.tokenizer, self.code_aware, self.text_caps):
                 counts[t] = counts.get(t, 0) + 1
             for t, tf in counts.items():
                 docs, tfs = staging["terms"].setdefault(t, (array(_I), array(_H)))
@@ -560,31 +638,54 @@ class VaultIndex:
         仅大语料启用; 须在写事务内调用 (与内容同事务提交)。"""
         if n_docs < STOP_DF_MIN_CORPUS:
             return
+        conn.execute("DELETE FROM term_tail WHERE term IN (SELECT term FROM terms WHERE df > ?)",
+                     (n_docs * STOP_DF_FRAC,))
         conn.execute("DELETE FROM terms WHERE df > ?", (n_docs * STOP_DF_FRAC,))
 
-    def _term_upsert(self, conn, term: str, docs: array, tfs: array):
-        """增量合并: 新 doc 恒大于已有 doc (只追加不回填), 拼接即保持有序。
-        tfs=None 表示全 1 tf; 合并后任一 tf>1 则物化完整 tfs 数组。"""
-        row = conn.execute("SELECT docs, tfs FROM terms WHERE term=?", (term,)).fetchone()
-        new_uniform = max(tfs, default=0) <= 1
-        if row:
-            od, ot = array(_I), array(_H)
-            od.frombytes(_unz(row[0]))
-            if row[1] is None:
-                ot.extend([1] * len(od))  # 隐式全 1 显式化
-            else:
-                ot.frombytes(_unz(row[1]))
-            merged_d = array(_I, od + docs)
-            merged_t = array(_H, (ot + tfs) if not new_uniform
-                             else array(_H, ot + array(_H, [1] * len(docs))))
-            uniform = max(merged_t, default=0) <= 1
-            conn.execute("UPDATE terms SET df=?, docs=?, tfs=? WHERE term=?",
-                         (len(merged_d), _z(merged_d.tobytes()),
-                          None if uniform else _z(merged_t.tobytes()), term))
-        else:
-            conn.execute("INSERT INTO terms(term,df,docs,tfs) VALUES(?,?,?,?)",
-                         (term, len(docs), _z(docs.tobytes()),
-                          None if new_uniform else _z(tfs.tobytes())))
+    def _merge_tails(self, conn, new_terms: dict):
+        """增量 postings 并入 (须在写事务内)。新 doc 恒大于已有 doc (只追加不回填), 拼接即保持有序。
+
+        每个 词项 = 主块 (terms.docs) + 尾块 (term_tail.docs)。新 posting 只追加到尾块: 解压 / 重写的
+        只是尾块, 代价与这个词项已经有多长的 posting 无关; 尾块长度达到 max(tail_min, 主块长度 / 4)
+        才一次性折回主块, 所以折回的摊还代价是常数。此前的实现每次追加都把整条 posting 表读出、
+        解压、重写, 单次 Add 的倒排落库耗时随语料线性增长 (第二阶段实测 100 → 1000 快照: 6.9 → 21.8 ms)。
+        tfs=NULL 表示全 1 tf (省 2B/posting); 合并后任一 tf>1 则物化。"""
+        terms = sorted(new_terms)
+        for i in range(0, len(terms), 200):
+            chunk = terms[i:i + 200]
+            q = ("SELECT t.term, t.df, x.docs, x.tfs FROM terms t LEFT JOIN term_tail x ON x.term=t.term"
+                 " WHERE t.term IN (%s)" % ",".join("?" * len(chunk)))
+            existing = {r[0]: r for r in conn.execute(q, chunk)}
+            for t in chunk:
+                docs, tfs = new_terms[t]
+                row = existing.get(t)
+                if row is None:                     # 新词项: 直接落主块
+                    uniform = max(tfs, default=0) <= 1
+                    conn.execute("INSERT INTO terms(term,df,docs,tfs) VALUES(?,?,?,?)",
+                                 (t, len(docs), _z(docs.tobytes()),
+                                  None if uniform else _z(tfs.tobytes())))
+                    continue
+                _term, base_df, tail_docs_b, tail_tfs_b = row
+                tail_docs, tail_tfs = _decode_postings(tail_docs_b, tail_tfs_b) if tail_docs_b is not None \
+                    else (array(_I), None)
+                d = tail_docs + docs
+                tf = _concat_tfs(tail_tfs, tfs, len(tail_docs), len(docs))
+                if len(d) >= max(self.tail_min, base_df // 4):
+                    base_docs_b, base_tfs_b = conn.execute(
+                        "SELECT docs, tfs FROM terms WHERE term=?", (t,)).fetchone()
+                    base_docs, base_tfs = _decode_postings(base_docs_b, base_tfs_b)
+                    merged_d = base_docs + d
+                    merged_t = _concat_tfs(base_tfs, tf, len(base_docs), len(d))
+                    uniform = merged_t is None or max(merged_t, default=0) <= 1
+                    conn.execute("UPDATE terms SET df=?, docs=?, tfs=? WHERE term=?",
+                                 (len(merged_d), _z(merged_d.tobytes()),
+                                  None if uniform else _z(merged_t.tobytes()), t))
+                    conn.execute("DELETE FROM term_tail WHERE term=?", (t,))
+                    self.counters["tail_merge"] += 1
+                else:
+                    uniform = tf is None or max(tf, default=0) <= 1
+                    conn.execute("INSERT OR REPLACE INTO term_tail(term,docs,tfs) VALUES(?,?,?)",
+                                 (t, _z(d.tobytes()), None if uniform else _z(tf.tobytes())))
 
     def _write_staging_txn(self, conn, staging: dict, arrays: tuple, hashes, fingerprint: str):
         """staging 一次性落库 (单写事务; 调用方须持 _store_lock):
@@ -601,14 +702,14 @@ class VaultIndex:
             conn.execute("DELETE FROM sid_rows")
             conn.execute("DELETE FROM sid_mtimes")
             conn.execute("DELETE FROM terms")
+            conn.execute("DELETE FROM term_tail")
             conn.execute("DELETE FROM blockhash")
             conn.executemany("INSERT OR REPLACE INTO terms(term,df,docs,tfs) VALUES(?,?,?,?)",
                              [(t, len(d[0]), _z(d[0].tobytes()),
                                None if max(d[1], default=0) <= 1 else _z(d[1].tobytes()))
                               for t, d in staging["terms"].items()])
         else:
-            for t, (docs, tfs) in staging["terms"].items():
-                self._term_upsert(conn, t, docs, tfs)
+            self._merge_tails(conn, staging["terms"])
         conn.executemany("INSERT OR REPLACE INTO sids(ord,sid,created_at,parent) VALUES(?,?,?,?)",
                          [(v["ord"], s, v["created_at"], v["parent"] or None)
                           for s, v in staging["sids"].items()])
@@ -618,6 +719,8 @@ class VaultIndex:
         conn.executemany("INSERT OR REPLACE INTO sid_mtimes(sid,mtime_ns,size) VALUES(?,?,?)",
                          [(s, int(v[0]), int(v[1])) for s, v in staging["mtimes"].items()])
         if hashes:
+            # sid_ord = 首次入索引时的归属快照, 只作记录; 当前归属以 arrays.doc_sid 为准 (增量路径的重复块
+            # 归属迁移只改 arrays, 不回写本表; 重启时归属表由 doc → doc_sid 重建)
             conn.executemany("INSERT INTO blockhash(h,sid_ord,doc) VALUES(?,?,?)", hashes)
         hdr = json.dumps({"ver": INDEX_VER, "fp": fingerprint, "cfg": self.config_fp,
                           "fts5": fts5_available()}).encode("utf-8")
@@ -637,14 +740,17 @@ class VaultIndex:
         self._store = conn
         self._mtimes = dict(staging["mtimes"]) if staging["full"] \
             else {**self._mtimes, **staging["mtimes"]}
+        self._fp_keys = None       # 账本变了: 指纹缓存作废 (快路径会按需重建)
         self._next_doc = staging["next_doc"]
         self.fingerprint = fingerprint
 
-    def _commit_staging(self, staging: dict, hashes, fingerprint: str):
+    def _commit_staging(self, staging: dict, hashes, fingerprint: str, adopt=()):
         """写侧原子换装: DB 事务提交与内存换装收拢在同一 _store_lock 临界区 —
         读者在锁内一次取 (整代状态, postings), 因此要么看到完整旧代 (事务未提交),
-        要么看到完整新代 (postings 与内存数组同批生效); 不存在历史上
+        要么看到完整新代 (postings 与 内存数组同批生效); 不存在历史上
         「DB 先提交、内存数组后扩」的 IndexError 窗口, 也不再清空共享态制造空命中窗。
+        adopt = [(新快照的 ord, [(doc, 块序号, 长度, 权重), ...]), ...]: 重复块的归属迁移, 在这里并入新数组 —
+        与本批内容同一个事务落盘 (arrays 快照 blob), 提交后重启得到的归属与提交前一致。
         sqlite3.OperationalError (他进程持锁等) 原样上抛, 由调用方决定回退方式。"""
         with self._store_lock:
             if staging["full"]:
@@ -663,6 +769,15 @@ class VaultIndex:
                 sids = st[1] + staging["sid_list"]
                 parents = {**st[2], **staging["parents"]}
                 total_len = st[7] + sum(staging["doc_len"])
+                if adopt:     # 拼接出的新数组还没有读者, 可以直接改 (旧代数组不动)
+                    doc_sid, doc_bidx, doc_len, doc_w = arrays
+                    for ord_, moves in adopt:
+                        for doc, bidx, blen, w in moves:
+                            total_len += blen - doc_len[doc]
+                            doc_sid[doc] = ord_
+                            doc_bidx[doc] = bidx
+                            doc_len[doc] = blen
+                            doc_w[doc] = w
             if self._mem_only:
                 # 内存兜底代追赶落盘: 为库文件新建连接试写, 读者仍用内存代连接
                 # (零窗口); 成功换装后旧内存连接随旧代由 GC 回收
@@ -671,7 +786,8 @@ class VaultIndex:
                 conn = self._conn()
             try:
                 self._write_staging_txn(conn, staging, arrays, hashes, fingerprint)
-            except sqlite3.OperationalError:
+            except sqlite3.Error:
+                self._reset_write_cache()   # 未提交的指纹绝不能留在缓存里: 下次从表里重新装载
                 try:
                     conn.rollback()
                 except sqlite3.Error:
@@ -710,7 +826,7 @@ class VaultIndex:
                            + arrays + (sum(staging["doc_len"]), term_count, mem))
             self._store = mem
             self._mtimes = dict(staging["mtimes"])
-            self._next_doc = staging["next_doc"]
+            self._reset_write_cache()
             self._mem_only = True
             # 指纹刻意不设: 下次 rebuild 必走全量, _commit_staging 将为库文件
             # 新建连接试写, 把派生数据追赶落盘到健康库文件
@@ -727,17 +843,236 @@ class VaultIndex:
         except OSError:
             pass
 
+    def dir_changed(self) -> bool:
+        """快照目录自上次扫描 / 追加之后是否被改动过 (O(1): 只 stat 目录本身)。"""
+        stamp = _dir_mtime(self.vault / "snapshots")
+        return stamp is None or stamp != self._dir_stamp
+
+    def _fingerprint_with(self, sid: str, stamp: tuple) -> str:
+        """快路径专用: 把一个新文件并入指纹, 不重新排序 / 格式化整个账本 (公式与 _fp_from 完全相同)。"""
+        if self._fp_keys is None or len(self._fp_keys) != len(self._mtimes):
+            self._fp_keys = sorted(self._mtimes)
+            self._fp_parts = [f"{s}:{self._mtimes[s][0]}:{self._mtimes[s][1]}" for s in self._fp_keys]
+        i = bisect.bisect_left(self._fp_keys, sid)
+        self._fp_keys.insert(i, sid)
+        self._fp_parts.insert(i, f"{sid}:{stamp[0]}:{stamp[1]}")
+        return hashlib.sha256("|".join(self._fp_parts).encode()).hexdigest()
+
+    def _reset_write_cache(self) -> None:
+        """写侧派生缓存全部作废 (换代 / 提交失败 / 全量重建之后): 下次使用时从库与账本重建。
+        未提交的指纹、归属或链结构绝不能留在缓存里。"""
+        self._dedup_seen = None
+        self._dedup_owner = {}
+        self._lineage = None
+
+    def _dedup_cache(self) -> set:
+        """去重账本的内存镜像 (须持 _rebuild_lock 的写侧调用)。首次使用 / 失效后从 blockhash 表装载一次,
+        之后随增量提交原地增长。任何提交失败都会作废 (见 _commit_staging), 下次重新装载。
+        同时装载「指纹 → (归属快照, doc)」: doc 在代内不变, 归属快照取 arrays 里当前值 (增量路径的归属迁移
+        与内容同事务写进 arrays, 见 _commit_staging), 所以重启后与提交前一致。"""
+        if self._dedup_seen is None:
+            self._dedup_owner = {}
+            try:
+                rows = self._conn().execute("SELECT h, doc FROM blockhash").fetchall()
+                self._dedup_seen = {r[0] for r in rows}
+                sids, doc_sid = self._state[1], self._state[3]
+                self._dedup_owner = {r[0]: (sids[doc_sid[r[1]]], r[1]) for r in rows if r[1] < len(doc_sid)}
+            except sqlite3.Error:
+                self._dedup_seen = set()
+        return self._dedup_seen
+
+    def _lineage_build(self, sids=None, parents=None) -> tuple:
+        """链走序排名结构 (kids, root, spine, pset), 由账本一次性建出, O(快照数)。
+        root[s] = s 所在链的链根; spine[s] = s 在主链上的深度 (不在主链上的旁支 / 环没有条目);
+        pset = 账本里出现过的全部 parent 值 (用来识别「迟到的父快照」)。"""
+        sids = self._state[1] if sids is None else sids
+        parents = self._state[2] if parents is None else parents
+        kids = {s: [] for s in sids}
+        pset, roots = set(), []
+        for s in sids:
+            p = parents.get(s)
+            if p:
+                pset.add(p)
+            if not p or p not in kids:
+                roots.append(s)             # 链根: 没有父快照, 或父快照不在库内
+            elif p != s:
+                kids[p].append(s)           # 自环: 算不上链根, 也走不到 → 旁支 (与 _lineage_add 一致)
+        root, spine = {}, {}
+        for s in sids:
+            if s in root:
+                continue
+            chain, seen, cur = [], set(), s
+            while True:
+                if cur in root:
+                    r = root[cur]
+                    break
+                if cur in seen:            # 环: 环上成员都是旁支, 记到谁名下不影响排名
+                    r = cur
+                    break
+                seen.add(cur)
+                chain.append(cur)
+                p = parents.get(cur)
+                if not p or p not in kids:
+                    r = cur
+                    break
+                cur = p
+            for x in chain:
+                root[x] = r
+        for r in roots:
+            pos, cur = 0, r
+            while cur is not None:
+                spine[cur] = pos
+                pos += 1
+                k = kids[cur]
+                cur = min(k) if k else None
+        return kids, root, spine, pset
+
+    def _lineage_add(self, new: list) -> None:
+        """把一批尚未提交的新快照并入链排名结构: new = [(sid, parent)], 按链走序给出 (父在子之前)。
+        调用方在提交失败 / 有文件解析失败时必须作废整个结构 (_reset_write_cache), 下次从账本重建。"""
+        L = self._lineage
+        if L is None:
+            L = self._lineage = self._lineage_build()
+        kids, root, spine, pset = L
+        if any(sid in pset for sid, _p in new):
+            # 迟到的父快照: 原本各自为根的子树并入这条链, 已有快照的链根 / 主链深度都会变 → 整体重算
+            sids, parents = self._state[1], self._state[2]
+            self._lineage = self._lineage_build(sids + [s for s, _p in new],
+                                                {**parents, **{s: p for s, p in new if p}})
+            return
+        for sid, parent in new:
+            kids[sid] = []
+            if parent:
+                pset.add(parent)
+            if parent == sid:                # 自环: chain_walk_order 把它当旁支 (永远走不到)
+                root[sid] = sid
+                continue
+            if parent not in kids:
+                root[sid], spine[sid] = sid, 0
+                continue
+            root[sid] = root[parent]
+            sibs = kids[parent]
+            if parent in spine:
+                if not sibs or sid < min(sibs):
+                    if sibs:
+                        self._spine_drop(L, min(sibs))   # 原最小子节点及其后代退到尾部
+                    spine[sid] = spine[parent] + 1
+            sibs.append(sid)
+
+    def _spine_drop(self, L: tuple, top: str) -> None:
+        """top 及其全部后代退出主链 (分叉后主链改走另一个子节点)。"""
+        kids, _root, spine, _pset = L
+        stack = [top]
+        while stack:
+            s = stack.pop()
+            spine.pop(s, None)
+            stack.extend(kids.get(s, ()))
+
+    def _chain_rank(self, sid: str) -> tuple:
+        """快照在链走序 (chain_walk_order) 中的排名键, 与全量重建 / 冷回退的重复块「首见」顺序完全一致:
+        主链 (链根 → 最小子节点 → …) 上的快照按 (链根, 主链深度) 排, 其余 (分叉旁支、环) 按 sid 排在全部主链之后。
+        须持 _rebuild_lock; 结构随增量 O(1) 维护, 失效后从账本 O(快照数) 重建一次。"""
+        L = self._lineage
+        if L is None:
+            L = self._lineage = self._lineage_build()
+        _kids, root, spine, _pset = L
+        return (0, root[sid], spine[sid]) if sid in spine else (1, sid)
+
+    def _dup_collector(self, sid: str):
+        """给 _index_one 用的重复块回调 (staging 阶段, 须持 _rebuild_lock): 新快照在链走序里排在既有归属之前时,
+        把这个块的归属迁到新快照, 记进 moves, 由 _commit_staging 并入本次提交。
+        全量重建 / 冷回退总是把重复块记给链走序里最先出现的快照; 增量路径原本记给先到的快照 (快照 ID 是内容哈希,
+        到达顺序与链走序无关), 于是同一份数据「先写后重建」会改写证据 ID (规模测试 rebuild_equal 只有 6/8 ~ 8/8)。
+        归属表在这里就原地改写: 提交失败时整个写侧缓存作废 (见 _commit_staging), 不会留下未提交的归属。"""
+        owners = self._dedup_owner
+        moves: list = []
+        undo: list = []       # [(指纹, 迁移前的归属)]: 这个文件解析失败时原样撤回
+        rank = None
+
+        def on_dup(fp: int, bidx: int, text: str, role_of: tuple):
+            nonlocal rank
+            owner = owners.get(fp)
+            if owner is None or owner[0] == sid:
+                return
+            if rank is None:
+                rank = self._chain_rank(sid)
+            if rank < self._chain_rank(owner[0]):
+                bt, role = role_of
+                moves.append((owner[1], bidx, min(len(text), LEN_CAP), block_weight(bt, role, self.weights)))
+                undo.append((fp, owner))
+                owners[fp] = (sid, owner[1])
+
+        return on_dup, moves, undo
+
+    def _owner_ledger(self, conn, sid: str | None) -> _OwnerLedger:
+        """_DedupSql 的写侧包装 (见 _OwnerLedger); sid = 正在索引的快照。"""
+        ledger = _OwnerLedger(_DedupSql(conn, self._store_lock, seen=self._dedup_cache()), self._dedup_owner)
+        ledger.sid = sid
+        return ledger
+
+    def index_path(self, path) -> bool:
+        """增量快路径: 已经知道一个新快照文件时直接把它追加进索引, 不枚举整个目录。
+
+        与 _rebuild_incremental 走同一段代码 (_index_one → _commit_staging), 去重顺序同样按全体文件的
+        链根序决定, 所以结果与常规增量 / 全量重建一致; 省掉的只是每次 Add 都要做一遍的全目录
+        glob + stat (第一阶段实测: 1000 快照时这一步占 Add 的 30%)。
+
+        适用条件 (任一不满足 → 返回 False, 交给 rebuild() 走全目录对账):
+          索引健康且已落盘 (非只读 / 非内存兜底 / 指纹已知)、文件是账本里没有的新快照。
+        失效检测与恢复: 过程中出任何异常都返回 False 并丢弃去重镜像; 调用方在快路径失败时立即
+        rebuild(), 并按固定间隔 rebuild(stale_after=…) 做全目录对账 — 他进程写入、删除、改写只有
+        扫描才能发现, 快路径只对「本进程刚写下的这一个文件」负责。
+        """
+        if self._readonly or getattr(self, "_broken", False) or self._mem_only or self.fingerprint is None:
+            return False
+        p = Path(path)
+        sid = p.stem
+        if not p.name.endswith(".json") or sid in self._mtimes:
+            return False
+        if not self._rebuild_lock.acquire(blocking=False):
+            return False
+        try:
+            if sid in self._mtimes:          # 拿到锁后再确认一次
+                return False
+            staging = self._fresh_staging(full=False)
+            # 只有一个新文件时不需要排演进链序: 去重账本里已经是此前全部已索引块的「首见」归属,
+            # 结果与常规增量路径一致 (常规路径排链序是为了同批多个新文件之间分出首见)
+            parent = _lineage_parent(p)
+            self._lineage_add([(sid, parent)])
+            ledger = self._owner_ledger(self._conn(), sid)
+            on_dup, moves, _undo = self._dup_collector(sid)
+            self._index_one(p, staging, dedup=ledger, parent=parent, on_dup=on_dup)
+            if not staging["mtimes"]:        # 解析失败: 不计入指纹, 交给常规 rebuild 重试
+                self._reset_write_cache()    # 链排名与归属表里已经并入这个快照: 作废, 下次从账本重建
+                return False
+            fingerprint = self._fingerprint_with(sid, staging["mtimes"][sid])
+            adopt = [(staging["base_ord"] + len(staging["sid_list"]) - 1, moves)] if moves else []
+            with self._store_lock:
+                # 与全量重建对齐: 归属迁移与本批内容同一个事务 (见 _commit_staging)
+                self._commit_staging(staging, ledger.rows, fingerprint, adopt)
+            self._dir_stamp = _dir_mtime(self.vault / "snapshots")   # 这次目录改动是我们自己造成的
+            self.stats["incr"] += 1
+            self.counters["fast"] += 1
+            self._rm_legacy_pkl()
+            return True
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+            self._reset_write_cache()
+            return False
+        finally:
+            self._rebuild_lock.release()
+
     def rebuild(self, force=False, stale_after=0.0):
         if self._readonly:
             return  # 只读模式: 绝不重建/落盘
         now = time.monotonic()
-        if not force and stale_after and now - self._last_rebuild < stale_after:
-            return
+        if not force and stale_after and now - self._last_rebuild < stale_after and not self.dir_changed():
+            return   # 节流期内且快照目录没有被外部改动 (有改动时不等节流窗口, 立即对账)
         if not self._rebuild_lock.acquire(blocking=False):
             return
         try:
             fp, files, mtimes = self._scan()
             if not force and fp == self.fingerprint:
+                self._last_rebuild = now   # 对账无差异也算一次检查, 否则 stale_after 节流失效 (每次 Add 都会重扫)
                 return
             added_ids = {s for s in files if s not in self._mtimes}
             dirty = (set(self._mtimes) - files.keys()) or \
@@ -762,17 +1097,29 @@ class VaultIndex:
         for sid in added_ids:
             parents_all[sid] = _lineage_parent(files[sid])
         conn = self._conn()
-        dedup = _DedupSql(conn, self._store_lock)
-        for sid in chain_walk_order(sorted(files), parents_all):
-            if sid not in added_ids:
-                continue
-            self._index_one(files[sid], staging, dedup=dedup, parent=parents_all.get(sid))
+        ledger = self._owner_ledger(conn, None)
+        new_order = [sid for sid in chain_walk_order(sorted(files), parents_all) if sid in added_ids]
+        self._lineage_add([(sid, parents_all.get(sid)) for sid in new_order])
+        adopt, failed = [], False
+        for sid in new_order:
+            ledger.sid = sid
+            on_dup, moves, undo = self._dup_collector(sid)
+            n_before = len(staging["sid_list"])
+            if self._index_one(files[sid], staging, dedup=ledger, parent=parents_all.get(sid), on_dup=on_dup):
+                if moves:
+                    adopt.append((staging["base_ord"] + n_before, moves))
+            else:                       # 失败的文件不算数: 它触发的归属迁移原样撤回
+                failed = True
+                for fp, prev in undo:
+                    self._dedup_owner[fp] = prev
         ok_mtimes = dict(self._mtimes)
         ok_mtimes.update(staging["mtimes"])  # staging 只含成功索引的文件
         try:
-            self._commit_staging(staging, dedup.rows, _fp_from(ok_mtimes))
+            self._commit_staging(staging, ledger.rows, _fp_from(ok_mtimes), adopt)
         except sqlite3.OperationalError:
             return  # 他进程持锁: 旧完整代原样保留 (指纹未动), 下次 rebuild 自动重试
+        if failed:
+            self._lineage = None   # 解析失败的快照并进了链排名却没进账本: 作废, 下次从账本重建
         self.stats["incr"] += 1
         self._last_rebuild = time.monotonic()
         self._rm_legacy_pkl()
@@ -802,6 +1149,7 @@ class VaultIndex:
                     return  # 运行期重建撞外部锁: 已有健康旧代, 保留 (指纹未动, 下次再试)
                 # 构造期撞外部锁: 派生索引换装到 :memory: 兜底, 构造不失败、库文件不动
                 self._fallback_memory_install(staging, hashes, fp_ok)
+        self._reset_write_cache()   # 全量重建后表内容整体换掉: 写侧缓存作废, 按需重装
         self.stats["full"] += 1
         self._last_rebuild = time.monotonic()
         self._rm_legacy_pkl()
@@ -838,14 +1186,15 @@ class VaultIndex:
         out: dict = {}
         for i in range(0, len(uniq), 200):
             chunk = uniq[i:i + 200]
-            q = "SELECT term, docs, tfs FROM terms WHERE term IN (%s)" % ",".join("?" * len(chunk))
-            for term, docs_b, tfs_b in conn.execute(q, chunk):
-                docs, tfs = array(_I), array(_H)
-                docs.frombytes(_unz(docs_b))
-                if tfs_b is not None:
-                    tfs.frombytes(_unz(tfs_b))
-                else:
-                    tfs = None
+            # 主块 LEFT JOIN 尾块: 新 posting 先落在尾块, 折回主块后才出现在 terms.docs 里
+            q = ("SELECT t.term, t.docs, t.tfs, x.docs, x.tfs FROM terms t"
+                 " LEFT JOIN term_tail x ON x.term=t.term WHERE t.term IN (%s)" % ",".join("?" * len(chunk)))
+            for term, docs_b, tfs_b, tail_docs_b, tail_tfs_b in conn.execute(q, chunk):
+                docs, tfs = _decode_postings(docs_b, tfs_b)
+                if tail_docs_b is not None:
+                    tail_docs, tail_tfs = _decode_postings(tail_docs_b, tail_tfs_b)
+                    tfs = _concat_tfs(tfs, tail_tfs, len(docs), len(tail_docs))
+                    docs = docs + tail_docs
                 out[term] = (docs, tfs)
         return out
 
@@ -970,15 +1319,16 @@ class VaultIndex:
         def meta_row(s):
             return meta.get(s) or {}
 
-        def block_role(sid, bidx):
+        def block_meta(sid, bidx):
+            """(role, ts): ts 为块内真实事件时间 (AML 等来源带 timestamp 时存在), 供调用方回溯 created_at。"""
             env = self.load_env(sid)
             if env is None:
-                return "text"
+                return "text", ""
             try:
                 b = env["conversation"][bidx]
-                return b.get("role") or b["type"]
+                return b.get("role") or b["type"], str(b.get("ts") or "")
             except (IndexError, KeyError, TypeError):
-                return "text"
+                return "text", ""
 
         d_floor = query_decay_floor(terms)
         results = context_results(ranked, limit, lambda d: doc_sid[d],
@@ -988,11 +1338,46 @@ class VaultIndex:
                                   self.half_life if decay else 0.0,
                                   decay=decay, decay_floor=d_floor)
         for r in results:
-            r["role"] = block_role(r["sid"], r["block"])
+            r["role"], r["ts"] = block_meta(r["sid"], r["block"])
             if fold and not r["versions"]:
                 root = root_of(r["sid"])
                 r["versions"] = sum(1 for s in sids if root_of(s) == root)
         return {"query": query, "terms": terms, "total": len(ranked), "results": results}
+
+    def block_hits(self, query: str, limit: int | None = None) -> dict:
+        """消息级候选 (AML 证据路径专用): 块级打分结果按 (分数降序, doc 升序) 直接返回 —
+        不折叠演进链、不截摘录、不做时间衰减。每条命中附命中的查询词项 (matched) 与全部查询
+        词项的文档频率 (df), 供证据层计算覆盖率 / 区分度等绝对置信特征。
+
+        与 context() 共用同一套打分 (block_index_terms → _lookup → rank_blocks), 只是出口不同;
+        search / context 的日常语义不受影响。冷回退对应 ColdRanker.block_hits (同形同序)。"""
+        empty = {"query": query, "terms": [], "total": 0, "n_docs": 0, "df": {}, "hits": []}
+        if getattr(self, "_broken", False):
+            return empty
+        terms = block_index_terms(query, "text", self.tokenizer, self.code_aware)
+        empty["terms"] = terms
+        if not terms:
+            return empty
+        st, postings = self._lookup(terms)
+        if not postings:
+            return empty
+        _meta, sids, _parents, doc_sid, doc_bidx, doc_len, doc_w, _tl, _tc, _conn = st
+        # 并列按 (快照ID, 块序号) 打破: doc 序号在增量写入时是到达序、全量重建时是文件名序,
+        # 只有这个键与路径无关, 才能保证「重启 / 重建 / 冷回退」三条路径给出同一顺序
+        ranked = rank_blocks(postings, self._corpus_stats(st), lambda d: doc_sid[d],
+                             doc_len.__getitem__, doc_w.__getitem__,
+                             tie_key=lambda d: (sids[doc_sid[d]], doc_bidx[d]))
+        if not ranked:
+            return empty
+        hits = []
+        for sc, doc in ranked[:limit]:
+            # postings 已升序: 二分查找代替为每个词项构建集合 (大租户上长 posting 的集合构造是纯开销)
+            matched = sorted(t for t, (docs, _tfs) in postings.items()
+                             if (i := bisect.bisect_left(docs, doc)) < len(docs) and docs[i] == doc)
+            hits.append({"score": sc, "sid": sids[doc_sid[doc]], "block": doc_bidx[doc],
+                         "matched": matched})
+        return {"query": query, "terms": terms, "total": len(ranked), "n_docs": len(doc_sid),
+                "df": {t: len(p[0]) for t, p in postings.items()}, "hits": hits}
 
 
 # ================================================================ RRF 融合

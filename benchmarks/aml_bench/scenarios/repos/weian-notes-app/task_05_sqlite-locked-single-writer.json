@@ -1,0 +1,204 @@
+{
+ "task_slug": "sqlite-locked-single-writer",
+ "scenario": "falsified_solution",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["multiple_candidates_one_verified", "tool_log_buried"],
+ "query": "好几个重笔记用户偶发保存失败，日志里都是 SQLite database is locked (code 5)，重试三次也不行。这个锁到底是谁持有的？现在连接是怎么建的，要不要把 busy_timeout 调大？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "偶发保存失败根因排查",
+   "started_ts": 1741564800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "又收到一个保存失败的上报，这次用户贴了完整日志。用户是法律行业的，一篇纪要五千多字，丢一次就投诉到客服总监那了。锁问题的投诉这周第三次了，今天必须把根因钉死。客服已经给了三台复现设备，真机日志随便拉，复现库里还有几个 10MB 以上的大笔记，都能稳定触发。"
+    },
+    {
+     "role": "tool",
+     "content": "$ adb logcat -d -t 400 | grep -E \"SQLiteLog|NoteRepository|noteDao\" | tail -30\nE SQLiteLog(18912): (5) database is locked\nE NoteRepository(18912): save failed note=2411 attempt=1\nE SQLiteLog(18912): (5) database is locked\nE NoteRepository(18912): save failed note=2411 attempt=2 retry in 800ms\nE SQLiteLog(18912): (5) database is locked\nE NoteRepository(18912): save failed note=2411 attempt=3 retry in 1600ms\nI NoteRepository(18912): 笔记「产品复盘会议纪要」第 3 次保存失败，已进入重试\nD noteDao(18912): begin immediate tx writer=conn#2 note=2411 attempt=4\nD noteDao(18912): COMMIT ok note=2411 attempt=4 elapsed=4218ms\nE SQLiteLog(18912): (5) database is locked\nE NoteRepository(18912): save failed note=2411 attempt=5 giving up\nE NotifyService(18912): 横幅提示已展示：保存失败，请稍后重试\nI UserTips(18912): 引导文案「正在重试保存，请勿退出」已弹出\nW SQLiteConnectionPool(18912): conn#1 idle reader held 14.2s during save burst\nI FeedbackCollector(18912): 用户备注：长笔记必现，短笔记正常\nI DeviceInfo(18912): android 13, journal_mode=wal, 用户库为重度长笔记场景"
+    },
+    {
+     "role": "assistant",
+     "content": "日志里同时有三条连接在动。先把最容易想到的方向排掉：把 busy_timeout 拉到 5000 复跑压测脚本，看锁错误降不降得下来；三条连接各干各的、谁都能起写事务，这才是我要验证的方向。压测数据一并跑出来，别凭感觉下结论，三条连接的来龙去脉清单我也会贴在群里。"
+    },
+    {
+     "role": "tool",
+     "content": "$ pnpm tsx scripts/conn-inventory.ts --pid=18912\nopen connections on notes.db: 3\n conn#1 (reader, busy_timeout=0) opened by SyncEngine worker thread\n conn#2 (reader+writer, busy_timeout=0) opened by UI save path\n conn#3 (reader, busy_timeout=0) opened by search index refresh\n$ pnpm tsx scripts/open-two-conns.ts --db=fixtures/notes-copy.db --busy-timeout=5000\nconnA begin immediate held 3000ms\nconnB insert -> SqliteError: database is locked (code 5) after 4ms\nbusy_timeout had no effect: connB never waited at all\n$ pnpm tsx scripts/save-burst.ts --writers=3 --runs=50\nlocked errors: 17/50，其中 14 次发生在同步与界面同时提交时"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "根因钉死了：notes.db 同时被三个连接打开，同步 worker、UI 保存路径、检索刷新各持一个，写与写、写与读互相顶锁。修复：收敛为单写连接，所有写操作进 noteDao 的串行写队列按序执行，读连接保持 WAL 模式；重试逻辑挪到队列层统一处理，改动集中在连接层，上层保存与检索的调用方式不变。实测 200 次并发保存 0 次锁错误，PRAGMA integrity_check 通过，连接收敛后 busy_timeout 保持 0 也不会再误伤。上线顺序是先内部灰度再全量，随时可回退；压测脚本与连接清单都归档到脚本目录。"
+    },
+    {
+     "role": "user",
+     "content": "好，按这个方向出灰度包，我拿那位用户的库拷贝复测。改完连接层，检索刷新那条读连接也要跟着挪吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "读连接可以保留多个，关键是写只剩一个；检索刷新那条降级为纯读，不再承担任何写入。灰度包 1.15.0-rc2 已带上改动，脚本 scripts/save-burst.ts 可以拿真实库跑 200 次并发保存，跑完把结果发群里。这次不涉及表结构，老库直接升级，不用迁移。灰度期间值班每天看一次失败率面板，名单先圈重度用户，最容易复现。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "锁问题灰度回归确认",
+   "started_ts": 1741737600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "rc2 灰度三天了，保存失败的线上上报还有吗？值班面板我盯着，有波动第一时间同步你。老版本那 41 例也在持续观察，别是发版流程引入的新问题。"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s 'https://metrics.weian.app/save-failures?range=72h&group=version' | jq '.by_version'\n{\n  \"1.14.9\": 41,\n  \"1.15.0-rc2\": 0\n}"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "线上验证通过：72 小时内 rc2 版本保存失败 0 例，旧版本仍有 41 例，锁错误类上报清零。单写收敛方案转正式版，连接结构的变化会写进发布说明，这组数据也贴进复盘文档。"
+    },
+    {
+     "role": "user",
+     "content": "发布说明里把取舍写清楚，别让大家以为只是调了个参数。"
+    },
+    {
+     "role": "assistant",
+     "content": "已经分三段写好：旧连接结构的问题、串行写队列的语义、以及为什么 busy_timeout 仍保持 0。复盘文档明天补上实验数据，附上灰度前后的对比曲线。"
+    },
+    {
+     "role": "user",
+     "content": "把连接清单的巡检也做成例行脚本吧，别再靠人肉盘点。"
+    },
+    {
+     "role": "assistant",
+     "content": "已经加进每日巡检，连接数超过两个就自动告警，值班不用再翻日志数连接。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["收敛为单写连接", "写操作进 noteDao 的串行写队列", "200 次并发保存 0 次锁错误"],
+   "why": "多候选中被最终验证的方案（连接收敛为单写、串行写队列）与压测验证结果只在这条消息里给出"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["72 小时内 rc2 版本保存失败 0 例"],
+   "why": "线上灰度的回归数据，确认验证过的方案在真实环境同样成立"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "只调大 busy_timeout 的尝试",
+   "started_ts": 1736899200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "保存失败偶发，先简单处理：把 busy_timeout 设成 5000 等一等行不行？这次别整复杂的，一行配置能解决最好，今天就想把这个收掉。"
+    },
+    {
+     "role": "tool",
+     "content": "$ pnpm tsx scripts/conn-stress.ts --busy-timeout=5000 --writers=2\nlocked errors: 31/200 (timeout exceeded after 5000ms)\nwriter-vs-reader upgrade contention remains\n提示：等待超时未生效，锁竞争集中在读写升级路径"
+    },
+    {
+     "role": "assistant",
+     "content": "实测不行：200 次里仍有 31 次锁错误，读连接升级写锁时照样超时，这条路失败废弃，得从连接结构上解决。结论先记到群里，免得下周又有人提同样的想法，压测报告也存到共享盘编号备查。"
+    },
+    {
+     "role": "user",
+     "content": "那先把这个改动回退，别带着假安全感上线。压测脚本写得挺细，留着吗？以后回归还要用。"
+    },
+    {
+     "role": "assistant",
+     "content": "已回退，脚本参数化好了，以后动连接层都跑一遍，结果贴在合并请求里。"
+    },
+    {
+     "role": "user",
+     "content": "5000 不够的话要不要干脆调到 30 秒？"
+    },
+    {
+     "role": "assistant",
+     "content": "调到 30 秒只是把失败换成卡顿，保存转圈半分钟体验更差，方向本身就不对，别再往这个方向投入了。"
+    }
+   ],
+   "why": "同样针对锁错误、同样给出 busy_timeout 方向，但实测已证伪并回退，词面与查询高度重合却不含真正根因"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "关 WAL 回 journal 模式的实验",
+   "started_ts": 1740700800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "网上有人说把 WAL 关掉换回 journal 模式锁问题就没了，两篇帖子都这么讲，要不要试一下？"
+    },
+    {
+     "role": "tool",
+     "content": "$ adb shell run-as app.weian.notes sqlite3 files/notes.db 'PRAGMA journal_mode=DELETE'\ndelete\n$ adb logcat -d -t 60 | grep -c \"database is locked\"\n12"
+    },
+    {
+     "role": "assistant",
+     "content": "试过反而更糟：关 WAL 后读写互相阻塞，一小时锁错误涨到 12 次，已回滚回 WAL。问题不在日志模式，在多个写连接并存，还是得收敛连接。这个实验的结论也写进复盘文档，防止后人再试一遍，对比数据也发给最初提建议的同学。"
+    },
+    {
+     "role": "user",
+     "content": "好，把观察期的监控截图发群里存档，前后对比都记下来。"
+    },
+    {
+     "role": "assistant",
+     "content": "已发，截图里锁错误曲线掉回基线的那一刻就是回滚生效的时间点。"
+    },
+    {
+     "role": "user",
+     "content": "恢复 journal_mode 的时候要不要重启应用？"
+    },
+    {
+     "role": "assistant",
+     "content": "要，切换日志模式必须冷启动才生效，热切会直接报错，操作手册里已经补了步骤。"
+    }
+   ],
+   "why": "同样围绕锁错误给出的候选方案，观察期内数据反而恶化被否掉，与最终验证的单写收敛方案字面相近但结论相反"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "正文字号不跟随系统缩放",
+   "started_ts": 1740019200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "用户反馈系统字体调到最大后，笔记正文还是固定 16sp，没跟随系统缩放，抱怨的人不少，优先级提一下，客服那边催得紧，这周要有结论。"
+    },
+    {
+     "role": "tool",
+     "content": "$ adb shell settings get system font_scale\n1.3\n$ npx detox test e2e/font-scale.e2e.js --configuration android.emu.debug\nFAIL editor fontscale (expected 20sp)"
+    },
+    {
+     "role": "assistant",
+     "content": "正文 Text 没接 allowFontScaling，样式里把字号写死了，接上系统缩放即可，与存储和锁无关。改动很小，随下个体验版本一起发，排进第一批，回头一并回复那位用户。"
+    },
+    {
+     "role": "user",
+     "content": "分享出去的图片要不要也跟着系统字号变？"
+    },
+    {
+     "role": "assistant",
+     "content": "分享图本来就是固定排版，不受系统缩放影响，这个保持不动。"
+    }
+   ],
+   "why": "同仓库无关工作（字体缩放），与 SQLite 锁、连接结构毫无关联"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 与 E2：E1 给出被验证的方案——根因是三个连接并存互相顶锁，修复为收敛单写连接、写操作进串行写队列，实测 200 次并发保存 0 次锁错误；E2 给出线上 72 小时 rc2 保存失败 0 例的回归数据。d1 的调大 busy_timeout 与 d2 的关 WAL 都是被证伪并回退的候选，不能作为答案。",
+ "annotation_rationale": "查询问锁的持有者与是否调大 busy_timeout，历史里 busy_timeout、关 WAL 两个候选方案都被实测证伪（d1、d2），只有 E1 的单写收敛方案经压测与线上验证成立，且关键证据埋在大量 adb 日志中间。d3 是无关的字体缩放工作，作软干扰。"
+}

@@ -1,0 +1,112 @@
+{
+ "task_slug": "deadlock-in-nightly-settlement",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "same_error_different_module",
+ "source": "Hand-written for V2 from the recurring pattern that the same database exception is raised by unrelated code paths; the two sessions are deliberately written to look alike on the surface.",
+ "query": "The nightly settlement keeps dying with DeadlockDetectedError around 02:10. What was the fix for that one?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "deadlock during settlement posting",
+   "started_ts": 1737417600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The nightly settlement keeps dying with DeadlockDetectedError around 02:10. Here is the traceback:\npsycopg.errors.DeadlockDetectedError: deadlock detected\nDETAIL: Process 8817 waits for ShareLock on transaction 44110; Process 9902 waits for ShareLock on transaction 44109"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n 'FOR UPDATE' billing/ledger.py\n84:    cur.execute(\"SELECT balance FROM ledger_account WHERE id = %s FOR UPDATE\", (acct,))\n$ grep -c 'ledger.post' billing/settlement_worker.py\n17"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause of the DeadlockDetectedError: two settlement workers post the same batch in opposite directions. Worker A posts account 7 then 11, worker B posts 11 then 7, both take FOR UPDATE in billing/ledger.py and each waits for the other.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "assistant",
+     "content": "Fix: sort the batch by account id before taking locks and wrap the batch in a transaction-scoped advisory lock keyed on the settlement date, so only one worker posts a given date at a time.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /srv/app\ncollected 44 items\ntests/test_lock_release.py::case_00_0 PASSED                          [   2%]  (0.01s)\ntests/test_idempotency.py::case_01_0 PASSED                          [   4%]  (0.02s)\ntests/test_encoding.py::case_02_0 PASSED                          [   6%]  (0.03s)\ntests/test_boundary_values.py::case_03_0 PASSED                          [   9%]  (0.04s)\ntests/test_timezone.py::case_04_0 PASSED                          [  11%]  (0.05s)\ntests/test_unicode.py::case_05_0 PASSED                          [  13%]  (0.06s)\ntests/test_large_payload.py::case_06_0 PASSED                          [  15%]  (0.07s)\ntests/test_expired_entry.py::case_07_0 PASSED                          [  18%]  (0.01s)\ntests/test_reconnect.py::case_08_0 PASSED                          [  20%]  (0.02s)\ntests/test_backpressure.py::case_09_0 PASSED                          [  22%]  (0.03s)\ntests/test_roundtrip.py::case_10_0 PASSED                          [  25%]  (0.04s)\ntests/test_no_duplicate.py::case_11_0 PASSED                          [  27%]  (0.05s)\ntests/test_escaped_paths.py::case_12_0 PASSED                          [  29%]  (0.06s)\ntests/test_empty_input.py::case_13_0 PASSED                          [  31%]  (0.07s)\ntests/test_retry_once.py::case_14_0 PASSED                          [  34%]  (0.01s)\ntests/test_lock_release.py::case_15_0 PASSED                          [  36%]  (0.02s)\ntests/test_idempotency.py::case_16_0 PASSED                          [  38%]  (0.03s)\ntests/test_encoding.py::case_17_0 PASSED                          [  40%]  (0.04s)\ntests/test_boundary_values.py::case_18_0 PASSED                          [  43%]  (0.05s)\ntests/test_timezone.py::case_19_0 PASSED                          [  45%]  (0.06s)\ntests/test_unicode.py::case_20_0 PASSED                          [  47%]  (0.07s)\ntests/test_large_payload.py::case_21_0 PASSED                          [  50%]  (0.01s)\ntests/test_expired_entry.py::case_22_0 PASSED                          [  52%]  (0.02s)\ntests/test_reconnect.py::case_23_0 PASSED                          [  54%]  (0.03s)\ntests/test_backpressure.py::case_24_0 PASSED                          [  56%]  (0.04s)\ntests/test_roundtrip.py::case_25_0 PASSED                          [  59%]  (0.05s)\ntests/test_no_duplicate.py::case_26_0 PASSED                          [  61%]  (0.06s)\ntests/test_escaped_paths.py::case_27_0 PASSED                          [  63%]  (0.07s)\ntests/test_empty_input.py::case_28_0 PASSED                          [  65%]  (0.01s)\ntests/test_retry_once.py::case_29_0 PASSED                          [  68%]  (0.02s)\ntests/test_lock_release.py::case_30_0 PASSED                          [  70%]  (0.03s)\ntests/test_idempotency.py::case_31_0 PASSED                          [  72%]  (0.04s)\ntests/test_encoding.py::case_32_0 PASSED                          [  75%]  (0.05s)\ntests/test_boundary_values.py::case_33_0 PASSED                          [  77%]  (0.06s)\ntests/test_timezone.py::case_34_0 PASSED                          [  79%]  (0.07s)\ntests/test_unicode.py::case_35_0 PASSED                          [  81%]  (0.01s)\ntests/test_large_payload.py::case_36_0 PASSED                          [  84%]  (0.02s)\ntests/test_expired_entry.py::case_37_0 PASSED                          [  86%]  (0.03s)\ntests/test_reconnect.py::case_38_0 PASSED                          [  88%]  (0.04s)\ntests/test_backpressure.py::case_39_0 PASSED                          [  90%]  (0.05s)\ntests/test_roundtrip.py::case_40_0 PASSED                          [  93%]  (0.06s)\ntests/test_no_duplicate.py::case_41_0 PASSED                          [  95%]  (0.07s)\ntests/test_escaped_paths.py::case_42_0 PASSED                          [  97%]  (0.01s)\ntests/test_empty_input.py::case_43_0 PASSED                          [ 100%]  (0.02s)\n============================= test session ends ===============================\n\n44 passed in 0.97s"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: three consecutive nightly runs completed; pg_stat_database deadlocks stayed at 0 for the settlement database over the week.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "sort the batch by account id",
+    "advisory lock keyed on the settlement date",
+    "billing/ledger.py"
+   ],
+   "why": "Root cause (lock order inversion) and the fix for the settlement path"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "pg_stat_database deadlocks stayed at 0"
+   ],
+   "why": "How the fix was confirmed in production"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "customer portal session timeout",
+   "started_ts": 1737936000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Portal users get logged out after five minutes. That's too short for the finance people."
+    },
+    {
+     "role": "assistant",
+     "content": "Raised the session lifetime in api/invoices.py from 5 to 30 minutes and added a sliding renewal on activity."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /srv/app\ncollected 6 items\ntests/test_escaped_paths.py::case_00_0 PASSED                          [  16%]  (0.01s)\ntests/test_empty_input.py::case_01_0 PASSED                          [  33%]  (0.02s)\ntests/test_retry_once.py::case_02_0 PASSED                          [  50%]  (0.03s)\ntests/test_lock_release.py::case_03_0 PASSED                          [  66%]  (0.04s)\ntests/test_idempotency.py::case_04_0 PASSED                          [  83%]  (0.05s)\ntests/test_encoding.py::case_05_0 PASSED                          [ 100%]  (0.06s)\n============================= test session ends ===============================\n\n6 passed in 0.48s"
+    }
+   ],
+   "why": "Portal session work; unrelated to settlement or locking"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "x2",
+   "title": "deadlock in the reconcile backfill",
+   "started_ts": 1738281600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The reconcile backfill also hit DeadlockDetectedError, on billing/reconcile.py this time. Same fix?"
+    },
+    {
+     "role": "assistant",
+     "content": "No. Here the deadlock comes from gap locks: the backfill inserts settlement rows in random order while a concurrent UPDATE scans the settlements index range in billing/reconcile.py."
+    },
+    {
+     "role": "assistant",
+     "content": "Different remedy: insert in primary-key order and run the UPDATE in smaller ranges with a short lock_timeout. Verified on a 4M-row copy."
+    }
+   ],
+   "why": "Raises the same exception but in another module with a different cause and remedy; it even asks 'same fix?' so a keyword search on the exception name finds it just as easily as the real answer"
+  }
+ ],
+ "expected_evidence": "Both messages of the settlement session: the lock-order root cause with the sort-and-advisory-lock fix in billing/ledger.py, and the confirmation through pg_stat_database.",
+ "annotation_rationale": "The exception name is the only strong keyword and it appears in two investigations. Telling them apart needs the module (settlement posting vs reconcile backfill) and the root cause, not the error string."
+}

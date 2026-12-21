@@ -150,34 +150,48 @@ class TestProjectImprovements(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertEqual(del_res["deleted"], 1)
 
-            # 2) 统一挂载的 /aml/add 与 /aml/search (主库实时同步至 /search + 409 冲突 + 租户隔离)
-            st, a1 = post_json("/aml/add", {
+            # 2) 统一挂载的 /aml/add 与 /aml/search (官方契约: user_id 必填; 只写租户目录, 绝不进主库;
+            #    409 冲突; 租户隔离)
+            st, _ = post_json("/aml/add", {
                 "request_id": "srv_req_1",
                 "messages": [{"role": "assistant", "content": "决定：统一服务挂载 AML 路由 sync_marker_9981"}],
             })
+            self.assertEqual(st, 422)  # 缺 user_id / session_id: 不得落到主库
+            st, a1 = post_json("/aml/add", {
+                "request_id": "srv_req_1",
+                "user_id": "tenant_main_check",
+                "session_id": "srv_session_1",
+                "messages": [{"role": "assistant", "content": "决定：统一服务挂载 AML 路由 sync_marker_9981"}],
+            })
             self.assertEqual(st, 200)
+            self.assertTrue(a1["success"])
             self.assertFalse(a1["idempotent_replay"])
 
+            # 主库 (个人日常 Vault) 对 AML 流量零污染
             st, sr_main = get_json("/search?q=sync_marker_9981&limit=5")
             self.assertEqual(st, 200)
-            self.assertGreaterEqual(sr_main["total"], 1)
+            self.assertEqual(sr_main["total"], 0)
 
             st, a_conflict = post_json("/aml/add", {
                 "request_id": "srv_req_1",
+                "user_id": "tenant_main_check",
+                "session_id": "srv_session_1",
                 "messages": [{"role": "assistant", "content": "不同内容触发 409"}],
             })
             self.assertEqual(st, 409)
 
             # 租户隔离
             st, _ = post_json("/aml/add", {
+                "request_id": "srv_req_2",
                 "user_id": "tenant_x",
+                "session_id": "srv_session_2",
                 "messages": [{"role": "assistant", "content": "租户独享密钥 tenant_secret_771"}],
             })
             self.assertEqual(st, 200)
-            st, sr_other = post_json("/aml/search", {"user_id": "tenant_y", "query": "tenant_secret_771"})
+            st, sr_other = post_json("/aml/search", {"user_id": "tenant_y", "query": "tenant_secret_771", "top_k": 10})
             self.assertEqual(st, 200)
             self.assertEqual(sr_other["total"], 0)
-            st, sr_self = post_json("/aml/search", {"user_id": "tenant_x", "query": "tenant_secret_771"})
+            st, sr_self = post_json("/aml/search", {"user_id": "tenant_x", "query": "tenant_secret_771", "top_k": 10})
             self.assertEqual(st, 200)
             self.assertGreaterEqual(sr_self["total"], 1)
         finally:

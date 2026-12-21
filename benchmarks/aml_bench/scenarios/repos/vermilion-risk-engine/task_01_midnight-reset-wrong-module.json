@@ -1,0 +1,110 @@
+{
+ "task_slug": "midnight-reset-wrong-module",
+ "scenario": "same_name_different_module",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["same_name_different_module"],
+ "query": "连续两天了: 凌晨日切之后命中率和特征计数对不上, 命中率虚高, 到早上又自己恢复正常, 时间点都卡在零点整。怀疑是日切那段定时清理逻辑写错了。翻代码的时候发现里面好像有两个同名的 Reset, 到底哪个才是日切该调的?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "零点后命中率虚高排查",
+   "started_ts": 1739481600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "凌晨的虚高告警又来了, 连续第二天: 零点过后命中率和特征计数完全对不上, 早上七点多自己恢复。特征组的同学说特征值翻了一倍, 但事件量并没有变化。帮忙看看是不是日切那段的定时任务出了问题?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"func (w *Window) Reset\" internal/\ninternal/feature/window.go:func (w *Window) Reset()\ninternal/metric/counter.go:func (w *Window) Reset()\n$ grep -rn \".Reset()\" internal/decision/\ninternal/decision/engine.go:218:  metricWindow.Reset()\ninternal/decision/engine.go:224:  featureWindow.Reset()"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "根因清楚了。internal/decision/engine.go 的日切任务在零点把两个窗口都 Reset, 但同名方法在两个模块里语义完全不同: `metric/counter.go` 的 `Window.Reset` 清空风控计数, 这正是日切想要的; 而 `feature/window.go` 的 `Window.Reset` 是把滑窗游标清零重来。游标被清零后, 5 分钟窗口把凌晨前的旧事件重新计入, 特征值翻倍, 命中率随之虚高; 早上旧事件自然滑出窗口, 看起来就像「自愈」。修复: 日切里删掉对 feature 窗口的调用, 只保留 metric 清计数; feature 包把 `Reset` 改名为 `RebaseCursor`, 防止同名再被误用。"
+    },
+    {
+     "role": "user",
+     "content": "两个 Reset 签名一模一样, 编译器怎么不报错?"
+    },
+    {
+     "role": "assistant",
+     "content": "同名方法各在各自的包里, 调用点写的又是变量方法调用, 包内解析各自成立, 静态检查发现不了语义差别。这条会写进新人文档: 同名方法跨包调用必须带包名限定, 评审时重点看。"
+    },
+    {
+     "role": "user",
+     "content": "修复怎么验证?"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "游标回归与白名单观察",
+   "started_ts": 1739568000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "修复昨晚已经合进去了, 白名单上跑了一晚, 结果怎么样?"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "验证通过: 新增回归用例 `TestRebaseCursor` 构造跨零点事件序列, 断言零点后旧事件只被计入一次, 本地与 CI 全绿; 灰度白名单商户观察一晚, 零点后命中率与特征计数保持一致, 未再出现虚高告警。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["把滑窗游标清零重来", "日切里删掉对 feature 窗口的调用", "feature 包把 Reset 改名为 RebaseCursor"],
+   "why": "同名 Reset 的语义差异、误调后果与修复方式只在这条消息完整给出, 是回答「该调哪个」的直接依据"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestRebaseCursor", "灰度白名单商户观察一晚"],
+   "why": "修复的验证方式与白名单观察结果在这条消息, 与 E1 共同构成完整结论"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d1",
+   "title": "指标计数桶日切断点",
+   "started_ts": 1738704000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营报表说日切之后指标曲线有断点, 小时粒度对不上, 是不是哪次改动把计数弄丢了?"
+    },
+    {
+     "role": "assistant",
+     "content": "那是 internal/metric/counter.go 的 `Window.Reset` 清得太狠, 把小时桶也一起清了; 已改成只清天桶, 小时曲线保留, 回归用例与计数模块同目录提交。与特征滑窗无关。"
+    }
+   ],
+   "why": "与金标共享同名方法 Window.Reset, 但谈论的是 metric 计数桶的清理粒度, 与特征滑窗游标被误清零无关, 容易被当成同名问题的答案"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "判定响应增加规则版本号",
+   "started_ts": 1739222400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "下游想让我们在判定响应里带上命中的规则版本号, 方便他们对账。proto 怎么改才不影响老客户端?"
+    },
+    {
+     "role": "assistant",
+     "content": "在 internal/api/v1/decision.proto 的 DecisionResponse 末尾追加 optional string rule_version, 字段编号往后排; proto3 老客户端会忽略未知字段, 不需要同步发版。"
+    }
+   ],
+   "why": "同一仓库的另一条工作线 (响应字段扩展), 与日切、窗口、命中率虚高均无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (feature 包同名 Window.Reset 实为清零滑窗游标, 旧事件被重新计入导致虚高, 修复为日切删掉该调用并把方法改名 RebaseCursor) 与 E2 (TestRebaseCursor 回归与白名单观察结论)。只返回 d1 会得到 metric 计数桶的结论, 属于同名不同模块的误导。",
+ "annotation_rationale": "查询在问两个同名 Reset 该调哪个, 金标 E1 给出唯一正确答案且修复只在金标出现; d1 与金标使用完全相同的方法名 Window.Reset 但分属 metric 与 feature 两个模块, 是最典型的同名不同模块硬负例; d2 是无关工作。"
+}

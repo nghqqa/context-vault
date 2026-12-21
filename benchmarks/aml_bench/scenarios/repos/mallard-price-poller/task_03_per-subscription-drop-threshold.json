@@ -1,0 +1,130 @@
+{
+ "task_slug": "per-subscription-drop-threshold",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "Several hotel watchers complain about being pinged for every two-dollar wiggle. Can a subscriber opt into a minimum percentage drop before we alert them, defaulting to notify-on-any-drop? What is the smallest change that does this?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Per-subscription minimum drop percentage",
+   "started_ts": 1734470400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Feature ask from support: a few hotel watchers complain about being pinged for every two-dollar wiggle. Give each subscription an optional minimum percentage drop below which we stay quiet; anyone who does not set it keeps today's behavior of an alert on every drop. Support wants it per subscription, not per provider. The complaints cluster on volatile city-pair routes where the rate moves a few dollars several times a day."
+    },
+    {
+     "role": "assistant",
+     "content": "The decision point is the alert gate in the notifier and the subscriptions table; checking both before proposing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -B2 -A6 'def should_notify' poller/notifier.py\ndef should_notify(self, sub, sample, prev):\n    if prev is None or sample.value >= prev.value:\n        return False\n    return True\n\n$ psql -c '\\d subscriptions'\n id | provider | route   | cadence | active | created_at\n 41 | meridian | PAR-LON | 15m     | t      | 2024-08-02\n 42 | skyjet   | LAX-JFK | 30m     | t      | 2024-09-14\n 43 | coralbay | MLE-CDG | 1h      | t      | 2024-11-03"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -c \"select column_name, data_type from information_schema.columns where table_name='subscriptions' order by ordinal_position;\"\n column_name | data_type\n id           | integer\n provider     | text\n route        | text\n cadence      | interval\n active       | boolean\n created_at   | timestamp with time zone"
+    },
+    {
+     "role": "assistant",
+     "content": "Smallest change that does it: add a nullable column min_drop_pct numeric(5,2) default 0 to subscriptions in poller/models.py, expose it as an optional field when a subscription is created or updated, and let poller/notifier.py compute the drop percentage against the previous stored price, delivering only when drop_pct >= min_drop_pct. Zero or unset keeps the current alert-on-every-drop behavior; the scheduler, dedup and the notification log stay untouched, and existing API callers break nothing because the field is optional.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "And exactly at the threshold — ping or silence?"
+    },
+    {
+     "role": "assistant",
+     "content": "Ping: the comparison is drop_pct >= min_drop_pct, so equal fires and only strictly smaller values are silenced. I will pin that boundary in a test so a refactor cannot quietly flip it to strict."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Threshold boundary verified",
+   "started_ts": 1734643200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Go ahead and land it; show me it actually behaves that way, including the at-the-threshold boundary."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -k should_notify -q\n.......\n7 passed in 0.48s\n\n$ psql -c \"select id, min_drop_pct from subscriptions where min_drop_pct is not null;\"\n id | min_drop_pct\n 77 | 5.00\n 81 | 2.50"
+    },
+    {
+     "role": "assistant",
+     "content": "Migration and code are in. The notifier unit tests cover three cases: default 0 alerts on any drop, threshold 5 stays silent on a 4.9% wiggle, and exactly 5% fires. Verified on staging with two synthetic subscriptions — the one at threshold 5 saw nothing for a 4.9% wiggle and fired on the next 6% dip, the default one alerted both times. No regression in the alert-on-every-drop path, production rollout done and the changelog entry added.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Perfect, I will point support at the docs."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["min_drop_pct", "numeric(5,2) default 0"],
+   "why": "被采纳的实现只在这里: subscriptions 表新增可选列 min_drop_pct (numeric(5,2) default 0), notifier 按与上次存储价格的百分比与阈值比较后才投递, 零或未设置保持原行为。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["4.9% wiggle", "exactly 5% fires"],
+   "why": "查询关心默认行为与阈值边界, 这条消息给出三组单测 (默认 0 全提醒、阈值 5 对 4.9% 波动静默、恰好 5% 触发) 与 staging 验证结论。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Lowest-since-subscribing alerts",
+   "started_ts": 1731628800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Did we already ship something that cuts notification noise? I remember an option where a subscriber only hears about a price when it is the cheapest since they started watching — could that be reused for the wiggle complaints instead of building something new?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -A5 'lowest' poller/notifier.py\n    floor = self.points.min_since(sub.id, sub.created_at)\n    if sample.value <= floor.value and sample.value < prev.value:\n        return NOTIFY\n\n$ psql -c \"select count(*) from notification_log where kind='lowest-since';\"\n  412"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes — 'lowest since subscribing' shipped in the autumn: it fires only when the new price is the minimum over the entire watching window, computed from stored points. It is about absolute lows, not about tolerating small percentage moves: a subscriber with it enabled still gets pinged for every new all-time low, even a 0.5% dip, so the wiggle complaints would keep coming. It does not answer the threshold request on its own."
+    }
+   ],
+   "why": "同在告警决策路径、同为'减少打扰'类功能, 容易被当成现成答案; 但它是'全窗口最低价才提醒', 对小幅新低照样提醒, 与按百分比阈值静音是两种机制。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Alert email bounce cleanup",
+   "started_ts": 1733664000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Bounce rate on alert emails crept up to 4% after the address-book import and SES is threatening our sending quota."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -c 'bounce' /var/log/notifier/ses-events.log\n1187\n$ grep -c 'hard' /var/log/notifier/ses-events.log\n312\n$ grep -c 'complaint' /var/log/notifier/ses-events.log\n44"
+    },
+    {
+     "role": "assistant",
+     "content": "The import pulled typos and role accounts; added a verification step at import time, moved hard bounces onto a suppression list, and backfilled the complaint feed. Pure deliverability work — nothing here touches alert decisions."
+    }
+   ],
+   "why": "邮件送达率治理, 与订阅级阈值功能无关。"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1 (subscriptions 新增可选列 min_drop_pct numeric(5,2) default 0, notifier 计算 drop_pct >= min_drop_pct 才投递, 零或未设置保持原有每降必报行为) 与 E2 (单测覆盖默认 0、阈值 5 对 4.9% 波动静默、恰好 5% 触发, 并在 staging 用两个合成订阅验证)。",
+ "annotation_rationale": "简单功能: 证据集中在方案消息与边界验证消息。d1 是同一决策路径上已有的'全窗口最低价'功能, 机制不同容易误命中; d2 是邮件送达率的无关软干扰。关键事实 min_drop_pct / numeric(5,2) default 0 / 4.9% wiggle / exactly 5% fires 未出现在查询与任何干扰里。"
+}

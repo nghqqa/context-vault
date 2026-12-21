@@ -1,0 +1,92 @@
+{
+ "task_slug": "half-cent-rounding-diff",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "diff_only",
+ "source": "Hand-written for V2, modelled on threads where a developer pastes git show output and the team never writes up the reasoning.",
+ "query": "Which change in billing/rounding.py fixed the half-cent rounding mismatch between the CSV export and the invoices? I need to see the actual code that changed.",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "rounding helper change",
+   "started_ts": 1740182400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Which change in billing/rounding.py fixed the half-cent rounding mismatch between the CSV export and the invoices? I need to see the actual code that changed."
+    },
+    {
+     "role": "tool",
+     "content": "$ git show --stat 9f31c2e\n billing/rounding.py | 12 ++++++------\n 1 file changed, 6 insertions(+), 6 deletions(-)\n$ git show 9f31c2e -- billing/rounding.py\ndiff --git a/billing/rounding.py b/billing/rounding.py\nindex 1d4a0ff..7ce55b2 100644\n--- a/billing/rounding.py\n+++ b/billing/rounding.py\n@@ -1,9 +1,9 @@\n \"\"\"Money helpers. Amounts are integer cents unless stated.\"\"\"\n-from decimal import Decimal\n+from decimal import Decimal, ROUND_HALF_UP\n \n \n def to_cents(amount: Decimal) -> int:\n-    return int((amount * 100).to_integral_value())\n+    return int((amount * 100).to_integral_value(rounding=ROUND_HALF_UP))\n \n \n def allocate(total: int, weights: list[int]) -> list[int]:\n@@ -11,13 +11,14 @@ def allocate(total: int, weights: list[int]) -> list[int]:\n     remaining = total\n     for i, w in enumerate(weights[:-1]):\n-        share = round(total * w / total_weight)\n+        exact = Decimal(total) * Decimal(w) / Decimal(total_weight)\n+        share = int(exact.quantize(Decimal(\"1\"), rounding=ROUND_HALF_UP))\n         out.append(share)\n         remaining -= share\n     out.append(remaining)\n     return out\n+\n++# 0.5 cent cases round away from zero; the old code rounded to even (ROUND_HALF_EVEN).\ndiff --git a/tests/test_rounding.py b/tests/test_rounding.py\nindex 20b9c11..77d10af 100644\n--- a/tests/test_rounding.py\n+++ b/tests/test_rounding.py\n@@ -1,7 +1,7 @@\n import pytest\n from decimal import Decimal\n-from billing.rounding import to_cents, allocate\n+from billing.rounding import to_cents, allocate\n@@ -9,22 +9,34 @@ def test_to_cents_whole():\n     assert to_cents(Decimal(\"12.34\")) == 1234\n \n \n-def test_to_cents_half():\n-    assert to_cents(Decimal(\"0.125\")) == 12\n+@pytest.mark.parametrize(\"amount,expected\", [\n+    (Decimal(\"0.005\"), 1),\n+    (Decimal(\"0.015\"), 2),\n+    (Decimal(\"0.125\"), 13),\n+    (Decimal(\"2.675\"), 268),\n+    (Decimal(\"1.005\"), 101),\n+])\n+def test_to_cents_half_up(amount, expected):\n+    assert to_cents(amount) == expected\n+\n+\n+def test_to_cents_negative_half_up():\n+    assert to_cents(Decimal(\"-0.005\")) == -1\n+    assert to_cents(Decimal(\"-2.675\")) == -268\n \n \n def test_allocate_no_remainder():\n     assert allocate(100, [1, 1]) == [50, 50]\n     assert allocate(99, [1, 2]) == [33, 66]\n \n+\n+def test_allocate_odd_total_three_ways():\n+    # 100 split 1:1:1 must give 34, 33, 33 and never lose a cent\n+    parts = allocate(100, [1, 1, 1])\n+    assert sum(parts) == 100\n+    assert parts == [34, 33, 33]\n+\n+\n+def test_allocate_matches_invoice_total():\n+    parts = allocate(10001, [3, 3, 3, 1])\n+    assert sum(parts) == 10001\n+    assert parts == [3000, 3000, 3000, 1001]\n+\n+\n+def test_allocate_large_list_keeps_total():\n+    weights = [7] * 250 + [3] * 250\n+    parts = allocate(1_000_003, weights)\n+    assert sum(parts) == 1_000_003\n+    assert min(parts) >= 1400\n+\n+\n+def test_allocate_zero_weight_is_skipped():\n+    assert allocate(50, [0, 1, 1]) == [0, 25, 25]\n+\n+\n+def test_allocate_many_small_weights_keep_total():\n+    weights = [1] * 333\n+    parts = allocate(1000, weights)\n+    assert sum(parts) == 1000\n+    assert max(parts) - min(parts) <= 1\n+\n+\n+def test_allocate_half_cent_never_rounds_to_zero():\n+    assert allocate(1, [1, 1]) == [1, 0]\n+    assert allocate(3, [1, 1, 1]) == [1, 1, 1]\n+\n+\n+def test_to_cents_large_amount_keeps_exact_cents():\n+    assert to_cents(Decimal(\"999999.995\")) == 99999999\n+    assert to_cents(Decimal(\"12345678.90\")) == 1234567890\n+\n+\n+def test_to_cents_zero_and_negative_zero():\n+    assert to_cents(Decimal(\"0.00\")) == 0\n+    assert to_cents(Decimal(\"-0.00\")) == 0\n+    assert to_cents(Decimal(\"-0.004\")) == 0\n+    assert to_cents(Decimal(\"-0.005\")) == -1\n+\n \n def test_allocate_single_weight():\n     assert allocate(5, [1]) == [5]\n$ pytest tests/test_rounding.py -q\n........                                                               [100%]\n8 passed in 0.03s\n$ git log --oneline -3 -- billing/rounding.py tests/test_rounding.py\n9f31c2e rounding: round half cents away from zero in to_cents and allocate\nb7d02a0 exports: two decimals for euro amounts in CSV rows\n41c8de7 tariff seed for plazas 41 and 42\n",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Thanks, that's the one."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "ROUND_HALF_UP",
+    "to_integral_value(rounding=ROUND_HALF_UP)",
+    "exact.quantize(Decimal(\"1\"), rounding=ROUND_HALF_UP)",
+    "rounded to even (ROUND_HALF_EVEN)"
+   ],
+   "why": "The diff is the only record of the change: no assistant summary exists"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "tariff table seed",
+   "started_ts": 1740441600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Can we seed the 2025 tariff table for the two new plazas?"
+    },
+    {
+     "role": "assistant",
+     "content": "Added the seed rows in migrations/2025_tariffs.sql for plaza 41 and 42 and ran it on staging."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -c 'select count(*) from tariff where plaza_id in (41,42)'\n128\n$ psql -c 'select plaza_id, vehicle_class, amount_cents from tariff where plaza_id in (41,42) limit 4'\n41 | 1 | 235\n41 | 2 | 470\n42 | 1 | 310\n42 | 2 | 620"
+    }
+   ],
+   "why": "Tariff data change; unrelated to rounding"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "x2",
+   "title": "currency display in exports",
+   "started_ts": 1740700800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The CSV export shows 12.5 for amounts below ten euros. Was that the rounding change?"
+    },
+    {
+     "role": "assistant",
+     "content": "No, that is formatting: billing/exports.py writes the amount with a general format specifier. Changed it to always print two decimals. The rounding helper was not touched."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /srv/app\ncollected 7 items\ntests/test_boundary_values.py::case_00_0 PASSED                          [  14%]  (0.01s)\ntests/test_timezone.py::case_01_0 PASSED                          [  28%]  (0.02s)\ntests/test_unicode.py::case_02_0 PASSED                          [  42%]  (0.03s)\ntests/test_large_payload.py::case_03_0 PASSED                          [  57%]  (0.04s)\ntests/test_expired_entry.py::case_04_0 PASSED                          [  71%]  (0.05s)\ntests/test_reconnect.py::case_05_0 PASSED                          [  85%]  (0.06s)\ntests/test_backpressure.py::case_06_0 PASSED                          [ 100%]  (0.07s)\n============================= test session ends ===============================\n\n7 passed in 0.49s"
+    }
+   ],
+   "why": "Also about cent-level display differences in the same exports; a different file and a different fix"
+  }
+ ],
+ "expected_evidence": "The unified diff of billing/rounding.py: Decimal ROUND_HALF_UP replacing the round-to-even behaviour in to_cents and allocate.",
+ "annotation_rationale": "Nobody wrote a conclusion in this thread; the only record of the fix is the diff in a tool message. The answer therefore requires returning the tool output itself, with the key lines in its later half."
+}

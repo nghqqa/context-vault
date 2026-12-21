@@ -1,0 +1,152 @@
+{
+ "task_slug": "stats-rebuild-deadlock",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "昨晚凌晨的统计重建任务在 worker 里大面积失败，堆栈里是 psycopg2.errors.DeadlockDetected: deadlock detected，位置指向 tasks/statistics.py 的 rebuild_survey_stats。值班一开始按 broker 抖动处理，重启后重试还是死在同一处。帮我定位真正的根因，并说清最终采用哪个方案、怎么验证的。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "统计重建死锁根因定位",
+   "started_ts": 1766169600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚凌晨的统计重建任务大面积失败，worker 日志里全是这段堆栈，三百多份问卷的日汇总没跑出来，运营早上一打开报表全是空的，客服电话已经打过来了：\npsycopg2.errors.DeadlockDetected: deadlock detected\nDETAIL:  Process 8123 waits for ShareLock on transaction 99871; blocked by process 8098.\n  File \"/app/tasks/statistics.py\", line 96, in rebuild_survey_stats\n    cursor.execute(UPSERT_STAT_SQL, row)\n值班一开始按 broker 抖动处理，重启 worker 后重试还是死在同一处，失败位置一个字都不差，说明不是环境抖动那么简单。运营日报今天发不出去，得尽快给个说法。帮我定位真正的根因，顺便说说怎么防复发。"
+    },
+    {
+     "role": "assistant",
+     "content": "先读重建任务的写库逻辑，再确认同一时段还有谁在写统计表，把两个写入方的语句和执行顺序都拿出来对着看，别急着下结论，也别放过任何一个写入方。"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '55,116p' tasks/statistics.py\nUPSERT_STAT_SQL = \"\"\"\n    UPDATE surveys_stat SET\n        total = total + %s,\n        finished = finished + %s,\n        updated_at = now()\n    WHERE survey_id = %s\n\"\"\"\n\n@shared_task\ndef rebuild_survey_stats(day):\n    \"\"\"统计重建：把当日答卷按问卷逐条累加进统计表。\n\n    凌晨低峰执行；行顺序跟收集到的答卷一致；\n    一个事务跑完全量，中途失败整体回滚，第二天重跑兜底。\n    \"\"\"\n    rows = collect_daily_answers(day)   # 返回顺序：按答卷创建时间\n    with transaction.atomic():\n        for row in rows:\n            cursor.execute(UPSERT_STAT_SQL, row)\n    log.info(\"统计重建完成 day=%s 问卷数=%s\", day, len(rows))"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"surveys_stat\" responses/ | head -6\nresponses/ingest.py:    # 渠道归因：新答卷落库时顺带累加统计行，顺序跟渠道批次一致\nresponses/ingest.py:    # 这段在回收高峰也会被触发，不只跑在凌晨\nresponses/ingest.py:UPDATE_STAT_CHANNEL_SQL = \"\"\"\n    UPDATE surveys_stat SET channel_wechat = channel_wechat + %s\n    WHERE survey_id = %s\n\"\"\"\nresponses/ingest.py:    cursor.execute(UPDATE_STAT_CHANNEL_SQL, (n, survey_id))"
+    },
+    {
+     "role": "assistant",
+     "content": "两个写入方都在 UPDATE surveys_stat，一个在重建任务里、一个在回收入库里，写的是同一批统计行，这个巧合值得深挖。先按值班的方向排除 broker：查这个任务有没有重试或重复投递的可能，查完给我个准话，别含糊。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"acks_late\\|max_retries\\|autoretry\" tasks/celery_app.py tasks/statistics.py\ntasks/celery_app.py:    task_acks_late = False\ntasks/statistics.py:    max_retries = 0"
+    },
+    {
+     "role": "assistant",
+     "content": "确认没有延迟确认、重试也是零，同一任务不会并发自撞，重复投递的假设排除，别再在 broker 上耗着了。转向查数据库锁：拉 PostgreSQL 的死锁日志，对比两个进程当时执行的语句和先后顺序，死锁日志里会把两边正在等的行都写出来，证据都在里面。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -B1 -A4 \"deadlock detected\" /var/log/postgresql/survey-prod-2025-12-20.log | head -16\n2025-12-20 02:00:34 CST [8123] ERROR:  deadlock detected\n2025-12-20 02:00:34 CST [8123] DETAIL:  Process 8123 waits for ShareLock on transaction 99871; blocked by process 8098.\n2025-12-20 02:00:34 CST [8123] PROCESS 8123: UPDATE surveys_stat SET total = total + 18 WHERE survey_id = 3821\n2025-12-20 02:00:34 CST [8123] PROCESS 8098: UPDATE surveys_stat SET channel_wechat = channel_wechat + 4 WHERE survey_id = 4177\n-- 两个进程交叉持锁：重建按答卷顺序正向推进，归因按渠道批次反向更新，凌晨并发时正好撞上"
+    },
+    {
+     "role": "user",
+     "content": "也就是说两个任务其实各自都没错，单看谁都没毛病，是撞在一起才出的事？那怎么改才能既不互相等死，又不丢统计、不拖到白天跑？凌晨的窗口本来就紧，拖到白天更麻烦。"
+    },
+    {
+     "role": "assistant",
+     "content": "根因排除 broker：死锁来自两个写入方的加锁顺序不一致——rebuild_survey_stats 按答卷创建顺序逐行 UPDATE surveys_stat，ingest 的渠道归因却按渠道批次顺序更新同一批统计行，凌晨并发时两个事务交叉持有对方需要的行锁，谁也不让谁，只好被数据库判死。修法：重建任务里所有 UPDATE 统一 ORDER BY survey_id 升序逐条执行，并把整库单事务拆成每问卷一个小事务，任务挂 autoretry_for 兜底残余冲突；ingest 的归因更新同步改成相同排序，两个写入方从此按同一顺序排队，谁也不会卡住谁。",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "并发复测与生产验证",
+   "started_ts": 1766256000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "改完发一版。怎么证明死锁真的没了？别只跑一次就下结论，值班被这事折腾两晚了，报表团队也在等结论，运营那边同样在催。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python manage.py replay_concurrent_stats --rounds 200\n轮次 1..200 完成：统计重建与渠道归因交叉执行 200 轮\ndeadlock 次数：0；任务失败：0；报表数字与业务库一致\n断言「并发重建与归因不产生死锁」：通过\n# 复测期间 PostgreSQL 日志无新增 deadlock 记录"
+    },
+    {
+     "role": "assistant",
+     "content": "验证：并发复测让两任务交叉执行 200 轮，PostgreSQL 日志零 deadlock、任务零失败；之后三个凌晨的生产 beat 实跑全部成功，报表数字与业务库对得上，方案确认稳定，值班手册补了这条根因的排查入口。",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["加锁顺序不一致", "ORDER BY survey_id", "整库单事务拆成每问卷一个小事务", "autoretry_for"],
+   "why": "查询要求定位堆栈背后真正的根因并给出最终方案：该消息排除 broker 假设后给出死锁机理（两个写入方加锁顺序不一致）与修法（统一排序、拆事务、autoretry_for 兜底），且出现在多次工具取证与用户追问之后"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["PostgreSQL 日志零 deadlock"],
+   "why": "查询问怎么验证：这条消息给出并发复测轮次与生产观察结果，是答案的验证部分"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "调小超时加整单重试的旧处置",
+   "started_ts": 1766016000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚也有零星死锁，先把这条 SQL 的 statement_timeout 调到 3 秒，超时让任务整单重试，先顶着，别动任务代码，白天再细看。"
+    },
+    {
+     "role": "assistant",
+     "content": "已调：statement_timeout = 3s，任务失败整单重跑，观察一晚，白天再细看根因，先别声张。"
+    },
+    {
+     "role": "user",
+     "content": "观察结果失败更多了，重跑又撞锁，整单重试等于放大冲突，这方案已回滚，等根因分析出来再动。"
+    }
+   ],
+   "why": "同一死锁问题的早期处置：只调超时加整单重试，实测放大冲突且已回滚，不含统一加锁顺序的正确修法，时间早于根因定位"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "上周的 broker 断连大面积失败",
+   "started_ts": 1764883200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上周日凌晨统计任务也大面积失败过一次，worker 直接起不来，报 kombu.exceptions.OperationalError: Cannot connect to amqp://guest:**@rabbitmq:5672/，当时也是满屏报错，排查了一整晚才恢复。那次后来是怎么收的，值班手册里翻了一圈没找到记录，问你最快。"
+    },
+    {
+     "role": "assistant",
+     "content": "那次是基础设施问题：RabbitMQ 节点内存打满触发阈值阻断，消费者断连任务堆积；扩容 broker 并调低内存水位后恢复，复盘记录在值班手册第二节。与数据库、SQL 写法无关，别和这次的数据库报错混为一谈。"
+    }
+   ],
+   "why": "同为凌晨统计任务大面积失败，且表象同样指向任务层与 broker，但那次根因是消息队列断连，与数据库死锁无关，是典型的相似症状不同根因"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "快照清理误删草稿",
+   "started_ts": 1765324800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "版本快照清理任务把一份还没发布的草稿问卷也清掉了，运营在群里找负责人急得不行，先帮着看看还能不能找回来。"
+    },
+    {
+     "role": "assistant",
+     "content": "清理任务的保留条件漏了「草稿且引用计数为零则豁免」的判断，误删草稿；已从备份恢复该问卷，并在清理逻辑补上豁免分支，运营那边已经安抚好，负责人也知会过了。"
+    }
+   ],
+   "why": "同仓库的无关工作：快照保留策略误删草稿，与统计重建、数据库死锁毫无交集"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：死锁的根因不是 broker，而是统计重建与渠道归因两个写入方对同一批统计行加锁顺序不一致，修法是所有 UPDATE 统一 ORDER BY survey_id 升序、整库单事务拆成每问卷一个小事务、任务挂 autoretry_for 兜底；以及 E2 的验证（并发复测 200 轮、PostgreSQL 日志零 deadlock、生产三晚无失败）。返回 broker 断连的旧事件或已回滚的超时重试方案都不算答对。",
+ "annotation_rationale": "查询复述了堆栈原文并提到值班先按 broker 处理，词面上最匹配的是用户贴的报错和 d2 的 broker 断连事件；真正的方案（E1）出现在排除了重复投递假设、取证了 PostgreSQL 死锁日志并经用户追问之后的结论消息里，满足 solution_in_later_message。d1 是同一问题被回滚的早期处置；d2 是相似症状不同根因的硬负例；d3 是同仓库无关工作。金标独有事实（加锁顺序、ORDER BY survey_id、autoretry_for）不出现在查询与任何干扰会话里。"
+}

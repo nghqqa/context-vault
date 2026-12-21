@@ -1,0 +1,141 @@
+{
+ "task_slug": "completeness-none-threshold-crash",
+ "scenario": "stack_trace_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "Prod nightly died on the orders pack with:\n\nTypeError: '<' not supported between instances of 'float' and 'NoneType'\n  File \"rivulet/checks/completeness.py\", line 74, in evaluate\n    if fill_ratio < spec.threshold:\n\nThe same pack runs green on staging every night, so it smells data-dependent. Which value ends up being None here, and what is the right fix so a hand-edited rule can't take down a whole run?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Nightly TypeError on the orders pack",
+   "started_ts": 1795478400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Pager from the 02:00 cron:\n\nTypeError: '<' not supported between instances of 'float' and 'NoneType'\n  File \"rivulet/checks/completeness.py\", line 74, in evaluate\n    if fill_ratio < spec.threshold:\n\nIt only happens in prod; staging runs the same pack green every night. An analyst hand-copied the prod pack from the staging one last week, if that helps. Suite is green locally. Where do I even look?"
+    },
+    {
+     "role": "assistant",
+     "content": "The failing line compares fill_ratio with spec.threshold, so either side being None would explain it. Let me check what the schema says about that field and what the check assumes."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '58,84p' rivulet/checks/completeness.py\n    58\t@register(\"completeness\")\n    59\tdef evaluate(spec, value, history=None):\n    60\t    \"\"\"Fail when the filled fraction drops below the configured gate.\"\"\"\n    61\t    column = spec.params[\"column\"]\n    62\t    filled = conn_not_null_count(column)\n    74\t    if fill_ratio < spec.threshold:\n    75\t        yield spec.fail(measured=fill_ratio)"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -B 2 -A 3 \"threshold\" rivulet/rules/schema.py\nclass CheckSpec(TypedDict, total=False):\n    ...\n    threshold: float | None   # optional; absence means the pack sets no explicit gate\n\n$ python - <<'PY'\nfrom rivulet.rules.schema import CheckSpec\nspec = CheckSpec(type=\"completeness\", params={\"column\": \"email\"})\nprint(repr(spec.get(\"threshold\")))\nPY\nNone"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: the hand-copied prod pack omits threshold, the schema declares it optional, so spec.threshold is None and line 74 evaluates float < None. Staging only passes because its pack sets the field. Fix in rivulet/checks/completeness.py: threshold defaults to 0.0 when the field is absent - the check still measures and reports the fill ratio but can never fail, and the missing gate is logged once per pack at run start so analysts see it in CI output instead of a 2 a.m. crash. A regression test follows so a hand-copied pack can never kill a nightly again.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Report-only default works for me. Ship it with that test."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Regression test for the missing threshold",
+   "started_ts": 1796083200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Add the test and I will close the incident."
+    },
+    {
+     "role": "assistant",
+     "content": "Added test_completeness_threshold_default to tests/test_runner.py: builds the orders-style pack with the threshold field stripped, then asserts the run finishes, emits an informational finding with the measured ratio, and logs the missing-gate warning exactly once.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/test_runner.py -k threshold -q\n..                                                                      [100%]\n2 passed in 0.94s"
+    },
+    {
+     "role": "assistant",
+     "content": "Green. Also replayed last night's prod pack against the patched build: the run completes with exit code 0, the finding shows the measured ratio, and the CI log carries the missing-gate line. Incident can close.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["spec.threshold is None", "threshold defaults to 0.0"],
+   "why": "The root cause (the hand-copied prod pack omits the optional field, so the comparison is float < None) and the adopted fix (report-only default of 0.0 plus a one-time missing-gate log) are stated only in this message, after the traceback and the code/schema reads."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["test_completeness_threshold_default"],
+   "why": "Names the regression test that locks the fix in, in a separate session; the query asks what the right fix is and this shows how it is guarded."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Scattered None guards hotfix",
+   "started_ts": 1788220800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While we audit optional fields: can we wrap every comparison in the checks with `if spec.threshold:` so an absent field never crashes anything?"
+    },
+    {
+     "role": "assistant",
+     "content": "We tried exactly that as a hotfix on the 2.9 branch - six guards sprinkled across check functions. Reverted within a week: checks silently skipped instead of measuring, dashboards showed stale numbers with no finding at all. The rule we landed on: defaults are decided inside each check, not by scattered guards."
+    }
+   ],
+   "why": "Mentions the same attribute and the same crash family, but this band-aid was reverted and never defined what an absent gate means; it is not the fix."
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "None metric on an empty partition",
+   "started_ts": 1793666400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Different pack, same exception family - this one from the metrics layer when a partition loaded empty overnight:\nTypeError: unsupported operand type(s) for <: 'float' and 'NoneType'\n  at rivulet/engine/metrics.py in measure()"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '40,58p' rivulet/engine/metrics.py\n    44\t    rows = conn.execute(agg_sql).fetchall()\n    45\t    # AVG over zero rows comes back as NULL for empty partitions\n    46\t    return rows[0][1]\n\n$ duckdb -c \"SELECT AVG(cnt) FROM (SELECT 1 AS cnt WHERE false)\"\nNULL"
+    },
+    {
+     "role": "assistant",
+     "content": "Not a config problem: with zero rows the AVG itself returns NULL, so the metric value handed to checks is None. Fix is COALESCE(AVG(cnt), 0) in the generated SQL plus an explicit empty-partition finding. Unrelated to the completeness gate."
+    }
+   ],
+   "why": "Identical exception text pattern and again a None reaching a comparison, but the root cause lives in SQL aggregation over empty partitions, not in an optional rule field; adopting this answer would patch the wrong site."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Fixture bloat slows the suite",
+   "started_ts": 1797292800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "tests/test_runner.py takes 40 seconds because the synthetic orders fixture carries 2M rows. Cut it to 50k and hoist it to module scope so it builds once."
+    },
+    {
+     "role": "assistant",
+     "content": "Trimmed and hoisted; suite down to 6 seconds. Assertions use ratios, so row-count changes do not move outcomes."
+    }
+   ],
+   "why": "Test hygiene in the same repo, unrelated to the crash or the rule schema."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: the prod pack omits the optional threshold field, so spec.threshold is None and the comparison crashes; the fix makes the check measure-and-report only (threshold defaults to 0.0) with a missing-gate log, and E2 names the guard test test_completeness_threshold_default. Returning the reverted scattered-guards hotfix or the empty-partition AVG-NULL story does not answer the query.",
+ "annotation_rationale": "The query reproduces the traceback, so the earliest messages and the stale guards session match it lexically, while the actual diagnosis (E1) comes only after reading the check and the schema and the verification (E2) lands in a later session. The empty-partition session shares the exception text but has a different root cause and module, and the fixture-trim session is unrelated work. The key facts (spec.threshold is None, threshold defaults to 0.0, test_completeness_threshold_default) appear nowhere in the query or the distractors, so they separate gold from noise."
+}

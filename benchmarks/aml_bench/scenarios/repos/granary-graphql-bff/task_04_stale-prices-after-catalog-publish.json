@@ -1,0 +1,140 @@
+{
+ "task_slug": "stale-prices-after-catalog-publish",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["solution_in_later_message", "multiple_candidates_one_verified"],
+ "query": "Since Tuesday's catalog platform release, the app keeps serving yesterday's prices after a publish — support reports up to 40 minutes of staleness. The catalog team insists their purge webhook fires, and every Redis entry we write carries a 60-second TTL, so plain Redis can't hold prices that long. Between src/cache/keys.ts, src/cache/redisCache.ts and the resolvers there must be a layer we forgot to invalidate. Where are stale prices actually being served from, and what invalidation design fixes this for good?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Prices stay old for 40 minutes after a publish",
+   "started_ts": 1738291200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Publish a price change in the catalog admin, and GraphQL keeps returning the old price for up to ~40 minutes; support escalated it this morning. The purge webhook shows 200 in the catalog team's dashboard, and every Redis entry we write has PX 60000, so Redis itself expires inside a minute. Something else in our read path is holding old values and I don't know which layer."
+    },
+    {
+     "role": "assistant",
+     "content": "A 60-second Redis TTL rules Redis out as the long-lived holder. I'll trace the product-view read path end to end — resolver, redisCache, keys — plus the purge webhook handler, and reproduce the staleness locally."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"LruMap\\|softTtl\\|purge\" src/cache/redisCache.ts | head -12\n12: const lru = new LruMap({ maxEntries: 5000, ttlMs: 2_700_000 });  // raised to 45min for the flash sale, never rolled back\n19: export async function readThrough(key: string, loader: Loader) {\n20:   const hit = lru.get(key); if (hit) return hit;                  // (A) process-local, checked first\n21:   const redisHit = await redis.get(key);\n22:   if (redisHit) { lru.set(key, redisHit); return redisHit; }\n...\n47: export async function purgeKeys(keys: string[]) {\n48:   await redis.del(...keys);                                        // (B) redis only — nothing clears the LruMap\n\n$ grep -rn \"purgeProduct\\|productKey\" src --include='*.ts' | grep -v test\nsrc/cache/keys.ts:21: export function productKey(sku: string) { return `cat:v3:p:${sku}`; }\nsrc/cache/keys.ts:33: export function purgeProduct(sku: string) { return purgeKeys([`catalog:product:${sku}`]); }\nsrc/resolvers/catalog.ts:140:   await purgeProduct(args.sku);   // purge webhook handler"
+    },
+    {
+     "role": "tool",
+     "content": "$ npm run replay -- --sku=88431 --watch\nt+0s    price=49.90 (cold read, served from upstream)\nt+5s    catalog publish: price -> 54.90 (purge webhook acknowledged, 200)\nt+10s   same pod query -> 49.90     # redis entry for this key never existed; served from process-local map\nt+70s   same pod query -> 49.90     # well past the 60s Redis TTL, still old\nt+1500s same pod query -> 54.90     # only fresh after the 45-minute local window elapsed"
+    },
+    {
+     "role": "assistant",
+     "content": "Two independent holes, and they compound. (1) The purge handler deletes Redis keys spelled `catalog:product:{sku}` while the write path caches under keys.ts's `cat:v3:p:{sku}` — the purge has been a silent no-op since the v3 key rename, so even the 60-second entries are never cleared early. (2) Even a corrected purge wouldn't be enough: redisCache checks a process-local LRU before Redis, and that map's TTL was raised to 45 minutes for the flash sale and never rolled back — exactly your 40-minute window. Fix: put a generation number into every cache key (keys.ts bumps a `catalog:gen` counter on each publish) so pre-publish entries become unreachable the moment the generation changes; subscribe every pod to a `catalog-invalidate` pub/sub channel that clears the per-process LRU on each purge message; and make purgeProduct derive its keys from productKey so both sides share one builder and can't drift again.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So the catalog team's webhook was 'working' the whole time and we were deleting keys that never existed. Does the generation counter need a coordinated deploy with the catalog side?"
+    },
+    {
+     "role": "assistant",
+     "content": "No — the counter lives in Redis and is bumped by our own webhook handler, so the catalog side keeps firing the same event. Old-generation entries just expire naturally instead of being served."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Multi-pod invalidation proof",
+   "started_ts": 1738636800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops wants evidence on a multi-pod setup before rollout — single-pod staging hid this whole class of bug last time."
+    },
+    {
+     "role": "assistant",
+     "content": "Added a two-pod case to tests/cache.refresh.test.ts: two Vitest workers in separate processes share one Redis instance; worker A reads a product, the harness publishes a price change, and both workers must serve the new price on their very next request with no restart and no FLUSHDB. It fails on the old code (worker B keeps serving the stale generation) and passes with the generation bump plus the pub/sub LRU clear. Verified across three consecutive publishes, and the nightly storefront replay shows zero stale reads over two hours.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "That closes the escalation — note it in the changeset for the catalog team too."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["silent no-op since the v3 key rename", "generation number into every cache key", "catalog-invalidate pub/sub channel", "clears the per-process LRU"],
+   "why": "两个复合根因（purge 键前缀与写路径不一致、从未回滚的 45 分钟进程内 LRU）与完整修复设计（generation 计数进 key、pub/sub 清进程内缓存、统一 key builder）只在这条消息里，且出现在代码追踪与复现之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["two-pod case", "zero stale reads"],
+   "why": "查询要求'彻底修复'的失效设计，这条消息给出多 pod 验证方法与结果（两次进程、无 FLUSHDB、两小时零旧读），与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "Incident mitigation: shorten the Redis TTL",
+   "started_ts": 1738464000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While we wait on a real diagnosis, can we just drop the price-entry TTL from 60s to 5s? Staleness should cap at five seconds then."
+    },
+    {
+     "role": "assistant",
+     "content": "Tried it in staging: prices still went stale for about 40 minutes because the serving layer keeps its own copy beyond Redis — shortening the Redis TTL changed nothing user-visible and tripled upstream load. Reverted it; the TTL is back at 60s. The real fix has to reach whatever holds values outside Redis."
+    }
+   ],
+   "why": "事故期间尝试过并已回退的缓解方案：缩短 Redis TTL 碰不到真正的持有层，与金标的 generation/pub-sub 设计完全不同，但词汇（TTL、Redis、过期）高度重叠。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "Q3 design note: prices cached in Redis only",
+   "started_ts": 1735862400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Design review note from Q3: for price-bearing payloads we deliberately keep a single cache layer (Redis, 60s TTL) because process-local caching turns invalidation into a distributed-systems problem. The admin publish purges Redis directly and that's the only invalidation path."
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed and recorded: no process-local caching for price-bearing payloads; the purge webhook remains the single invalidation path. Any exception needs a new ADR, and the day such an ADR lands this note is superseded and the purge path must be re-audited."
+    }
+   ],
+   "why": "闪购改造之前写下的旧设计，与查询的 purge、TTL、价格缓存词汇高度重合，看起来像'官方答案'，但它描述的约束早已被代码违反，且不含任何真实修复事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "SEO metadata fields on the product view",
+   "started_ts": 1738723200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Marketing wants the GraphQL product view to expose seoTitle and seoDescription so the storefront can render meta tags without firing a second request to the marketing service."
+    },
+    {
+     "role": "assistant",
+     "content": "Add the two nullable passthrough fields on the product type, sourced from the catalog upstream's existing metadata object; nullable so legacy SKUs without metadata don't error the whole view. Sitemap generation stays a storefront concern and is explicitly out of scope for the BFF."
+    },
+    {
+     "role": "user",
+     "content": "Fine, and document that last part so nobody asks again next quarter."
+    }
+   ],
+   "why": "营销侧的 SEO 元数据透传字段，与缓存失效、purge 或价格服务毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：根因一是 purge 处理器删除 `catalog:product:{sku}` 而写路径缓存 `cat:v3:p:{sku}`，purge 自 v3 键改名起就是 silent no-op；根因二是 redisCache 在 Redis 之前检查一个 45 分钟 TTL 的进程内 LRU（闪购时调大未回滚），这正是 40 分钟陈旧窗口。修复是往每个 cache key 里编入 generation number（发布时 bump `catalog:gen`）、每 pod 订阅 catalog-invalidate pub/sub channel 并在消息到达时 clears the per-process LRU、purge 与写路径共用 keys.ts 的同一 builder。以及 E2：two-pod case 多进程验证、无 FLUSHDB 下下一次请求即返回新价、两小时 zero stale reads。返回 d1 的缩短 TTL 尝试或 d2 的 Q3 旧设计都不算答对。",
+ "annotation_rationale": "查询复述了 40 分钟陈旧、purge webhook 正常、Redis 60 秒 TTL 三个线索并点名 keys.ts 与 redisCache.ts；词面最强的是开头的现象描述、d1 的 TTL 缓解尝试和 d2 的 Q3 设计笔记。真正的复合根因与修复（E1）出现在代码追踪与复现之后（solution_in_later_message），且 E2 含验证表述、与 d1 共享 TTL/Redis 词汇，构成已验证方案 vs 失败候选的对照（multiple_candidates_one_verified）。d1 是已回退的失败缓解，d2 是被闪购改造推翻的旧设计，d3 是无关工作。关键事实均未出现在查询与任何干扰中，可唯一区分金标。"
+}

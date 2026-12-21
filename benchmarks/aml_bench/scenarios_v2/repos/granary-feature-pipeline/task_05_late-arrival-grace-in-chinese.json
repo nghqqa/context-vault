@@ -1,0 +1,120 @@
+{
+ "task_slug": "late-arrival-grace-in-chinese",
+ "scenario": "dependency_upgrade",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "cross_language_query",
+ "source": "Hand-written for V2: the mirror case of a Chinese team member asking about an English-only history.",
+ "query": "升级到新版的调度器以后，补数据的任务每天都会漏掉最后一小时的事件，最后是怎么处理的？",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "missed last hour after the scheduler upgrade",
+   "started_ts": 1740528000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since the scheduler upgrade the backfill drops the last hour of events every day. It looks like the job starts before the warehouse finishes writing that hour."
+    },
+    {
+     "role": "tool",
+     "content": "$ airflow dags show-runs feature_backfill --limit 5\nrun 2025-02-25T01:00:00  start 01:00:04  events_to 00:00:00  missing_hours 1\nrun 2025-02-26T01:00:00  start 01:00:03  events_to 00:00:00  missing_hours 1\nrun 2025-02-27T01:00:00  start 01:00:11  events_to 00:00:00  missing_hours 1"
+    },
+    {
+     "role": "assistant",
+     "content": "The new scheduler fires on the hour sharp, while the old one started with a random delay of up to twenty minutes. The warehouse table for the last hour is not complete at 01:00:00, so the job reads a partition that is still being written.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "assistant",
+     "content": "Fix: the backfill now waits until io/snapshot.py reports a committed snapshot for the previous full hour, with a grace period of up to ninety minutes; if no snapshot appears it fails loudly instead of writing a partial output.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 58 items\ntests/test_boundary_values.py::case_00_0 PASSED                          [   1%]  (0.01s)\ntests/test_timezone.py::case_01_0 PASSED                          [   3%]  (0.02s)\ntests/test_unicode.py::case_02_0 PASSED                          [   5%]  (0.03s)\ntests/test_large_payload.py::case_03_0 PASSED                          [   6%]  (0.04s)\ntests/test_expired_entry.py::case_04_0 PASSED                          [   8%]  (0.05s)\ntests/test_reconnect.py::case_05_0 PASSED                          [  10%]  (0.06s)\ntests/test_backpressure.py::case_06_0 PASSED                          [  12%]  (0.07s)\ntests/test_roundtrip.py::case_07_0 PASSED                          [  13%]  (0.01s)\ntests/test_no_duplicate.py::case_08_0 PASSED                          [  15%]  (0.02s)\ntests/test_escaped_paths.py::case_09_0 PASSED                          [  17%]  (0.03s)\ntests/test_empty_input.py::case_10_0 PASSED                          [  18%]  (0.04s)\ntests/test_retry_once.py::case_11_0 PASSED                          [  20%]  (0.05s)\ntests/test_lock_release.py::case_12_0 PASSED                          [  22%]  (0.06s)\ntests/test_idempotency.py::case_13_0 PASSED                          [  24%]  (0.07s)\ntests/test_encoding.py::case_14_0 PASSED                          [  25%]  (0.01s)\ntests/test_boundary_values.py::case_15_0 PASSED                          [  27%]  (0.02s)\ntests/test_timezone.py::case_16_0 PASSED                          [  29%]  (0.03s)\ntests/test_unicode.py::case_17_0 PASSED                          [  31%]  (0.04s)\ntests/test_large_payload.py::case_18_0 PASSED                          [  32%]  (0.05s)\ntests/test_expired_entry.py::case_19_0 PASSED                          [  34%]  (0.06s)\ntests/test_reconnect.py::case_20_0 PASSED                          [  36%]  (0.07s)\ntests/test_backpressure.py::case_21_0 PASSED                          [  37%]  (0.01s)\ntests/test_roundtrip.py::case_22_0 PASSED                          [  39%]  (0.02s)\ntests/test_no_duplicate.py::case_23_0 PASSED                          [  41%]  (0.03s)\ntests/test_escaped_paths.py::case_24_0 PASSED                          [  43%]  (0.04s)\ntests/test_empty_input.py::case_25_0 PASSED                          [  44%]  (0.05s)\ntests/test_retry_once.py::case_26_0 PASSED                          [  46%]  (0.06s)\ntests/test_lock_release.py::case_27_0 PASSED                          [  48%]  (0.07s)\ntests/test_idempotency.py::case_28_0 PASSED                          [  50%]  (0.01s)\ntests/test_encoding.py::case_29_0 PASSED                          [  51%]  (0.02s)\ntests/test_boundary_values.py::case_30_0 PASSED                          [  53%]  (0.03s)\ntests/test_timezone.py::case_31_0 PASSED                          [  55%]  (0.04s)\ntests/test_unicode.py::case_32_0 PASSED                          [  56%]  (0.05s)\ntests/test_large_payload.py::case_33_0 PASSED                          [  58%]  (0.06s)\ntests/test_expired_entry.py::case_34_0 PASSED                          [  60%]  (0.07s)\ntests/test_reconnect.py::case_35_0 PASSED                          [  62%]  (0.01s)\ntests/test_backpressure.py::case_36_0 PASSED                          [  63%]  (0.02s)\ntests/test_roundtrip.py::case_37_0 PASSED                          [  65%]  (0.03s)\ntests/test_no_duplicate.py::case_38_0 PASSED                          [  67%]  (0.04s)\ntests/test_escaped_paths.py::case_39_0 PASSED                          [  68%]  (0.05s)\ntests/test_empty_input.py::case_40_0 PASSED                          [  70%]  (0.06s)\ntests/test_retry_once.py::case_41_0 PASSED                          [  72%]  (0.07s)\ntests/test_lock_release.py::case_42_0 PASSED                          [  74%]  (0.01s)\ntests/test_idempotency.py::case_43_0 PASSED                          [  75%]  (0.02s)\ntests/test_encoding.py::case_44_0 PASSED                          [  77%]  (0.03s)\ntests/test_boundary_values.py::case_45_0 PASSED                          [  79%]  (0.04s)\ntests/test_timezone.py::case_46_0 PASSED                          [  81%]  (0.05s)\ntests/test_unicode.py::case_47_0 PASSED                          [  82%]  (0.06s)\ntests/test_large_payload.py::case_48_0 PASSED                          [  84%]  (0.07s)\ntests/test_expired_entry.py::case_49_0 PASSED                          [  86%]  (0.01s)\ntests/test_reconnect.py::case_50_0 PASSED                          [  87%]  (0.02s)\ntests/test_backpressure.py::case_51_0 PASSED                          [  89%]  (0.03s)\ntests/test_roundtrip.py::case_52_0 PASSED                          [  91%]  (0.04s)\ntests/test_no_duplicate.py::case_53_0 PASSED                          [  93%]  (0.05s)\ntests/test_escaped_paths.py::case_54_0 PASSED                          [  94%]  (0.06s)\ntests/test_empty_input.py::case_55_0 PASSED                          [  96%]  (0.07s)\ntests/test_retry_once.py::case_56_0 PASSED                          [  98%]  (0.01s)\ntests/test_lock_release.py::case_57_0 PASSED                          [ 100%]  (0.02s)\n============================= test session ends ===============================\n\n58 passed in 1.15s"
+    },
+    {
+     "role": "assistant",
+     "content": "Five days of runs since the change: no missing hours, and the job still finishes before the model training window opens.",
+     "evidence_id": "E3"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "the warehouse table for the last hour is not complete at 01:00:00",
+    "still being written"
+   ],
+   "why": "Why events were missed"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "waits until io/snapshot.py reports a committed snapshot",
+    "grace period of up to ninety minutes",
+    "fails loudly instead of writing a partial output"
+   ],
+   "why": "What was done about it"
+  },
+  {
+   "evidence_id": "E3",
+   "key_facts": [
+    "Five days of runs since the change: no missing hours"
+   ],
+   "why": "Confirmation"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x1",
+   "title": "notebook template header",
+   "started_ts": 1740787200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The notebook templates have an outdated header."
+    },
+    {
+     "role": "assistant",
+     "content": "Updated the header text in the three templates."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 5 items\ntests/test_timezone.py::case_00_0 PASSED                          [  20%]  (0.01s)\ntests/test_unicode.py::case_01_0 PASSED                          [  40%]  (0.02s)\ntests/test_large_payload.py::case_02_0 PASSED                          [  60%]  (0.03s)\ntests/test_expired_entry.py::case_03_0 PASSED                          [  80%]  (0.04s)\ntests/test_reconnect.py::case_04_0 PASSED                          [ 100%]  (0.05s)\n============================= test session ends ===============================\n\n5 passed in 0.47s"
+    }
+   ],
+   "why": "Unrelated documentation change, included as background history"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "x2",
+   "title": "events missed by a filter",
+   "started_ts": 1741046400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The backfill misses events every day. Is that the start-time problem again?"
+    },
+    {
+     "role": "assistant",
+     "content": "No. A filter in transforms/window.py drops events with an empty device id, and since the SDK change that is about four percent of them. Nothing to do with the schedule."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/granary\ncollected 9 items\ntests/test_unicode.py::case_00_0 PASSED                          [  11%]  (0.01s)\ntests/test_large_payload.py::case_01_0 PASSED                          [  22%]  (0.02s)\ntests/test_expired_entry.py::case_02_0 PASSED                          [  33%]  (0.03s)\ntests/test_reconnect.py::case_03_0 PASSED                          [  44%]  (0.04s)\ntests/test_backpressure.py::case_04_0 PASSED                          [  55%]  (0.05s)\ntests/test_roundtrip.py::case_05_0 PASSED                          [  66%]  (0.06s)\ntests/test_no_duplicate.py::case_06_0 PASSED                          [  77%]  (0.07s)\ntests/test_escaped_paths.py::case_07_0 PASSED                          [  88%]  (0.01s)\ntests/test_empty_input.py::case_08_0 PASSED                          [ 100%]  (0.02s)\n============================= test session ends ===============================\n\n9 passed in 0.52s"
+    }
+   ],
+   "why": "Also about the backfill missing events every day, but caused by a filter rather than the start time"
+  }
+ ],
+ "expected_evidence": "The cause (the job starts at 01:00 sharp and reads a partition still being written) and the fix (wait for the committed snapshot of the previous hour with a ninety minute grace period, otherwise fail loudly).",
+ "annotation_rationale": "The query is in Chinese and the whole history is in English. There is no shared vocabulary at all apart from whatever identifiers the query happens to contain; here it contains none."
+}

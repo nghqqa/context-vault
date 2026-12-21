@@ -1,0 +1,132 @@
+{
+ "task_slug": "visit-list-deep-pagination-timeout",
+ "scenario": "similar_error_different_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "病区的医生说患者列表往回翻到几十页之后就开始转圈，最后报 Execution Timeout Expired，第一页一直都很快。日志里超时全压在就诊列表这个查询上。这个超时是不是又要加索引了？帮我先定位慢在哪。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "患者列表深翻页超时的根因",
+   "started_ts": 1738022400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "病区反馈：患者列表翻页翻深了必超时，翻两三页没事，翻到几十页就开始转圈然后报错，运维把日志贴过来了，急等结论。"
+    },
+    {
+     "role": "tool",
+     "content": "app 日志片段: SqlException: Execution Timeout Expired. The timeout period elapsed prior to completion of the operation.\nCommandTimeout=30\nSQL: SELECT ... FROM Visits ORDER BY CreatedAt DESC OFFSET 120000 ROWS FETCH NEXT 20 ROWS ONLY"
+    },
+    {
+     "role": "assistant",
+     "content": "先排除索引方向：上次报表事故后 IX_Visits_PatientId_CreatedAt 已经建好，第一页毫秒级返回也说明执行计划没退化，慢在分页方式本身。"
+    },
+    {
+     "role": "tool",
+     "content": "SET STATISTICS IO ON 同句执行: Table 'Visits'. scan count 1, logical reads 486210\n全表行数: 1032000"
+    },
+    {
+     "role": "assistant",
+     "content": "根因确认：VisitListQuery.cs 用 Skip(120000).Take(20) 这种 OFFSET 深翻页，SQL Server 必须扫描并丢弃前 12 万行才能取出 20 行，页码越深逻辑读越大，翻到几十页就撞上 30 秒命令超时，与索引无关。修复：改为 keyset 分页，条件是 WHERE CreatedAt < @lastSeen ORDER BY CreatedAt DESC，只取 20 条，前端把上一页最后一条的 CreatedAt 当游标回传；用 100 万行数据实测，第 5000 页的 p95 从 9 秒降到 80ms，复测通过。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "门诊端同一个列表要不要一起改？"
+    },
+    {
+     "role": "assistant",
+     "content": "两端口径统一走同一个查询构造器，改一处即可，明天灰度。"
+    },
+    {
+     "role": "user",
+     "content": "那为什么第一页从来不慢？"
+    },
+    {
+     "role": "assistant",
+     "content": "第一页偏移只有几十行，扫描代价可以忽略；深翻页的代价随页码线性增长，页码越深越吃亏，这是 OFFSET 分页的老毛病，跟数据量大小关系反而是其次。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "keyset 分页灰度结果",
+   "started_ts": 1738108800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "灰度结果怎么样？"
+    },
+    {
+     "role": "assistant",
+     "content": "两个病区先切 keyset 分页后超时告警清零，深翻页 p95 稳定在百毫秒内；门诊端明天跟上，值班的告警面板已连续 24 小时无超时记录。发布说明里把 OFFSET 深翻页的坑单独立了一条注意事项。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["Skip(120000).Take(20) 这种 OFFSET 深翻页", "WHERE CreatedAt < @lastSeen ORDER BY CreatedAt DESC", "p95 从 9 秒降到 80ms"],
+   "why": "本次超时的根因（OFFSET 深翻页扫描放大）、修复方案（keyset 分页与游标条件）与验证数据都在这条消息里；报错文本与 d1 完全相同，只有这条能区分真正的根因。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "更早日结报表的同类超时：缺索引",
+   "started_ts": 1727740800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上月日结报表也是 Execution Timeout Expired，当时怎么解决的？是不是同一件事？"
+    },
+    {
+     "role": "assistant",
+     "content": "那次不是分页问题：日结报表按 PatientId 过滤加 CreatedAt 排序，缺复合索引导致全表扫描，一天跑一次但扫一遍就是几十秒，补建 IX_Visits_PatientId_CreatedAt 后降到亚秒。报错文本一模一样，根因不同，别拿那次结论套用，这次先看扫描方式再下结论。"
+    },
+    {
+     "role": "user",
+     "content": "好，这次单独查。"
+    }
+   ],
+   "why": "报错原文一字不差、同为 Visits 查询超时，是最强的错误答案来源；但那次根因是缺索引且早已修复，本次索引齐全，照搬会得出错误方向。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "EF Core 补丁版本回滚",
+   "started_ts": 1738627200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上周 EF Core 8 小版本升级把迁移快照 diff 搞出一堆噪声，评审没法看。"
+    },
+    {
+     "role": "assistant",
+     "content": "已回滚该补丁并锁定团队验证过的版本；升级挪到季度窗口单独做，迁移快照 diff 单独走评审。"
+    },
+    {
+     "role": "user",
+     "content": "评审那边还问要不要干脆锁死版本范围。"
+    },
+    {
+     "role": "assistant",
+     "content": "可升级区间已经写进包版本管理文件，季度窗口再做一次集中评审，平时只允许补丁级小步走。"
+    },
+    {
+     "role": "user",
+     "content": "记到发布注意事项里。"
+    }
+   ],
+   "why": "同仓库的依赖版本回滚事务，与列表翻页超时、分页实现均无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：本次超时的根因是 OFFSET 深翻页（Skip(120000).Take(20) 扫描并丢弃 12 万行），修复为 keyset 分页（WHERE CreatedAt < @lastSeen ORDER BY CreatedAt DESC）并用 100 万行实测 p95 从 9 秒降到 80ms。只返回 d1 会得到加索引的错误结论，那是另一次已修复的缺索引事故。",
+ "annotation_rationale": "查询引用了报错原文 Execution Timeout Expired，d1 与金标的报错文本完全一致但根因不同（缺索引 vs 深分页），是相似报错不同根因场景的核心干扰；金标必须同时给出本次根因、keyset 修复与实测验证。d2 为无关工作。"
+}

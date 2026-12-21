@@ -1,0 +1,19 @@
+{
+  "repo_id": "onyx-matchmaker",
+  "language": "en",
+  "domain": "Online game matchmaking service that pools waiting players, scores candidates, allocates game rooms and pushes match notifications",
+  "stack": ["Go 1.22", "Redis", "NATS", "gRPC"],
+  "layout": {
+    "internal/queue/pool.go": "matchmaking pool: enqueue, scan and requeue of waiting players kept in Redis sorted sets",
+    "internal/rating/adjust.go": "per-player skill rating adjustments before matching (party handling, uncertainty decay)",
+    "internal/score/mmr.go": "candidate scoring: MMR distance, wait-time inflation and tier gating",
+    "internal/rooms/allocator.go": "picks a game room for a formed match and reserves seats for the parties involved",
+    "internal/notify/notifier.go": "publishes match-found events to NATS subjects consumed by game clients",
+    "internal/replay/recorder.go": "persists per-match event streams for the replay service",
+    "internal/api/server.go": "gRPC surface: FindMatch, AcceptMatch, DeclineMatch and health endpoints",
+    "deploy/redis.lua": "atomic Lua scripts for pool enqueue and dequeue used by the queue package",
+    "tests/queue_test.go": "integration tests for pool behaviour, including the double-serve regression",
+    "tests/rating_test.go": "regression tests for rating adjustments and the party bonus"
+  },
+  "conventions": "Go 1.22 with gRPC contracts in api/proto, formatted with gofumpt. All Redis mutations go through the Lua scripts in deploy/redis.lua; direct writes from service code fail review. Config comes from the central settings service with subsystem-namespaced keys (rating.*, rooms.*). Match flow is enqueue -> score -> allocate -> notify and each stage publishes a NATS event under matchflow.<stage>. Every bug fix ships with a regression test and a changelog line; releases are weekly and canary on the EU fleet first."
+}

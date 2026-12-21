@@ -1,0 +1,19 @@
+{
+ "repo_id": "xuanwu-archive-backup",
+ "language": "zh",
+ "domain": "数据库归档与备份工具：定时全量与增量备份、备份集校验、恢复演练与归档清理",
+ "stack": ["Python 3.11", "MySQL 8", "minio", "APScheduler"],
+ "layout": {
+  "xwbk/scheduler.py": "APScheduler 作业编排：全量、增量、校验、清理四类定时任务的注册与错峰",
+  "xwbk/full_backup.py": "全量备份：mysqldump 封装、single-transaction、压缩分卷与上传",
+  "xwbk/incr_backup.py": "增量备份：拉取 binlog、增量位点续传与增量集打包",
+  "xwbk/verify.py": "备份集校验：逐分片 SHA256 比对与校验报告生成",
+  "xwbk/restore.py": "恢复与演练：全量还原、增量回放顺序、演练结果断言",
+  "xwbk/retention.py": "归档清理：保留策略计算、过期对象清理与清理日志",
+  "xwbk/storage_minio.py": "MinIO 客户端封装：分片上传、限速下载、对象打标",
+  "xwbk/manifest.py": "备份清单读写：清单 JSON 的生成、解析与查询",
+  "xwbk/state/binlog_state.json": "增量备份的 binlog 位点状态文件",
+  "tests/test_verify.py": "verify 模块的单元测试与回归用例"
+ },
+ "conventions": "备份链路的改动必须先在演练环境跑完备份-校验-恢复闭环再合入主干；所有作业的 cron 与连接预算集中在 config.py 统一管理，禁止在代码里写死时间；清理类操作一律先打标记、次日凌晨由独立作业统一执行，不允许即时删除；故障复盘结论写进值班手册，发布说明由当次负责人手写，中文为主，标识符、命令与报错原文保留英文。"
+}

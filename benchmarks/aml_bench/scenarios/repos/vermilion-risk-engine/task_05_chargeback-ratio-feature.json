@@ -1,0 +1,128 @@
+{
+ "task_slug": "chargeback-ratio-feature",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": ["vocabulary_mismatch"],
+ "query": "风控运营提了个新要求: 判定一家店铺时, 要看它最近 7 天被买家发起拒付的订单占比, 占比过高就直接拒绝。这个数现在系统里没有吧? 要新接的话应该从哪儿接入, 写规则条件的时候又怎么引用这个占比?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "拒付比率特征接入方案",
+   "started_ts": 1751328000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营想按拒付率拦高风险店铺: 最近 7 天被买家拒付的订单占比超过阈值就直接拒绝。现在库里没有这个数据吧? 从哪儿接进来比较顺?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"ReadOnlyProvider\" internal/feature/ --include=*.go | head -6\ninternal/feature/provider.go:12:type ReadOnlyProvider interface\ninternal/feature/provider.go:19:var registered = map[string]ReadOnlyProvider{}\ninternal/feature/provider.go:31:func Register(p ReadOnlyProvider)"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "方案定了: 现库没有该数据, 新增一个只读特征 `chargeback_ratio_7d`, 在 internal/feature/provider.go 里实现 ReadOnlyProvider 并注册; 数据每小时由离线回填任务写入 Redis hash `feat:cbkratio`, 字段为商户号, 值为 0 到 1 的比率; 决策链路经统一快照接口取值, 未覆盖的商户返回缺省 0 并打点。规则表达式直接写特征名与阈值比较, 例如 `chargeback_ratio_7d > 0.03`, 编译器不用改。"
+    },
+    {
+     "role": "user",
+     "content": "新店铺还没有数据的怎么办?"
+    },
+    {
+     "role": "assistant",
+     "content": "缺省 0 即先放行, 符合宽进原则; 回填延迟超过 2 小时会触发告警, 避免长期用缺省值做判定。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "回填补数与放量节奏",
+   "started_ts": 1751414400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上线节奏怎么排? 要不要先补历史数据?"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "上线顺序: 离线任务先补 14 天历史, 再对灰度白名单放开该特征, 最后全量。验证: 抽 300 个商户, 离线算出的比率与 Redis 里的值逐个比对, 完全一致后放量; 回归用例随 provider 模块同目录提交, CI 全绿。"
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./internal/feature/\nok   github.com/vermilion/risk-engine/internal/feature  1.204s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["新增一个只读特征 `chargeback_ratio_7d`", "internal/feature/provider.go", "每小时由离线回填任务写入"],
+   "why": "特征命名、注册位置、数据来源与更新频率只在这条消息给出, 是「从哪儿接、怎么引用」的完整答案"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["先补 14 天历史", "抽 300 个商户"],
+   "why": "上线顺序与数据正确性的验证方式在这条消息, 补全落地节奏"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "实时滑窗窗口调宽",
+   "started_ts": 1749120000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营说 5 分钟滑窗太敏感误伤多, 想放宽到 10 分钟, 影响面帮我评一下。"
+    },
+    {
+     "role": "assistant",
+     "content": "实时滑窗窗口从 5 分钟调到 10 分钟: 抽样回归显示命中率下降约 8%, 误伤率减半, 运营确认后发布。这是实时计数参数, 与离线回填类特征无关。"
+    }
+   ],
+   "why": "同属特征子系统, 但调的是实时滑窗参数, 与新增离线比率特征的接入方式无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "规则 DSL 报错提示优化",
+   "started_ts": 1750588800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营自己写规则老写错字段名, 编译报错看不懂, 能不能友好一点?"
+    },
+    {
+     "role": "assistant",
+     "content": "编译器报错补最近似字段名建议和行号, 例: unknown field `txn_amt`, did you mean `txn_amount` (line 3); 再附一条字段白名单链接。"
+    }
+   ],
+   "why": "编译器报错体验优化, 属于工具链打磨, 与特征接入方式和数据来源完全无关"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d3",
+   "title": "静态参数方案被否",
+   "started_ts": 1730937600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "之前是不是讨论过把拒付数据直接写死到规则参数里? 后来怎么不了了之了?"
+    },
+    {
+     "role": "assistant",
+     "content": "提过: 半年前有人建议把这些数字当静态参数固化进规则, 但数据每天只更新一次, 时效不够, 方案被否作废; 结论是必须走可实时查询的存储, 才有后来的 provider 路线。"
+    }
+   ],
+   "why": "针对同一需求的早期废弃方案, 字面上同样在讲拒付数据, 但方案已被否, 不能当作现行做法"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (新增只读特征 chargeback_ratio_7d, 注册在 provider 模块, 离线任务每小时回填到 Redis, 规则表达式直接引用特征名) 与 E2 (先补历史再放量与抽样比对验证)。返回 d1 的滑窗调参或 d3 的废弃静态参数方案都不能回答接入方式。",
+ "annotation_rationale": "查询完全用业务语言描述拒付占比需求, 金标用实现术语作答 (特征注册、离线回填、hash 键), 字面重合度极低; d1 是特征子系统里另一个问题, d3 是被否掉的旧思路, d2 为无关工作。"
+}

@@ -1,0 +1,144 @@
+{
+ "task_slug": "parallel-build-index-race",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "Since enabling --jobs 4 for docs builds, roughly one run in three dies in the finalize step with RuntimeError: dictionary changed size during iteration, thrown from oakdoc/searchindex.py. Serial builds never fail. It smells like the render worker threads and the shard writer fighting over the same structures — where exactly is the race, and what lock design fixes it without serializing the build?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Flaky parallel builds crash in finalize",
+   "started_ts": 1737854400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Docs pipeline is flaky since CI switched to oakdoc build --jobs 4. About a third of runs die with:\n\nRuntimeError: dictionary changed size during iteration\n  File \"oakdoc/searchindex.py\", line 132, in finalize_shards\n    for term, pages in self._postings.items():\n\n--jobs 1 has never failed. My mental model: render workers add terms to the shared index while the main thread walks it to emit shards. Confirm where the race is and design the fix — but do not serialize the whole build, the overlap between rendering and shard writing is where the speedup comes from."
+    },
+    {
+     "role": "assistant",
+     "content": "I'll read the index and the executor wiring, then reproduce in a loop before proposing any synchronization."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '96,150p' oakdoc/searchindex.py\nclass SearchIndex:\n    def __init__(self) -> None:\n        self._postings: dict[str, set[str]] = {}\n        self._doc_ids: dict[str, int] = {}\n\n    def add(self, page_id: str, terms: Iterable[str]) -> None:\n        for term in terms:\n            self._postings.setdefault(term, set()).add(page_id)\n        self._doc_ids[page_id] = len(self._doc_ids)\n\n    def finalize_shards(self, shard_size: int = 500) -> list[dict]:\n        shards = []\n        current: dict[str, set[str]] = {}\n        for term, pages in self._postings.items():\n            current[term] = pages\n            if len(current) >= shard_size:\n                shards.append(_dump(current))\n                current = {}\n        if current:\n            shards.append(_dump(current))\n        return shards\n\n$ grep -n 'ThreadPoolExecutor' oakdoc/cli.py\ncli.py:58:    pool = ThreadPoolExecutor(max_workers=args.jobs)\ncli.py:61:        pool.submit(render_page, page, index)\ncli.py:77:    for shard in index.finalize_shards():"
+    },
+    {
+     "role": "tool",
+     "content": "$ for i in $(seq 1 20); do oakdoc build --jobs 4 --quiet >/dev/null || echo \"run $i crashed\"; done | grep -c crashed\n7\n$ for i in $(seq 1 20); do oakdoc build --jobs 1 --quiet >/dev/null || echo \"run $i crashed\"; done | grep -c crashed\n0"
+    },
+    {
+     "role": "assistant",
+     "content": "Reproduced: 7/20 parallel crashes, 0/20 serial. The crash itself is add() inserting a fresh term via setdefault while finalize_shards iterates _postings — that alone explains the RuntimeError. But before designing the guard I want to know whether shard CONTENT can also skew: a bucket set can gain a page mid-dump even when no new term appears."
+    },
+    {
+     "role": "assistant",
+     "content": "Race confirmed, two layers deep. Because cli.py overlaps finalize with the tail of the worker pool on purpose, workers keep calling add() during the shard walk: setdefault can insert into _postings mid-iteration (the crash), and bucket.add can grow a set while a shard is being serialized from it (silent lost terms). Fix: a single threading.Lock created in SearchIndex.__init__ — one lock per index instance, never created per call — with add() taking it around the postings update; snapshot() returns {term: frozenset(pages)} taken under the lock, and finalize_shards walks that immutable snapshot, so serialization never touches live structures. No writer-thread or queue redesign needed; doc-id assignment order is unchanged.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Fix verified under load",
+   "started_ts": 1738113600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Needs to ride 1.8.3 today. Proof the race is actually dead?"
+    },
+    {
+     "role": "tool",
+     "content": "$ for i in $(seq 1 30); do oakdoc build --jobs 4 --quiet >/dev/null || echo \"run $i crashed\"; done | grep -c crashed\n0\n\n$ python -m pytest tests/test_searchindex.py -q\n..........\n10 passed in 0.46s\n\n$ oakdoc-corpus-diff --baseline v1.8.2\nsearch shards identical to the serial baseline, 0 differing bytes"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified: 30 consecutive --jobs 4 builds with zero crashes (was 7/20), and a new stress case in tests/test_searchindex.py — 8 worker threads hammering add() while the main thread snapshots in a loop — passes with the lock and snapshot in place. Shard bytes match the serial baseline exactly, so the on-disk index format stays compatible with older clients.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Changelog it as a race fix."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["threading.Lock created in SearchIndex.__init__", "snapshot() returns {term: frozenset(pages)}"],
+   "why": "竞争点 (workers 在 finalize 遍历期间 setdefault 插入新 term、bucket.add 并发扩桶) 与锁设计 (实例级 threading.Lock, snapshot() returns {term: frozenset(pages)} 后遍历不可变快照) 只在这条消息里。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["30 consecutive --jobs 4 builds", "8 worker threads"],
+   "why": "查询隐含验证诉求, 这条消息给出修复后的负载证明 (30 次连跑零崩溃、8 线程压力测试通过), 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Too many open files under --jobs 8",
+   "started_ts": 1737768000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Separate flake, maybe related: on the big mirror site, --jobs 8 runs die with OSError: [Errno 24] too many open files during asset copying. Also only in parallel."
+    },
+    {
+     "role": "tool",
+     "content": "$ ulimit -n\n1024\n$ strace -f -e trace=openat oakdoc build --jobs 8 2>&1 | grep -c openat\n4812\n$ ls /proc/self/fd | wc -l\n11"
+    },
+    {
+     "role": "assistant",
+     "content": "Unrelated to the index: the asset copier opens each fingerprinted source and its destination together, and the executor keeps dozens of those pairs in flight, blowing the 1024 descriptor limit. Fix is batching the copy loop and raising the limit in the CI image; the search index is untouched."
+    }
+   ],
+   "why": "同为并行构建偶发崩溃, 但根因是描述符上限与资产拷贝方式, 与索引竞争无关; 不含任何锁设计。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Sleep-and-retry around the shard walk",
+   "started_ts": 1737940800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before your fix landed I wrapped the shard walk in try/except RuntimeError with a 50ms sleep and one retry. Nine of ten flaky runs went green in my sandbox — can we keep it as defense in depth?"
+    },
+    {
+     "role": "tool",
+     "content": "$ for i in $(seq 1 20); do OAKDOC_RETRY_SHARDS=1 oakdoc build --jobs 4 --quiet >/dev/null || echo \"run $i crashed\"; done | grep -c crashed\n2"
+    },
+    {
+     "role": "assistant",
+     "content": "No — it still crashes 2/20, and worse: when the retry fires after a bucket mutation, the dumped shard silently misses terms, which corrupts search results instead of failing loudly. The retry papered over the race rather than removing it; dropping it in favor of the proper synchronization."
+    }
+   ],
+   "why": "失败的权宜方案: 重试既未消除崩溃还会静默丢词, 已被放弃; 词面与查询高度重合但不含锁与快照设计。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "oakdoc serve config reload",
+   "started_ts": 1738286400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Preview pet peeve: editing oakdoc.toml while oakdoc serve runs needs a manual restart. Watch the config file and rebuild only the affected pages?"
+    },
+    {
+     "role": "assistant",
+     "content": "Serve already watches content; extend the watcher to the config path and re-run environment setup on change, reusing the incremental cache. Out of scope for the race fix."
+    }
+   ],
+   "why": "同仓库的预览服务器体验工作, 与并行构建的竞态无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (竞争点: finalize_shards 遍历 _postings 时 workers 并发 setdefault 插入新 term 且 bucket.add 并发扩桶; 修复: threading.Lock created in SearchIndex.__init__, add() 持锁更新, snapshot() returns {term: frozenset(pages)} 后遍历不可变快照) 和 E2 (验证: 30 consecutive --jobs 4 builds 零崩溃、8 worker threads 压力测试通过、分片与串行基线逐字节一致)。只返回报错原文、d1 的描述符上限或 d2 的重试方案都不算答对。",
+ "annotation_rationale": "查询复述了 RuntimeError 原文与文件名, 词面最强的是 s1 开头的报错描述与 d2 的重试尝试; 真正的竞争分析与锁设计 (E1) 出现在读码与 20 连跑复现之后。d1 是相似症状 (并行偶发崩溃) 的不同根因, d2 是已失败的权宜方案, d3 是无关的 serve 改进。E1/E2 的关键事实 (实例级锁、不可变快照、30 连跑、8 线程压测) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

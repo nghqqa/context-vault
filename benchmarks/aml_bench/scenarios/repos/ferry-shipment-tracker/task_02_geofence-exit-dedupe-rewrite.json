@@ -1,0 +1,136 @@
+{
+  "task_slug": "geofence-exit-dedupe-rewrite",
+  "scenario": "superseded_plan",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": ["stale_stronger_keyword_match"],
+  "query": "Meridian Freight's portal received the left-the-depot webhook three times in one hour for two trucks parked right on the depot boundary line - GPS jitter walks them in and out. Which dedupe approach did we finally adopt for exit events, and is the old cooldown-based suppression still what runs in production?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Duplicate exit webhooks at the north dock",
+      "started_ts": 1768521600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Support escalation from Meridian Freight: their portal received the left-the-depot webhook three times within an hour for two trucks loading at the north dock, parked right on the fence line. Telemetry shows GPS jitter of a few meters putting them in and out of the depot geofence. Why do duplicates get emitted at all?"
+        },
+        {
+          "role": "assistant",
+          "content": "Let me look at how exit events are produced and what suppression exists between the point-in-fence result and the outgoing event."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '44,56p' src/geofence/event-emitter.ts\n  44  const lastEmitAt = new Map<string, number>(); // \"deviceId:fenceId\" -> epoch ms\n  45  const COOLDOWN_MS = 10 * 60 * 1000;\n  46\n  47  export function onPosition(deviceId: string, fenceId: string, inside: boolean) {\n  48    const key = `${deviceId}:${fenceId}`;\n  49    if (!inside) {\n  50      if (Date.now() - (lastEmitAt.get(key) ?? 0) < COOLDOWN_MS) return; // drop repeats\n  51      lastEmitAt.set(key, Date.now());\n  52      bus.publish('geofence.exit', { deviceId, fenceId });\n  53    }\n  54  }"
+        },
+        {
+          "role": "assistant",
+          "content": "The emitter works on raw point-in-fence results guarded only by a 10-minute cooldown map, so once the window lapses the jitter simply triggers another exit - repeats are by design under this scheme, and the map also resets on every deploy, re-arming it. Decision recorded in the fence-events rewrite: detection is now transition-only, backed by the `geofence_states` table (one row per device and fence holding the last known side), and inside/outside is evaluated against a 25 m hysteresis band, so a truck wobbling at the edge only flips state - and only then emits - once it is genuinely 25 m inside or clear of the fence. No cooldown timers anymore.",
+          "evidence_id": "E1"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Rewrite checked against the north dock replay",
+      "started_ts": 1768780800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Before we tell Meridian this is fixed, how was the rewrite checked? Their ops lead will ask for numbers."
+        },
+        {
+          "role": "assistant",
+          "content": "Replayed the prior week of north-dock telemetry through the new emitter: zero duplicate exit events for the two dwellers at the dock, while genuine re-entries - a truck leaving and coming back within two minutes at the gate - still emit both sides of the transition. The `geofence_states` backfill migrated every active device cleanly and the consumer saw no replay storm.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Perfect, send them the summary."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["transition-only", "`geofence_states` table", "25 m hysteresis band"],
+      "why": "现行方案 (transition-only、geofence_states 表、25 m 迟滞带、移除冷却计时) 只在这条消息里完整给出, 是对'最终采用哪种方案'的直接回答"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["zero duplicate exit events", "genuine re-entries"],
+      "why": "查询隐含'边界抖动会不会被误杀'的关切, 这条消息给出回放验证结果与真实折返仍正常发出的证据, 与 E1 分属两个会话"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d1",
+      "title": "Cooldown suppression handoff note (superseded)",
+      "started_ts": 1762732800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Back in November the Meridian portal complained about duplicate left-the-depot events for trucks parked right on the depot boundary, three times an hour at peak. We quick-shipped a suppression and I'm writing it down for the on-call rotation."
+        },
+        {
+          "role": "assistant",
+          "content": "The approach we shipped then: a per-device cooldown in `src/geofence/event-emitter.ts` - a `lastEmitAt` map keyed `deviceId:fenceId` with `COOLDOWN_MS` at 10 minutes; any exit event inside the window is dropped, which is our dedupe for boundary-jitter repeats on the fence line and keeps webhook volume low. The old cooldown-based suppression runs in production and can be tuned later."
+        },
+        {
+          "role": "user",
+          "content": "Update for anyone reading this: that approach has been superseded and removed by the fence-events rewrite - the map reset on deploys and the window still let GPS jitter through once it lapsed. Keep this note as history only; do not reimplement the cooldown."
+        }
+      ],
+      "why": "与查询几乎逐词对应的旧方案记录 (webhook/depot/boundary/cooldown/dedupe/exit events 全部命中), 但它描述的整窗冷却抑制已被 fence-events 重写取代, 照它回答会给出废弃做法"
+    },
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d2",
+      "title": "Enter events missing after the depot fence resize",
+      "started_ts": 1765756800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Since the depot fence polygon was resized on Monday we stopped seeing enter events for the north yard entirely - exit alerts still come through, enters never do."
+        },
+        {
+          "role": "tool",
+          "content": "$ psql merit_track -c \"select fence_id, version from fences where name = 'depot-main'\"\n fence_id | version\n       17 |        6\n\n$ grep -n 'version' src/geofence/event-emitter.ts | head -4\n  12  const fenceVersionCache = new Map<number, FenceGeometry>();\n  30  const cached = fenceVersionCache.get(fenceId);\n  31  if (cached && cached.version === fence.version) return cached.geom;"
+        },
+        {
+          "role": "assistant",
+          "content": "The emitter caches fence geometry keyed by version, but the resize job bumped the row version without evicting the cache entry, so positions kept being tested against the old smaller ring and trucks deep inside the new extent never registered an enter. Fix: evict the entry in the same transaction as the resize. Different failure mode from the boundary repeats, and nothing to do with suppression strategy."
+        }
+      ],
+      "why": "同一 event-emitter 子系统的另一个缺陷 (resize 后缓存未失效导致 enter 丢失), 与 exit 重复无关, 也不含现行方案的任何事实"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Status pill contrast pass on RouteCard.tsx",
+      "started_ts": 1769385600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Dispatch asked for the red/amber status pills on RouteCard.tsx to stay readable in sunlight, and color-blind folks can't tell them apart at all."
+        },
+        {
+          "role": "assistant",
+          "content": "Bumped the pill palette to WCAG AA pairs (amber-700 on amber-100, red-700 on red-100) and added a left border shape cue so state is not color-only. Fence logic untouched."
+        },
+        {
+          "role": "user",
+          "content": "Ship with the weekly dispatch-web train."
+        }
+      ],
+      "why": "同仓库的无关工作 (仪表盘配色无障碍), 与事件去重方案毫无交集"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（现行方案: fence-events 重写后 event-emitter 为 transition-only, 依赖 geofence_states 表保存每个设备+围栏的最后一侧, 并按 25 m hysteresis band 判定进出, 冷却计时器已全部移除）和 E2（验证: 回放 north dock 一周遥测, 两台停靠卡车零重复 exit 事件, 真实折返仍正常发出）。返回 d1 的 cooldown 抑制方案是已被取代的旧案。",
+  "annotation_rationale": "查询问'最终采用哪种 dedupe 方案、旧 cooldown 方案是否还在生产运行', d1 旧方案记录与查询几乎逐词重合 (重合词数远高于金标), 必须靠其自带的 superseded 标注与时间排除; 金标用实现词汇 (transition-only / geofence_states / hysteresis) 回答, 与查询词面弱重叠。d2 是同子系统的另一缺陷, d3 是配色无关工作。金标独有事实均未出现在查询与任何干扰里。"
+}

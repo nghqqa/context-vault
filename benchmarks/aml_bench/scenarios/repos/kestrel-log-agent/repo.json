@@ -1,0 +1,19 @@
+{
+ "repo_id": "kestrel-log-agent",
+ "language": "en",
+ "domain": "Kubernetes node log shipping agent: discovers container log files, assembles lines into events, applies backpressure and ships batches to Kafka",
+ "stack": ["Go 1.22", "Kafka", "systemd", "Prometheus client_golang", "YAML config"],
+ "layout": {
+  "cmd/kestrel/main.go": "entrypoint: flag parsing, config load, signal handling, pipeline wiring",
+  "internal/config/config.go": "YAML config parsing, defaults and validation for every pipeline knob",
+  "internal/discover/discover.go": "periodic scan of pod log dirs, symlink resolution, file inventory refresh",
+  "internal/reader/reader.go": "offset-tracked file reading, rotation and truncation detection, line emission",
+  "internal/reader/multiline.go": "multiline aggregation for stack traces and wrapped log lines",
+  "internal/registry/registry.go": "persisted per-file state: offsets, fingerprints, JSON state file on disk",
+  "internal/shipper/kafka.go": "Kafka producer pipeline: batching, retries, delivery callbacks",
+  "internal/shipper/envelope.go": "Kafka payload envelope construction and field mapping",
+  "internal/backpressure/limiter.go": "bounded in-memory queue and byte budget protecting the pipeline",
+  "internal/api/status.go": "local debug/status HTTP endpoint for ops dashboards"
+ },
+ "conventions": "Go 1.22 codebase linted with golangci-lint; tests are table-driven and run with go test ./..., and every bug fix lands with a regression test named after the failure mode. Config is one YAML file under /etc/kestrel, releases are tagged vX.Y.Z with a changelog entry per fix, and risky changes soak on the canary node group before fleet rollout."
+}

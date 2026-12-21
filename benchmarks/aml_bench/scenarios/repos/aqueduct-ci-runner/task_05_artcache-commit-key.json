@@ -1,0 +1,136 @@
+{
+ "task_slug": "artcache-commit-key",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "Support keeps hearing that CI results look stale: a feature branch run reused binaries compiled from last week's main — the lockfile is identical, but the source differs. The artifact cache apparently ignores which commit produced an entry. Where does that key get computed, and what should it cover so entries can't be shared across commits?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Cache entries shared across commits",
+   "started_ts": 1737091200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Third stale-artifact report this week, all the same shape: a feature branch job reused binaries built from last week's main. The lockfile is identical across those runs, but the source clearly differs — tests ran against foreign build outputs. The artifact cache seems to ignore which commit produced an entry. Where is the key computed, and what should it cover so entries can never be shared across commits?"
+    },
+    {
+     "role": "assistant",
+     "content": "Cache keys are built in artcache/key.go — let me read the digest inputs and who sets the optional extras."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '18,46p' artcache/key.go\n// BuildKey derives the workspace cache key for a pipeline run.\nfunc BuildKey(p Pipeline) string {\n    h := sha256.New()\n    io.WriteString(h, p.Name)\n    io.WriteString(h, \"\\x00\")\n    io.WriteString(h, p.LockfileDigest) // sha256 of the resolved dependency lockfile\n    if p.CacheExtra != \"\" {\n        io.WriteString(h, \"\\x00\")\n        io.WriteString(h, p.CacheExtra)\n    }\n    return fmt.Sprintf(\"v1:%x\", h.Sum(nil))\n}\n\n$ grep -rn 'CacheExtra' executor/ scheduler/ | grep -v _test\nexecutor/docker.go:212:  Extra: cfg.ReleaseCacheSalt // only release pipelines set a salt"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause confirmed in the code: for ordinary branch jobs the cache key is just pipeline name + lockfile digest. Source changes never touch it, so a workspace built from main is served to any branch whose lockfile matches, and tests run against foreign binaries. Fix in artcache/key.go: mix the resolved commit SHA into the digest for every pipeline, and raise the format marker to CacheFormatVersion = 2 so keys become v2:<digest> — every pre-existing v1 entry then can never match, and each workspace repopulates once after the upgrade instead of silently serving stale data. Release pipelines keep their salt; it just joins the same hash.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So the flip side is every existing entry misses once?"
+    },
+    {
+     "role": "assistant",
+     "content": "Exactly once, by design — that is what the version bump buys: stale entries cannot be matched by accident while fresh ones repopulate on first use."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Regression tests before v0.4.3",
+   "started_ts": 1737350400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Add regression tests and we ship v0.4.3; support gets a heads-up about the one-cycle hit-rate dip."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./artcache/... -run TestCacheKey -v\n=== RUN TestCacheKeyBranchChange\n--- PASS: TestCacheKeyBranchChange (0.00s)\n=== RUN TestCacheKeyLegacyEntriesMiss\n--- PASS: TestCacheKeyLegacyEntriesMiss (0.00s)\nok github.com/aqueduct/ci-runner/artcache 0.71s"
+    },
+    {
+     "role": "assistant",
+     "content": "TestCacheKeyBranchChange passes: identical lockfile but distinct SHAs now produce distinct keys, and TestCacheKeyLegacyEntriesMiss proves a stored v1 entry never matches a v2 lookup — existing workspaces invalidate exactly once after the upgrade, then repopulate. Stale-binary reports should stop with v0.4.3.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["pipeline name + lockfile digest", "mix the resolved commit SHA into the digest", "CacheFormatVersion = 2"],
+   "why": "根因（键只由流水线名与锁文件摘要构成）与修复（把解析出的提交 SHA 混入摘要、格式标记升版让旧条目永不命中）只在这条消息里给出。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestCacheKeyBranchChange"],
+   "why": "查询问键应覆盖什么，这条消息给出回归验证（同锁文件不同 SHA 得到不同键）与旧条目一次性失效的结论，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Branch-tagged entries with nightly prune (deprecated)",
+   "started_ts": 1733011200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Interim idea from the 0.3.0 cycle for stale workspaces: tag every cache entry with the branch name and run a nightly prune that drops non-default branches."
+    },
+    {
+     "role": "assistant",
+     "content": "That shipped in 0.3.0 as an emergency valve: entries carried a branch tag and the nightly prune removed non-default ones. Deprecated almost immediately — trunk-based teams open dozens of short-lived branches the prune could not keep up with, and tags did nothing for collisions within the same branch. Replaced by the key-format rework planned for the next cycle; kept here as history only."
+    }
+   ],
+   "why": "已废弃的过渡方案（按分支打标签加夜间清理），词面与缓存失效高度重合（stale、entry、branch、prune），但已被正式替代；不含缓存键构成或版本升级的事实。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Dirty worktrees on reused agents",
+   "started_ts": 1737926400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Another stale-binaries report — except this one is not the cache: agents keep a persistent worktree between jobs, and a shallow fetch leaves generated files from the previous tenant in the tree, so builds read leftovers."
+    },
+    {
+     "role": "tool",
+     "content": "$ aqueduct exec --job 5201 -- git status --porcelain | head -4\n M internal/gen/pb/messages.pb.go\n?? bin/protoc-cache/\n?? build/gen/"
+    },
+    {
+     "role": "assistant",
+     "content": "Diagnosis: the worktree was never cleaned, so 'fresh' checkouts carry untracked leftovers from the previous tenant. Fix on the agent side: force git clean -ffdx and verify the checked-out revision matches the requested one before handing a workspace to a build; drop the shallow fetch for jobs that need history. Cache keys were correct in these cases."
+    }
+   ],
+   "why": "症状相同（测试跑在陈旧产物上）但根因是代理端脏工作区，词面与查询接近（stale、binaries、checkout），与缓存键的构成或失效策略无关。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "systemd restart throttling on runner hosts",
+   "started_ts": 1733692800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Runner hosts bounce the daemon repeatedly when the Docker socket hiccups; systemd StartLimitBurst=5 bans the unit for five minutes and queued jobs pile up behind the ban."
+    },
+    {
+     "role": "assistant",
+     "content": "Tune the unit: StartLimitIntervalSec=0 with Restart=always and a 5s backoff, and make the daemon tolerate a short socket outage by retrying the client handshake for 30s before exiting. Ops-side change only."
+    }
+   ],
+   "why": "同一仓库的无关工作（守护进程的系统服务配置），与缓存键、分支或提交毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（根因：普通分支任务的 key 是 pipeline name + lockfile digest，源码变化不影响它；修复：mix the resolved commit SHA into the digest，并把格式标记升到 CacheFormatVersion = 2，使所有旧 v1 条目永不匹配、升级后各工作区恰好重建一次）和 E2（验证：TestCacheKeyBranchChange 通过，相同 lockfile 不同 SHA 得到不同 key；旧 v1 条目永不匹配 v2 查询）。d1 的分支标签加夜间清理是已废弃方案，d2 的脏工作区是另一根因，都不是答案。",
+ "annotation_rationale": "查询用业务语言描述陈旧产物与'缓存忽略 commit'的怀疑，不含修复细节；真正的答案 E1 在读 artcache/key.go 之后给出。d1 是已废弃的分支标签方案（stale，早于金标），d2 是症状相同但根因不同的脏工作区问题，d3 是无关的 systemd 调优。关键事实（CacheFormatVersion = 2、mix the resolved commit SHA into the digest、pipeline name + lockfile digest、TestCacheKeyBranchChange）未出现在查询与任何干扰中，可唯一区分金标。"
+}

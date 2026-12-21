@@ -113,6 +113,7 @@ class _ServerCtx:
         self.cv_ledger = cv_ledger_mod
         self.ledger_summary = ledger_summary_fn
         self._aml_router = None
+        self._aml_router_lock = threading.Lock()  # 懒初始化: 并发首请求不得各建一个路由器 (同租户双适配器)
         self._write_lock = threading.Lock()
         self.http_logger = _make_http_logger(vault / "serve_http.log")
 
@@ -250,8 +251,10 @@ class _ServerCtx:
 
     def get_aml_router(self):
         if self._aml_router is None:
-            import aml_adapter as _aml
-            self._aml_router = _aml.TenantRouter(self.vault, default_idx=self.idx)
+            with self._aml_router_lock:
+                if self._aml_router is None:
+                    import aml_adapter as _aml
+                    self._aml_router = _aml.TenantRouter(self.vault, default_idx=self.idx)
         return self._aml_router
 
     def stats_overlay(self, sid: str, s: dict) -> dict:

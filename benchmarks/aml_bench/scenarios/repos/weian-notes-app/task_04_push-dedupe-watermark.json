@@ -1,0 +1,136 @@
+{
+ "task_slug": "push-dedupe-watermark",
+ "scenario": "superseded_plan",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["stale_stronger_keyword_match"],
+ "query": "安卓上同一条评论会连弹两个通知，推送去重现在到底是怎么做的？之前那版在内存里记 id、靠过期清理的方案还在用吗？进程被杀掉之后会不会就失效了？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "通知重复弹出方案定稿",
+   "started_ts": 1740960000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "应用被杀掉再打开，之前收过的评论提醒又弹一遍，用户抱怨了一周。复现步骤：后台划掉应用，重新点开桌面图标，旧提醒立刻又冒出来。这周把可靠的方案定下来，内存里那种顶多算应急的东西别再依赖了。"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "定稿：PushDedupe.ts 改为水位持久化——在 SQLite 里建 push_dedupe 水位表，PushHandler.ts 收到远端消息时先读已落库水位，push_id 小于等于已落库水位直接丢弃，处理成功后推进水位；不再依赖任何进程内状态，杀进程重启也不受影响。水位表带自增主键，判定与推进写在同一个事务里。"
+    },
+    {
+     "role": "user",
+     "content": "点击跳转的逻辑要跟着改吗？迁移会不会影响老用户？"
+    },
+    {
+     "role": "assistant",
+     "content": "点击路由不动，仍由 PushHandler.ts 按笔记 id 跳转；只把「是否已处理过」的判定从内存挪到落库水位。水位表迁移脚本放进 1.15.0 的升级包，老数据不用洗。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "水位方案灰度验证",
+   "started_ts": 1741132800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "灰度前把验证数据给我看一眼，值班的同学要确认不会再弹两次，他们的值班面板我盯着，有波动马上叫我。"
+    },
+    {
+     "role": "tool",
+     "content": "$ pnpm test apps/mobile/src/push\nPASS push dedupe watermark.spec.ts (9 cases)\n$ node scripts/flood-push.ts --duplicate=100 --same-id\nsent 100 duplicates, delivered-notifications=1"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "验证通过：同一 push_id 重复投递 100 条实测只弹一次，水位单调推进，双进程并发投递也没有出现二次弹出；老用户水位默认从 0 起步，只可能多提示、不会漏。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["push_dedupe 水位表", "push_id 小于等于已落库水位直接丢弃"],
+   "why": "当前生效的去重方案（落库水位、按 push_id 比较丢弃）只在这条消息里定稿，取代了旧的内存方案"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["重复投递 100 条实测只弹一次"],
+   "why": "方案的验证数据，确认重复投递场景下只弹一次，是对查询「会不会再弹」的实证回答"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "应急的内存去重方案",
+   "started_ts": 1733356800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "同一条评论提醒总是连着弹两条，先加个应急去重今天就要上，怎么做最快？别搞复杂的，能顶住就行。"
+    },
+    {
+     "role": "assistant",
+     "content": "应急方案：收到通知后在内存里用 Set 记下已处理的 id，5 分钟过期清理，重复通知直接忽略；当时评估进程存活期间够用，杀进程后集合清空、去重失效会再弹，先接受，后续有了持久化方案就废弃它。"
+    },
+    {
+     "role": "user",
+     "content": "行，先这样顶着。"
+    }
+   ],
+   "why": "与查询几乎逐词对应（去重、内存、过期、进程、失效），但描述的内存 Set 方案已被水位落库方案废弃，照它回答会给出已失效的做法"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "点通知跳转到首页",
+   "started_ts": 1739836800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "点评论提醒跳到的是首页而不是那篇笔记，安卓必现，怎么回事？"
+    },
+    {
+     "role": "tool",
+     "content": "$ adb logcat -d | grep -i \"PushHandler\" | tail -3\nI PushHandler: tap intent extras: {commentId=881}\nW PushHandler: noteId missing, fallback to home route"
+    },
+    {
+     "role": "assistant",
+     "content": "服务端推送体里漏了 noteId 字段，客户端兜底跳首页。让服务端把 noteId 塞回 payload，客户端校验缺失时打点上报，老版本也受影响，服务端今晚一起发。与弹两次的重复问题无关。"
+    }
+   ],
+   "why": "同属推送子系统、同样由用户投诉触发，但问题是跳转路由缺参数，与去重方案无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "分享长图底部缺失",
+   "started_ts": 1736899200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "把笔记分享成长图，底部总是缺一截，导出的高度算少了。产品想下个版本把分享入口提到一级页面，这个得先修好。"
+    },
+    {
+     "role": "tool",
+     "content": "$ npx react-native run-ios --configuration Release\nI ShareCard: capture height=1420 expected=1680 (footer clipped)"
+    },
+    {
+     "role": "assistant",
+     "content": "分享卡片截图用的是列表可视高度，没把页脚统计区算进去，改成按内容实测高度渲染即可。"
+    }
+   ],
+   "why": "同仓库无关工作（分享截图），与推送、去重完全不相干"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 与 E2：E1 说明现行方案是 SQLite 里的 push_dedupe 水位表，push_id 低于等于已落库水位直接丢弃、处理成功后推进水位，不依赖进程内存；E2 给出重复投递 100 条只弹一次的实测验证。返回 d1 的内存 Set 加过期清理方案是已废弃的过时答案。",
+ "annotation_rationale": "查询问当前去重方案、旧内存方案是否还在用以及杀进程是否失效，词面与 d1 的旧方案几乎完全重合（stale 关键词重合度高于金标），必须靠时间与废弃标记排除 d1；E1 给出替代的水位方案，E2 给出验证数据。d2 是推送子系统里的跳转问题，d3 是无关分享工作。"
+}

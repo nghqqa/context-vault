@@ -1,0 +1,19 @@
+{
+ "repo_id": "weian-notes-app",
+ "language": "zh",
+ "domain": "跨端笔记同步应用：笔记编辑、端云同步与离线冲突合并、附件管理、端侧 SQLite 存储与推送",
+ "stack": ["TypeScript", "React Native", "Node 20", "SQLite"],
+ "layout": {
+  "apps/mobile/src/sync/SyncEngine.ts": "端侧同步引擎：增量拉取、本地改动上传与冲突重试",
+  "apps/mobile/src/attachments/AttachmentStore.ts": "附件本地缓存路径生成与 file:// URI 组装",
+  "apps/mobile/src/attachments/ShareBridge.ts": "调起系统打开 / 分享附件的原生桥",
+  "apps/mobile/src/search/NoteIndex.ts": "本地全文检索：分词、倒排索引与查询命中",
+  "apps/mobile/src/search/__tests__/NoteIndex.spec.ts": "检索分词与命中的单元测试",
+  "apps/mobile/src/push/PushHandler.ts": "推送到达处理与点击跳转路由",
+  "apps/mobile/src/push/PushDedupe.ts": "推送去重判定与已处理水位持久化",
+  "apps/mobile/src/db/noteDao.ts": "笔记表 CRUD、事务边界与保存写入",
+  "apps/mobile/src/db/connection.ts": "SQLite 连接创建、PRAGMA 与 WAL 配置",
+  "server/src/sync/merge.ts": "服务端笔记冲突合并与 oplog 重放"
+ },
+ "conventions": "团队约定：代码注释与文档以中文为主，标识符、命令与日志保留英文；缺陷修复必须附带能复现问题的单元测试或真机复测记录，合入前跑全量回归；涉及 SQLite 的改动先在开发机做并发保存压测再灰度；推送、同步等跨端行为变更要在发布说明里写清老数据兼容方式；值班同学遇到线上问题先在群里贴最小复现日志，再开修复会话，修复结论回填发布说明。"
+}

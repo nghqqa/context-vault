@@ -43,7 +43,10 @@ CREATE TABLE IF NOT EXISTS memory_extracted(
 """
 _MEMORY_TABLE_INDEXES = ("CREATE INDEX IF NOT EXISTS idx_memory_snap ON memory_items(snapshot_id);\n"
                          "CREATE INDEX IF NOT EXISTS idx_memory_kind ON memory_items(kind);\n"
-                         "CREATE INDEX IF NOT EXISTS idx_memory_slot ON memory_items(project, topic_key);\n")
+                         "CREATE INDEX IF NOT EXISTS idx_memory_slot ON memory_items(project, topic_key);\n"
+                         # 同内容去重检查 (kind, content) 以前只能用 kind 索引: 每抽一条都要扫同类的全部行,
+                         # 单次 Add 的抽取耗时随记忆表线性增长 (第二阶段实测 3000 快照时 ~24 ms)
+                         "CREATE INDEX IF NOT EXISTS idx_memory_kind_content ON memory_items(kind, content);\n")
 MEMORY_TABLE = _MEMORY_TABLE_BASE + _MEMORY_TABLE_INDEXES
 
 # 老库增量迁移 (ALTER ... ADD COLUMN): 幂等, 已存在即跳过
@@ -227,9 +230,12 @@ def _topic_key(project, content: str) -> str:
     return ""
 
 
+_SUPERSEDE_RE = re.compile("|".join(re.escape(m) for m in SUPERSEDE_MARKERS))
+
+
 def _is_superseding(content: str) -> bool:
-    low = str(content or "").lower()
-    return any(m in low for m in SUPERSEDE_MARKERS)
+    """单次正则扫描替代逐个标记词的子串查找 (增量重算每次 Add 会调用很多次)。"""
+    return bool(_SUPERSEDE_RE.search(str(content or "").lower()))
 
 
 # ---------------- v0/v0.1 规则引擎 (消融对照, 原样保留) ----------------
@@ -422,9 +428,10 @@ def supersede_pass(conn, items: list) -> int:
     return n
 
 
-def recompute_supersession(conn) -> int:
+def recompute_supersession(conn, commit: bool = True) -> int:
     """全量重算覆盖关系 (幂等): 按会话真实时间序重放, 显式推翻语义将同槽位更早的
-    active 记忆标 superseded。快照只读, memory_items 纯派生 — 任何时刻可重放。"""
+    active 记忆标 superseded。快照只读, memory_items 纯派生 — 任何时刻可重放。
+    commit=False 时留给调用方在同一事务里一并提交。"""
     conn.execute("UPDATE memory_items SET status='active', superseded_by=NULL"
                  " WHERE status='superseded'")
     rows = conn.execute(
@@ -443,7 +450,46 @@ def recompute_supersession(conn) -> int:
             active_by_slot[slot] = [r["id"]]  # 推翻后槽位以新记忆为准
         else:
             active_by_slot.setdefault(slot, []).append(r["id"])
-    conn.commit()
+    if commit:
+        conn.commit()
+    return n
+
+
+def _touch_slot(slots: set, project, topic_key) -> None:
+    if topic_key:
+        slots.add((project or "", topic_key))
+
+
+def recompute_supersession_slots(conn, slots, commit: bool = True) -> int:
+    """按槽位增量重算覆盖关系 — 与 recompute_supersession 的全量重放等价。
+
+    覆盖关系只发生在同一 (project, topic_key) 槽位内部, 且只取决于槽位内各条目按 (event_ts, id) 的先后:
+    全量重放时其它槽位不会影响这个槽位的结果。所以只重放被本次写入触碰的槽位, 得到的状态与全量重放
+    完全相同 (乱序到达的旧条目同样会被重排), 代价从 O(全部记忆) 降到 O(被触碰槽位的记忆)。
+    返回重放后这些槽位里处于 superseded 状态的条数。"""
+    n = 0
+    for project, tk in slots:
+        if not tk:
+            continue
+        rows = conn.execute(
+            "SELECT id, content, status, COALESCE(event_ts,'') AS ets FROM memory_items"
+            " WHERE topic_key=? AND (project IS ?)"
+            " ORDER BY COALESCE(event_ts,''), id", (tk, project)).fetchall()
+        for r in rows:
+            if r["status"] == "superseded":
+                conn.execute("UPDATE memory_items SET status='active', superseded_by=NULL WHERE id=?", (r["id"],))
+        active: list = []
+        for r in rows:
+            if _is_superseding(r["content"]):
+                for oid in active:
+                    conn.execute("UPDATE memory_items SET status='superseded', superseded_by=?"
+                                 " WHERE id=?", (r["id"], oid))
+                    n += 1
+                active = [r["id"]]  # 推翻后槽位以新记忆为准
+            else:
+                active.append(r["id"])
+    if commit:
+        conn.commit()
     return n
 
 
@@ -452,16 +498,27 @@ def extract_memories_incremental(
     engine_name: str | None = None,
     force: bool = False,
     snapshot_id: str | None = None,
+    *,
+    with_counts: bool = True,
+    conn=None,
+    commit: bool = True,
+    ensure_schema: bool = True,
 ) -> dict:
     """增量记忆提取核心函数 (CLI cmd_memory / HTTP POST /memory/extract / POST /sync 共用)。
     v2: 同 (kind, content) 的 active 记忆跨快照去重 — 改记 confidence (+0.1, 上限 5) 不重复
-    入库 (消灭 v0 时代 5.5 万条重复刷屏); 提取完成后全量重放覆盖关系 (幂等)。"""
+    入库 (消灭 v0 时代 5.5 万条重复刷屏); 提取完成后重放覆盖关系 (幂等)。
+
+    snapshot_id 给定时是单快照模式: 只处理这一个文件, 不查全量已抽取清单, 覆盖关系只重放被触碰的槽位。
+    调用方可以把本次写入并进自己的事务 (conn + commit=False)、跳过它已保证过的建表 (ensure_schema=False),
+    以及不要统计数 (with_counts=False: 三次全表 COUNT 是本函数在单快照模式下唯一还随库增长的开销)。"""
     eng_name = engine_name or os.environ.get("CV_MEMORY_ENGINE", "v2")
     engine = load_memory_engine(eng_name)
-    conn = db(vault)
+    owns = conn is None
+    conn = conn if conn is not None else db(vault)
     try:
-        conn.executescript(SCHEMA)
-        ensure_memory_schema(conn)
+        if ensure_schema:
+            conn.executescript(SCHEMA)
+            ensure_memory_schema(conn)
         done_sids = set()
         if not force and not snapshot_id:
             done_sids = {r[0] for r in conn.execute(
@@ -472,6 +529,8 @@ def extract_memories_incremental(
         added = 0
         reaffirmed = 0
         scanned = 0
+        # 单快照模式 (调用方刚写完这一个快照): 既不查全量已抽取清单, 覆盖关系也只重放被触碰的槽位
+        slots: set | None = set() if snapshot_id else None
         for f in files:
             if not f.exists():
                 continue
@@ -487,12 +546,23 @@ def extract_memories_incremental(
                 continue
             env["_sid"] = sid
             scanned += 1
+            if slots is not None:   # 重抽同一个快照时, 被删旧行所在的槽位也要重放
+                for r in conn.execute("SELECT project, topic_key FROM memory_items WHERE snapshot_id=?",
+                                      (sid,)).fetchall():
+                    _touch_slot(slots, r["project"], r["topic_key"])
             conn.execute("DELETE FROM memory_items WHERE snapshot_id=?", (sid,))
             for it in engine.extract(env):
+                if slots is not None:
+                    _touch_slot(slots, it.get("project"), it.get("topic_key"))
                 dup = conn.execute(
                     "SELECT id FROM memory_items WHERE kind=? AND content=? AND status='active'"
                     " LIMIT 1", (it["kind"], it["content"])).fetchone()
                 if dup:
+                    if slots is not None:   # 被加固的既有行可能来自别的快照 / 别的槽位
+                        row = conn.execute("SELECT project, topic_key FROM memory_items WHERE id=?",
+                                           (dup["id"],)).fetchone()
+                        if row is not None:
+                            _touch_slot(slots, row["project"], row["topic_key"])
                     conn.execute("UPDATE memory_items SET confidence=MIN(COALESCE(confidence,1.0)"
                                  "+0.1, 5.0) WHERE id=?", (dup["id"],))
                     reaffirmed += 1
@@ -508,15 +578,25 @@ def extract_memories_incremental(
                 added += 1
             conn.execute("INSERT OR REPLACE INTO memory_extracted(snapshot_id,engine,extracted_at)"
                          " VALUES(?,?,?)", (sid, engine.name, now_iso()))
-        conn.commit()
-        superseded = recompute_supersession(conn)
-        total = conn.execute("SELECT COUNT(*) FROM memory_items").fetchone()[0]
-        active = conn.execute("SELECT COUNT(*) FROM memory_items WHERE status='active'").fetchone()[0]
-        by = {r[0]: r[1] for r in conn.execute("SELECT kind, COUNT(*) FROM memory_items GROUP BY kind")}
+        if commit:
+            conn.commit()
+        if slots is not None:
+            superseded = recompute_supersession_slots(conn, slots, commit=commit)
+        else:
+            superseded = recompute_supersession(conn, commit=commit)
+        if with_counts:
+            total = conn.execute("SELECT COUNT(*) FROM memory_items").fetchone()[0]
+            active = conn.execute("SELECT COUNT(*) FROM memory_items WHERE status='active'").fetchone()[0]
+            by = {r[0]: r[1] for r in conn.execute("SELECT kind, COUNT(*) FROM memory_items GROUP BY kind")}
+        else:
+            total = active = None
+            by = {}
     finally:
-        conn.close()
+        if owns:
+            conn.close()
     return {"engine": engine.name, "scanned": scanned, "added": added,
             "reaffirmed": reaffirmed, "superseded": superseded,
+            "scope": "snapshot" if slots is not None else "all",
             "total": total, "active": active, "by_kind": by}
 
 
@@ -567,9 +647,21 @@ def memory_counts_api(vault: Path) -> dict:
             "by_kind": by, "by_status": by_status}
 
 
+def _row_in_scope(r, proj_filter: str, since_iso: str) -> bool:
+    """记忆行的 project / 时间下界过滤 (只读挂载的旧库可能没有 event_ts / pinned 列, 按缺列处理)。"""
+    if proj_filter and not match_project_scope(r["project"] or "", proj_filter):
+        return False
+    if since_iso:
+        keys = r.keys()
+        ev = r["event_ts"] if ("event_ts" in keys and r["event_ts"]) else r["created_at"]
+        if not _ts_ge(str(ev or ""), since_iso):
+            return False
+    return True
+
+
 def memory_search_api(vault: Path, query: str, limit: int = 8, kind: str | None = None,
                       include_history: bool = False, project: str | None = None,
-                      since: str | None = None) -> list:
+                      since: str | None = None, track_hits: bool = True) -> list:
     """serve /memory 与 MCP vault_remember 共用。默认只返回 status='active' 的当前有效
     记忆 (过期记忆不污染上下文); include_history=True 追溯决策演变链 (含 superseded,
     带指向新记忆的 superseded_by)。query 为空 = 返回最新 N 条 (去重速览)。"""
@@ -588,27 +680,29 @@ def memory_search_api(vault: Path, query: str, limit: int = 8, kind: str | None 
         if k_norm and k_norm != "all" and k_norm not in VALID_MEMORY_KINDS:
             raise ValueError(f"不支持的记忆类型: {k_norm} (可选: {', '.join(VALID_MEMORY_KINDS)})")
         status_clause = "" if include_history else " AND status='active'"
+        by_kind = bool(k_norm and k_norm != "all")
+        base_where = ("kind=?" if by_kind else "1=1") + status_clause
+        base_args = [k_norm] if by_kind else []
         try:
-            if k_norm and k_norm != "all":
-                rows = conn.execute("SELECT * FROM memory_items WHERE kind=?" + status_clause,
-                                    (k_norm,)).fetchall()
+            if terms:
+                # 关键词模式分两步: 先只取打分要用的几列在 Python 里计分 (全行有 27 列, 整表取回的
+                # 对象构造曾是大记忆表上检索耗时的大头 — 第二阶段实测 9000 条记忆 ~60 ms), 再按主键
+                # 取回最终要返回的那几条完整行。计分公式与命中集合不变。
+                try:
+                    light = conn.execute(
+                        "SELECT id, kind, content, project, COALESCE(event_ts, created_at, ''), pinned"
+                        " FROM memory_items WHERE " + base_where, base_args).fetchall()
+                except sqlite3.OperationalError:          # 只读挂载的旧库没有 pinned 列: 当作全部未置顶
+                    light = conn.execute(
+                        "SELECT id, kind, content, project, COALESCE(event_ts, created_at, ''), 0"
+                        " FROM memory_items WHERE " + base_where, base_args).fetchall()
             else:
-                rows = conn.execute("SELECT * FROM memory_items WHERE 1=1" + status_clause).fetchall()
+                rows = conn.execute("SELECT * FROM memory_items WHERE " + base_where, base_args).fetchall()
         except sqlite3.OperationalError:
             return []  # 只读且零表: 无记忆可检索, 与空库同口径 (修复6)
-        if proj_filter or since_iso:
-            filtered = []
-            for r in rows:
-                if proj_filter and not match_project_scope(r["project"] or "", proj_filter):
-                    continue
-                if since_iso:
-                    keys = r.keys()
-                    ev = r["event_ts"] if ("event_ts" in keys and r["event_ts"]) else r["created_at"]
-                    if not _ts_ge(str(ev or ""), since_iso):
-                        continue
-                filtered.append(r)
-            rows = filtered
         if not terms:  # 速览模式: 置顶优先, 再按 id 倒序取最新且按 (kind, content) 去重
+            if proj_filter or since_iso:
+                rows = [r for r in rows if _row_in_scope(r, proj_filter, since_iso)]
             rows.sort(
                 key=lambda r: (
                     1 if ("pinned" in r.keys() and r["pinned"]) else 0,
@@ -627,32 +721,41 @@ def memory_search_api(vault: Path, query: str, limit: int = 8, kind: str | None 
                     break
             return out
         scored = []
-        for r in rows:
-            low = (r["content"] or "").lower()
-            n = sum(low.count(t) for t in terms)
-            if n:
-                is_pin = 1 if ("pinned" in r.keys() and r["pinned"]) else 0
-                scored.append((n + (3 if r["kind"] == "summary" else 0) + (5 if is_pin else 0), is_pin, r["id"], r))
-        scored.sort(key=lambda x: (-x[0], -x[1], -x[2]))
-        out, seen = [], set()
-        for n, _, _, r in scored:
-            key = (r["kind"], (r["content"] or "").strip())
-            if key in seen:
+        for rid, kind, content, proj, ev, pinned in light:
+            if proj_filter and not match_project_scope(proj or "", proj_filter):
                 continue
-            seen.add(key)
-            out.append(_memory_row_api(r, n))
-            try:  # MCP 修复6: hits/last_used 是纯遥测, 只读挂载下写失败静默放弃, 检索结果照常返回
-                conn.execute("UPDATE memory_items SET hits=hits+1, last_used=? WHERE id=?",
-                             (now_iso(), r["id"]))
+            if since_iso and not _ts_ge(str(ev or ""), since_iso):
+                continue
+            low = (content or "").lower()
+            n = sum(map(low.count, terms))
+            if n:
+                is_pin = 1 if pinned else 0
+                scored.append((n + (3 if kind == "summary" else 0) + (5 if is_pin else 0), is_pin, rid, n,
+                               kind, (content or "").strip()))
+        scored.sort(key=lambda x: (-x[0], -x[1], -x[2]))
+        picked, raw, seen = [], {}, set()
+        for _score, _is_pin, rid, n, kind, text_key in scored:
+            if (kind, text_key) in seen:
+                continue
+            seen.add((kind, text_key))
+            picked.append(rid)
+            raw[rid] = n
+            if len(picked) >= limit:
+                break
+        if not picked:
+            return []
+        by_id = {r["id"]: r for r in conn.execute(
+            "SELECT * FROM memory_items WHERE id IN (%s)" % ",".join("?" * len(picked)), picked)}
+        out = [_memory_row_api(by_id[rid], raw[rid]) for rid in picked if rid in by_id]
+        hit_ids = [rid for rid in picked if rid in by_id]
+        if track_hits and hit_ids:
+            try:  # MCP 修复6: hits/last_used 是纯遥测, 只读挂载下写失败静默放弃, 检索结果照常返回。
+                # 一次 executemany + 一次提交 (曾经逐行提交: 每条命中一次 fsync, 是检索路径上的写放大)
+                conn.executemany("UPDATE memory_items SET hits=hits+1, last_used=? WHERE id=?",
+                                 [(now_iso(), i) for i in hit_ids])
                 conn.commit()
             except sqlite3.OperationalError:
                 pass
-            if len(out) >= limit:
-                break
-        try:
-            conn.commit()
-        except sqlite3.OperationalError:
-            pass  # 同修复6: 只读挂载下无写入可提交
         return out
     finally:
         conn.close()

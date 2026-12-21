@@ -1,0 +1,140 @@
+{
+ "task_slug": "atomic-job-claim",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["vocabulary_mismatch"],
+ "query": "Something embarrassing happened on our staging box this week: one pipeline executed twice from beginning to end. Two containers spun up for build 4819, both pushed log chunks, and the artifact upload ran twice, so the release notes listed duplicate entries. It also happened once right after the leader process restarted. The dashboards show nothing obviously wrong. Any idea where this comes from, and what would make double runs impossible?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "A pipeline ran twice end to end",
+   "started_ts": 1737120000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Something embarrassing happened on our staging box this week: one pipeline executed twice, beginning to end. Two containers spun up for build 4819, both pushed log chunks, and the artifact upload ran twice — the release notes listed duplicate entries. It also happened once right after the leader process restarted, which makes me suspect some window during failover. Dashboards show nothing obviously wrong. Where does this come from, and what change makes double runs impossible?"
+    },
+    {
+     "role": "assistant",
+     "content": "Duplicate executions point at the claim path in the scheduler. Let me read the dispatch code and check what the current tests actually cover."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '118,140p' scheduler/queue.go\n// claim_next returns up to n jobs ready to run, marking them in-flight.\nfunc (q *Queue) claim_next(ctx context.Context, n int) ([]Job, error) {\n    rows, err := q.ro.QueryContext(ctx, `\n        SELECT id, priority, payload FROM jobs\n        WHERE state = 'pending' ORDER BY priority DESC, queued_at ASC LIMIT ?`, n)\n    if err != nil { return nil, err }\n    var picked []Job\n    for rows.Next() {\n        var j Job\n        if err := rows.Scan(&j.ID, &j.Priority, &j.Payload); err != nil { return nil, err }\n        if _, err := q.rw.ExecContext(ctx,\n            `UPDATE jobs SET state='running', claimed_by=? WHERE id=?`,\n            q.runnerID, j.ID); err != nil { return nil, err }\n        picked = append(picked, j)\n    }\n    return picked, rows.Err()\n}\n\n$ grep -n \"Mutex\" scheduler/queue.go\nscheduler/queue.go:31: var dispatchMu sync.Mutex // guards concurrent claim_next calls in-process"
+    },
+    {
+     "role": "tool",
+     "content": "$ cat > scheduler/queue_test.go <<'EOF'\nfunc TestClaimRace(t *testing.T) {\n    q := openTestQueue(t) // seeds a single pending row\n    var wg sync.WaitGroup\n    var winners int32\n    for i := 0; i < 16; i++ {\n        wg.Add(1)\n        go func() {\n            defer wg.Done()\n            if got, _ := q.claim_next(ctx, 1); len(got) == 1 {\n                atomic.AddInt32(&winners, 1)\n            }\n        }()\n    }\n    wg.Wait()\n    if winners != 1 {\n        t.Fatalf(\"winners = %d, want exactly 1\", winners)\n    }\n}\nEOF\n$ go test ./scheduler -run TestClaimRace -count=1 -v\n--- FAIL: TestClaimRace\n    queue_test.go:24: winners = 5, want exactly 1\nFAIL\nFAIL github.com/aqueduct/ci-runner/scheduler 1.2s"
+    },
+    {
+     "role": "assistant",
+     "content": "Reproduced, and the race test says it plainly. Root cause: claim_next reads candidate rows with a plain SELECT and only then flips them with a separate UPDATE — the pair never enters a transaction, so overlapping dispatch loops can observe a row as still pending after another loop already took it, and the UPDATE never checks how many rows it touched. Five loops all 'win' in the repro. Note the in-process mutex at queue.go:31 guards a single address space; it says nothing about a second runner binary after failover. Fix, two parts: (1) claim atomically with a single conditional UPDATE jobs SET state = 'running', claimed_by = ? WHERE id = ? AND state = 'pending' and treat RowsAffected == 0 as having lost the race — skip that row; (2) open each dispatch turn with BEGIN IMMEDIATE so concurrent writers serialize instead of surfacing SQLITE_BUSY under WAL. TestClaimRace then asserts exactly 1 winner.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Solid. Land it with that regression test and put it on the canary pool."
+    },
+    {
+     "role": "assistant",
+     "content": "Doing exactly that next — the conditional update and the immediate transaction go into one commit so the race fix ships atomically."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Race test green, canary clean",
+   "started_ts": 1737379200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Canary results? I want the race test numbers and a day of traffic before we roll the fleet."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./scheduler -run TestClaimRace -count=200 | tail -2\nok github.com/aqueduct/ci-runner/scheduler 63.8s\n\n$ go test ./scheduler/... ./store/...\nok github.com/aqueduct/ci-runner/scheduler 2.1s\nok github.com/aqueduct/ci-runner/store 3.4s"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed: TestClaimRace is green across 200 iterations with exactly 1 winner each time and the losers skipping silently; the scheduler and store suites pass. Canary carried it overnight with zero re-run reports — the window that let two dispatch loops grab the same pending row is closed, including the failover path.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["BEGIN IMMEDIATE", "RowsAffected == 0", "TestClaimRace"],
+   "why": "根因（先 SELECT 后单独 UPDATE、无事务、不检查影响行数）与修复（单条条件更新、RowsAffected == 0 视为落选、BEGIN IMMEDIATE 串行化并发写）只在这条消息里给出，且出现在报错描述与失败的复现之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["TestClaimRace is green across 200 iterations"],
+   "why": "查询问怎么让重复执行不可能，这条消息给出 200 轮竞态回归与 canary 验证结论，与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "In-process dispatch mutex (reverted)",
+   "started_ts": 1734556800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Quick guard I merged yesterday for the same worry: a package-level mutex around claim_next so dispatch loops can't interleave within a process."
+    },
+    {
+     "role": "assistant",
+     "content": "It blocks in-process interleaving only — every runner process runs its own dispatch loop, and after a failover two binaries serve briefly, so the mutex cannot see the other process. Reverted in v0.11.2; the guarantee has to live at the storage layer, not inside one address space."
+    }
+   ],
+   "why": "已被回滚的旧方案（进程内互斥锁），词面与并发修复高度接近（dispatch、claim、mutex、failover），但保护范围只有单进程，不是正确答案。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "Watchdog re-enqueued jobs on heartbeat loss",
+   "started_ts": 1736860800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Adjacent trail, same smell: when an agent's gRPC heartbeat drops on the flaky plant VPN, the watchdog marks the job dead and re-enqueues it while the original is still executing — a second copy starts. Same ugly outcome, different trail."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -B2 -A4 'requeue' scheduler/queue.go | head -14\n        // watchdog: heartbeat older than 90s -> mark failed, requeue\n        if time.Since(lastBeat) > 90*time.Second {\n            q.markFailed(ctx, j.ID)\n            q.enqueue(ctx, j.ID) // fresh copy for another loop\n        }"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause on this path is the watchdog trusting heartbeats blindly: it flips the row and enqueues a fresh copy without asking the executor whether the work still lives. Fix here: consult the executor before re-enqueue and only requeue after the lease is truly expired at three heartbeat intervals. Distinct defect from the claim path; the two fixes land separately."
+    }
+   ],
+   "why": "相似症状（同一工作被执行两遍）的另一根因（心跳超时看门狗重新入队），词面与查询重叠大，但修的是重试路径而非取任务的原子性，不含金标修复的任何关键事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Prometheus scrape lag on /metrics",
+   "started_ts": 1734211200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Monitoring keeps complaining: /metrics on busy runners takes 900ms and scrapes time out at 500ms."
+    },
+    {
+     "role": "assistant",
+     "content": "Profiling shows label building running a regex over job names on every scrape. Precompute the label set when a job enters the registry instead; scrape time drops to 12ms. Monitoring-only change, nothing near dispatch or storage."
+    }
+   ],
+   "why": "同一仓库的无关工作（指标抓取性能），与任务领取、并发或调度路径毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（根因：claim_next 先 SELECT 后单独 UPDATE、两步之间没有事务、UPDATE 不检查影响行数；修复：单条条件更新 UPDATE jobs SET state='running' ... WHERE ... AND state='pending' 并把 RowsAffected == 0 视为落选跳过，dispatch 每轮以 BEGIN IMMEDIATE 开始以串行化并发写）和 E2（验证：TestClaimRace 200 轮每轮恰好 1 个赢家、scheduler 与 store 套件全绿、canary 零重复执行报告）。d1 的进程内互斥锁是已回滚方案，d2 的看门狗重入队是另一根因，都不是答案。",
+ "annotation_rationale": "查询完全用业务语言描述重复执行现象（两次容器、重复上传、重启后复现），不含任何实现词汇；金标用 SQLite 事务与条件更新的实现术语回答，查询内容词与金标几乎不重合（vocabulary_mismatch）。d1 是已回滚的进程内互斥锁方案（stale，早于金标），d2 是心跳看门狗重入队的另一根因，d3 是无关的指标抓取调优。关键事实（BEGIN IMMEDIATE、RowsAffected == 0、TestClaimRace）未出现在查询与任何干扰中，可唯一区分金标。"
+}

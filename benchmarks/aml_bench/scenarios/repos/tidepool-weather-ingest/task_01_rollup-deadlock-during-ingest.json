@@ -1,0 +1,136 @@
+{
+ "task_slug": "rollup-deadlock-during-ingest",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "The nightly hourly rollup dies with 'deadlock detected' around 02:10 UTC while the 15-minute ingest cron is mid-batch, and the rollup table is left half-written for that night. Both jobs upsert overlapping rows. What is the actual lock-ordering problem, and which fix did we verify on staging?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Nightly rollup deadlock during the ingest window",
+   "started_ts": 1792488600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Four of the last five nights the hourly rollup crashed around 02:10 UTC:\n\n2026-10-20 02:11:33 UTC [3114] ERROR:  deadlock detected\n2026-10-20 02:11:33 UTC [3114] DETAIL:  Process 3114 waits for ShareLock on transaction 881203; blocked by process 3122.\nProcess 3122 waits for ShareLock on transaction 881197; blocked by process 3114.\nProcess 3114: UPDATE tidepool.readings_hourly SET avg_temp=2.71, n_obs=6 WHERE station_id='TORS01' AND bucket_start='2026-10-19 23:00:00+00'\nProcess 3122: UPDATE tidepool.readings_hourly SET avg_temp=8.44, n_obs=4 WHERE station_id='HAV07' AND bucket_start='2026-10-19 23:00:00+00'\nHINT:  See server log for the full lock report.\n\nThe rollup is `tidepool-rollup --backfill-hours 6` from /etc/cron.d/tidepool-rollup, and the 15-minute ingest cron writes the same hours at the same time. A manual rerun at 03:00 always succeeds. Before I hack the two crons apart with sleep offsets, find the real cause of the deadlock."
+    },
+    {
+     "role": "assistant",
+     "content": "Two writers touching the same bucket rows is the obvious suspect, but I want the exact row-lock order of each job before proposing anything."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '40,52p' tidepool/ingest/aggregate.py\n    40 def upsert_hourly_rollup(conn, rolls: pd.DataFrame) -> int:\n    41     # recompute hour buckets and upsert them; one row per (station, bucket)\n    42     written = 0\n    43     for name, group in rolls.groupby('station_name'):\n    44         for rec in group.itertuples():\n    45             cur.execute(\n    46                 'UPDATE tidepool.readings_hourly SET avg_temp=%s, avg_rh=%s, n_obs=%s '\n    47                 'WHERE station_id=%s AND bucket_start=%s',\n    48                 (rec.avg_temp, rec.avg_rh, rec.n_obs, rec.station_id, rec.bucket_start))\n    49             if cur.rowcount == 0:\n    50                 cur.execute('INSERT INTO tidepool.readings_hourly VALUES (%s,%s,%s,%s,%s)',\n    51                             (rec.station_id, rec.bucket_start, rec.avg_temp, rec.avg_rh, rec.n_obs))\n    52             written += 1\n\n$ grep -n 'readings_hourly' tidepool/ingest/db.py tidepool/ingest/receive.py | head -5\ndb.py:112: def refresh_current_bucket(conn, station_id, bucket_start):  # per-station bucket refresh for the ingest\nreceive.py:126:    for chunk in station_frames:            # stations in landing scan order\nreceive.py:128:        db.refresh_current_bucket(conn, chunk.station_id.iloc[0], chunk.bucket_start.iloc[0])\n\n$ sudo grep -c 'deadlock detected' /var/log/postgresql/postgresql-16-main.log\n23"
+    },
+    {
+     "role": "tool",
+     "content": "$ psql -d tidepool -c \"BEGIN; UPDATE tidepool.readings_hourly SET n_obs=6 WHERE station_id='TORS01' AND bucket_start='2026-10-19 23:00+00'; UPDATE tidepool.readings_hourly SET n_obs=4 WHERE station_id='HAV07' AND bucket_start='2026-10-19 23:00+00'; COMMIT;\" &\n$ psql -d tidepool -c \"BEGIN; UPDATE tidepool.readings_hourly SET n_obs=4 WHERE station_id='HAV07' AND bucket_start='2026-10-19 23:00+00'; UPDATE tidepool.readings_hourly SET n_obs=6 WHERE station_id='TORS01' AND bucket_start='2026-10-19 23:00+00'; COMMIT;\" &\nERROR:  deadlock detected\nDETAIL:  Process 4402 waits for ShareLock on transaction 884401; blocked by process 4401.\nProcess 4401 waits for ShareLock on transaction 884400; blocked by process 4402.\n\n$ psql -d tidepool -c \"SELECT count(*) FROM tidepool.readings_hourly WHERE bucket_start='2026-10-19 23:00+00'\"\n count\n-------\n   148"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause confirmed: the two writers take row locks on the same bucket rows in opposite orders. upsert_hourly_rollup walks its batch grouped by station_name, while the ingest path refreshes buckets in landing scan order, station by station as packets arrive — with 148 stations per bucket the two orderings cross and Postgres kills one transaction with deadlock detected. The 03:00 rerun only works because the ingest cron is quiet then. Fix we adopted: take a pg_advisory_xact_lock keyed on the bucket window at the start of both write paths so only one writer can be inside a window at a time, and sort each batch by station_id and bucket_start so any remaining row locking follows one deterministic order. Both changes live inside the existing transaction, so a failure can no longer leave a half-written night.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Concurrent replay proof on staging",
+   "started_ts": 1792664100000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Staging already has last week's landing files replayed into a scratch database. Run the rollup and the ingest overlapping there and show me it holds, before I let tonight's cron use the new code."
+    },
+    {
+     "role": "tool",
+     "content": "$ tidepool-rollup --backfill-hours 6 & tidepool-ingest --once & wait\nrollup: wrote 144 buckets, 0 conflicts\ningest: wrote 2138 readings, 148 buckets refreshed\n\n$ sudo grep -c 'deadlock detected' /var/log/postgresql/postgresql-16-main.log\n23\n\n$ python -m pytest tests/test_aggregate.py -q\n..................\n20 passed in 1.84s"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified on staging: both jobs ran concurrently over the replayed week and completed; the postgres log still ends at the old 23 entries, i.e. zero deadlock entries from the replay. The new regression test test_rollup_lock_order in tests/test_aggregate.py drives two interleaved batches through upsert_hourly_rollup and refresh_current_bucket in opposite orders — it fails on the old code and passes with the advisory lock, so the ordering regression is now guarded. Nothing about the cron schedule changes.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["pg_advisory_xact_lock", "sort each batch by station_id and bucket_start"],
+   "why": "查询问锁顺序问题的根因与被验证的修复; 这条消息给出两个写路径以相反顺序拿行锁的根因, 以及被采纳的 advisory lock + 批内确定性排序方案, 出现在读码与死锁复现之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["test_rollup_lock_order", "zero deadlock entries"],
+   "why": "查询问哪个修复在 staging 验证过; 这条消息给出并发回放结果与回归测试位置, 与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Overlapping ingest scans and the landing flock",
+   "started_ts": 1791187200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "When a station upload lands late, the ingest sometimes runs into the next slot and I've seen two ingest processes scanning the same directory — .part and final files racing. I'm about to wrap receive.py's scan loop in flock /var/lock/tidepool-ingest.lock. Will that also stop the nightly rollup deadlock?"
+    },
+    {
+     "role": "tool",
+     "content": "$ flock -n /var/lock/tidepool-ingest.lock echo acquired\nacquired\n\n$ grep -rn 'flock' tidepool/ingest/receive.py\nreceive.py:59:    with flock('/var/lock/tidepool-ingest.lock', blocking=False) as got:\nreceive.py:60:        if not got:\nreceive.py:61:            logging.warning('previous ingest still running, skipping slot')"
+    },
+    {
+     "role": "assistant",
+     "content": "The flock only prevents two ingest scans from overlapping each other. The nightly deadlock is between the ingest and the rollup inside Postgres row locks, which a filesystem lock on the landing scan cannot see — keep the flock for the scan race if you like, but it will not change the UPDATE ordering that produces deadlock detected."
+    }
+   ],
+   "why": "同为并发 / cron 重叠主题, 但解决的是落地扫描竞态; 文件锁对数据库行锁死锁无效, 容易被当成答案返回。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Gust spike flags at coastal stations",
+   "started_ts": 1789470000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "QC keeps flagging gust spikes at two coastal stations every afternoon. Before we touch thresholds, sanity check the spike rule in quality.py?"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '30,40p' tidepool/ingest/quality.py\n    30 def flag_spike(series: pd.Series, limit_kmh: float | None = None) -> pd.Series:\n    31     limit = limit_kmh or 35.0\n    32     delta = series.diff().abs()\n    33     return delta > limit\n\n$ python - <<'PY'\nimport pandas as pd\nfrom tidepool.ingest.quality import flag_spike\nweek = pd.read_csv('scratch/gusts_coastal.csv', parse_dates=['observed_at'])\nprint(flag_spike(week.gust_kmh).sum(), 'flags /', len(week), 'rows')\nPY\n41 flags / 1008 rows"
+    },
+    {
+     "role": "assistant",
+     "content": "The rule is a plain per-sample diff against the 35 km/h default; the afternoon cluster matches the sea-breeze window, not a code fault. Fewer flags would be a threshold policy decision, so leave quality.py alone for now."
+    }
+   ],
+   "why": "QC 阈值讨论, 与死锁 / 锁顺序毫无交集。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d3",
+   "title": "SERIALIZABLE mitigation attempt",
+   "started_ts": 1792597200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Tried a quick mitigation for tonight: set the rollup transaction to SERIALIZABLE so Postgres sorts it out. The job now dies within seconds with 'could not serialize access due to concurrent update' instead of deadlocking. Reverted it already."
+    },
+    {
+     "role": "assistant",
+     "content": "That outcome is expected: SERIALIZABLE does not remove the lock-order conflict, it just fails one transaction earlier and more loudly, and with two writers overlapping nightly it aborts far more often than the deadlock did. The real fix has to serialize the write windows themselves; the advisory-lock change on the rollup branch is the direction we agreed on."
+    }
+   ],
+   "why": "看似相关的并发缓解尝试, 已被证实更糟并回滚; 会把排查引向隔离级别而不是锁顺序。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 根因是 rollup 按 station_name 分组、ingest 按落地扫描顺序刷新桶, 两者以相反顺序对同一批 readings_hourly 行加锁导致 deadlock detected; 修复是在两条写路径开头用 pg_advisory_xact_lock 按 bucket window 串行化, 并在批内按 station_id 与 bucket_start 排序; 以及 E2: staging 并发回放无新死锁、tests/test_aggregate.py 的 test_rollup_lock_order 通过。只返回报错原文、flock 方案或 SERIALIZABLE 尝试都不算答对。",
+ "annotation_rationale": "查询复述了 nightly deadlock 报错与'两个 cron 同时跑'的现象, 词面上最强的命中是 s1 开头的报错与 d3 的失败缓解; 真正的方案 E1 出现在读码与双会话死锁复现之后。d1 是同一并发域的另一问题 (落地扫描竞态 + flock), d2 是无关的 QC 阈值工作。E1/E2 的关键事实 (pg_advisory_xact_lock、批内排序、test_rollup_lock_order、零死锁) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

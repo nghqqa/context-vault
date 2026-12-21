@@ -1,0 +1,132 @@
+{
+ "task_slug": "jinja2-3-1-upgrade",
+ "scenario": "dependency_upgrade",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "Security policy wants us off jinja2 3.0.3 — move render.py to the 3.1 line. When I bumped it in a scratch venv, importing oakdoc.render died, and after stubbing around that the facet filter broke too. Last attempt got rolled back months ago. What exactly breaks under 3.1, and what is the minimal change set to land the upgrade?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Jinja2 3.1 bump breaks imports and filters",
+   "started_ts": 1736736000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dependency review flags jinja2 3.0.3 (the 3.1 line fixed the sandbox attribute traversal advisory; we never enable the sandbox, but policy is policy). In a scratch venv with jinja2 3.1.x:\n\nImportError: cannot import name 'Markup' from 'jinja2'\n\nand once I stub around that, the custom facet filter dies with NameError: name 'contextfilter' is not defined. Both failures are in oakdoc/render.py. Keep it a minimal change set — no template rewrites."
+    },
+    {
+     "role": "assistant",
+     "content": "Both errors are the 3.1 removals: the Markup and escape helpers moved out of jinja2 entirely, and the old filter decorators were renamed. Let me enumerate every affected symbol in render.py and confirm the 3.1 surface."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -nE 'Markup|escape|contextfilter|environmentfilter' oakdoc/render.py\n3:from jinja2 import Environment, FileSystemLoader, Markup, select_autoescape\n4:from jinja2 import contextfilter\n47:@contextfilter\ndef facet_link(ctx, value, facet):\n91:    crumb = Markup('<a href=\"%s\">%s</a>') % (url, text)\n138:    return Markup('<code class=\"k-block\">%s</code>') % highlighted\n\n$ python -c \"import jinja2; print(jinja2.__version__, hasattr(jinja2, 'pass_context'), hasattr(jinja2, 'Markup'))\"\n3.1.3 True False"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m pip install -q \"jinja2>=3.1,<3.2\" && python -c \"import oakdoc.render\"\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/venv/oak311/lib/python3.11/site-packages/oakdoc/render.py\", line 3, in <module>\n    from jinja2 import Environment, FileSystemLoader, Markup, select_autoescape\nImportError: cannot import name 'Markup' from 'jinja2' (/venv/oak311/lib/python3.11/site-packages/jinja2/__init__.py)\n\n$ python -c \"import markupsafe; print(markupsafe.__version__, hasattr(markupsafe, 'Markup'), hasattr(markupsafe, 'escape'))\"\n2.1.3 True True"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed: markupsafe ships alongside jinja2 and still exports both helpers, so the move is purely mechanical. Minimal change set, render.py only: take Markup and escape from markupsafe instead of jinja2 — markupsafe.Markup is a drop-in for both call sites (the breadcrumb link on line 91 and the highlighted-code wrapper on line 138); swap the removed contextfilter decorator for pass_context, whose calling convention for facet_link is identical; and raise the pin to jinja2>=3.1,<3.2. Templates are untouched: the 3.1 line kept the template syntax and runtime surface compatible, only the Python-side import names moved. Nothing else in the repo imports these symbols — the grep above shows render.py is the sole consumer.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Corpus rebuild proof for the upgrade",
+   "started_ts": 1736995200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Sec sign-off needs the rebuild proof before the lockfile lands on main."
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m pytest -q\n.........\n9 passed in 0.52s\n\n$ oakdoc build --strict\nsite: 214 pages rendered in 6.3s, 0 warnings\n\n$ oakdoc-corpus-diff --baseline v1.8.0\n40/40 pages byte-identical to the 1.8.0 baseline, 0 differing bytes\n\n$ pip-audit -r requirements-lock.txt | grep -i jinja2\njinja2 3.1.3 (no known advisories)"
+    },
+    {
+     "role": "assistant",
+     "content": "Verified on the 40-page sample corpus: every page byte-identical to the 1.8.0 baseline, search shards and nav output unchanged, suite green, and the advisory scan is clean on 3.1.3. Changelog gets a dependency note; 2.0 can ride the upgraded pin.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Ship it with the release notes."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["markupsafe.Markup", "pass_context"],
+   "why": "被采纳的最小变更集只在这条消息里: Markup/escape 改从 markupsafe 导入 (markupsafe.Markup 为等价替换), contextfilter 换成 pass_context, 并把下限抬到 3.1 且不动模板。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["byte-identical to the 1.8.0 baseline", "40-page sample corpus"],
+   "why": "查询隐含验证诉求, 这条消息给出升级后的重建证明 (40 页样例语料逐字节一致), 与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "November's failed 3.1 attempt",
+   "started_ts": 1731628800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Tried the jinja2 3.1 bump on the 2.0 prep branch — the import dies on Markup, so I pinned jinja2<3.1 back and closed the prep ticket. We will retry after the templates are audited."
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed for now: stay on 3.0.3. The attempt is reverted on prep/2.0 and the ticket carries a note that 3.1 needs an import-layer pass before it can land."
+    }
+   ],
+   "why": "去年 11 月失败并回滚的升级尝试, 与查询词面几乎全覆盖 (jinja2 3.1 bump、import、Markup), 但它止步于回滚, 不含任何替换方案。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Strict-build whitespace warnings from the breadcrumb partial",
+   "started_ts": 1736908800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since 1.9 the strict build spams trailing-whitespace warnings from the breadcrumb partial on every page. Probably unrelated to the dep work, but it floods the CI log."
+    },
+    {
+     "role": "assistant",
+     "content": "That is the template environment's trim_blocks and lstrip_blocks flags, not imports: the partial grew a blank line after an if-block in 1.9. Fix is two environment flags plus normalizing the partial; rendered output for existing pages is unchanged except whitespace."
+    }
+   ],
+   "why": "同为 render.py 的另一类问题 (模板空白控制), 与依赖升级无关, 也不含 3.1 迁移事实。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Sitemap lastmod ordering",
+   "started_ts": 1737168000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The sitemap should list URLs by section order like the nav, not alphabetically — the SEO folks say crawl priority looks random."
+    },
+    {
+     "role": "assistant",
+     "content": "Agreed: emit the sitemap from the navtree walk order instead of a sorted key list; lastmod timestamps stay per-page. Purely an ordering change, no parser or template edits."
+    }
+   ],
+   "why": "同仓库的站点地图排序工作, 与 Jinja2 升级无关。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (Markup 与 escape 改从 markupsafe 导入, markupsafe.Markup 是两处调用点的等价替换; 被移除的 contextfilter 装饰器换成 pass_context; 依赖下限抬到 jinja2>=3.1,<3.2, 模板零改动) 和 E2 (验证: 40-page sample corpus 重建后每页 byte-identical to the 1.8.0 baseline)。只返回报错原文或 d1 的回滚决定都不算答对。",
+ "annotation_rationale": "查询复述了 ImportError 与 contextfilter 症状, 词面最强的是 s1 开头的症状描述与 d1 的旧回滚记录; 真正的最小变更集 (E1) 出现在符号排查之后。d1 是被推翻的旧尝试 (止步于回滚), d2 是同模块的另一类空白问题, d3 是无关的 sitemap 工作。E1/E2 的关键事实 (markupsafe.Markup、pass_context、40 页语料逐字节一致) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

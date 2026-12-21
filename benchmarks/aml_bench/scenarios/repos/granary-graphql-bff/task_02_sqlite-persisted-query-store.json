@@ -1,0 +1,122 @@
+{
+ "task_slug": "sqlite-persisted-query-store",
+ "scenario": "sqlite_migration",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "The persisted-query registry in src/persisted/store.ts is just an in-memory Map, so every BFF cold start re-registers all operations against the gateway and our Vitest runs start from zero each time. We want an embedded SQLite store behind it for local dev and the test suite. How should the table be created, and how should its schema migrations be handled so the next column addition isn't a hand-run ALTER on someone's laptop?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Moving the registry to embedded SQLite",
+   "started_ts": 1735084800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Every deploy, the gateway logs a re-registration storm because store.ts drops everything on restart, and tests can't share registrations between files. We already ship better-sqlite3 for the local dev scratch db, so let's put the registry on embedded SQLite. Give me a design: the table shape, and a migration story so that when we add a column in three months nobody has to remember a manual ALTER statement. Half-applied schemas on a laptop are exactly what I want to avoid."
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the current registry surface first so the SQLite swap stays drop-in for callers."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,58p' src/persisted/store.ts\nimport type { PersistedOperation } from './types';\n\n// Process-local registry. Everything is lost on restart by design (see ADR-014).\nconst registry = new Map<string, PersistedOperation>();\n\nexport function register(op: PersistedOperation): void {\n  registry.set(op.hash, op);\n}\n\nexport function lookup(hash: string): PersistedOperation | undefined {\n  return registry.get(hash);\n}\n\nexport function all(): PersistedOperation[] {\n  return [...registry.values()];\n}\n\n$ grep -rn \"persisted/store\" src --include='*.ts' | grep -v 'persisted/store.ts'\nsrc/schema/assemble.ts:29:  import { lookup } from '../persisted/store';   // APQ lookup during parse\n(other caller: the nightly registration job that replays the operation manifest)"
+    },
+    {
+     "role": "assistant",
+     "content": "Design: move schema ownership into src/persisted/migrate.ts and version the database with PRAGMA user_version — every migration runs inside a single transaction and bumps user_version as its last statement, so a crashed run can never leave a half-applied schema and reopening simply resumes at the stored version. Migration 001 is CREATE TABLE persisted_queries (hash TEXT PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL); register() becomes INSERT ... ON CONFLICT(hash) DO UPDATE and lookup(hash) is a prepared SELECT. store.ts keeps its exported signatures: local dev opens a file-backed db, Vitest passes ':memory:', and migrate() runs automatically on open. Existing operations are backfilled once from the current manifest so the first boot after the change doesn't re-register anything against the gateway.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "One more requirement: if someone ships a bad migration, a developer's local db file shouldn't end up in a state we can't reason about or recover from."
+    },
+    {
+     "role": "assistant",
+     "content": "That falls out of the design: each migration is one transaction, and the stored version only advances on success, so a failed migration rolls back cleanly and the next open retries it. No journal fiddling needed beyond SQLite's defaults for this workload."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Version skew and migration replay checks",
+   "started_ts": 1735344000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "What happens with version skew — say someone runs last month's branch against a local db file that a newer branch already migrated?"
+    },
+    {
+     "role": "assistant",
+     "content": "migrate.ts now guards that: if the file's user_version is higher than the newest bundled migration it is refused with a named DATABASE_TOO_NEW error instead of silently guessing, and pending migrations apply in order, one transaction each, before the store opens. Verified in Vitest: a :memory: db gets 001 plus a synthetic 002 that adds a column, reopening twice proves idempotence, and the 38 registered operations from the current gateway dump replay through register() with every lookup(hash) returning the identical body.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good. Write the ADR stub and I'll review the changeset."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["PRAGMA user_version", "hash TEXT PRIMARY KEY", "INSERT ... ON CONFLICT(hash) DO UPDATE"],
+   "why": "查询问表结构与迁移方案，这条消息完整给出：user_version 版本标记 + 单事务迁移、001 建表 DDL（hash 主键）、register 的 upsert 语义，以及 dev 文件库 / Vitest ':memory:' 的打开策略；均不在查询或干扰里。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["DATABASE_TOO_NEW", "38 registered operations"],
+   "why": "补充验证：版本偏高时拒绝打开的命名错误，以及 38 条操作回放证明迁移后行为一致；与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Registry empty after dev watch reload",
+   "started_ts": 1734691200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "In `npm run dev` with watch mode, lookup() randomly returns undefined for operations that were registered at boot — same process, same hash string. It feels like the registry is being rebuilt behind our backs."
+    },
+    {
+     "role": "tool",
+     "content": "$ node scripts/trace-registry.mjs\n[watch] module graph invalidated: persisted store module re-evaluated (new Map identity 0x7f9c41)\nafter boot: size=44, direct lookup hits=44\nafter reload: same process, lookup hits=0"
+    },
+    {
+     "role": "assistant",
+     "content": "Watch-mode hot reload re-evaluates the store module and constructs a second Map; callers still hold the old reference, so they miss everything registered since. It's a module identity problem, not a data bug — pin the registry to globalThis for dev only. The storage backend choice doesn't change this conclusion."
+    }
+   ],
+   "why": "同一个 store 模块、同样'注册数据丢失'的症状，但根因是 watch 模式下模块被重新实例化，与 SQLite 建表或迁移设计完全无关。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Round prices for display only",
+   "started_ts": 1735430400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The client team wants displayed prices rounded to whole units with the currency symbol, but the API must keep cents internally."
+    },
+    {
+     "role": "assistant",
+     "content": "Do the rounding in the presentation fragment of resolvers/catalog.ts and keep price.amount raw in the schema; unit-test the formatter against JPY (zero decimals) and USD. No cache keys change and no persisted data is touched."
+    },
+    {
+     "role": "user",
+     "content": "Makes sense, go ahead."
+    }
+   ],
+   "why": "价格展示格式化属于另一个子系统，与持久化注册表、SQLite 或迁移毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：迁移用 PRAGMA user_version 做版本标记、每条迁移单事务执行并在末尾 bump；001 是 CREATE TABLE persisted_queries (hash TEXT PRIMARY KEY, ...)；register 用 INSERT ... ON CONFLICT(hash) DO UPDATE，dev 用文件库、Vitest 用 ':memory:' 并自动跑迁移。以及 E2：版本偏高的库文件会被 DATABASE_TOO_NEW 拒绝，38 条操作回放验证一致。只返回 watch 模式模块重建的旧问题或价格格式化工作都不算答对。",
+ "annotation_rationale": "查询描述了内存注册表的两个痛点并问建表与迁移方案；词面上最像的是 d1（同模块、同'注册数据丢失'症状），但它是模块热重载问题。真正的设计（E1）出现在读码之后，是唯一包含建表 DDL、user_version 迁移与 upsert 语义的消息；E2 补充版本偏斜防护与回放验证。关键事实均未出现在查询与任何干扰中，可唯一区分金标；本任务为 easy，无额外语义陷阱标签。"
+}

@@ -1,0 +1,148 @@
+{
+  "task_slug": "materialize-latest-value-flaky",
+  "scenario": "unit_test_regression",
+  "task_type": "bug_fix",
+  "difficulty": "hard",
+  "difficulty_tags": ["vocabulary_mismatch", "tool_log_buried"],
+  "query": "Ever since the dataframe library migration, the nightly refresh keeps landing the wrong numbers for a slice of accounts — one run serves yesterday's profile for a customer, the next run flips back to today's. The guard checks around choosing the newest entry started failing intermittently in CI too. What is making the final pick unstable, and what change made the checks pass reliably?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Flaky latest-value selection since the polars port",
+      "started_ts": 1764633600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "CI has been red on and off since we ported the materialization job off pandas. tests/test_materialize.py::test_latest_event_wins fails maybe one run in four, and staging shows the same symptom: after tonight's refresh a handful of entities end up serving the value from the previous day, and which value wins changes if you rerun the job. Can you dig in before Thursday's release?"
+        },
+        {
+          "role": "assistant",
+          "content": "Reproducing the flake first, then reading the selection code."
+        },
+        {
+          "role": "tool",
+          "content": "$ pytest tests/test_materialize.py::test_latest_event_wins -q --count 6\n..........F..F.........F....                                    [100%]\n================================== FAILURES ===================================\n_________________________ test_latest_event_wins _________________________\n    def test_latest_event_wins():\n        rows = fixture_rows()\n        random.shuffle(rows)\n        write_parquet(rows)\n        materialize.run(\"ctr_rank\", \"vendor_clicks/dt=2025-12-01/\")\n        stored = redis_client.hgetall(\"fv:ctr_rank:u_1024\")\n>       assert stored[\"ctr_7d\"] == \"0.184\"\nE       assert '0.211' == '0.184'\nE         +  where '0.211' is the value from the earlier event\n=========================== short test summary info ===========================\nFAILED tests/test_materialize.py::test_latest_event_wins\n3 failed, 3 passed in 2.41s"
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '44,58p' offline/materialize.py\n    44  def run(view: str, partition_glob: str) -> None:\n    45      frame = (\n    46          pl.scan_parquet(partition_glob)\n    47            .select([\"entity_id\", \"feature_name\", \"value\", \"event_ts\"])\n    48            .collect()\n    49      )\n    50      latest = (\n    51          frame.group_by(\"entity_id\", \"feature_name\")\n    52               .agg(pl.col(\"value\").last())\n    53      )\n    54      for row in latest.iter_rows(named=True):\n    55          key = f\"fv:{view}:{row['entity_id']}\"\n    56          redis_client.hset(key, row[\"feature_name\"], encode_value(row[\"value\"]))\n\n$ git log --oneline -3 offline/materialize.py\na17c03d port latest-value selection to polars\nf0b21e9 weekly release 1.6.4\n9c1d877 ingest: ack after commit"
+        },
+        {
+          "role": "assistant",
+          "content": "The aggregation takes .last() of each group, but nothing orders the frame by event time any more — the pandas version sorted before grouping and the port dropped that call. Whether \"last\" is the newest row then depends on the order rows come out of the Parquet scan, which changes with row-group layout. Let me confirm the outcome really follows input order."
+        },
+        {
+          "role": "tool",
+          "content": "$ python - <<'PY'\nimport polars as pl, random\nrows = [{\"entity_id\": \"u_1024\", \"feature_name\": \"ctr_7d\", \"value\": v, \"event_ts\": t}\n        for t, v in [(\"2025-12-01T10:00:00Z\", 0.184), (\"2025-12-01T11:00:00Z\", 0.211)]]\nfor trial in range(4):\n    random.shuffle(rows)\n    frame = pl.DataFrame(rows)\n    out = frame.group_by(\"entity_id\", \"feature_name\").agg(pl.col(\"value\").last())\n    print(trial, out[\"value\"].to_list())\nPY\n0 ['0.211']\n1 ['0.184']\n2 ['0.184']\n3 ['0.211']"
+        },
+        {
+          "role": "assistant",
+          "content": "Root cause: the polars port dropped the ordering the pandas recipe relied on. group_by(...).agg(pl.col('value').last()) takes whatever row happens to be last in the frame, and nothing sorts the frame by event time first — whichever order rows come out of the Parquet scan decides the winner, and that varies with row-group layout. Fix: restore frame.sort('event_ts') ahead of the aggregation and pass maintain_order=True so group output order (and the hash-write loop) is stable across executions; the newest event then wins regardless of scan order.",
+          "evidence_id": "E1"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Regression test locking down the ordering fix",
+      "started_ts": 1765152000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Before Thursday's cut, lock the selection behaviour down so the ordering assumption cannot creep back in a refactor."
+        },
+        {
+          "role": "assistant",
+          "content": "Added a shuffle case to tests/test_materialize.py: fixture rows are shuffled before every round and the test asserts the newest event wins each time — it passes 200/200 with frame.sort('event_ts') plus maintain_order=True, and fails within a handful of rounds if either is removed. Changelog entry drafted for Thursday's release.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Nice — merge it."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["maintain_order=True", "frame.sort('event_ts')", "nothing sorts the frame by event time first"],
+      "why": "根因（polars 移植丢了 pandas 时代的排序，聚合取的是扫描顺序的最后一行）与修复（显式 frame.sort('event_ts') 加 maintain_order=True）只在这条消息里给出；查询用业务语言描述症状，词面几乎不落在这些实现术语上。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["fixture rows are shuffled before every round", "passes 200/200"],
+      "why": "查询问'什么改动让检查稳定通过'，这条消息给出回归用例的做法（每轮打乱行序）与验证结果（200/200 通过），与 E1 分属两个会话。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d1",
+      "title": "Producer retries wrote rows twice",
+      "started_ts": 1764288000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Staging showed entities whose feature values flip-flopped between two numbers all evening. Before you blame the job, note the vendor client logged timeouts in the same window."
+        },
+        {
+          "role": "tool",
+          "content": "$ tail -5 logs/vendor-feed.log\n2025-11-27T22:14:03Z WARN post /v2/rows timeout after 5s, retrying batch 4412\n2025-11-27T22:14:09Z INFO post /v2/rows batch 4412 accepted (attempt 2)\n2025-11-27T22:18:41Z WARN post /v2/rows timeout after 5s, retrying batch 4418\n2025-11-27T22:18:47Z INFO post /v2/rows batch 4418 accepted (attempt 2)\n2025-11-27T22:31:02Z INFO ingest flush rows=81204"
+        },
+        {
+          "role": "assistant",
+          "content": "The vendor client retried timed-out batches and the ingest side wrote every row in those batches twice, so one entity carried two conflicting values inside the same partition window. Fix went into the ingest acknowledgements (ack only after the write commits) and the affected partitions were rewritten. Nothing to change in the materialization selection itself."
+        }
+      ],
+      "why": "症状相似（同一实体的取值来回翻转），但根因是生产者重试导致重复写入，与 latest-value 选择的排序缺陷无关，也不含 maintain_order / event_ts 排序等修复事实。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "Quarterly Redis credential rotation",
+      "started_ts": 1765756800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Security wants the quarterly Redis credential rotation done this week — any reason the feature store pods would care?"
+        },
+        {
+          "role": "assistant",
+          "content": "Only that online/redis_client.py builds the connection pool from settings at import time; rotated secrets need a rolling restart of the serving pods, not a config hot reload. Scheduled the restarts for Sunday, after the vendor drop window."
+        },
+        {
+          "role": "user",
+          "content": "Works for me."
+        }
+      ],
+      "why": "同仓库的无关工作（凭据轮换），与 dataframe 迁移、取值不稳定、回归检查都不相干，词面上也几乎不与查询重合。"
+    },
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d3",
+      "title": "Pandas-era latest-value recipe (pre-port)",
+      "started_ts": 1763596800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "For the runbook: how did latest-value selection work before the port?"
+        },
+        {
+          "role": "assistant",
+          "content": "The pandas recipe: df.sort_values('event_ts') then groupby(['entity_id','feature_name']).last() — sort first, then take the last row per group. That recipe was replaced by the polars port wholesale; treat any pandas-era ordering notes in the runbook as obsolete."
+        },
+        {
+          "role": "user",
+          "content": "Got it, marking the old section outdated."
+        }
+      ],
+      "why": "移植前的旧 pandas 做法，已被 polars 移植取代；它与金标同属 latest-value 主题、词面相近（sort/last/groupby），但描述的是已废弃的实现，照它回答会给出过时方案。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因：polars 移植丢失了排序，group_by().agg(last()) 取的是 Parquet 扫描顺序的最后一行；修复：frame.sort('event_ts') 加 maintain_order=True）和 E2（tests/test_materialize.py 新增的打乱行序回归用例，200/200 通过）。只返回生产者重试双写或凭据轮换的历史都不算答对。",
+  "annotation_rationale": "查询刻意使用业务词汇（nightly refresh、accounts、guard checks、final pick），金标用实现术语（polars、group_by、maintain_order、event_ts）回答，查询内容词落入金标的比例约 8%，满足 vocabulary_mismatch。s1 的金标被 pytest 重复运行、源码摘录与 polars 复现等大量工具输出包裹（tool_log_buried）。d1 是相似症状（取值翻转）的不同根因（生产者重试双写），d2 是无关的凭据轮换，d3 是已被移植取代的旧 pandas 做法（stale）。关键事实（maintain_order=True、frame.sort('event_ts')、200/200）未出现在查询与任何干扰会话中，可唯一区分金标。"
+}

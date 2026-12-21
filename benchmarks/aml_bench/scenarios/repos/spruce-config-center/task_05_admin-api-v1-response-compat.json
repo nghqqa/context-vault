@@ -1,0 +1,84 @@
+{
+ "task_slug": "admin-api-v1-response-compat",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "管理端 v2 的配置读取接口灰度一开，还挂着 1.x 老 SDK 的存量应用拉到的 content 全是 null，告警刷了一整晚。老接口的响应结构怎么向后兼容？什么时候、按什么条件能收掉？给个不破坏存量应用的方案。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "v2 响应结构兼容决策",
+   "started_ts": 1741228800000,
+   "messages": [
+    {"role": "user", "content": "灰度环境一开 v2，挂着 1.4.2 老 SDK 的存量应用全部拿到空配置，监控上 content 为 null 的告警刷了一整晚，值班电话被打爆，运营侧临时回滚了一半灰度流量。300 多个应用分属 40 个团队，两周内全升 SDK 不现实，兼容方案今天必须定下来。"},
+    {"role": "assistant", "content": "先把 v2 的新响应结构跟老 SDK 实际解析的字段对齐，看破坏面有多大，破坏面是定兼容方案的关键输入。"},
+    {"role": "tool", "content": "$ sed -n '92,100p' config-server/src/main/java/com/spruce/config/api/AdminConfigController.java\n  @GetMapping(\"/v2/config/get\")\n  public ConfigResponseV2 getConfigV2(@RequestParam String tenant, @RequestParam String dataId) {\n    return ConfigResponseV2.of(publishService.current(tenant, dataId));\n  }\n  // 新结构：data 对象里嵌 content 与 version，md5 留在顶层"},
+    {"role": "tool", "content": "$ tail -6 /var/log/app/legacy-sdk.log\nparse response: code=0, content=null, md5=null\nfallback values=empty, size=0\nsdk version=1.4.2"},
+    {"role": "assistant", "content": "兼容决策：v2 的新嵌套结构只挂在 /v2/config/get；存量 SDK 依赖的 /v1/config/get 保持原有扁平响应不动，新增 LegacyConfigResponse 包装类统一输出，控制器标 @Deprecated，并加 Sunset 响应头标注回收日期，回收日期走配置下发，两个迭代后下线，SDK 侧零改动；新应用一律接 v2，接口文档同步标注。回收前每周核对 v1 调用量，归零才真正摘除。", "evidence_id": "E1"},
+    {"role": "user", "content": "回收时间别写死在代码里，要能配置，最好还能提前预警，别到回收那天才发现有应用还在调。"},
+    {"role": "assistant", "content": "对，Sunset 头按配置动态生成，到期前 7 天管理端挂横幅提醒，调用量没归零就自动顺延，避免回收当天出事故。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "v1 兼容回归验证",
+   "started_ts": 1741574400000,
+   "messages": [
+    {"role": "user", "content": "落地之后拿真实老版本验证，别只看单测绿不绿，要用线上同款的 1.4.2 跑，最好把财务组那种大租户也覆盖到。"},
+    {"role": "tool", "content": "$ mvn -q -pl config-server verify -Dgroups=compat\nv1 响应与升级前基线 diff 为空\ntop-level fields: code, content, md5 全部存在\nSunset 头与 @Deprecated 断言 PASS"},
+    {"role": "assistant", "content": "验证结论：/v1/config/get 的返回体与升级前基线逐字节一致，线上灰度应用里的 1.4.2 老解析全部通过、告警归零；兼容用例固化了顶层 content 与 md5 字段结构，谁改扁平结构谁红灯。结论已同步给所有接入方。", "evidence_id": "E2"},
+    {"role": "user", "content": "好，随 v2 正式版一起发。"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "先强升 SDK 再切 v2（否决）",
+   "started_ts": 1740796800000,
+   "messages": [
+    {"role": "user", "content": "要不反过来：先把所有应用强制升到 SDK 2.0，再切 v2 接口，服务端就不用背兼容包袱了？一步到位，省得维护两套。"},
+    {"role": "assistant", "content": "评估后被否决、方案作废：存量 300 多个应用分属 40 个团队，强升至少一个季度，v2 的发布窗口等不起；期间 1.4.2 的解析问题还会持续告警。改成服务端做兼容层，SDK 按自然节奏升级。"},
+    {"role": "user", "content": "同意，别拿发布窗口去赌升级速度。"}
+   ],
+   "why": "早期先强升 SDK 再切 v2 的路线因升级周期被否决作废，与最终的服务端兼容决策相悖；词面上同样讨论 v2 与 SDK 升级，但不含兼容层事实"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "dataId 传错拿到空配置",
+   "started_ts": 1741142400000,
+   "messages": [
+    {"role": "user", "content": "财务组报障说拉到的配置是空的，是不是 v2 接口又把谁弄挂了？别再出幺蛾子了，这周已经第三起了。"},
+    {"role": "tool", "content": "$ tail -8 /var/log/app/spruce-sdk.log\nnamespace=finance-prod, dataId=gateway.json\nserver response: code=404, msg=dataId not found\nfallback values=empty"},
+    {"role": "assistant", "content": "这次与 v2 无关：财务应用把 dataId 传成了 gateway.json，实际发布的是 gateway.yaml，404 之后 SDK 按空配置兜底。改启动参数就好，响应结构没有问题，不用动服务端。"},
+    {"role": "user", "content": "好，让他们改参数。"}
+   ],
+   "why": "症状同为拿到空配置，但根因是 dataId 传错返回 404，与响应结构兼容无关，容易把排查方向带偏"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "SDK 日志明文打印 accessKey",
+   "started_ts": 1741833600000,
+   "messages": [
+    {"role": "user", "content": "安全扫描扫到 SDK 日志里 accessKey 是明文，这个得过安全审计，越快越好，审计那边下周就要复查。"},
+    {"role": "tool", "content": "$ grep -m3 accessKey /var/log/app/spruce-sdk.log\naccessKey=ak-live-9f27c1d8 loaded\naccessKey=ak-live-9f27c1d8 refreshed\n$ mvn -q -pl client-sdk test -Dgroups=security\nmask rule missing FAIL"},
+    {"role": "assistant", "content": "初始化与刷新日志改成掩码输出，前 6 位加省略号，中间不落明文；掩码规则进安全用例组防回归。"},
+    {"role": "user", "content": "好，单独发一个小版本。"}
+   ],
+   "why": "同仓库的无关工作，只涉及日志脱敏，与接口兼容、响应结构无关"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["LegacyConfigResponse 包装类统一输出", "加 Sunset 响应头标注回收日期", "保持原有扁平响应不动"], "why": "v1 老接口怎么兼容、什么时候回收的完整决策只在这条消息里，是对查询两问的直接回答"},
+  {"evidence_id": "E2", "key_facts": ["与升级前基线逐字节一致", "1.4.2 老解析全部通过"], "why": "查询要求不破坏存量应用，这条消息给出对真实老版本的验证结果，与 E1 分属两个会话"}
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（兼容决策：v1 路径保持原有扁平响应不动并由 LegacyConfigResponse 统一输出、标 @Deprecated 加 Sunset 头、回收日期走配置且两个迭代后下线）与 E2（验证：/v1 返回体与升级前基线逐字节一致、1.4.2 老解析全部通过）。d1 的强升路线是被否决作废的旧方案，d2 是 dataId 传错的另一个根因。",
+ "annotation_rationale": "查询问的是老接口兼容与回收条件，d1 是与最终决策相悖且已作废的旧路线、时间上也更早，d2 症状相同但根因不同，d3 是无关的安全整改；金标把决策与真实老版本验证分开落在两个会话。"
+}

@@ -1,0 +1,136 @@
+{
+ "task_slug": "staged-template-canary-rollout",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "Finance approved the redesign of the monthly invoice template, but legal wants it proven on a slice of real recipients before full commitment: route a small percentage of invoice sends to the new version, keep everyone else on the stable one, and flip back automatically if complaints or bounces spike. Support also needs to reproduce afterwards which version a given recipient saw. How do we build this without hand-copying the template?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Designing the invoice canary rollout",
+   "started_ts": 1765152000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Finance signed off on the invoice redesign and legal wants proof on live traffic first: send roughly 5% of invoice mail with the new version, hold the rest on the stable pointer, and roll back on its own if the new version misbehaves. Support must be able to say afterwards which cohort any recipient landed in. We were burned by hand-copied template forks before — sketch the mechanism."
+    },
+    {
+     "role": "assistant",
+     "content": "Before proposing where the split lives, let me check how versions and the stable pointer are resolved today."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '22,40p' templates/registry.py\n    22  def resolve_version(template_key: str, profile=None) -> str:\n    23      row = latest_published(template_key)\n    24      if row is None:\n    25          raise TemplateNotFound(template_key)\n    26      return row.version\n    ...\n    38  # stable pointer: templates.stable_version per key, moved only by release tooling\n    39  # locale_for() handles language selection after the version is chosen"
+    },
+    {
+     "role": "assistant",
+     "content": "Design for a new templates/rollout.py, keeping registry as the single source of truth: (1) bucketing is a deterministic hash of tenant, template and recipient — sha256 truncated to 100 buckets, canary when bucket < rollout_pct — so a recipient always lands in the same cohort and support can recompute any assignment offline from the triple. (2) Rollout state lives on the template row: rollout_pct, soak_until, baseline_bounce_rate; the message row gains a variant column written at send time as the audit trail. (3) A beat watchdog compares the canary cohort's bounce-plus-complaint rate against control over a rolling hour and auto-reverts when canary runs worse by 2 percentage points with at least 200 sends — rollout_pct reset to 0, the candidate version flagged rejected, alert posted to the deliverability webhook. resolve_version consults the rollout layer first, so no template is ever copied.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Support reproducibility is the part legal cares about — recomputable bucketing covers that?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes: support runs assign_variant with the same tenant, template and recipient triple and gets the same cohort deterministically, and the variant column on the message row is the historical record for anything already sent, including the exact version string."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Rollout watchdog verification",
+   "started_ts": 1765497600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Legal review wants evidence that assignment is stable and that the watchdog really reverts on a spike."
+    },
+    {
+     "role": "assistant",
+     "content": "Both pinned in tests/test_templates.py. Assignment determinism asserts the same triple yields the same cohort across 10,000 calls and that a 5% split stays within tolerance over a synthetic tenant of 50k recipients. The watchdog case: watchdog dry-run reverted the synthetic canary — rollout_pct reset to 0, the candidate version flagged rejected and the alert webhook fired — when fed a crafted bounce-plus-complaint spike over 200 sends, while a healthy canary soak leaves the split untouched. Staging ran the real 5% invoice split for two days with zero cross-cohort flips and one deliberate revert exercise.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Perfect, scheduling the soak review with legal."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["deterministic hash of tenant, template and recipient", "variant column", "auto-reverts when canary runs worse"],
+   "why": "Only this message gives the adopted design: sha256 bucketing over the triple for reproducible cohorts, a variant column for attribution, and a watchdog that auto-reverts when canary runs worse by 2 points over at least 200 sends."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["tests/test_templates.py", "watchdog dry-run reverted the synthetic canary", "same cohort across 10,000 calls"],
+   "why": "Provides the verification legal asked for: determinism (same cohort across 10,000 calls) and the revert behavior are pinned in tests/test_templates.py with a watchdog dry-run reverted the synthetic canary case."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "The hand-forked invoice-v2b experiment",
+   "started_ts": 1749427200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Last quarter we cloned invoice-v1 into invoice-v2b and pointed 10% of enterprises at it by editing tenant config by hand — refresh my memory on how that ended?"
+    },
+    {
+     "role": "assistant",
+     "content": "It failed: the clone missed the July tax-line change, thirty enterprises received statements with wrong totals, and we spent a weekend reverting by hand. The approach was abandoned — hand-forked variants are banned, and anything proportional has to be derived from one source of truth instead of copied keys."
+    }
+   ],
+   "why": "Describes the exact use case (a percentage of invoice mail on a new version) through the abandoned manual fork, so it answers 'how not to do it' while looking like prior art for the rollout request."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Japanese receipts rendered with the English master",
+   "started_ts": 1759190400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For two hours this morning Japanese receipts rendered with the English master text — the locale lookup fell through. Is the registry fallback order wrong?"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '55,62p' templates/registry.py\n    55  def locale_for(template_key: str, profile) -> str:\n    56      requested = profile.locale or \"en\"\n    57      available = versions_for(template_key)\n    58      if requested in available:\n    59          return requested\n    60      return available[0]\n\n$ psql skylark -c \"select key, locale, created_at from template_versions where key='receipt' order by created_at desc;\"\n receipt | en | 2025-09-30 07:41\n receipt | ja | 2025-09-28 11:02"
+    },
+    {
+     "role": "assistant",
+     "content": "versions_for returns rows ordered by created_at descending after the 3.3 index change, so available[0] is the newest draft — the English one — instead of the declared default locale. Fix: fall back to the template's declared default_locale rather than positional indexing, with a regression test pinning a ja profile against a template that publishes en and de. A locale-selection bug, unrelated to cohort routing."
+    }
+   ],
+   "why": "Same module and the same 'which template text does this recipient get' theme, but it is a locale fallback bug; retrieving it suggests the registry ordering, not bucketing, is where the split decision belongs."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Relay TLS certificate renewal",
+   "started_ts": 1765756800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The relay cluster's TLS certificate expires on the 28th — what is the renewal runbook?"
+    },
+    {
+     "role": "assistant",
+     "content": "Stage the new chain, reload node by node behind the health check, verify each handshake with openssl s_client from a staging box, then retire the old chain. Pure infrastructure; nothing in the message path changes."
+    }
+   ],
+   "why": "Operational infrastructure work with no overlap with template routing or cohort assignment."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: deterministic hash of tenant, template and recipient bucketing (sha256, canary below rollout_pct), the variant column written at send time for attribution, and a rolling-hour watchdog that auto-reverts when canary runs worse by 2 points over 200 sends; plus E2: tests/test_templates.py pinning assignment determinism (same cohort across 10,000 calls) and a watchdog dry-run reverted the synthetic canary. The abandoned hand-forked invoice experiment and the locale fallback bug do not describe the mechanism to build.",
+ "annotation_rationale": "The query asks how to implement the staged rollout, and the lexically closest prior session is d1, the hand-forked invoice experiment that shares the exact use case and was explicitly abandoned, plus d2's registry deep-dive that shares the module and the version-selection vocabulary. The adopted design (E1) and its verification (E2) use rollout-specific vocabulary (bucketing, cohort, watchdog, variant column) that none of the distractors contain, so gold separates cleanly and no distractor carries any key fact."
+}

@@ -1,0 +1,124 @@
+{
+ "task_slug": "landing-name-nfc-nfd-mismatch",
+ "scenario": "file_path_encoding",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Backfilling station MSF05 (Målselv) finds nothing: `tidepool-ingest backfill --station MSF05 --since 2026-11-01` prints '0 files matched', yet the daily .csv files are visibly sitting in the landing zone and ls shows names that look exactly right. One directory entry dumped byte by byte does not match the bytes of the name we store. Why does the lookup miss files that are clearly there, and what fix did we agree on?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Backfill misses Målselv files that exist",
+   "started_ts": 1794910800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The Målselv glacier station backfill is a no-op:\n\n$ tidepool-ingest backfill --station MSF05 --since 2026-11-01\n0 files matched\n\nBut the files exist:\n\n$ ls /var/lib/tidepool/landing | grep -i mals\nMålselv_2026-11-03.csv\nMålselv_2026-11-04.csv\n\nWorse, re-running some other accented stations re-ingests days we already have, so the resume index is unreliable too. Something is wrong with how names on disk compare to the names we store. Dump the bytes and tell me what is actually going on."
+    },
+    {
+     "role": "assistant",
+     "content": "Both the backfill glob and the resume index go through fileutil.py, so I'll compare the on-disk bytes against the registry string at that layer first."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '16,32p' tidepool/ingest/fileutil.py\n    16 LANDING_ROOT = Path('/var/lib/tidepool/landing')\n    18 def landing_path_for(station_name: str, day: date) -> Path:\n    19     return LANDING_ROOT / f'{station_name}_{day:%Y-%m-%d}.csv'\n ...\n    30 def resume_key(station_name: str, day: date) -> str:\n    31     return f'{station_name}|{day.isoformat()}'    # plain string equality\n\n$ python - <<'PY'\nimport os, unicodedata\nnames = sorted(n for n in os.listdir('/var/lib/tidepool/landing') if 'als' in n)\nfor n in names[:2]:\n    print(repr(n), n.encode('utf-8'))\nprint('disk name == composed registry string:', names[0] == 'Målselv_2026-11-03.csv')\nprint('NFC(disk) == NFC(registry):', unicodedata.normalize('NFC', names[0]) == unicodedata.normalize('NFC', 'Målselv_2026-11-03.csv'))\nPY\n'Ma\\u030alselv_2026-11-03.csv' b'Ma\\xcc\\x8alselv_2026-11-03.csv'\n'Ma\\u030alselv_2026-11-04.csv' b'Ma\\xcc\\x8alselv_2026-11-04.csv'\ndisk name == composed registry string: False\nNFC(disk) == NFC(registry): True\n\n$ psql -d tidepool -c \"SELECT station_name FROM tidepool.station_registry WHERE station_id='MSF05'\"\n station_name\n--------------\n Målselv"
+    },
+    {
+     "role": "assistant",
+     "content": "Root cause: the logger firmware emits decomposed form — the å on disk is really 'a' plus a combining ring above (bytes \\xcc\\x8a) — while every name in our registry, config and CLI arguments is composed. landing_path_for and resume_key compare plain strings byte for byte, so the composed registry name never matches the decomposed filenames: the backfill glob comes up empty and resume keys silently disagree. Fix we agreed on: canonicalize at the single entry point — apply unicodedata.normalize('NFC', station_name) inside landing_path_for and resume_key, and have receive.py normalize the same way when it writes files — so every writer and reader sees identical bytes while the archived payload keeps its original bytes.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Canonical names on disk and green tests",
+   "started_ts": 1795167000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ship it, and clean up the existing landing files so the MSF05 backfill works today, not just for future uploads."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nimport os, unicodedata\nroot = '/var/lib/tidepool/landing'\nrenamed = 0\nfor n in os.listdir(root):\n    composed = unicodedata.normalize('NFC', n)\n    if composed != n:\n        os.rename(os.path.join(root, n), os.path.join(root, composed))\n        renamed += 1\nprint('renamed', renamed)\nPY\nrenamed 142\n\n$ tidepool-ingest backfill --station MSF05 --since 2026-11-01\n142 files matched, 0 skipped\n\n$ python -m pytest tests/test_fileutil.py -q\n..........\n10 passed in 0.42s"
+    },
+    {
+     "role": "assistant",
+     "content": "Done and verified: 142 existing filenames renamed to the composed form, the MSF05 backfill now reports 142 files matched and skips none, and the new cases in tests/test_fileutil.py (decomposed upload name, composed registry name, mixed directory) all pass. Since receive.py now normalizes at write time, other accented stations cannot drift again.",
+     "evidence_id": "E2"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["unicodedata.normalize('NFC', station_name)", "decomposed form"],
+   "why": "查询只给出'字节不一致但肉眼相同'的现象; 这条消息给出根因 (固件文件名是分解形式, registry 是组合形式, 逐字节比较) 与被采纳的 NFC 归一化方案, 出现在字节级探查之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["142 files matched", "tests/test_fileutil.py"],
+   "why": "查询问达成的修复是什么; 这条消息给出存量文件重命名后的回填验证 (142 files matched) 与回归测试位置, 与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Earlier uppercase registry import incident",
+   "started_ts": 1793711400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "This reminds me of the Havsøya incident last month: backfill for HVS01 matched 0 files because the vendor import uppercased the registry name ('HAVSØYA' vs on-disk 'Havsøya'). We folded both sides with .lower() at the same two call sites in fileutil.py. Doesn't that already cover the MSF05 case?"
+    },
+    {
+     "role": "assistant",
+     "content": "It does not: case folding fixed names that differed only in letter case. MSF05's two spellings differ inside the letters themselves — the byte sequences for the visible word have different lengths — so lowercasing both sides still leaves them unequal. MSF05 needs the comparison made canonical at the path layer, which is what the current fix does."
+    }
+   ],
+   "why": "同样的 '0 files matched' 症状与同层修复位置, 但那是大小写折叠问题; 会诱导 .lower() 方案, 不含 NFC 归一化修复。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "Landing volume disk-pressure runbook",
+   "started_ts": 1792485900000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The landing volume hit 91% on Sunday night. Draft the on-call runbook entry: what is safe to delete when the landing zone fills up?"
+    },
+    {
+     "role": "assistant",
+     "content": "Drafted for the runbook: .part files older than 24 h are always deletable; already-processed .csv files stay until the 30-day retention pass; never touch the resume index file, the backfill reads it to skip days. Linked from the on-call handbook page."
+    }
+   ],
+   "why": "磁盘容量与保留策略的运维工作, 和文件名编码、路径比较完全无关, 不含任何修复信息。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d3",
+   "title": "ASCII-fold names proposal, reverted",
+   "started_ts": 1793876700000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Early idea from the same ticket: strip the accents at ingest and write plain ASCII names into the landing zone so every station compares equal without worrying about encodings."
+    },
+    {
+     "role": "assistant",
+     "content": "Tried on a scratch copy: two distinct fjell stations collapsed onto the same landing prefix and the resume index began skipping days. Reverted the patch — we keep real names on disk and make the comparison canonical instead of rewriting names."
+    }
+   ],
+   "why": "旧的音译方案已被证明会撞名并回滚; 词面上接近查询 (station names / landing zone) 但不是被采纳的方案。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1: 根因是固件文件名为分解形式 (a + 组合环, 字节 \\xcc\\x8a) 而 registry 为组合形式, landing_path_for 与 resume_key 逐字节比较因此永远不匹配; 修复是在入口处统一 unicodedata.normalize('NFC', station_name) 并让 receive.py 写入时同样归一化; 以及 E2: 存量 142 个文件重命名后回填 142 files matched、tests/test_fileutil.py 全绿。只返回大小写折叠往事、音译回滚方案或磁盘 runbook 都不算答对。",
+ "annotation_rationale": "查询复述了 '0 files matched' 与字节不一致现象, 词面上最强的命中是 s1 开头的报错与 d1 的大小写往事 (同样 'matched 0 files'); 真正的方案 E1 出现在字节级探查之后。d1 是相似症状不同根因, d3 是已回滚的旧方案, d2 是无关运维。E1/E2 的关键事实 (NFC 归一化调用、decomposed form、142 files matched、tests/test_fileutil.py) 未出现在查询与任何干扰中, 可唯一区分金标。"
+}

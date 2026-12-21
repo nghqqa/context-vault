@@ -1,0 +1,18 @@
+{
+ "repo_id": "egret-commerce-search",
+ "language": "zh",
+ "domain": "电商平台的商品搜索与排序服务：索引同步、查询改写、筛选排序与结果缓存",
+ "stack": ["Java 17", "Spring Boot 3", "Elasticsearch 8", "Redis 7", "Maven"],
+ "layout": {
+  "search-api/src/main/java/com/egret/search/query/EsQueryClient.java": "Elasticsearch 8 查询封装：DSL 组装、深翻页、超时与重试",
+  "search-api/src/main/java/com/egret/search/query/FilterBuilder.java": "把筛选面板参数翻译成 ES bool filter 子句",
+  "search-api/src/main/java/com/egret/search/cache/ResultCache.java": "Redis 搜索结果缓存：键拼装、TTL 与命中率统计",
+  "index-sync/src/main/java/com/egret/sync/BulkWriter.java": "商品库到 ES 的 bulk 批量写入与失败重试",
+  "index-sync/src/main/resources/product-index-settings.json": "商品索引模板：分片数、refresh_interval、ik 分词器配置",
+  "rewrite-core/src/main/java/com/egret/rewrite/SynonymLoader.java": "同义词库加载接口，供查询改写取词",
+  "rewrite-core/src/main/java/com/egret/rewrite/SyncJobConfig.java": "夜间同义词同步任务的装配配置（bean 注入）",
+  "admin-console/src/main/java/com/egret/admin/synonym/AdminSynonymController.java": "运营后台同义词管理与预览，附带草稿词库加载器",
+  "ops-tools/src/main/java/com/egret/ops/SearchExportJob.java": "运营报表导出任务：分页拉取全量搜索结果"
+ },
+ "conventions": "线上问题先在值班群贴报错原文再动手，定位结论要能写进发布说明；每个修复带回归用例，mvn verify 绿才允许合并，发布走周二灰度窗口；Redis 键统一 sw: 前缀加版本号，ES 索引变更一律走模板重建加别名切换；文档与会话记录用中文，类名、命令与报错保留英文原文。"
+}

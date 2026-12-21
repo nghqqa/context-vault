@@ -1,0 +1,140 @@
+{
+ "task_slug": "multiline-stack-trace-aggregation",
+ "scenario": "feature_impl",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "Java services on the batch nodes emit stack traces where every frame lands as its own Kafka event, so the pipeline can't grep a trace together. What's the design for gluing frames back into a single event, and how do we keep a pathological file from ballooning the agent's memory while aggregating?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "One event per stack trace",
+   "started_ts": 1743028800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Java services on the batch nodes emit stack traces where every frame lands as its own Kafka event — the pipeline can't grep a trace together and alerting on 'exception in pod X' is broken. Requirement from the pipeline team: one event per trace with the frames kept in order, and it should work for our Go panics too. One more constraint from the March incident: whatever we build must not let a pathological file balloon the agent's memory."
+    },
+    {
+     "role": "assistant",
+     "content": "The line path is reader.go and the knobs live in config.go, so I'll read both plus the backpressure budget before writing any aggregation design."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '30,110p' internal/reader/reader.go\ntype Reader struct {\n    out      chan<- shipper.Event\n    done     <-chan struct{}\n    hostname string\n    cfg      config.ReaderConfig\n    log      *slog.Logger\n    limiter  *backpressure.Limiter\n}\n\nfunc (r *Reader) stream(ctx context.Context, f *File) {\n    sc := bufio.NewScanner(f.Handle)\n    sc.Buffer(make([]byte, 0, 64*1024), r.cfg.MaxLineBytes)\n    for sc.Scan() {\n        line := sc.Text()\n        if line == \"\" && r.cfg.SkipBlank {\n            continue\n        }\n        ev := shipper.Event{\n            Time:    clock.Now().UTC(),\n            Host:    r.hostname,\n            Tag:     f.Tag,\n            Message: line,\n        }\n        select {\n        case r.out <- ev:\n        case <-ctx.Done():\n            return\n        }\n    }\n    if err := sc.Err(); err != nil {\n        r.log.Warn(\"read error\", \"path\", f.Path, \"err\", err)\n    }\n}\n// Rotation handling: reopen on inode change and seek to the registry offset\n// so every line is emitted exactly once — see registry.StartOffset."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '15,58p' internal/config/config.go\ntype ReaderConfig struct {\n    Paths        []string `yaml:\"paths\"`\n    SkipBlank    bool     `yaml:\"skip_blank\"`\n    ScanInterval Duration `yaml:\"scan_interval\"`\n    MaxLineBytes int      `yaml:\"max_line_bytes\"`\n}\ntype MultilineConfig struct{} // placeholder, not wired yet\ntype ShipperConfig struct {\n    Topic       string   `yaml:\"topic\"`\n    Brokers     []string `yaml:\"brokers\"`\n    BatchMax    int      `yaml:\"batch_max_events\"`\n    BatchDelay  Duration `yaml:\"batch_max_delay\"`\n    Compression string   `yaml:\"compression\"`\n}\nfunc Defaults() Config {\n    return Config{\n        Reader: ReaderConfig{ScanInterval: Duration(2 * time.Second), MaxLineBytes: 1 << 20},\n    }\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./... 2>&1 | tail -6\nok  github.com/kestrel/kestrel-log-agent/internal/backpressure 0.201s\nok  github.com/kestrel/kestrel-log-agent/internal/discover     0.318s\nok  github.com/kestrel/kestrel-log-agent/internal/reader       0.452s\nok  github.com/kestrel/kestrel-log-agent/internal/shipper      0.407s\n$ grep -n \"budget\\|Drop\\|full\" internal/backpressure/limiter.go | head -6\ninternal/backpressure/limiter.go:24: // budget is the max bytes of events held in memory\ninternal/backpressure/limiter.go:31: // enqueue blocks once the pipeline holds budget bytes\ninternal/backpressure/limiter.go:47: func (l *Limiter) tryEnqueue(n int) bool {\ninternal/backpressure/limiter.go:58: // DropOldest is only used by the --degrade mode"
+    },
+    {
+     "role": "assistant",
+     "content": "Design for a new internal/reader/multiline.go, wired into the reader stream: a line opens a new event when it matches the configured start pattern (default: RFC3339-ish timestamp prefix, which covers both the Java and our Go timestamped lines); every following line that does not match is appended to the pending event with the frames kept in order. Two guards so a bad file can't balloon memory: the pending event is force-flushed after a max delay of 800 ms even if no next timestamp ever arrives, and there is a hard 64 KiB cap per aggregated event — when the cap trips we emit what we have and start a fresh event, so one stream can never pin more than the cap. Config gains reader.multiline {enabled, pattern, max_delay, max_bytes}; disabled by default, canary group first.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "tool",
+     "content": "$ cat > internal/reader/multiline.go <<'EOF'\npackage reader\n\n// Aggregator joins continuation lines into the event opened by the most\n// recent start-pattern match. Flush paths: next start line, the maxDelay\n// timer, the per-event byte cap, and EOF at rotation.\ntype Aggregator struct {\n    pending  *shipper.Event\n    started  time.Time\n    maxDelay time.Duration\n    maxBytes int\n}\n\nfunc (a *Aggregator) feed(line string, ts time.Time) []shipper.Event { ... }\nEOF\n$ gofmt -l internal/reader/ ; go build ./..."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Aggregation on the canary group",
+   "started_ts": 1743380000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Canary ran the aggregation build overnight — what does the evidence say before we flip more groups?"
+    },
+    {
+     "role": "tool",
+     "content": "$ journalctl -u kestrel --since -12h -o cat | grep multiline | tail -6\nmultiline: aggregated 43108 events from 118 streams\nmultiline: 962 events flushed by the max-delay timer (no terminator seen)\nmultiline: 3 events split at the per-event byte cap (stream=java-gw-7)\nmultiline: oldest pending event age 0.7s at flush, p99 join depth 31 frames\n$ curl -s localhost:9102/status | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[\"reader\"][\"multiline\"])'\n{'enabled': True, 'aggregated': 43108, 'timer_flushes': 962, 'cap_splits': 3}"
+    },
+    {
+     "role": "assistant",
+     "content": "Overnight numbers back the design: 43k aggregated events, and the timer path flushed 962 traces whose terminator never arrived — that is the max delay of 800 ms doing its job instead of holding frames forever; the cap split only 3 events on one corrupt stream, so memory stayed flat on the canary nodes. Verified with go test ./internal/reader/ -run TestMultiline: the idle case asserts the aggregator flushes the pending buffer when the timer fires, and the oversize case asserts the 64 KiB cap splits instead of buffering without bound. Ship it in 1.8.0.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good — 1.8.0 it is."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["max delay of 800 ms", "hard 64 KiB cap", "start pattern"],
+   "why": "被采纳的设计只在这条消息里：start pattern（时间戳前缀）开启事件、后续行按帧顺序并入、max delay of 800 ms 兜底 flush、hard 64 KiB cap 超限切分防止病态文件撑爆内存，并落到 reader.multiline 配置。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["flushes the pending buffer when the timer fires", "cap split only 3 events"],
+   "why": "查询问聚合如何工作且不撑内存；这条消息给出 canary 实测数据与回归测试断言（空闲定时器 flush、超限切分），与 E1 分属两个会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Unterminated tail glued to the next file",
+   "started_ts": 1742650000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "On the ingest topic a few events contain the first line of the NEXT pod log glued onto the last line of the previous one. Someone already blamed the multiline work — is that actually the same thing?"
+    },
+    {
+     "role": "assistant",
+     "content": "No — that is the byte-level splitter in reader.go, not aggregation: at EOF the scanner hands back the unterminated remainder and the stream emitted it together with the next file's first line. The fix is a rotation flush: when a file ends mid-line, emit the remainder as its own event before switching files. Aggregation (joining frames of one trace into one event) does not run on that path at all."
+    }
+   ],
+   "why": "同在 reader 子系统且同样涉及\"行拼接\"，但问题是字节级 EOF 残留与换文件首行粘连，与按 start pattern 聚合堆栈无关，不含 64 KiB 上限或定时器 flush 的事实。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Pure time-window joining, February attempt",
+   "started_ts": 1741390000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Back in February someone prototyped joining lines purely by time: append any line to the previous event if less than two seconds passed. Why was that dropped?"
+    },
+    {
+     "role": "assistant",
+     "content": "Dropped after a week on staging: during bursts, unrelated normal lines got glued into one mega-event (alert payloads fused together), and slow traces still split at the wrong boundary. Time-only joining without a start pattern was abandoned; that failure is why the current design keys on a start pattern with a bounded delay instead."
+    }
+   ],
+   "why": "二月的旧启发式已被 staging 实测推翻并放弃（时间窗把无关行黏成超大事件），时间上早于金标、关键词相近但并非被采纳的方案。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Build info on the status page",
+   "started_ts": 1743600000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Ops wants the running git SHA and uptime exposed on the local status endpoint so dashboards can flag stale agents."
+    },
+    {
+     "role": "assistant",
+     "content": "Small change in the status handler: add build info and uptime to the JSON body; no pipeline behaviour touched. Goes in with the 1.8.x chores."
+    }
+   ],
+   "why": "同仓库的无关杂务（状态页字段），与行聚合、内存上限毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：多行聚合设计——以 start pattern（时间戳前缀）开启事件、非匹配行按帧顺序并入同一事件，强制 flush 由 max delay of 800 ms 兜底，且每个聚合事件有 hard 64 KiB cap，超限即切分以防线程堆栈病态文件撑爆内存，配置新增 reader.multiline；以及 E2：canary 实测（timer flush 962、cap split only 3 events）与回归测试断言 flushes the pending buffer when the timer fires。",
+ "annotation_rationale": "查询只描述症状（每帧一个事件、内存膨胀风险）不含方案词；设计金标（E1）出现在四段工具输出之后且只占该会话约两成篇幅，满足 tool_log_buried。d1 是同一 reader 子系统的字节级 EOF 残留问题（相似位置不同问题），d2 是二月已放弃的时间窗启发式（stale），d3 是无关的状态页杂务（soft）。金标独有事实（64 KiB 上限、800 ms 延迟、定时器 flush 断言）未出现在查询与任何干扰中，可唯一区分金标。"
+}

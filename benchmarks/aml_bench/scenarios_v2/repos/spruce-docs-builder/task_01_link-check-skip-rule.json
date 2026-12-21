@@ -1,0 +1,115 @@
+{
+ "task_slug": "link-check-skip-rule",
+ "scenario": "superseded_plan",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "family": "stale_outscores_fresh",
+ "source": "Hand-written for V2, modelled on a user following an outdated answer: the old instruction is the one they quote, and the record of its removal uses different words.",
+ "query": "How do we exclude a page from the internal link checker — is it still the front matter key checkLinks: false in src/links.ts?",
+ "history": [
+  {
+   "session_id": "h1",
+   "title": "link checking moved to the build step",
+   "started_ts": 1737590400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "I set checkLinks: false in the front matter but the build still fails on that page. Is the key renamed?"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn 'checkLinks' src/ docs/ | head -n 6\nsrc/links.ts:19: // checkLinks front matter was removed in 4.0\nsrc/build.ts:132:   if (page.data.ignoreOnBuild) skip(page)\ndocs/_meta.md:3: ignoreOnBuild: true"
+    },
+    {
+     "role": "assistant",
+     "content": "The front matter key checkLinks: false no longer exists. Link checking is now one of the build steps, so excluding a page from it is done by skipping the page on the build: set ignoreOnBuild: true in its front matter and src/build.ts leaves it out of every step, links included. The per-page link switch in src/links.ts was replaced by that.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "Why tie it to the build skip? I only wanted the link check to look away."
+    },
+    {
+     "role": "assistant",
+     "content": "A page that is allowed to have broken links is usually a draft that should not be built at all, so one flag covers both cases. If a published page needs unchecked links that is a content problem, and the build should say so.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/spruce\ncollected 34 items\ntests/test_large_payload.py::case_00_0 PASSED                          [   2%]  (0.01s)\ntests/test_expired_entry.py::case_01_0 PASSED                          [   5%]  (0.02s)\ntests/test_reconnect.py::case_02_0 PASSED                          [   8%]  (0.03s)\ntests/test_backpressure.py::case_03_0 PASSED                          [  11%]  (0.04s)\ntests/test_roundtrip.py::case_04_0 PASSED                          [  14%]  (0.05s)\ntests/test_no_duplicate.py::case_05_0 PASSED                          [  17%]  (0.06s)\ntests/test_escaped_paths.py::case_06_0 PASSED                          [  20%]  (0.07s)\ntests/test_empty_input.py::case_07_0 PASSED                          [  23%]  (0.01s)\ntests/test_retry_once.py::case_08_0 PASSED                          [  26%]  (0.02s)\ntests/test_lock_release.py::case_09_0 PASSED                          [  29%]  (0.03s)\ntests/test_idempotency.py::case_10_0 PASSED                          [  32%]  (0.04s)\ntests/test_encoding.py::case_11_0 PASSED                          [  35%]  (0.05s)\ntests/test_boundary_values.py::case_12_0 PASSED                          [  38%]  (0.06s)\ntests/test_timezone.py::case_13_0 PASSED                          [  41%]  (0.07s)\ntests/test_unicode.py::case_14_0 PASSED                          [  44%]  (0.01s)\ntests/test_large_payload.py::case_15_0 PASSED                          [  47%]  (0.02s)\ntests/test_expired_entry.py::case_16_0 PASSED                          [  50%]  (0.03s)\ntests/test_reconnect.py::case_17_0 PASSED                          [  52%]  (0.04s)\ntests/test_backpressure.py::case_18_0 PASSED                          [  55%]  (0.05s)\ntests/test_roundtrip.py::case_19_0 PASSED                          [  58%]  (0.06s)\ntests/test_no_duplicate.py::case_20_0 PASSED                          [  61%]  (0.07s)\ntests/test_escaped_paths.py::case_21_0 PASSED                          [  64%]  (0.01s)\ntests/test_empty_input.py::case_22_0 PASSED                          [  67%]  (0.02s)\ntests/test_retry_once.py::case_23_0 PASSED                          [  70%]  (0.03s)\ntests/test_lock_release.py::case_24_0 PASSED                          [  73%]  (0.04s)\ntests/test_idempotency.py::case_25_0 PASSED                          [  76%]  (0.05s)\ntests/test_encoding.py::case_26_0 PASSED                          [  79%]  (0.06s)\ntests/test_boundary_values.py::case_27_0 PASSED                          [  82%]  (0.07s)\ntests/test_timezone.py::case_28_0 PASSED                          [  85%]  (0.01s)\ntests/test_unicode.py::case_29_0 PASSED                          [  88%]  (0.02s)\ntests/test_large_payload.py::case_30_0 PASSED                          [  91%]  (0.03s)\ntests/test_expired_entry.py::case_31_0 PASSED                          [  94%]  (0.04s)\ntests/test_reconnect.py::case_32_0 PASSED                          [  97%]  (0.05s)\ntests/test_backpressure.py::case_33_0 PASSED                          [ 100%]  (0.06s)\n============================= test session ends ===============================\n\n34 passed in 0.84s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "no longer exists",
+    "set ignoreOnBuild: true",
+    "src/build.ts leaves it out of every step"
+   ],
+   "why": "The current way to exclude a page, and the explicit statement that the old key is gone"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "one flag covers both cases"
+   ],
+   "why": "Why the per-page switch was replaced"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "x1",
+   "title": "per-page link check switch",
+   "started_ts": 1736380800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The link checker fails on my page but those links are fine. Can I turn the check off for one page?"
+    },
+    {
+     "role": "assistant",
+     "content": "Add checkLinks: false to the front matter of the page. src/links.ts reads that key and skips the link check for the page, while every other page is still checked."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/spruce\ncollected 12 items\ntests/test_expired_entry.py::case_00_0 PASSED                          [   8%]  (0.01s)\ntests/test_reconnect.py::case_01_0 PASSED                          [  16%]  (0.02s)\ntests/test_backpressure.py::case_02_0 PASSED                          [  25%]  (0.03s)\ntests/test_roundtrip.py::case_03_0 PASSED                          [  33%]  (0.04s)\ntests/test_no_duplicate.py::case_04_0 PASSED                          [  41%]  (0.05s)\ntests/test_escaped_paths.py::case_05_0 PASSED                          [  50%]  (0.06s)\ntests/test_empty_input.py::case_06_0 PASSED                          [  58%]  (0.07s)\ntests/test_retry_once.py::case_07_0 PASSED                          [  66%]  (0.01s)\ntests/test_lock_release.py::case_08_0 PASSED                          [  75%]  (0.02s)\ntests/test_idempotency.py::case_09_0 PASSED                          [  83%]  (0.03s)\ntests/test_encoding.py::case_10_0 PASSED                          [  91%]  (0.04s)\ntests/test_boundary_values.py::case_11_0 PASSED                          [ 100%]  (0.05s)\n============================= test session ends ===============================\n\n12 passed in 0.56s"
+    },
+    {
+     "role": "user",
+     "content": "Perfect, that is what I wanted."
+    }
+   ],
+   "why": "The old mechanism; it uses the exact words of the query (checkLinks: false, src/links.ts, link checker), so it overlaps more than the current answer does, but it was removed in 4.0"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "x2",
+   "title": "version selector styling",
+   "started_ts": 1737849600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The version selector overlaps the logo on narrow screens."
+    },
+    {
+     "role": "assistant",
+     "content": "Moved the selector into the navigation bar in plugins/versioned-docs.ts below 760 px."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -vv --tb=short\n============================= test session starts ==============================\nplatform linux -- Python 3.11.9, pytest-8.2.0, pluggy-1.5.0\nrootdir: /home/ci/spruce\ncollected 6 items\ntests/test_reconnect.py::case_00_0 PASSED                          [  16%]  (0.01s)\ntests/test_backpressure.py::case_01_0 PASSED                          [  33%]  (0.02s)\ntests/test_roundtrip.py::case_02_0 PASSED                          [  50%]  (0.03s)\ntests/test_no_duplicate.py::case_03_0 PASSED                          [  66%]  (0.04s)\ntests/test_escaped_paths.py::case_04_0 PASSED                          [  83%]  (0.05s)\ntests/test_empty_input.py::case_05_0 PASSED                          [ 100%]  (0.06s)\n============================= test session ends ===============================\n\n6 passed in 0.48s"
+    }
+   ],
+   "why": "Unrelated styling change, included as background history"
+  }
+ ],
+ "expected_evidence": "The message stating that checkLinks: false no longer exists and that exclusion is now ignoreOnBuild: true handled in src/build.ts, plus the reason for replacing the per-page switch.",
+ "annotation_rationale": "The query repeats the old instructions word for word, so the removed mechanism is the best keyword match. Only the newer conversation says that it was replaced."
+}

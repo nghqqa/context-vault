@@ -1,0 +1,122 @@
+{
+ "task_slug": "synonym-sync-wrong-loader",
+ "scenario": "same_name_different_module",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["same_name_different_module"],
+ "query": "运营上周把一批同义词在后台发布了，线上搜索到现在都没变化，重启服务也没用；夜里的同义词同步任务日志显示跑成功、loaded 96 条。代码里我记得有两个同名的 SynonymLoader，一个在 rewrite-core，一个在 admin-console，同步任务实际加载的是哪一个？帮我把装配链路查清楚。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "同义词发布后线上不生效定位",
+   "started_ts": 1755907200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营在后台把「洗面奶↔洁面乳」这批同义词发布了，线上搜索完全没变化，重启也没用。夜间同步任务日志明明写着 loaded 96 条成功，看起来每一步都在跑。这俩环节到底哪一环断了？运营那边已经催第二轮了。"
+    },
+    {
+     "role": "assistant",
+     "content": "每一步都在跑但结果不对，多半是某一步读错了数据源，任务本身反而是无辜的。先确认同步任务加载的是哪个词库，再看改写缓存有没有被更新。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"SynonymLoader\" rewrite-core/src/main/java/com/egret/rewrite/SyncJobConfig.java\n  public SynonymJob nightlySynonymJob(SynonymLoader synonymLoader) {\n    return new SynonymJob(synonymLoader);\n  }"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rh \"@Component\" --include=*.java rewrite-core admin-console | grep -i synonym\n  @Component(\"synonymLoader\")           // 后台预览用，读 draft_synonym 草稿表\n  @Component(\"remoteProdSynonymLoader\") // 线上词库 Redis 镜像，读 prod_synonym\n$ tail -2 /var/log/sync/synonym-job.log\n  loaded=96 source=synonymLoader publish=skip"
+    },
+    {
+     "role": "assistant",
+     "content": "根因找到了：`SyncJobConfig.java` 的注入点参数名叫 `synonymLoader`，容器里有两个 `SynonymLoader` 实现——rewrite-core 的线上词库 bean `remoteProdSynonymLoader`，和 admin-console 后台预览用的草稿词库 bean `synonymLoader`（就在 `AdminSynonymController.java` 那个包里）。Spring 多候选时按参数名回落匹配，同步任务拿到的是草稿库：草稿表里没有运营发布的内容，所以每晚 loaded 96 条一直是旧词表，线上当然不变。修复：注入点加 `@Qualifier(\"remoteProdSynonymLoader\")` 显式指定，并把草稿 bean 改名 `draftSynonymLoader` 消除同名隐患。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "那夜间任务这些天等于白跑了？线上没写坏数据吧，运营发布的那批词要不要重新发一遍？"
+    },
+    {
+     "role": "assistant",
+     "content": "对，白跑但没写坏数据：草稿表和线上词库是两个来源，改写缓存只是被旧词表反复覆盖，线上词库一直没被读到，线上数据本身是完整的。改完装配，运营发布词后同步一次就能生效，不用重新发布。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "同义词装配修复验证",
+   "started_ts": 1756166400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "测试环境先走一遍，值班要个能进发布说明的说法，别又出一次「看起来成功其实没生效」。"
+    },
+    {
+     "role": "assistant",
+     "content": "测试环境验证通过：后台发布「洗面奶↔洁面乳」后手动触发同步，改写缓存 3 分钟内更新，线上接口搜「洁面乳」能召回标题只写「洗面奶」的商品，实测 10 组词全部通过；草稿 bean 改名后启动无歧义告警，两套词库各归各路，mvn verify 绿。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "好，周二随灰度发，我跟运营同步一声，让她发布后等夜间任务跑完再验收，别再看预览弹窗下结论了。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["按参数名回落匹配", "`@Qualifier(\"remoteProdSynonymLoader\")`", "草稿词库 bean `synonymLoader`"],
+   "why": "查询问同步任务实际加载的是哪一个加载器，这条消息给出同名 bean 按参数名回落的根因、被误选的 bean 与 qualifier 修复，是唯一完整答案"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["改写缓存 3 分钟内更新", "实测 10 组词全部通过"],
+   "why": "给出修复后的验证方式与结果，证明发布后同步一次即可生效，与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d1",
+   "title": "后台预览列表时对时错",
+   "started_ts": 1753660800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "运营说后台的同义词预览弹窗时对时错，刚保存的词有时不出现，页面自己刷一下又好了，这要不要紧？她怀疑是不是跟线上不生效那事有关系。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"previewCache\" admin-console/src/main/java/com/egret/admin/synonym/AdminSynonymController.java | head -4\n  private final LoadingCache<String, List<SynonymRow>> previewCache =\n      CacheBuilder.newBuilder().expireAfterWrite(5, MINUTES).build(...);\n  public List<SynonymRow> preview(String kw) { return previewCache.getUnchecked(kw); }"
+    },
+    {
+     "role": "assistant",
+     "content": "后台预览走了一个 5 分钟本地缓存，草稿保存后没有失效它，所以刚存的词时有时无。修复：保存成功后调 `previewCache.invalidate(kw)`。这只影响后台预览弹窗，线上同步链路和 `SynonymLoader` 接口本身没动过，跟线上搜索生不生效是两码事。"
+    }
+   ],
+   "why": "同样围绕 SynonymLoader 这套接口与同义词数据，词面最像答案；但它修的是后台预览的本地缓存失效，与夜间同步任务装配错 bean 无关，也不含 qualifier 修复"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "搜索无结果埋点缺口",
+   "started_ts": 1756684800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "数据组说搜索无结果页的曝光埋点少了一半，无结果率报表不准，运营拿这份报表排活动都受影响，查下是哪一环漏的，先只排查别动线上。"
+    },
+    {
+     "role": "assistant",
+     "content": "排查下来是 App 老版本没上报 no_result 事件，版本覆盖没完成就砍了上报；补了兼容上报并同步修订报表口径。跟改写链路、词库同步完全无关，两件事别混在一起看。"
+    }
+   ],
+   "why": "纯埋点与报表口径工作，和同义词、装配注入不相干"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：SyncJobConfig 的注入参数名 synonymLoader 与后台草稿 bean 同名，Spring 多候选时按参数名回落选中了草稿词库，同步任务一直加载旧词表；修复是 @Qualifier(\"remoteProdSynonymLoader\") 显式指定并把草稿 bean 改名。同时返回 E2 的验证结论（发布后同步一次，改写缓存 3 分钟内更新，实测通过）。只返回 d1 的预览缓存问题或 d2 的埋点工作都答不了装配链路。",
+ "annotation_rationale": "查询点名了两个同名 SynonymLoader 并问同步任务实际用哪个，d1 同样围绕这套接口但只修后台预览缓存，是最像答案的硬负例；E1 才给出 bean 按参数名回落的根因与 qualifier 修复，E2 在另一个会话给出验证结论。d2 是无关的埋点工作。金标与干扰共享接口名但谈论不同文件，正好构成同名不同模块的迷惑结构。"
+}

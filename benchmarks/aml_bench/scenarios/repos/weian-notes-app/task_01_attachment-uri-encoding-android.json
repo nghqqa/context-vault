@@ -1,0 +1,108 @@
+{
+ "task_slug": "attachment-uri-encoding-android",
+ "scenario": "file_path_encoding",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "安卓上点开笔记附件没反应，iOS 一直正常。出问题的附件名像「季度复盘 #3.pdf」这样带空格和井号，日志里 file:// 的路径看起来又是对的。附件的 URI 是在哪一层拼出来的？对特殊字符有没有做编码处理？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "安卓附件打不开排查",
+   "started_ts": 1736121600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "测试机 Android 13 上点附件完全没反应，iOS 打开同一篇笔记一切正常。出问题的几个附件名都带空格或井号，比如「季度复盘 #3.pdf」。复现步骤很简单：进笔记详情点附件就卡住，换了三台安卓机都一样。附件存储目录上周挪过一次，帮忙看看是不是那次改坏的。"
+    },
+    {
+     "role": "tool",
+     "content": "$ adb shell ls /sdcard/Android/data/app.weian.notes/files/attachments/2025/01\n季度复盘 #3.pdf  周报0106.md\n$ adb logcat -d | grep -iE \"ShareBridge|AttachmentStore\" | tail -4\nE ShareBridge( 4211): openAsset failed: file:///storage/emulated/0/Android/data/app.weian.notes/files/attachments/2025/01/季度复盘 #3.pdf (No such file or directory)\nE ShareBridge( 4211): 调起系统打开器失败：解析后的目标路径不存在\nW ActivityManager( 1123): Unable to open content file://...#3.pdf"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "根因定位：AttachmentStore.ts 的 buildFileUri() 把本地绝对路径原样拼进 file://，空格和 # 完全没有编码，安卓侧把 # 后面的内容当成 fragment 截断了，系统自然找不到文件；iOS 的打开 API 容忍度高才一直正常。修复：先把历史脏数据用 decodeURIComponent 还原一次，防止双重编码；再按 / 拆段、只对文件名段调用 encodeURIComponent，目录分隔符保持原样。以后新建附件在写入侧就统一处理，不再让各调用点自己拼路径。ShareBridge 不用动。"
+    },
+    {
+     "role": "user",
+     "content": "行，出一个能直接安装的回归包，我拿这批文件名挨个点一遍，测试组还在等结果。"
+    },
+    {
+     "role": "tool",
+     "content": "$ pnpm test apps/mobile/src/attachments\nPASS attachments uri.spec.ts (12 cases)\n$ pnpm android --variant release\nBUILD SUCCESSFUL in 96s\nBuilt weian-notes-1.14.3-rc1.apk"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "附件编码修复回归",
+   "started_ts": 1736294400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "rc1 装上了，「季度复盘 #3.pdf」「周报 0106 v2.docx」这些以前打不开的现在都能开了，测试组也确认过了，还有别的要检查的吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "再确认两点：老版本分享出去的外链是否还能解析，以及存储目录迁移那次改动产生的旧路径数据有没有被还原逻辑覆盖到。这两点过了就可以发正式版，同时把这次的兼容方式写进发布说明，值班同学排查时有个依据。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["把 # 后面的内容当成 fragment 截断", "decodeURIComponent 还原一次", "只对文件名段调用 encodeURIComponent"],
+   "why": "安卓附件打不开的根因（URI 未编码、# 被截断为 fragment）与修复方式（先还原再按段编码）只在这条消息里完整给出"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "iOS 升级后附件全部失效",
+   "started_ts": 1734480000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上周 iOS 17.3 升级后，老笔记里的附件全都打不开，重装 App 也一样，新建笔记的附件反而正常，这是为什么？"
+    },
+    {
+     "role": "tool",
+     "content": "$ xcrun simctl spawn booted log show --last 5m | grep -i attachment\nerror: SandboxPathResolver: /var/mobile/Containers/Data/Application/8F2E-.../旧报告.pdf not found (container moved)"
+    },
+    {
+     "role": "assistant",
+     "content": "根因：附件表里存的是沙盒绝对路径，iOS 升级或重装后应用容器 UUID 变化，旧路径全部失效。改成只存相对路径，打开时基于当前容器目录重新拼接。和安卓这次的拼接问题不是同一类原因，这个案例后来在发布说明里单独记了一条，避免和其它打开失败混在一起排查。"
+    }
+   ],
+   "why": "同样是附件打不开、同样涉及路径拼接，容易被当成同一个问题；实际根因是 iOS 沙盒容器路径失效，与 URI 编码无关，不含任何编码修复的事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "跨国用户列表排序混乱",
+   "started_ts": 1737331200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "有个用户出差回国后笔记列表顺序全乱了，按更新时间排序是不是有 bug？"
+    },
+    {
+     "role": "tool",
+     "content": "$ sqlite3 fixtures/notes.db 'SELECT id, updated_at FROM notes ORDER BY updated_at DESC LIMIT 3'\n1199|2025-01-19 16:02:11\n1201|2025-01-19 08:47:33\n1187|2025-01-18 22:15:02"
+    },
+    {
+     "role": "assistant",
+     "content": "不是排序逻辑的问题：updated_at 存的是 UTC，展示层用了设备本地时区格式化后再比较，跨时区就会乱序。改为排序比较用原始时间戳，只在渲染时转时区，改造完成后补一组跨时区的展示用例。"
+    }
+   ],
+   "why": "同一仓库的另一类工作（列表排序与时区展示），与附件 URI、路径编码完全无关，词面上也不重合"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：安卓附件打不开是因为 buildFileUri 把未编码的路径原样拼进 file://，# 与空格没有转义、# 被当作 fragment 截断；修复是先用 decodeURIComponent 还原历史值，再只对文件名段调用 encodeURIComponent。d1 的 iOS 沙盒路径失效是另一类根因，返回它无法回答编码问题。",
+ "annotation_rationale": "查询描述安卓附件无响应并追问 URI 拼接层级与编码处理，E1 完整给出根因与编码修复方案，是唯一有效证据。d1 症状高度相似（附件打不开、涉及路径拼接），但根因是沙盒路径失效，是硬负例；d2 是排序时区的无关工作，作软干扰。"
+}

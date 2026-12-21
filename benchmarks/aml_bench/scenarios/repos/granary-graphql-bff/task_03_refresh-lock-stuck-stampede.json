@@ -1,0 +1,152 @@
+{
+ "task_slug": "refresh-lock-stuck-stampede",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "During the morning peak we see upstream catalog latency spike, and request traces show the same product-view query hitting the upstream REST API twice within milliseconds from two different pods. Yesterday a pod got OOM-killed mid-refresh during the deploy, and afterwards one product stayed uncacheable all morning until an on-call hand-ran a Redis DEL on a lock key. I think the refresh lock in src/cache/redisCache.ts is broken — either it leaks after a crash or it isn't actually exclusive. Where is the race, and what's the correct locking pattern here?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Duplicate upstream calls and a stuck lock key",
+   "started_ts": 1737686400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Two symptoms since Monday's deploy, probably one bug. Traces show duplicate identical upstream calls whenever a hot product's cache entry lapses. And after yesterday's OOM kill mid-refresh, prod:88431 stayed uncacheable for hours until someone deleted a lock key by hand. My money is on the refresh lock in src/cache/redisCache.ts — either it leaks after a crash or it lets two refreshers through at once."
+    },
+    {
+     "role": "assistant",
+     "content": "Both symptoms point at the lock lifecycle. I'll read how the refresh path takes and releases the lock, then inspect the live Redis keys for orphans."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '48,94p' src/cache/redisCache.ts\nexport async function refreshValue<T>(key: string, loader: () => Promise<T>): Promise<T> {\n  const lockKey = `lock:${key}`;\n  const acquired = await redis.setnx(lockKey, process.env.POD_NAME ?? 'local');\n  if (!acquired) {\n    // another pod is already refreshing this view\n    return readThrough(key) as Promise<T>;\n  }\n  try {\n    const value = await loader();\n    await redis.set(key, serialize(value), 'PX', SOFT_TTL_MS);\n    metrics.increment('cache.refresh.done');\n    return value;\n  } finally {\n    await redis.del(lockKey);\n  }\n}\n\n$ grep -rn \"refreshValue\" src --include='*.ts' | grep -v redisCache.ts\nsrc/resolvers/catalog.ts:88:  return refreshValue(productKey(sku), () => fetchProduct(sku));\n\n$ grep -n \"setnx\\|expire\\|pexpire\\|evalsha\" src/cache/redisCache.ts\n52:  const acquired = await redis.setnx(lockKey, process.env.POD_NAME ?? 'local');\n61:  await redis.del(lockKey);"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli --scan --pattern 'lock:*'\nlock:prod:88431\n$ redis-cli TTL lock:prod:88431\n-1\n$ redis-cli GET lock:prod:88431\n\"bff-prod-7f4c\"\n$ kubectl get pods | grep 7f4c\n(no such pod — it was OOM-killed yesterday at 09:41)"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep 'product-view' traces/2025-01-24.log | grep 88431 | tail -3\n09:14:02.181Z pod=bff-prod-8a1d upstream=catalog GET /products/88431 200 dur=412ms\n09:14:02.184Z pod=bff-prod-9b2e upstream=catalog GET /products/88431 200 dur=405ms\n09:14:02.190Z pod=bff-prod-8a1d upstream=catalog GET /products/88431 200 dur=398ms\n(three upstream fetches for one view inside 9ms, across two pods)"
+    },
+    {
+     "role": "assistant",
+     "content": "Confirmed — refreshValue has both defects. (1) The lock is taken with setnx and never given a TTL: the pod that got OOM-killed left lock:prod:88431 behind forever, and every later refresh of that view took the readThrough branch against an empty cache, which is why it stayed uncacheable until this morning's manual DEL. (2) Even on healthy views the finally block deletes the lock unconditionally: once two refreshers overlap, the first finisher deletes the second one's lock and a third walks in — each overlapping refresher fetches upstream, which is exactly your duplicate calls within milliseconds. Fix: acquire with SET lock:{key} {token} NX EX 30 so a crashed worker's lock self-heals after 30 seconds, stamp a random owner token into the value, and release through a compare-and-delete Lua script that removes the lock only when the token matches; refreshes longer than the lease renew it instead of relying on the raw delete.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "The nightly warm job walks the whole catalog though — 30 seconds won't cover a single pass."
+    },
+    {
+     "role": "assistant",
+     "content": "Right — the warm job must renew its own lease while it streams, using the same owner token. The renewed lock also means a crashed warm job can't wedge a view for hours anymore; the lease lapses and the next refresher takes over."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Stampede regression test",
+   "started_ts": 1737945600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "How do we prove the duplicates are actually gone before this rolls out to every pod?"
+    },
+    {
+     "role": "assistant",
+     "content": "Added a stampede case to tests/cache.refresh.test.ts: 200 concurrent refreshes of one cold key against an in-memory Redis stub record how many times the loader runs — the old setnx path ran it 11 times on my laptop, the new path runs it exactly once with the losers awaiting the winner's value. There is also a crash case: kill the holder mid-refresh and confirm the next refresher takes over once the 30-second lease lapses. Verified: full suite green on Node 20, and the duplicate-call pattern is gone from the staging traffic replay.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good, merging with the changeset."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["never given a TTL", "NX EX 30", "compare-and-delete Lua script"],
+   "why": "两个根因（setnx 无过期导致崩溃后锁永久残留；finally 无条件删锁导致重叠刷新与误删他人锁）与修复（SET NX EX 30 + owner token + compare-and-delete Lua 脚本 + 续租）都只在这条消息里，且出现在代码阅读与 Redis 检查之后。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["200 concurrent refreshes", "30-second lease"],
+   "why": "查询隐含'怎么证明修好了'，这条消息给出压测与崩溃恢复的验证结果（旧路径 11 次、新路径 1 次 loader 调用），与 E1 分属不同会话。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Variants field bypasses the batch loader",
+   "started_ts": 1737513600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While you're in there — traces from last week also showed duplicate upstream calls whenever a product card expands its variants. Is that the same thing?"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '30,52p' src/dataloader/entityLoader.ts\nexport const entityLoader = new DataLoader(async (keys: EntityKey[]) => {\n  const rows = await fetchEntitiesBatch(keys);\n  return keys.map((k) => rows.get(k.key) ?? null);\n});\n\n$ grep -n \"variants\" src/resolvers/catalog.ts\nsrc/resolvers/catalog.ts:132:  const variants = await Promise.all(vSkus.map((s) => fetchVariant(s)));"
+    },
+    {
+     "role": "assistant",
+     "content": "Not related: the variants field bypasses entityLoader and loops fetchVariant per SKU, so N variants cost N upstream calls even with warm caches. Route it through entityLoader.loadMany and the duplicates collapse into one batch. It's a batching gap in a resolver, not the refresh lock race."
+    }
+   ],
+   "why": "同样是'上游重复调用'的症状，容易和竞态混为一谈，但根因是 variants 字段绕过批量加载器，与锁的生命周期无关，不含任何锁修复事实。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "Interim sleep-and-retry on lock contention",
+   "started_ts": 1737340800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Interim idea from the incident channel: on lock contention, sleep 5 seconds and retry the refresh once. Would that stop the duplicates we saw in the traces?"
+    },
+    {
+     "role": "assistant",
+     "content": "Shipped it behind a flag as a stopgap, and the staging dry-run failed to stop the duplicates: it only widens the collision window rather than closing it — two refreshers still interleave after the retry, and a crashed holder still wedges the key forever. Treat the approach as abandoned; keep the flag off in prod until the real fix lands."
+    },
+    {
+     "role": "user",
+     "content": "Agreed, leave the flag off."
+    }
+   ],
+   "why": "事故期间的临时缓解方案，已被证明既不能消除重叠刷新也不能解决崩溃残留的锁，属于被放弃的旧思路；与查询的锁、刷新关键词高度重合，极具迷惑性。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Distinguish upstream timeouts from other failures",
+   "started_ts": 1738032000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "When the catalog upstream times out, clients get a generic INTERNAL_ERROR; they want to distinguish timeouts so the app can show a retry banner."
+    },
+    {
+     "role": "assistant",
+     "content": "mapUpstream.ts: an upstream socket timeout or 504 maps to code UPSTREAM_TIMEOUT with extensions.upstreamLatencyMs; the internal retry policy stays untouched. Covered by a unit test with a canned timeout response."
+    },
+    {
+     "role": "user",
+     "content": "Ship it with the next changeset."
+    }
+   ],
+   "why": "错误映射子系统的日常工作，与 Redis 锁、刷新竞态毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：根因一是锁用 setnx 获取且 never given a TTL，崩溃 Pod 残留的锁导致该视图永远无法刷新；根因二是 finally 无条件删锁，重叠刷新时先完成者会删掉他人的锁、第三个再进入，造成毫秒级重复上游调用。修复是 SET lock:{key} {token} NX EX 30 + 随机 owner token + compare-and-delete Lua script（token 匹配才删除）+ 长刷新续租。以及 E2：tests/cache.refresh.test.ts 里 200 concurrent refreshes 的压测（旧路径 11 次 loader、新路径 1 次）与 30-second lease 过期后接管的崩溃用例。返回 d2 的 sleep-retry 旧方案或 d1 的批量加载缺口都不算答对。",
+ "annotation_rationale": "查询复述了重复上游调用与 OOM 后锁残留两个现象并点名 redisCache.ts，词面最强命中是开头的用户描述、d2 的旧缓解方案和代码回显；真正的双根因诊断与修复（E1）出现在这些之后（solution_in_later_message）。d1 是同症状（重复上游调用）不同根因（绕过批量加载器），d2 是已放弃的 sleep-retry 旧方案，d3 是无关的错误映射工作。E1/E2 的关键事实（NX EX 30、compare-and-delete Lua script、200 concurrent refreshes 等）未出现在查询与任何干扰中，可唯一区分金标。"
+}

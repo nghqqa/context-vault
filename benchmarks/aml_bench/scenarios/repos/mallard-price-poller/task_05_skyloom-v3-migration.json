@@ -1,0 +1,141 @@
+{
+ "task_slug": "skyloom-v3-migration",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": ["vocabulary_mismatch"],
+ "query": "Our fare data vendor is retiring their legacy feed at the end of next quarter, and the replacement they are pushing everyone onto has a completely different shape. Several enterprise customers cannot leave the old one before the deadline, so during the transition both have to keep serving traffic. How should the fetching layer be reshaped so the new one plugs in without disturbing existing watchers, and what is a safe order for moving accounts over?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Skyloom feed end-of-life planning",
+   "started_ts": 1739404800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Heads up before you dig in: Skyloom told us today that their legacy feed reaches end-of-life at the close of next quarter, and every account is expected on the v3 offering by then. The v3 responses look nothing like the current ones — different auth, different paging, amounts delivered as integers. A handful of enterprise accounts cannot migrate before their own cutoff, so for a while both feeds must keep working. Design the fetch side so v3 slots in cleanly, and plan a migration order that does not disrupt anyone."
+    },
+    {
+     "role": "assistant",
+     "content": "Reading the current Skyloom client and its config surface first."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '210,248p' poller/scraper.py\nclass SkyloomClient:\n    endpoint = 'https://feeds.skyloom.example/v1'\n\n    def __init__(self, account):\n        self.auth = (account.username, account.password)  # basic auth\n\n    async def fetch_rates(self, sub):\n        resp = await self.http.get(f'{self.endpoint}/routes/{sub.route}.xml')\n        tree = etree.fromstring(resp.content)\n        return [PriceSample(value=float(n.text), currency='USD') for n in tree.iter('fare')]\n\n$ grep -n 'skyloom' poller/config.py\nSKYLOOM_USERNAME=...\nSKYLOOM_PASSWORD=...\nSKYLOOM_POLL_SECONDS=90"
+    },
+    {
+     "role": "assistant",
+     "content": "Plan: fetch_rates keeps returning the canonical PriceSample and the transport splits out per provider version — SkyloomV1Client stays exactly as is, and a SkyloomV3Client lands alongside it in poller/scraper.py, selected by a feed_version knob per account in poller/config.py. The v3 client speaks OAuth2 client credentials (token cached until expiry), walks cursor-based pagination, and maps amountMinor integers plus the separate currency code into the same two-decimal amount PriceSample already carries. Dedup and notifier never see the difference because the two clients normalize into PriceSample; v1 keeps Basic auth and the XML tree it parses today.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "And the accounts that are not ready by the cutoff?"
+    },
+    {
+     "role": "assistant",
+     "content": "They stay pinned to feed_version=v1 until their own cutover date; the knob is per account, we flip accounts individually, and undoing a flip is a single setting change. There is no code branch per account anywhere.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Dual-run comparison and rollout order",
+   "started_ts": 1739664000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "How do we trust the v3 numbers before flipping real accounts?"
+    },
+    {
+     "role": "assistant",
+     "content": "Verification before any flip: for seven days the v1 and v3 clients fetched the same routes on staggered schedules and every sample pair was diffed — 99.7% matched within a cent, and the residue traced to cache staleness on the provider side (documented in the runbook). Then internal accounts flipped to feed_version=v3; partner accounts queue behind their own dates on v1. The dual-run harness stays reachable through the same knob, so a bad flip is a single-line rollback, and the v1 client is only deleted after the provider sunset date.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Good — put the match percentage in the changelog entry."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["feed_version", "OAuth2 client credentials", "amountMinor", "PriceSample"],
+   "why": "被采纳的兼容方案只在这里: 版本化客户端按账号级 feed_version 选择, v3 客户端处理 OAuth2 client credentials、cursor 分页, 并把 amountMinor 整数与币种映射进 PriceSample, 去重与通知层无感; 未就绪账号钉在 v1 逐个切换。"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["99.7% matched within a cent", "dual-run harness"],
+   "why": "查询问'安全的切换顺序', 这条消息给出七日双跑比对 (99.7% 一致)、内部账号先行、伙伴账号按各自日期排队与单行回滚的验证路径。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_api_other_module",
+   "session_id": "d1",
+   "title": "Nadir Rooms SOAP retirement (2023)",
+   "started_ts": 1701264000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "We did something like this for hotels in 2023? Nadir Rooms forced everyone off SOAP. Anything reusable for what Skyloom is doing now?"
+    },
+    {
+     "role": "tool",
+     "content": "$ git log --oneline --grep='nadir' | head -4\na41f2c3 replace NadirRooms SOAP transport with JSON endpoint (2023-11)\n7d0e19b keep WSDL client behind nadir_transport flag during rollout\n\n$ grep -rn 'wsdl' poller/scraper.py | head -2\n# no matches — the WSDL client was already deleted"
+    },
+    {
+     "role": "assistant",
+     "content": "That migration swapped transports only: same Basic auth, same field names, same polling shape, just XML-over-SOAP to JSON at a new endpoint prefix, with a transport flag for one rollout week. Skyloom v3 is a bigger break — different credentials, different paging, integer amounts — so the Nadir playbook covers the rollout choreography but none of the credential, paging, or amount mapping work. Treat it as moral support, not a blueprint."
+    }
+   ],
+   "why": "同为'供应商换接口'的先例, 检索极易命中; 但那次只是传输层替换 (认证/字段/分页都没变), 缺少 v3 所需的凭据、游标分页与整数金额换算, 照搬会误导。"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "Gateway shim translating v3 back to v1 (abandoned)",
+   "started_ts": 1735689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Early sketch from January: what if a small shim service translated v3 responses back into the v1 XML dialect at the gateway, so nothing inside the poller changes at all?"
+    },
+    {
+     "role": "tool",
+     "content": "$ wrk -t2 -c10 -d15s https://shim.staging.example/v1/routes/LAX-JFK.xml\nLatency  50% 212ms  75% 388ms  90% 611ms\nRequests/sec: 41.2\n\n$ grep -c 'field missing' /var/log/shim/translate.log\n237"
+    },
+    {
+     "role": "assistant",
+     "content": "Measured and abandoned: the shim doubled latency on every route, silently dropped v3-only fields the new console depends on (237 'field missing' events in a single hour), and Skyloom refused to support a translated consumer. Superseded by in-process versioned clients; the shim repo is archived."
+    }
+   ],
+   "why": "一月里的旧方案 (网关翻译回 v1 方言) 已被实测否决并归档: 延迟翻倍、丢字段、厂商拒绝支持; 词面上 v1/v3/翻译与查询高度重合, 返回它会指向已废弃路径。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Nightly analytics starving the connection pool",
+   "started_ts": 1737628800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Nightly analytics queries queue behind pgbouncer and the poller's writes stall behind them; we see pool waiting spikes at 02:00."
+    },
+    {
+     "role": "assistant",
+     "content": "Split analytics onto a second pgbouncer pool with its own size limit and moved the heavy rollup job 90 minutes later; poller write latency back under 10 ms p95. Nothing to do with providers or alerts."
+    }
+   ],
+   "why": "数据库连接池 / 数仓排程调整, 与供应商接口迁移毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确检索必须返回 E1 (poller/scraper.py 内按账号级 feed_version 选择的版本化客户端: v3 用 OAuth2 client credentials、cursor 分页, 把 amountMinor 整数与币种映射进 PriceSample; 未就绪账号钉在 v1 逐个切换) 与 E2 (七日 dual-run harness 比对 99.7% 一致, 内部账号先行、伙伴账号按各自日期排队, 回滚只是改一行配置)。只返回 d1 的 Nadir 传输层旧例或 d2 的网关翻译旧方案不算答对。",
+ "annotation_rationale": "查询用业务语言描述供应商换代与过渡期并存需求, 与金标的实现术语 (feed_version / OAuth2 client credentials / amountMinor / PriceSample / dual-run harness) 几乎无词面重叠, 专考语义检索。d1 是酒店供应商当年的传输层替换 (机制更简单, 缺少凭据/分页/金额换算), d2 是已被实测否决并归档的网关翻译旧方案, d3 是连接池排程的无关软干扰。"
+}

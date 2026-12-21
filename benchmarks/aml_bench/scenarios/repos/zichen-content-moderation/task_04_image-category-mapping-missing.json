@@ -1,0 +1,130 @@
+{
+ "task_slug": "image-category-mapping-missing",
+ "scenario": "falsified_solution",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": ["multiple_candidates_one_verified"],
+ "query": "运营反馈一批动漫风的图片被直接放出来了，看着不该过。有人说是模型阈值被调松过，也有人怀疑图片预处理把图弄丢了根本没送审。动手前想先弄清楚：这类漏放上次是怎么定位的，最后确认的原因是什么？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "二次元图漏放的定位与修复",
+   "started_ts": 1796150400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "图片审核收到反馈：一批二次元风的图本该转人审，结果全放行了。先别急着动参数，把漏放的样本先跑一遍看原始输出。"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m app.models.onnx_cls --image 漏放样本01.jpg --raw\n{\"photo_general\": 0.11, \"drawn_risky\": 0.83, \"drawn_safe\": 0.05}\n抽测的 4 张漏放样本全部输出 drawn_risky 高分。"
+    },
+    {
+     "role": "assistant",
+     "content": "定位结论：不是阈值、也不是预处理丢图。onnx_cls 的输出里有一个上线后新增的类别 drawn_risky，而 labels.py 的映射表里没有它的条目，pipeline 对未知类别一律按默认放行，于是高分风险图被直接放过。修复：映射表补一行 drawn_risky -> review（转人工复核），阈值不动；300 张回归样本实测，该类别召回从 41% 升到 96%，正常图片误杀率维持 0.2% 没有抬升，验证通过后已发布。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "也就是新类别上线时映射表没人同步，是流程问题。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "灰度数据与复盘",
+   "started_ts": 1796668800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "灰度这几天数据怎么样，能写复盘了吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "灰度 48 小时对比：该类别漏放为 0，整体误杀率与基线持平；复盘已写完，根因定为'类别扩充缺少映射表评审环节'，附了新增类别的检查清单，以后模型迭代必须同步过映射表评审。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["drawn_risky", "labels.py 的映射表里没有它的条目", "drawn_risky -> review", "召回从 41% 升到 96%"],
+   "why": "漏放的真正根因（新增类别缺少映射导致默认放行）与被验证的修复（补映射转人审及回归数据）都在这条消息里，排除了阈值与预处理两个候选解释"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d1",
+   "title": "阈值兜底尝试（已回滚）",
+   "started_ts": 1794854400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "图片漏放先压一压，把通用图片的放行阈值从 0.50 降到 0.35 应急。"
+    },
+    {
+     "role": "assistant",
+     "content": "当天紧急改了阈值并上线，结果人工复核队列积压涨了三倍，误杀率从 0.2% 冲到 1.8%，投诉跟着涨，当晚回滚。结论：这类漏放不是分数卡线的问题，调阈值治不了本，后续要按输出类别逐个核对去向。"
+    },
+    {
+     "role": "user",
+     "content": "记一笔，别再拿阈值当万能药。"
+    }
+   ],
+   "why": "同一批漏放症状的第一个候选解释，词面与阈值、漏放、图片高度重合，但已被数据证伪并回滚；真正根因是类别映射缺失"
+  },
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d2",
+   "title": "解码失败被静默放行",
+   "started_ts": 1793126400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "又有一批图放出去了，这批连模型日志里都没有记录，是不是模型漏跑了？"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -s 'http://metrics.local/api/query?expr=image_prep_fail_total&span=7d'\n{\"sum\": 0}\n整周预处理失败打点为 0 条，解码异常被吞掉后按无风险直接放行，模型侧也没有对应的调用记录。"
+    },
+    {
+     "role": "assistant",
+     "content": "这批是另一个问题：app/core/image_prep.py 解码某些渐进式 JPEG 时抛异常，老代码把预处理失败的图按'无风险'放行且不打点，模型根本没见到这些图。修复是预处理失败一律转人审并计入失败率，与类别映射、阈值都无关。"
+    },
+    {
+     "role": "user",
+     "content": "这条修复也灰度观察两天。"
+    }
+   ],
+   "why": "症状同为'不该放的图被放出'，容易和本次混为一谈；但根因在图片预处理失败被静默放行，不含本次类别映射的任何事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "工作台快捷键排期",
+   "started_ts": 1795977600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "审核同学想要一套键盘快捷键，在取送队列里跳上下条，前端排期里能不能插个队？"
+    },
+    {
+     "role": "assistant",
+     "content": "纯工作台前端改动，不碰审核链路，风险低；约定 j/k 上下移动、回车打开详情，两周内上。"
+    },
+    {
+     "role": "user",
+     "content": "行。"
+    }
+   ],
+   "why": "工作台交互优化，与图片漏放、阈值、预处理、类别映射的词面完全不重合"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：新增类别 drawn_risky 在 labels.py 映射表里没有条目、pipeline 对未知类别默认放行，修复是补 drawn_risky -> review 转人审，300 张回归样本实测召回从 41% 升到 96% 且验证通过。返回阈值回滚或解码失败的会话都会给出被证伪或不相干的根因。",
+ "annotation_rationale": "查询里并列了阈值被调松与预处理丢图两个坊间猜测，恰好对应已回滚的 d1 和另一类症状的 d2，真正被验证的结论只在 E1（缺映射条目、补映射后回归实测通过，含验证性表述）。d1 与金标共享阈值、误杀、漏放等词面，构成多候选迷局；d3 是无关的前端排期。"
+}

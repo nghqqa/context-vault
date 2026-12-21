@@ -1,0 +1,132 @@
+{
+ "task_slug": "gray-bucket-restart-drift",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "两个商户反馈这两天一会儿命中新规则一会儿命中老规则, 时间点都卡在我们发版重启之后。怀疑灰度分桶不稳定: 同一商户重启后就换桶了。帮我看看 bucket 的映射逻辑, 商户到桶的映射怎么才能做到重启后也不变?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "商户灰度状态重启后漂移",
+   "started_ts": 1748774400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "客服转来两个商户投诉: 同样的交易昨天放行今天拦截, 来回横跳。查了变更记录, 期间只有周二晚上的常规发版。怀疑是灰度分桶在重启后变了: 商户落桶不稳定?"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '1,44p' internal/gray/bucket.go\npackage gray\n\nimport \"hash/maphash\"\n\nvar seed = maphash.MakeSeed()\n\n// Bucket returns the gray bucket (0-99) for a merchant\nfunc Bucket(merchantID string) uint32 {\n    var h maphash.Hash\n    h.SetSeed(seed)\n    h.WriteString(merchantID)\n    return h.Sum32() % 100\n}"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "原因找到了: `maphash.MakeSeed()` 的种子每次进程启动都随机, 每次发版重启同一商户的落桶就会改变, 灰度状态来回漂移, 商户侧表现就是一会儿新规则一会儿老规则。修复: 改用固定种子的 `fnv.New32a` 对 merchantID 做哈希再取模, 哈希值与进程生命周期无关, 重启后映射保持稳定。"
+    },
+    {
+     "role": "user",
+     "content": "这个 Seed 是标准库故意的?"
+    },
+    {
+     "role": "assistant",
+     "content": "是, hash/maphash 设计用途是哈希表, 种子随机化是为了防碰撞攻击; 用在这里属于选型错误。之前灰度面小, 漂移被当成偶然波动没有追下去。"
+    },
+    {
+     "role": "user",
+     "content": "改完怎么确认映射真的稳了?"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "分桶稳定性验证",
+   "started_ts": 1748947200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "验证做了吗, 给个能写进发布说明的结论。"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "验证通过: 取 10 万个商户 ID 用新旧实现各算两轮, 旧实现两轮间只有 62% 的 ID 落桶一致, 新实现两轮 100% 一致; 回归用例随分桶模块同目录提交, CI 全绿。发布后未再收到漂移投诉。"
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./internal/gray/ -run TestBucketStable -count=2\nok   github.com/vermilion/risk-engine/internal/gray  0.631s"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["maphash.MakeSeed() 的种子每次进程启动都随机", "改用固定种子的 fnv.New32a"],
+   "why": "漂移根因与修复选型只在这条消息给出, 是回答「映射怎么才能不变」的直接依据"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["10 万个商户 ID", "62% 的 ID 落桶一致"],
+   "why": "映射稳定性的量化验证结论, 证明修复确实消除了重启漂移"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "早期按时间放量机制",
+   "started_ts": 1731628800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "最早的灰度是怎么放量的? 商户那时候为什么没有稳定状态可言?"
+    },
+    {
+     "role": "assistant",
+     "content": "最早按时间窗口放量: 每小时放 5%, 观察后翻倍; 同一天内商户的灰度状态也会变, 投诉反而更多, 后来整体废弃, 改成按商户分桶的稳定灰度, 老机制只留在发布脚本注释里。"
+    }
+   ],
+   "why": "已被废弃的旧放量机制, 字面上同样围绕灰度放量, 不能回答分桶映射稳定性的问题"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "灰度白名单生效延迟",
+   "started_ts": 1747996800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "上周把一个商户拉进白名单, 半小时了还在命中老规则, 是不是分桶出问题了?"
+    },
+    {
+     "role": "assistant",
+     "content": "与分桶无关: 配置中心的 watch 通知丢了一条消息, 白名单没刷新; 补了每 5 分钟全量比对兜底后, 名单延迟收敛到 5 分钟内。分桶映射本身没有问题, 不用动。"
+    }
+   ],
+   "why": "同在灰度子系统且现象也是新老规则切换异常, 但根因是名单下发延迟, 不是落桶不稳定"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "判定服务指标打点规范化",
+   "started_ts": 1746528000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "监控面板上判定耗时的指标名乱七八糟, 三个版本三种命名, 告警都没法统一配。"
+    },
+    {
+     "role": "assistant",
+     "content": "统一成 risk_decision_duration_seconds 直方图, 旧指标保留一个版本后下线, 面板与告警规则同步更新。"
+    }
+   ],
+   "why": "可观测性命名的无关工作, 与灰度分桶无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 (根因是 maphash 随机种子导致重启后落桶变化, 修复为固定种子的 fnv.New32a) 与 E2 (新旧实现的稳定性对比验证)。返回 d1 的按时间放量旧机制或 d2 的名单延迟结论都不能回答映射稳定性问题。",
+ "annotation_rationale": "查询问商户到桶的映射为何重启后漂移, 金标 E1 给出根因与修复; d1 是早已废弃的时间放量机制, d2 是灰度子系统里另一个「新老规则切换异常」的无关根因, 都是硬负例; d3 为无关工作。"
+}

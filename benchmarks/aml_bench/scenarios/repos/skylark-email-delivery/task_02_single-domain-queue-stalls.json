@@ -1,0 +1,144 @@
+{
+ "task_slug": "single-domain-queue-stalls",
+ "scenario": "similar_error_different_root_cause",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["vocabulary_mismatch"],
+ "query": "Our largest client flipped in a new mail security appliance last Thursday and ever since, every message addressed to their staff hangs in the queue for the full five minutes and comes back as a generic timeout. The vendor hosting our sending infrastructure keeps insisting it is the new plan's throttling kicking in, but that does not hold water: when we genuinely hit rate limits in September, every recipient slowed down, not just this one company. Why does a single customer domain stall like this, and what did we change to clear the pile-up?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "One recipient zone stalls since Thursday",
+   "started_ts": 1763424000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Since Thursday our biggest client's whole zone stalls: statements, receipts, everything sits in the queue about five minutes and then dies with a bare timeout. Their IT swapped in a security appliance that morning, but the vendor hosting our sending infrastructure keeps blaming our plan's throttling. When we truly hit rate limits in September everything slowed at once, so their story does not add up. Dig into why this single company's addresses hang and how we clear the backlog."
+    },
+    {
+     "role": "assistant",
+     "content": "Before giving the vendor's theory any weight I want a per-destination comparison: if exactly one recipient zone stalls while everything else flows, a plan-level cap is dead on arrival. Then I will probe that destination directly from a worker node."
+    },
+    {
+     "role": "tool",
+     "content": "$ psql skylark -c \"select destination, count(*) filter (where outcome='connect_timeout') as timeouts, round(avg(connect_ms)) as avg_ms, max(connect_ms) as worst from delivery_attempts where created_at > now() - interval '3 days' group by 1 order by 2 desc limit 6;\"\n    destination        | timeouts | avg_ms  |  worst\n acmebank.example      |    18382 |  300012 |  300491\n goldharbor.example    |       12 |     214 |     480\n nordwind.example      |        4 |     198 |     402\n brightlane.example    |        3 |     221 |     455\n kaleidos.example      |        1 |     187 |     390\n"
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\nimport socket, time\nhost = \"mx1.acmebank.example\"\ninfos = socket.getaddrinfo(host, 25, proto=socket.IPPROTO_TCP)\nprint(\"resolution order:\", [i[0] for i in infos], [i[4][0] for i in infos])\nfor fam, tag in ((socket.AF_INET6, \"v6\"), (socket.AF_INET, \"v4\")):\n    target = next(i[4][0] for i in infos if i[0] == fam)\n    s = socket.socket(fam, socket.SOCK_STREAM); s.settimeout(8)\n    t = time.monotonic()\n    try:\n        s.connect((target, 25)); print(tag, \"connected in\", round(time.monotonic()-t, 3), \"s\")\n    except OSError as e:\n        print(tag, \"failed:\", e)\nPY\nresolution order: [AF_INET6, AF_INET] ['2001:db8:42::10', '203.0.113.10']\nv6 failed: timed out\nv4 connected in 0.041 s"
+    },
+    {
+     "role": "assistant",
+     "content": "That kills the vendor story: each of the other destinations answers in under half a second, while this one burns the whole connect budget with almost no variance — the signature of a network path that never answers, not a cap that would spread load across destinations. Now let me look at how the connect loop walks the resolved endpoints."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"CONNECT_TIMEOUT\\|getaddrinfo\\|create_connection\" delivery/sender.py\n38:CONNECT_TIMEOUT = 300\n141:    for fam, sock_addr, *_ in socket.getaddrinfo(mx_host, SMTP_PORT, proto=socket.IPPROTO_TCP):\n142:        try:\n143:            sock = socket.create_connection(sock_addr, timeout=CONNECT_TIMEOUT)\n144:            return SMTPSession(sock)\n145:        except OSError:\n146:            continue"
+    },
+    {
+     "role": "assistant",
+     "content": "Found it — nothing upstream is slowing anything down. During the gateway migration their MX host began publishing an AAAA record, and the loop at line 141 walks endpoints exactly as getaddrinfo returns them, which lists the AF_INET6 socket first. That path drops the SYN without a RST — their edge silently blackholes unknown v6 sources — so socket.create_connection waits out the full CONNECT_TIMEOUT (300 s) and the worker never reaches the healthy IPv4 endpoint behind it. IPv4 to the same MX returned a 220 banner in 41 ms. Fix shipped in delivery/sender.py: order resolved endpoints IPv4-first (AF_INET before AF_INET6) behind a prefer_ipv4 knob per relay pool, and drop CONNECT_TIMEOUT from 300 to 30 seconds so a dark path fails fast into the normal retry lane instead of pinning a worker for five minutes.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So the appliance change just exposed our ordering assumption. Ship it and show the vendor the numbers."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Connect-order fix verification",
+   "started_ts": 1763510400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Change review wants proof before the fix rolls to all nodes: how do we know the ordering is pinned and the fallback still works?"
+    },
+    {
+     "role": "assistant",
+     "content": "Two layers of proof. On the staging relay the probe heredoc now connects over IPv4 first even with the AAAA record present, and the fake-resolver regression in tests/test_delivery.py — test_prefers_ipv4_over_blackholed_v6 — pins the ordering: with a getaddrinfo stub returning the v6 endpoint ahead of v4, the client must still open the AF_INET socket and complete the banner exchange. A second case flips the stub so both families answer and asserts both remain reachable, so we did not simply amputate v6. In production the acmebank.example backlog drained within the next quota window after deploy, and I watched per-connection durations flatten from 300 s to roughly 40 ms.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Attaching the before/after graph to the incident review, thanks."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["prefer_ipv4", "drops the SYN without a RST", "CONNECT_TIMEOUT from 300 to 30 seconds"],
+   "why": "Only this message gives the true root cause (getaddrinfo lists AF_INET6 first and that path drops the SYN without a RST, so create_connection exhausts the 300 s budget) and the adopted fix: IPv4-first endpoint ordering behind prefer_ipv4 plus a much shorter CONNECT_TIMEOUT."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["test_prefers_ipv4_over_blackholed_v6", "connects over IPv4 first"],
+   "why": "Answers what was verified: the staging probe connects over IPv4 first even with the AAAA record present, and the fake-resolver regression test pins the ordering while keeping both families reachable."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "September slowdown after the plan change",
+   "started_ts": 1758499200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After the plan downgrade last week everything crawls: even single sends take minutes and half the queue times out at the connect stage. The vendor's support says nothing changed on their side."
+    },
+    {
+     "role": "tool",
+     "content": "$ celery inspect active | tail -8\n-> worker@relay-eu-3: OK\n    * deliver_message[9f31c2] (connect) 03:11+  — state: waiting on pool\n    * deliver_message[8a12f0] (connect) 02:58+  — state: waiting on pool\n    * deliver_message[9f31e4] (connect) 02:47+  — state: waiting on pool\n\n$ grep -n \"POOL_SIZE\\|max_concurrent\" delivery/sender.py\n30:POOL_SIZE = 8"
+    },
+    {
+     "role": "assistant",
+     "content": "The downgraded plan allows two concurrent relay sessions per node but POOL_SIZE is still hardcoded to 8, so six of every eight workers block on the pool semaphore until the connect timeout, which looks exactly like a global slowdown. Fix: read the session cap from the plan config and size pools from it, and queue the overflow instead of blocking. Verified: queue drain time back to baseline the day after deploy."
+    }
+   ],
+   "why": "The September incident the query explicitly remembers: same stall-and-timeout symptom, same vendor-vs-us debate, but the root cause was pool sizing against a plan cap, not endpoint ordering; retrieving it would send the investigation back to the throttling theory."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "DMARC aggregate report parser rewrites",
+   "started_ts": 1764028800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The weekly DMARC digest parser chokes on the XML namespace the reporting provider added, so the compliance dashboard stopped updating."
+    },
+    {
+     "role": "assistant",
+     "content": "Switched the parser to namespace-agnostic local-name() lookups and added a fixture from the new format. Purely inbound compliance reporting; nothing touches the send path."
+    }
+   ],
+   "why": "Same-repo reporting tooling with essentially no lexical overlap with the delivery stall incident."
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d3",
+   "title": "Longer socket reads to survive slow peers",
+   "started_ts": 1760313600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "During the megabank migration some peers took ages to answer. Can we just raise the socket read timeout to 900 s so we stop losing mail?"
+    },
+    {
+     "role": "assistant",
+     "content": "We tried that in staging: workers piled up three deep, p99 queue wait exploded, and we reverted it within a day. Slow peers belong in the retry lane with a short connect budget, not in a longer blocking read. The 300 s default was kept and the proposal was abandoned — do not resurface it for this incident."
+    }
+   ],
+   "why": "Looks like an easy answer to any stall (raise the timeout) but it was tried and reverted; echoing it would make the queue pile up faster instead of fixing the unreachable path."
+  }
+ ],
+ "expected_evidence": "Correct retrieval must return E1: the client's MX began publishing an AAAA record, getaddrinfo lists the AF_INET6 endpoint first, that path drops the SYN without a RST so create_connection burns the full 300 s CONNECT_TIMEOUT, fixed by IPv4-first endpoint ordering behind prefer_ipv4 and CONNECT_TIMEOUT reduced from 300 to 30 seconds; and E2: the fake-resolver regression test test_prefers_ipv4_over_blackholed_v6 plus the staging probe that connects over IPv4 first. Returning the September pool-sizing incident or the reverted longer-timeout proposal does not answer the query.",
+ "annotation_rationale": "The query speaks the ops language (client, vendor, plan, throttling, queue, pile-up) and the lexically closest sessions are the September throttling incident d1 and the query's own restatement, while the gold answer uses DNS/socket vocabulary (AAAA, AF_INET6, getaddrinfo, SYN, CONNECT_TIMEOUT) that barely intersects the query wording, which is exactly the intended vocabulary mismatch. d1 is the similar stall with a different root cause, d3 is the tried-and-reverted timeout increase, d2 is unrelated reporting work. The key facts appear only inside gold messages, so gold is separable from every distractor."
+}

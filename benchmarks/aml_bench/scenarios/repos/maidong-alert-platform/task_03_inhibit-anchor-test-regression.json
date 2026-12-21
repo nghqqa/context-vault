@@ -1,0 +1,156 @@
+{
+  "task_slug": "inhibit-anchor-test-regression",
+  "scenario": "unit_test_regression",
+  "task_type": "bug_fix",
+  "difficulty": "hard",
+  "difficulty_tags": ["vocabulary_mismatch"],
+  "query": "值班同学投诉：两条毫不相干的事件，一条把另一条压住了，该收到消息的人反而没收到。上个版本还没这个现象。帮忙查一下为什么压制范围变大了。",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "抑制匹配单测回归的根因",
+      "started_ts": 1761523200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "CI 挂了，internal/notify 下有个用例红了，同时值班那边也在投诉压制的问题，先从测试入手看。"
+        },
+        {
+          "role": "tool",
+          "content": "$ go test ./internal/notify/ -run TestInhibitUnrelatedAlertsNotSuppressed -count=1\n--- FAIL: TestInhibitUnrelatedAlertsNotSuppressed (0.00s)\n    inhibit_test.go:88: target env=staging got inhibited by source env=prod-eu, want not-inhibited\nFAIL\nfail  github.com/maidong/alert-platform/internal/notify  0.35s"
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '72,80p' internal/notify/inhibit.go\n74: for _, m := range r.SourceMatch {\n75:     if m.Regex.MatchString(srcLabel) { hit = true }\n76: }\n79: return hit"
+        },
+        {
+          "role": "assistant",
+          "content": "根因：internal/notify/inhibit.go 重构时把 source_match 的正则改成了子串匹配，少加 ^ 和 $ 锚定，像 .*prod.* 会命中所有带 prod 的标签值，把无关的触发也压进抑制里；inhibit_test.go 里 TestInhibitUnrelatedAlertsNotSuppressed 就是先抓住这个回归的用例。修复：恢复全等语义，正则两端补回 ^ 和 $。",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "这测试是老用例还是新加的？怎么现在才红？"
+        },
+        {
+          "role": "assistant",
+          "content": "用例上周就合进 inhibit_test.go，一直全绿；这次重构改了匹配语义才踩中。单测先红比线上炸幸运，修复后我再补两条锚定场景的用例，防止下次又被改回去。"
+        },
+        {
+          "role": "user",
+          "content": "宽松的正则写法是哪来的？配置里原本不是全等吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "重构时图省事，把配置字符串直接喂给了 regexp.MustCompile，绕开了原有的全等比较分支；顺手在 code review 清单里加了一项，凡是从配置进来的表达式必须过锚定检查。"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "匹配语义修复的复测",
+      "started_ts": 1761609600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "改完跑全量，给我个稳的结论。"
+        },
+        {
+          "role": "tool",
+          "content": "$ go test ./internal/notify/ -count=1\nok  github.com/maidong/alert-platform/internal/notify  0.51s\n$ go vet ./...\nno issues"
+        },
+        {
+          "role": "assistant",
+          "content": "复测通过：notify 包全绿，新加的锚定场景用例也过了；staging 上误伤的情形复现不出来，可以合入。",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "值班那边要不要发个说明？他们被这个事烦了一上午。"
+        },
+        {
+          "role": "assistant",
+          "content": "发，把误伤的时段、修复时间写清楚，附上回归结果的截图，群里同步一份；再留一句如果还有类似反馈直接找值班平台组。"
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["改成了子串匹配", "少加 ^ 和 $ 锚定", "恢复全等语义，正则两端补回 ^ 和 $"],
+      "why": "查询用业务语言描述抑制面扩大的投诉，这条金标以实现术语给出根因（正则缺锚定）与修复（恢复全等语义），是唯一答案来源。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["notify 包全绿"],
+      "why": "复测结果在这条消息里，确认修复有效且 staging 不再复现，补全结论。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d1",
+      "title": "webhook 超时导致送达漏记",
+      "started_ts": 1761264000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "顺带一查：还有人说手机没响，但平台上状态是已发送。"
+        },
+        {
+          "role": "assistant",
+          "content": "那是渠道侧的问题：webhook 超时只等 3 秒就判失败，供应商实际已接单，回调慢一拍就漏记。把超时放宽到 8 秒并补重试后，送达率恢复。与匹配语义无关，别顺着这个方向改。"
+        }
+      ],
+      "why": "同在通知链路上，症状也是该响没响，但根因是渠道超时误判，与抑制匹配的语义变化无关。"
+    },
+    {
+      "hardness": "hard",
+      "kind": "failed_solution",
+      "session_id": "d2",
+      "title": "回滚 Alertmanager 版本的尝试",
+      "started_ts": 1761350400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "有人怀疑是上周 Alertmanager 升级引起的，要不要先回滚版本？"
+        },
+        {
+          "role": "assistant",
+          "content": "已经试过：回滚到 0.26 后现象依旧，测试还是红在同一处，排除升级因素；问题确实落在本仓库重构改动的匹配语义上。"
+        }
+      ],
+      "why": "一个已被证伪的候选方向（升级导致），回滚无效后被排除，若被检索返回会误导排查路径。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "看板断线后收不到实时推送",
+      "started_ts": 1761696000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "另一个事：看板断网重连后收不到实时推送，要手动刷新。"
+        },
+        {
+          "role": "assistant",
+          "content": "前端 WebSocket 重连后没有重新订阅主题，服务端照常推，客户端没挂上监听；补一个重连后重新订阅的逻辑即可，与通知链路无关。"
+        },
+        {
+          "role": "user",
+          "content": "这个改在哪儿？改动大吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "在网关层的连接管理里，十几行的事，先走灰度。"
+        }
+      ],
+      "why": "前端展示层的独立缺陷，与抑制、单测回归均无关。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因：inhibit 匹配被改成子串匹配、少加 ^ 和 $ 锚定导致抑制面扩大，修复为恢复全等语义并补回锚定）与 E2（复测：notify 包全绿、staging 不再复现误伤）。d1 是渠道超时造成的另一种漏发，d2 是已回滚排除的升级假设，都不构成答案。",
+  "annotation_rationale": "查询用值班投诉的业务语言描述现象，金标以匹配语义与正则锚定的实现术语作答，字面重合极低；d1 症状相似但根因不同，d2 是已证伪的候选，d3 属无关工作。"
+}

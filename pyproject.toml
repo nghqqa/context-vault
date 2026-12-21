@@ -56,6 +56,11 @@ py-modules = [
   "cv_ui",
   "mcp_server",
   "aml_adapter",
+  "aml_protocol",
+  "aml_profile",
+  "cv_retrieval",
+  "cv_evidence",
+  "cv_governance",
   "antigravity_batch",
 ]
 packages = ["ui"]

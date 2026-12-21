@@ -1,0 +1,19 @@
+{
+ "repo_id": "copper-robot-scheduler",
+ "language": "en",
+ "domain": "warehouse robot task scheduler that assigns pick, restock, and charge jobs to an AMR fleet",
+ "stack": ["Python 3.11", "asyncio", "PostgreSQL", "ROS 2", "pytest"],
+ "layout": {
+  "scheduler/queue.py": "priority queue, dispatch loop, and wave batching of pick jobs",
+  "scheduler/reservation.py": "lane lease acquisition, heartbeat renewal, and release protocol",
+  "scheduler/charging.py": "battery thresholds, charge dock assignment, and charge interlocks",
+  "scheduler/deadlock.py": "wait-for graph cycle detection and recovery actions for blocked robots",
+  "scheduler/ros_bridge.py": "ROS 2 action client and topic bridge to the robot fleet",
+  "scheduler/persistence.py": "PostgreSQL access layer for task state, lane leases, and charge events",
+  "scheduler/api.py": "REST endpoints consumed by the warehouse management system",
+  "migrations/": "numbered schema migrations for the scheduler database",
+  "tests/test_queue.py": "dispatch ordering and batching tests",
+  "tests/test_reservation.py": "lease acquisition, renewal, and release tests"
+ },
+ "conventions": "Tickets carry a CU- prefix (CU-289, CU-301, ...) and every behaviour change lands with a regression test under tests/. Code is ruff-formatted and fully typed; schema changes go through numbered migrations reviewed by the on-call SRE. Patch releases are cut weekly from main (1.7.4, 1.8.0, ...), and the staging fleet in the Rotterdam dockyard must run an overnight soak before any scheduler release ships."
+}

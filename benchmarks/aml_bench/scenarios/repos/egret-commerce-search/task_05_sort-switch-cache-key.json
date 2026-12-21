@@ -1,0 +1,136 @@
+{
+ "task_slug": "sort-switch-cache-key",
+ "scenario": "bug_fix",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "App 端反馈：搜索结果页点「价格从低到高」，列表顺序跟默认排序一模一样，过几分钟才自己变对；直接 curl 后端接口返回的顺序是正确的。怀疑某一层把结果缓存住了，帮我把缓存这块查清楚。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "排序切换不生效定位",
+   "started_ts": 1763164800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "比价用户反馈：搜索页切「价格从低到高」，列表跟默认排序长得一模一样，几分钟后自己恢复；curl 后端接口顺序又是对的。查下是不是哪层缓存住了。"
+    },
+    {
+     "role": "assistant",
+     "content": "接口直查正常、页面复现，优先怀疑结果缓存；先看键是怎么拼的。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"cacheKey\\|buildKey\" search-api/src/main/java/com/egret/search/cache/ResultCache.java | head -6\n  String key = \"sw:rs:v2:\" + md5(req.keyword()) + \":p\" + req.pageNo();\n  return key;\n  // 键只由关键词与页码构成"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli --scan --pattern 'sw:rs:v2:*' | head -4\n  sw:rs:v2:9f8a7c1d:p1\n  sw:rs:v2:9f8a7c1d:p2\n  sw:rs:v2:5c0e11aa:p1\n$ redis-cli TTL sw:rs:v2:9f8a7c1d:p1\n  (integer) 287"
+    },
+    {
+     "role": "assistant",
+     "content": "根因：`ResultCache.java` 的缓存键只由查询词 md5 加页码拼成，没带排序与筛选参数——切「价格从低到高」时命中的还是默认排序那份缓存，TTL 5 分钟内一直返回同一份，与「过几分钟自己恢复」完全吻合；curl 直连不走路由缓存，所以顺序正确。修复：键升级为 `sw:rs:v3:` 前缀，把规范化后的排序、筛选、页码一起拼进 md5；旧 v2 键靠 TTL 自然淘汰，不做批量清理。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "难怪，切一次排序还白占一份缓存命中率。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "缓存键升级验证",
+   "started_ts": 1763424000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "预发环境过一遍，值班结论要能进发布说明。"
+    },
+    {
+     "role": "assistant",
+     "content": "预发实测：同一关键词在默认排序与价格升序之间来回切换，分别命中不同的 `sw:rs:v3:` 键，列表顺序即时正确；命中率监控回落 3 个点后企稳，是旧键回源的正常代价。全部通过，可进发布说明。",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "好，随周二灰度窗口发。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["只由查询词 md5 加页码拼成", "`sw:rs:v3:` 前缀", "TTL 5 分钟内一直返回同一份"],
+   "why": "查询怀疑缓存层，这条消息指出缓存键里缺排序参数这一根因，并给出键升级方案，是唯一完整答案"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["分别命中不同的 `sw:rs:v3:` 键", "命中率监控回落 3 个点后企稳"],
+   "why": "给出预发实测结论，证明键升级后排序切换立即生效，与 E1 分属两个会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "分类导航计数忽大忽小",
+   "started_ts": 1759190400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "分类导航上的品牌计数偶尔偏大，同一时刻刷两次数字还不一样，有人怀疑也是缓存。"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"static\\|SHARED\" search-api/src/main/java/com/egret/search/query/FilterBuilder.java | head -5\n  private static final BoolQueryBuilder SHARED_BOOL = QueryBuilders.boolQuery();\n  SHARED_BOOL.filter(termQuery(\"category_id\", cid));\n  // 复用同一个 builder 实例拼条件"
+    },
+    {
+     "role": "assistant",
+     "content": "不是缓存：`FilterBuilder.java` 把 bool 条件做成 static 共享实例，并发请求互相追加筛选，导致计数与结果串扰。修复：每次请求新建 builder，入参改为不可变对象。与结果缓存、缓存键无关。"
+    }
+   ],
+   "why": "同是「结果不对」的查询侧问题，且用户自己怀疑缓存，容易被带偏；实际是并发共享可变对象导致的串扰，与缓存键组成毫无关系"
+  },
+  {
+   "hardness": "stale",
+   "kind": "failed_solution",
+   "session_id": "d2",
+   "title": "调小 TTL 的失败尝试",
+   "started_ts": 1762732800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "排序切不动这事我上次自己试过一手：把缓存 TTL 从 300 秒调到 60 秒，想着旧结果快点过期就好。"
+    },
+    {
+     "role": "assistant",
+     "content": "实测过：调 TTL 只是把错误窗口缩短，切换瞬间返回的仍是默认序那份缓存，方向无效，当晚已回滚；病灶在键不在过期时间。"
+    }
+   ],
+   "why": "同一现象的失败尝试，关键词与症状几乎一致，但已被实测否决并回滚，不能作为答案"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "H5 域名 CORS 被拦",
+   "started_ts": 1763683200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "m.egret.example 调搜索接口被浏览器 CORS 拦了，控制台一片红。"
+    },
+    {
+     "role": "assistant",
+     "content": "网关侧把 H5 域名补进 CORS 白名单并放行 GET；纯接入配置，不涉及查询与缓存。"
+    }
+   ],
+   "why": "接入配置问题，与缓存键、排序、筛选串扰均无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1 与 E2：根因是 ResultCache 的缓存键只由查询词 md5 加页码拼成、没带排序与筛选参数，切排序时命中的仍是默认排序的缓存，TTL 5 分钟内一直返回同一份；修复是键升级为 sw:rs:v3: 前缀并把规范化后的排序、筛选、页码一起拼进 md5，预发实测排序切换分别命中不同键、顺序即时正确。返回 d1 的并发串扰或 d2 的调 TTL 尝试都答不对。",
+ "annotation_rationale": "查询怀疑缓存层并引用了「过几分钟自己恢复」的现象描述，d2 是针对同一现象的失败尝试、词面重合度最高但已回滚；真正的答案 E1 指出键里缺排序参数并给出键升级方案，E2 提供预发实测结论。d1 是同子系统里另一个「结果不对」的并发串扰问题，用户当时也怀疑缓存，是合适的硬负例；d3 为无关的接入配置工作。"
+}

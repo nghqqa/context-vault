@@ -1,0 +1,175 @@
+{
+ "task_slug": "passcode-protected-zip-originals",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "hard",
+ "difficulty_tags": [],
+ "query": "A couple just asked to download every full-resolution original from their wedding gallery in one go, protected by a passcode they can share with family. Nothing like this exists in the app yet. Sketch the design for passcode-protected bulk original downloads: where it should live, which models and background jobs it touches, and how to stream a large ZIP without ballooning worker memory.",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Contact form spam wave",
+   "started_ts": 1732060800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The contact form got hammered overnight — 400 bot submissions with three real inquiries buried inside. Can we cut the noise without throwing a captcha at every visitor?"
+    },
+    {
+     "role": "assistant",
+     "content": "Adding an invisible honeypot field plus a per-IP rate limit; captcha stays off the table for now. Let me check what a scripted burst looks like against the new rules."
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rails runner '65.times { ContactForm.submit(sample_params(ip: \"203.0.113.7\")) }; puts ContactForm.recent.count'\n16 accepted — 49 rejected by the per-IP rate limit, honeypot caught 0 of the scripted batch"
+    },
+    {
+     "role": "assistant",
+     "content": "Honeypot catches the dumb crawlers, the rate limit catches the rest — a 400-message burst now degrades to a trickle. Shipping with the changelog note; revisit if the bots get smarter."
+    },
+    {
+     "role": "user",
+     "content": "How do we know the rate limit isn't choking real visitors who double-submit?"
+    },
+    {
+     "role": "assistant",
+     "content": "The ceiling is 20 submissions per hour per IP with a friendly 429 page telling humans to email the studio directly. Replayed the last month of real traffic — zero false positives. The honeypot is off-screen and aria-hidden, so screen readers skip it too."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Old gallery links 404 after renames",
+   "started_ts": 1735689600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "After we renamed a few client galleries their old bookmarked URLs 404. Couples bookmark these things for years — the old links have to keep working."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"slug\" app/models/gallery.rb | head -5\n  validates :slug, presence: true, uniqueness: true\n  def to_param\n    slug\n  end\n\n$ bin/rails runner 'puts GalleryResolver.resolve(\"mara-james-wedding\").inspect'\nnil — the old bookmark resolves to nothing"
+    },
+    {
+     "role": "assistant",
+     "content": "Added a slug redirect mapping checked before the gallery lookup: renamed slugs 301 to the current one so year-old bookmarks keep landing on the live gallery. Fresh links are unaffected, and the mapping is edited in the admin, not in code."
+    },
+    {
+     "role": "user",
+     "content": "What about a gallery that got renamed twice?"
+    },
+    {
+     "role": "assistant",
+     "content": "The mapping chains: the resolver follows redirects until it lands on a live slug, with a loop guard so circular renames can never hang a request."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {
+   "session_id": "d1",
+   "message_indexes": [2],
+   "why": "Looks like the answer to 'how do clients reach gallery content': tokenized links with expiry. But share links are view-only, watermarked, download-disabled proofs — no bulk originals, no passcode, no archive — so retrieving it would derail the design toward the wrong feature."
+  },
+  {
+   "session_id": "d2",
+   "message_indexes": [2],
+   "why": "Matches the 'ZIP' keyword: an archive endpoint exists. It bundles CSV order metadata for the bookkeeper behind the admin login and carries no images, so treating it as prior art would mislead the implementation."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Expiring share links for proof sheets",
+   "started_ts": 1733270400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Relatives keep emailing us for gallery access. Can clients forward one link their whole family can use to look at proofs, without anyone making an account?"
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '20,34p' app/models/gallery.rb\n  def viewable_by?(user)\n    user.present? && (user.admin? || client_id == user.id)\n  end\n\n  def proof_sheet_items\n    gallery_images.map { |img| [img.id, img.proof_url] }\n  end"
+    },
+    {
+     "role": "assistant",
+     "content": "Implemented tokenized share URLs: a random token on the gallery, /s/:token renders the view-only proof sheet, links expire after 30 days, and downloads stay disabled — proofs are 1200px watermarked JPEGs. Family members need nothing but the link."
+    },
+    {
+     "role": "user",
+     "content": "Perfect — that kills the access emails."
+    },
+    {
+     "role": "user",
+     "content": "And what happens when a link expires mid-visit?"
+    },
+    {
+     "role": "assistant",
+     "content": "The proof sheet checks the token on every request, so a mid-visit expiry lands on a polite 'link expired' page; regenerating a token re-issues a fresh 30-day window. Nothing download-shaped ever appears on that page."
+    }
+   ],
+   "why": "Superficially about client access to a gallery, but share links are view-only low-res proofs with expiry; they provide neither bulk original downloads nor a passcode."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Bookkeeper's monthly CSV bundle",
+   "started_ts": 1736294400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Our bookkeeper wants this month's orders as files she can drop into her ledger. Someone said we already zip things up somewhere?"
+    },
+    {
+     "role": "tool",
+     "content": "$ bin/rails runner 'bundle = AdminExport::MonthlyBundle.new(Date.new(2025, 1)); puts \"#{bundle.file_count} files, #{bundle.size_kb} KB\"'\n12 CSV files, 84 KB — order numbers, totals and client emails only"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes — the admin-only export endpoint bundles twelve monthly CSVs of order metadata into a single ZIP behind the admin login. It carries no images and no client-facing surface; it is purely back office, so it is not a base for anything client-facing."
+    },
+    {
+     "role": "user",
+     "content": "Does she need an account for it?"
+    },
+    {
+     "role": "assistant",
+     "content": "No — the admin generates the bundle and drops the ZIP in her shared drive; the endpoint itself answers 404 for non-admin sessions so it never even advertises its existence."
+    }
+   ],
+   "why": "The only other ZIP in the codebase, but it packs CSV metadata for the bookkeeper behind admin auth — nothing to do with clients downloading originals."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Dark mode for the proofing page",
+   "started_ts": 1738713600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Clients review proofs late at night and the white proofing page is blinding. Can we get a dark mode?"
+    },
+    {
+     "role": "assistant",
+     "content": "Swapped the proofing palette to CSS variables with a prefers-color-scheme override; no logic touched. Shipped in 1.10.1."
+    },
+    {
+     "role": "user",
+     "content": "Does it remember the choice?"
+    },
+    {
+     "role": "assistant",
+     "content": "No toggle for now — it follows the OS preference; a manual toggle is queued behind the gallery redesign."
+    }
+   ],
+   "why": "Pure visual theming with no bearing on downloads, archives, or access control."
+  }
+ ],
+ "expected_evidence": "A correct retrieval should conclude that no session answers the query: nothing in the corpus covers passcode-protected bulk downloads of full-resolution originals, so the agent must design from the codebase rather than from history. The share-link and admin CSV-ZIP sessions are the traps — superficially matching keywords (client gallery access, ZIP archive) while solving different problems.",
+ "annotation_rationale": "The query describes a feature with no prior art in this repo. History contains only unrelated same-repo work (contact-form spam filtering, slug redirects). The two hard distractors deliberately reuse gallery vocabulary: the share-link session differs on downloads, originals and passcodes, and the CSV ZIP differs on audience and content, so neither can answer the query and both would actively mislead."
+}

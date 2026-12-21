@@ -2,21 +2,26 @@ FROM python:3.11-slim
 
 WORKDIR /app
 COPY tools/ /app/tools/
+COPY competition/ /app/competition/
 
+# 评测数据只落独立卷 /data/aml (配置档 vault_dir = vault-coding); 绝不挂载个人 vault/
 RUN useradd --create-home --shell /usr/sbin/nologin aml \
-    && mkdir -p /data/vault \
+    && mkdir -p /data/aml \
     && chown -R aml:aml /data /app
 
 ENV HOST=0.0.0.0 \
     PORT=8000 \
-    CV_VAULT_DIR=/data/vault \
-    PYTHONUNBUFFERED=1
+    CV_AML_WORKDIR=/data/aml \
+    CV_AML_PROFILE=/app/competition/aml/profiles/coding.json \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
 
 USER aml
-VOLUME ["/data/vault"]
+VOLUME ["/data/aml"]
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD python -c "import os, urllib.request; p=os.environ.get('PORT') or '8000'; urllib.request.urlopen(f'http://127.0.0.1:{p}/health', timeout=2)" || exit 1
 
-CMD ["python", "tools/aml_adapter.py", "--serve"]
+# coding 配置档强制鉴权: 未提供 CV_AML_TOKEN 时容器拒绝启动 (退出码 2)
+CMD ["python", "tools/aml_adapter.py", "--serve", "--profile", "/app/competition/aml/profiles/coding.json"]

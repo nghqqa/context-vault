@@ -1,0 +1,157 @@
+{
+ "task_slug": "dashboard-stale-after-backfill",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": ["solution_in_later_message"],
+ "query": "Since the December backfill the exec retention tile has served pre-backfill numbers for hours. The backfill job calls cache.invalidate('retention_daily') when it starts, so why does dashboard/cache.py keep serving stale rows, and what ordering fix did we land?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Exec retention tile stale for hours after the backfill",
+   "started_ts": 1736812800000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "The exec dashboard retention tile still shows pre-backfill December numbers hours after ingest/backfill.py finished re-writing beacon_events. The job calls cache.invalidate('retention_daily') the moment it starts — I watched the log line fire — and TTL is 900s. Why is the tile still stale, and what do we change so this never recurs?"
+    },
+    {
+     "role": "assistant",
+     "content": "Tracing the invalidation hook and the refresh pipeline for that view."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n -e \"invalidate\" -e \"TTL\" dashboard/cache.py | head -12\n    18  TTL_SECONDS = 900\n    41  def invalidate(view: str) -> None:\n    42      for key in [k for k in store if k.startswith(view + \"|\")]:\n    43          store.pop(key, None)\n\n$ grep -n -e \"def cache_key\" -e \"def get_tile\" dashboard/queries.py\n    66  def cache_key(view: str, rng: str) -> str:\n    67      return f\"{view}|{rng}\"   # (view, range) only, no data version\n    89  def get_tile(view: str, rng: str):\n    90      key = cache_key(view, rng)\n    91      if key in cache.store:\n    92          return cache.store[key]\n\n$ grep -n \"invalidate\" ingest/backfill.py\n    88      cache.invalidate(\"retention_daily\")   # before the replay loop starts\n    89      replay_rows_into(\"beacon_events\", month=\"2024-12\")"
+    },
+    {
+     "role": "tool",
+     "content": "$ python -m dashboard.cache_probe --view retention_daily --follow\n14:02:01 invalidate fired, store empty\n14:02:02 tile request rebuilds cache — reads retention_daily BEFORE its refreshable MV re-aggregated\n14:02:02 cached rows match pre-refresh aggregates\n14:03:29 MV refresh attempt FAILED (next attempt in 1h)\n\n$ clickhouse-client --query \"SELECT view, status, last_success_time, left(exception, 60) FROM system.view_refreshes WHERE view = 'retention_daily' FORMAT TSV\"\nretention_daily\tfailed\t2025-01-13 09:00:11\tCode 252: Too many parts pending merge in table beacon_events"
+    },
+    {
+     "role": "assistant",
+     "content": "Two stacked problems: the invalidation fires before the refreshable MV re-aggregates, so the very next tile request rebuilds the cache from pre-refresh rows — a repopulation race — and the MV's hourly refresh failed through the whole backfill window (too many parts from the replay), so every TTL refill kept caching the same stale aggregates for hours.",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "So the hourly refresh was failing all week and nothing told us. Fix the ordering and make the failure visible."
+    },
+    {
+     "role": "assistant",
+     "content": "Fix: make the cache key include the refresh watermark — derive it from system.view_refreshes.last_success_time for the view instead of (view, range) alone, so any refresh advance implicitly invalidates, and move ingest/backfill.py's invalidate call to after the watermark advances rather than at job start. Add an alert when view_refreshes lags more than 90 minutes so a failing refresh cannot hide again.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Release-review proof for the tile freshness fix",
+   "started_ts": 1736985600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Release review wants proof the tile cannot go stale like that again."
+    },
+    {
+     "role": "tool",
+     "content": "$ pytest tests/ -k invalidation -q\n..\ntest_invalidation_after_refresh PASSED\n2 passed in 0.84s\n\n$ python -m dashboard.cache_probe --view retention_daily --replay-staging\nrefresh advance 09:00 → cache key rotated, tile refetched\ntile output byte-identical to a direct MV query at every step"
+    },
+    {
+     "role": "assistant",
+     "content": "Staging replay verifies it end to end: with the watermark in the key, tile output stays byte-identical to a direct MV query after every refresh advance, the lag alert fired when we artificially froze a refresh, and the regression test under tests/ covers the invalidation ordering.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "What happens to the old (view, range) entries already sitting in the store after the deploy?"
+    },
+    {
+     "role": "assistant",
+     "content": "Key rotation handles them: every fill now appends the watermark, so stale entries simply never match a lookup again, and the nightly sweeper drops entries older than a day."
+    },
+    {
+     "role": "user",
+     "content": "Good, cut the release."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["repopulation race", "system.view_refreshes.last_success_time", "after the watermark advances"],
+   "why": "查询问'为什么 invalidate 之后还旧'与'落地了什么顺序修复'; 根因 (失效先于 MV 重聚合的重灌竞态 + 刷新持续失败) 与修复 (缓存键掺入刷新水位、失效挪到水位推进之后) 只在这两条金标消息里"
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["byte-identical to a direct MV query", "watermark in the key"],
+   "why": "查询问修复怎么验证; staging 回放逐次刷新后与直查 MV 逐字节一致, 与 E1 分属不同会话"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "Drop TTL to 60s during backfills",
+   "started_ts": 1735776000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While any backfill runs, why not just drop the cache TTL to 60 seconds? Then staleness can never exceed a minute."
+    },
+    {
+     "role": "assistant",
+     "content": "We tried TTL_SECONDS = 60 on staging during the November backfill: tile traffic burned ~15x more ClickHouse QPS and p95 tile latency doubled, so it was reverted within a day and rejected in review. A short TTL masks staleness instead of fixing the ordering."
+    },
+    {
+     "role": "user",
+     "content": "Fair, drop the idea."
+    }
+   ],
+   "why": "与缓存失效话题词面高度重合 (TTL / 缓存 / 失效), 但缩短 TTL 已被实测否决并回滚, 掩盖而非解决问题, 不是答案"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Old tiles in one analyst's browser",
+   "started_ts": 1736726400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "One analyst sees old tile numbers in her browser even after a hard refresh — is the server cache still broken?"
+    },
+    {
+     "role": "assistant",
+     "content": "Client side: the SPA kept tile JSON because dashboard API responses shipped Cache-Control: max-age=3600 from the old static bundle. Fix is no-store on dashboard API responses; the server-side cache was fine that day."
+    }
+   ],
+   "why": "症状同为'看板数字过期', 但这是浏览器/HTTP 缓存层问题, 不解释服务端缓存的行为, 也没有任何水位或失效顺序的事实"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Dashboard grid redesign",
+   "started_ts": 1737072000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Design finalized the dashboard grid redesign — tiles move to a CSS grid with drag-and-drop."
+    },
+    {
+     "role": "assistant",
+     "content": "Pure SPA layout work: no query builders, no cache keys touched."
+    },
+    {
+     "role": "user",
+     "content": "Target it for the next sprint."
+    }
+   ],
+   "why": "同一仓库的无关工作 (纯前端布局), 与缓存失效机制无关"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1（根因：cache.invalidate 在 refreshable MV 重聚合之前触发，造成 repopulation race，且回填窗口内 MV 刷新持续失败（too many parts）；修复：缓存键掺入 system.view_refreshes.last_success_time 作为刷新水位、失效调用挪到 after the watermark advances，并加刷新滞后告警）和 E2（验证：staging 回放中 tile 输出与直查 MV byte-identical）。只返回缩 TTL 的旧方案或浏览器 HTTP 缓存问题都不算答对。",
+ "annotation_rationale": "查询引用了'调用了 invalidate 仍然 hours 级陈旧'的现象，词面上最容易命中用户首条描述与 d1 的 TTL 方案；真正的答案位于探针与刷新状态查询之后，并分跨根因与修复两条消息。d2 是相似症状（数字过期）的另一层根因（HTTP 缓存头），d3 是无关的布局工作；关键事实（repopulation race、view_refreshes 水位、byte-identical 验证）未出现在查询与任何干扰会话中。"
+}

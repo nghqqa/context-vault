@@ -1,0 +1,146 @@
+{
+ "task_slug": "session-refresh-race-lock",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "easy",
+ "difficulty_tags": [],
+ "query": "Since the mobile app launched we get bursts of 401s: on cold start the app fires two POST /token calls in parallel with the same refresh grant, and one device always ends up in a 401 loop until re-login. Logs show two rotations seconds apart for the same session row in switchyard/sessions/store.py. What is the safe way to serialize that rotation so parallel grants cannot trample each other?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Parallel refresh grants mint twice",
+   "started_ts": 1791936000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Bursts of 401s since the mobile launch. Cold start fires two POST /token calls in parallel with the same refresh grant; minutes later one device loops on 401 until the user re-logs in. Staging repro: fire two POST /token with the same refresh token at the same instant and you get 200 and 200, then the next refresh on the losing device 401s forever, and the audit trail shows a family revoke for that session. Two rotations on the same session row about 80 ms apart. Where do we start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A family revoke right after parallel grants smells like the rotation itself is not atomic. I'll read the rotate path and the /token handler."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '118,168p' switchyard/sessions/store.py\ndef rotate(self, session_id: str, presented: str) -> TokenPair:\n    # caller opens the transaction; assumes no concurrent caller for this row\n    row = self._fetch(\"SELECT refresh_hash, status FROM sessions WHERE id = ?\", session_id)\n    if row.status != \"active\":\n        raise SessionRevoked(session_id)\n    if not verify_hash(presented, row.refresh_hash):\n        self._reuse_revoke(session_id)   # replay seen: kill the whole family\n        raise RefreshReplay(session_id)\n    pair = self._issuer.mint(session_id)\n    self._exec(\"UPDATE sessions SET refresh_hash = ? WHERE id = ?\",\n               pair.refresh_hash, session_id)\n    return pair\n\n$ grep -n \"rotate(\" switchyard/broker/routes.py\nroutes.py:203:    pair = sessions.rotate(session_id, presented_refresh)"
+    },
+    {
+     "role": "assistant",
+     "content": "Classic check-then-write: two parallel grants both pass the hash comparison before either UPDATE commits, both mint a pair, and the second UPDATE wins. The loser's stored hash no longer matches what it holds, so its next refresh is treated as a replay and reuse detection kills the family — hence the 401 loop."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\n# staging probe: 16 concurrent rotate() calls on one active session\nimport asyncio, collections\nfrom switchyard.sessions.store import make_store\nasync def main():\n    store = make_store('staging'); out = collections.Counter()\n    async def one():\n        try:\n            await store.rotate('sess-probe', RT)\n            out['minted'] += 1\n        except RefreshReplay:\n            out['replay'] += 1\n    await asyncio.gather(*(one() for _ in range(16)))\n    print(dict(out))\nasyncio.run(main())\nPY\n{'minted': 3, 'replay': 13}"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E1",
+     "content": "Root cause: rotate() is check-then-write with no row lock, so parallel refresh grants interleave; the extra mint turns the loser into a replay and the family revoke becomes a 401 loop. Fix: make the rotation transaction take `SELECT ... FOR UPDATE` on the session row before the hash comparison — the second grant blocks on the row lock, re-reads the new hash after the first commit, and deterministically takes the replay path instead of minting a second pair. Where we need a multi-row critical section (the nightly jti sweep), the agreed pattern is `pg_advisory_xact_lock(...)`; what we will not reach for is an in-process lock, which is meaningless across replicas."
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "64-grant verification of the rotation lock",
+   "started_ts": 1792022400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Show me it holds under the app's real cold-start pattern before I take this to the mobile team."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\n# 64 parallel refresh grants against one active session, staging-like data\n...\nPY\ngrants=64 minted=1 replay_path=63 duplicate_pairs=0\np95 rotate latency: 11 ms\n$ pytest tests/test_session_store.py -q\n...........                                              [100%]\n38 passed, 2 skipped in 1.61s"
+    },
+    {
+     "role": "assistant",
+     "evidence_id": "E2",
+     "content": "Verified with 64 parallel refresh grants against one session: exactly one mint succeeds, 63 take the deterministic replay path, and there are zero duplicate tokens; the previous build minted 2–3 pairs out of every 64. Suite green (38 passed, 2 skipped) including the new regression test that fires 32 concurrent rotate() calls and asserts a single mint. Mobile ships the deduplicated refresh in 4.1; until then a replayed grant now deterministically revokes and answers 401 instead of corrupting the row."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": [
+    "SELECT ... FOR UPDATE",
+    "pg_advisory_xact_lock"
+   ],
+   "why": "States the adopted fix — row-lock the session row inside the rotation transaction — plus the advisory-lock pattern for multi-row critical sections; appears only after the interleaving diagnosis."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": [
+    "64 parallel refresh grants",
+    "zero duplicate tokens"
+   ],
+   "why": "Quantified proof that the serialization holds under the app's cold-start double-fire pattern, recorded in a later session."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "Office-wide 401 burst from clock skew",
+   "started_ts": 1781913600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Another 401 burst this morning, same shape as the mobile reports — the whole office bounced to the login page. Nobody is double-firing though; single-tab users got kicked too."
+    },
+    {
+     "role": "tool",
+     "content": "$ kubectl logs deploy/switchyard-api --since=2h | grep -m3 'not yet valid'\n2026-06-20T07:12:03Z token used before iat: drift=+5412s pod=api-7f9c4d\n$ kubectl get nodes -o wide | grep node-7\nnode-7   NotReady,SchedulingDisabled   chronyd dead since pool migration"
+    },
+    {
+     "role": "assistant",
+     "content": "Not rotation this time: node-7's clock ran 90 minutes fast after the pool migration, so freshly minted tokens carried a future iat and upstream validation rejected everything signed on that pod. Fixed by re-enabling chronyd across the pool and adding a 90-second leeway on validation. Different beast from the parallel-grant loop — keep them separate in the runbook."
+    }
+   ],
+   "why": "Identical 401-burst symptom, but the root cause is clock skew after a node pool migration; no refresh rotation or locking involved, so returning it would misdirect the fix."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d2",
+   "title": "ADR-011: retire SAML 1.1 tenants",
+   "started_ts": 1778544000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "ADR-011 for Thursday: retire the last two SAML 1.1 tenants and move them to the OIDC upstream so v5 can drop the legacy parser."
+    },
+    {
+     "role": "assistant",
+     "content": "Both tenants share the same metadata template, so the cutover is config-only with a one-line rollback. I'll draft the ADR with the tenant comms plan and a two-week bake before the parser deletion lands."
+    }
+   ],
+   "why": "Protocol retirement planning for two tenants — no sessions, tokens or concurrency involved; lexically far from the query."
+  },
+  {
+   "hardness": "hard",
+   "kind": "failed_solution",
+   "session_id": "d3",
+   "title": "In-process lock around rotate() (reverted)",
+   "started_ts": 1791849600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "While waiting for the rotation review I pinned a threading.Lock around rotate() in the api process — the probe is clean locally, staging still shows the burst."
+    },
+    {
+     "role": "tool",
+     "content": "$ python - <<'PY'\n# staging probe with the in-process lock build, 16 concurrent rotate() calls\n...\nPY\n{'minted': 2, 'replay': 11, 'SessionRevoked': 3}   # 3 api replicas behind the lb"
+    },
+    {
+     "role": "assistant",
+     "content": "As suspected: the lock lives per interpreter and staging runs three replicas, so grants landing on different pods never see each other. Reverted the same evening — serialization has to happen in the database transaction, not in one process."
+    }
+   ],
+   "why": "Plausible quick fix in the same subsystem, but an in-process lock cannot serialize across replicas and was reverted; it borrows the real fix's vocabulary while contradicting its premise."
+  }
+ ],
+ "expected_evidence": "A correct retrieval must return E1 (rotate() interleaves because it is check-then-write; the fix is SELECT ... FOR UPDATE on the session row inside the rotation transaction, with pg_advisory_xact_lock as the pattern for multi-row critical sections) and E2 (verified with 64 parallel refresh grants: one mint, 63 deterministic replays, zero duplicate tokens). Returning the clock-skew incident or the reverted in-process lock is not sufficient.",
+ "annotation_rationale": "The query describes the double-fire symptom and names the store, so it lexically matches the incident report and the reverted threading.Lock attempt; the real fix appears only after the interleaving diagnosis, and the verification numbers live in the second session. d1 is a similar 401 burst with a different root cause (clock skew), d2 is unrelated protocol retirement. The key facts (row-lock SQL, advisory lock, 64-grant numbers) appear in neither the query nor any distractor."
+}

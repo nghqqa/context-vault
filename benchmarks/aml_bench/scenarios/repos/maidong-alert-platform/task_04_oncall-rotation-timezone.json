@@ -1,0 +1,142 @@
+{
+  "task_slug": "oncall-rotation-timezone",
+  "scenario": "cross_session_experience",
+  "task_type": "bug_fix",
+  "difficulty": "easy",
+  "difficulty_tags": ["multi_session_evidence"],
+  "query": "平台上显示的当班人跟排班表对不上，周末换班那半天最明显，页面还停留在上一个人的名字。之前有没有人处理过类似的现象？结论是什么？",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "当班人显示错位的定位",
+      "started_ts": 1762128000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "周五晚上换班，周六早上看板还显示老张当班，排班表里写的是小王。当班人是从哪算出来的？这种事以前出现过吗？"
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -n \"Parse\\|boundary\" internal/oncall/schedule.go | head -6\n52: boundary, _ := time.Parse(time.RFC3339, shift.Start)\n60: if now.After(boundary) { return ownerOf(boundary) }\n// shift.Start 由排班后台按本地时间填写"
+        },
+        {
+          "role": "assistant",
+          "content": "原因：internal/oncall/schedule.go 解析轮换边界时用 time.Parse 直接拿到 UTC 时刻，而排班是按 Asia/Shanghai 本地时间填写的，跨周末换班差了 8 小时，边界未到时一直返回上一班；工作日换班时段恰好落在白天，所以平时没人注意。类似反馈上个月出现过一次，当时被当成前端展示缓存误报关掉了。",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "所以周末特别明显，是差的那 8 小时正好盖住换班窗口？"
+        },
+        {
+          "role": "assistant",
+          "content": "对，本地上午换班对应 UTC 还是前一天，窗口内的读取全部落在上一班。"
+        },
+        {
+          "role": "user",
+          "content": "那能不能让排班后台直接把时区带上？一劳永逸。"
+        },
+        {
+          "role": "assistant",
+          "content": "能，导出格式里加偏移字段最干净，但存量排班数据不带偏移，解析端还是要兜底；这次先改解析端，格式升级放到下个迭代。"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "时区修复与周报结论",
+      "started_ts": 1762300800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "给值班经理一个能写进周报的结论吧。"
+        },
+        {
+          "role": "tool",
+          "content": "$ go test ./internal/oncall/ -count=1\nok  github.com/maidong/alert-platform/internal/oncall  0.38s"
+        },
+        {
+          "role": "assistant",
+          "content": "修复与结论：轮换边界统一先转成带本地偏移的时刻再做比较，internal/oncall/rotation_test.go 补了跨周末换班与负偏移时区两条用例，全部通过；周末当班人显示已与排班表核对一致，可以写进周报。",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "负偏移那条用例是给谁用的？我们国内不都是正八区吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "海外同事临时顶班时，排班按他们本地时间填写，负偏移同样会踩这个坑；用例顺手把这类场景也盖住了。"
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["time.Parse 直接拿到 UTC 时刻", "按 Asia/Shanghai 本地时间填写"],
+      "why": "查询问当班人错位的历史结论，这条消息给出根因：边界按 UTC 解析而排班按本地时间填写，相差 8 小时。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["转成带本地偏移的时刻再做比较", "internal/oncall/rotation_test.go"],
+      "why": "修复方式与回归验证在另一条会话里，只有跨会话取全 E1 与 E2 才能回答查询的结论部分。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d1",
+      "title": "通知打给已下班的人",
+      "started_ts": 1761955200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "还有个投诉：电话打给了已经下班的老王，排班明明是小李。是不是同一件事？"
+        },
+        {
+          "role": "assistant",
+          "content": "不是。值班表算的是对的，问题在 internal/notify/router.go：渠道绑定的组标签还是重构前写死的旧值，通知被送去了旧小组。把绑定改成动态读取当班组后恢复。当班人显示与通知送达是两条链路。"
+        },
+        {
+          "role": "user",
+          "content": "动态读取会不会把路由拖慢？"
+        },
+        {
+          "role": "assistant",
+          "content": "读取走内存缓存，微秒级，不影响发送；组变更时按组刷新缓存就行。"
+        }
+      ],
+      "why": "症状同样围绕值班人员，但根因在通知路由绑定了旧组，与轮换边界的时区解析无关。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d2",
+      "title": "周报导出早高峰排队",
+      "started_ts": 1762387200000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "周报导出每天早上要排 20 分钟队，能不能顺手看看？"
+        },
+        {
+          "role": "assistant",
+          "content": "导出任务全挤在早高峰串行跑，改成异步队列并限制并发为 2，高峰排队时间降到 1 分钟内。与值班表无关。"
+        },
+        {
+          "role": "user",
+          "content": "队列要是挂了，任务会不会丢？"
+        },
+        {
+          "role": "assistant",
+          "content": "任务先落库再入队，队列恢复后自动补跑，导出状态标成进行中，不会丢。"
+        }
+      ],
+      "why": "同仓库的报表导出性能问题，与当班人计算、时区处理无交集。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（根因：schedule.go 用 time.Parse 得到 UTC 时刻，而排班按 Asia/Shanghai 本地时间填写，换班边界差 8 小时）与 E2（修复与验证：边界统一转成带本地偏移的时刻再比较，rotation_test.go 补时区用例并通过）。d1 是路由绑定旧组导致送错人，不是同一问题。",
+  "annotation_rationale": "查询问的是当班人显示错位的既有结论，答案分布在定位会话与修复验证会话两处，必须跨会话取全；d1 症状相关但属通知路由问题，d2 是无关的导出排队优化。"
+}

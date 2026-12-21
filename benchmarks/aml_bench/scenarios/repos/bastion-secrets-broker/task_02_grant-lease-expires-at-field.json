@@ -1,0 +1,132 @@
+{
+ "task_slug": "grant-lease-expires-at-field",
+ "scenario": "api_compat_change",
+ "task_type": "feature",
+ "difficulty": "easy",
+ "difficulty_tags": ["tool_log_buried"],
+ "query": "Job runners derive a lease's wall-clock expiry from ttl_seconds against their own clock and drift whenever the broker queues the reply, so we want an absolute expiry timestamp on every lease grant. Both SDKs pin the v1 wire shape of bastionpb, and a breaking field change means a months-long client migration. How do we add the timestamp to GrantLeaseResponse without breaking the v1 contract, and which gates do we run before merging?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Absolute expiry on lease grants",
+   "started_ts": 1744106400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Runners derive a lease's wall-clock expiry from ttl_seconds against their own clock, and every hop of queueing adds drift - we had two incidents this month where a runner killed its job 40 seconds early because the grant reply sat in a proxy queue. Product wants an absolute expiry timestamp on every lease grant. Hard constraint: bastion-sdk-python 1.x and the Go SDK pin the v1 wire shape, and a breaking field change triggers a months-long migration across consumer teams. How do we add it safely?"
+    },
+    {
+     "role": "assistant",
+     "content": "Adding data is only safe if the existing fields stay byte-compatible, so first I want the current message definitions and every place that fills or reads them, then the compatibility gates the toolchain gives us."
+    },
+    {
+     "role": "tool",
+     "content": "$ sed -n '40,84p' pkg/bastionpb/broker.proto\nservice Broker {\n  rpc GetStaticSecret(GetSecretRequest) returns (GetSecretResponse);\n  rpc GrantLease(GrantLeaseRequest) returns (GrantLeaseResponse);\n  rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse);\n  rpc RevokeLease(RevokeLeaseRequest) returns (RevokeResponse);\n}\nmessage GrantLeaseRequest {\n  string path = 1;\n  int32 ttl_seconds = 2;\n  string requester = 3;\n}\nmessage GrantLeaseResponse {\n  string lease_id = 1;\n  string path = 2;\n  int32 ttl_seconds = 3;\n  int64 granted_version = 4;\n}\nmessage RenewLeaseRequest {\n  string lease_id = 1;\n  int32 extend_seconds = 2;\n}\nmessage RenewLeaseResponse {\n  string lease_id = 1;\n  int32 ttl_seconds = 2;\n}"
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -n \"ttl_seconds\\|GrantedVersion\" internal/broker/service.go\ninternal/broker/service.go:96:  ttl := time.Duration(req.GetTtlSeconds()) * time.Second\ninternal/broker/service.go:104:  deadline := time.Now().Add(ttl)\ninternal/broker/service.go:112:  resp.TtlSeconds = int32(ttl / time.Second)\ninternal/broker/service.go:113:  resp.GrantedVersion = int64(ver)\n$ grep -rn \"GetTtlSeconds\\|TtlSeconds\" cmd/bastionctl/ | head -6\ncmd/bastionctl/lease.go:44:  resp, err := client.GrantLease(ctx, req)\ncmd/bastionctl/lease.go:58:  fmt.Fprintf(out, \"lease %s ttl %ds\", resp.GetLeaseId(), resp.GetTtlSeconds())\ncmd/bastionctl/lease.go:61:  fmt.Fprintf(out, \"version %d\", resp.GetGrantedVersion())\n$ grep -rn \"TtlSeconds\" internal/ | grep -v _test | wc -l\n17\n$ buf lint pkg/bastionpb && echo LINT_CLEAN\nLINT_CLEAN\n$ buf breaking pkg/bastionpb --against '.git#branch=main'\nNo breaking changes detected against main (2 files analyzed)"
+    },
+    {
+     "role": "assistant",
+     "content": "Additive only: GrantLeaseResponse gains expires_at as field number 5, typed google.protobuf.Timestamp, set to the broker's computed expiry instant. The existing four fields are never renumbered or retyped, and we keep ttl_seconds populated exactly as today so every pinned client decodes unchanged; internal/broker/service.go fills both from the same deadline, so the two can never disagree. No new RPC and no behavior change - so no deprecation window - but buf breaking against main still gates the merge.",
+     "evidence_id": "E1"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Compatibility receipts for the new field",
+   "started_ts": 1744196400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before this merges I want receipts: prove the pinned SDKs still decode grants untouched and that the ttl math did not move by a byte."
+    },
+    {
+     "role": "tool",
+     "content": "$ go test ./internal/broker/ -run TestGrantLeaseCompat -count=1 -v\n=== RUN   TestGrantLeaseCompatGolden\n    golden_test.go:52: compared 47 grant replies field-by-field against main's wire bytes\n    golden_test.go:55: ttl_seconds byte-identical on every case\n--- PASS: TestGrantLeaseCompatGolden (0.42s)\n=== RUN   TestGrantLeaseCompatLegacyDecoder\n    golden_test.go:71: python SDK 1.9 runtime decodes 47/47 replies\n    golden_test.go:74: unknown new field skipped, no decode errors, lease/path/requester intact\n--- PASS: TestGrantLeaseCompatLegacyDecoder (0.11s)\nPASS\nok      internal/broker 0.61s\n$ buf breaking pkg/bastionpb --against '.git#branch=main'\nNo breaking changes detected against main (2 files analyzed)"
+    },
+    {
+     "role": "assistant",
+     "content": "Receipts above: the golden comparison shows ttl_seconds byte-identical across all 47 grant cases, and the legacy pinned decoder reads every reply and ignores the new field with zero errors - old clients cannot even tell the field exists. Both gates are green, so this can ride Thursday's train.",
+     "evidence_id": "E2"
+    },
+    {
+     "role": "user",
+     "content": "Merge it then; I'll link the receipts in the changelog entry."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["field number 5", "google.protobuf.Timestamp", "keep ttl_seconds populated"],
+   "why": "The adopted wire decision (a new optional field as number 5 with the Timestamp type, ttl_seconds kept populated for pinned clients) exists only in this message, after the proto listing and the buf gates; the query words match the drift complaint, not the decision."
+  },
+  {
+   "evidence_id": "E2",
+   "key_facts": ["ttl_seconds byte-identical", "ignores the new field"],
+   "why": "The query asks how to avoid breaking v1 clients; this message carries the proof (byte-identical legacy bytes, a legacy decoder that skips the addition) in a separate session."
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "bastionpb v2 package plan",
+   "started_ts": 1743501600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For the expiry work - why not cut a clean bastionpb/v2 package instead? Resource-style paths, no legacy ttl fields, a fresh generated module, one-time break and everything modern afterwards."
+    },
+    {
+     "role": "assistant",
+     "content": "I scoped it and dropped it: a second service would run alongside v1 for at least two quarters, both SDK majors would ship in parallel, and bastionctl's lease commands get rewritten mid-quarter. The consumer survey found 11 teams pinned to v1 plus two vendored forks that cannot compile against a new major at all. The v2 plan is superseded by keeping v1 additive; we only revisit it if we ever need wire-incompatible semantics."
+    }
+   ],
+   "why": "The v2 redesign is the rejected plan from the consumer survey; the vocabulary is adjacent (ttl fields, wire shape) but it contains none of the adopted field decisions."
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "Labels map incident on GrantLeaseRequest",
+   "started_ts": 1743602400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Same risk-class question: remember when we proposed the labels map as field 4 on GrantLeaseRequest and python SDK 1.6 callers started failing at encode time? Is the timestamp field the same trap?"
+    },
+    {
+     "role": "assistant",
+     "content": "Different mechanism. The map decoded fine on every healthy runtime; SDK 1.6 vendored a generated-runtime bug in map handling on the send side, so we pinned SDK 1.9 as the floor for labels and shelved the field. A scalar timestamp on the response is the boring case - but that incident is exactly why the compat matrix runs before merge, not after."
+    }
+   ],
+   "why": "A previous breakage in the same message family with a different mechanism (map runtime bug) and its own remedy; a tempting precedent but not the answer."
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "bastionctl shell completion",
+   "started_ts": 1744362000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Small ergonomic ask for the next train: shell completion for bastionctl on bash and zsh - people keep mistyping lease ids in incident channels."
+    },
+    {
+     "role": "assistant",
+     "content": "The CLI's command tree is static, so bash and zsh completion scripts generate mechanically; dynamic completion of lease ids would need a server round trip, so ids complete from local state only for now. Separate PR, no proto or broker changes."
+    }
+   ],
+   "why": "CLI ergonomics work with no bearing on the wire contract or the grant fields."
+  }
+ ],
+ "expected_evidence": "Retrieval must return E1 (expires_at added to GrantLeaseResponse as field number 5 typed google.protobuf.Timestamp while we keep ttl_seconds populated, so v1 clients decode unchanged) and E2 (golden wire comparison byte-identical across 47 cases plus a legacy decoder that ignores the new field). The buf lint output alone or the abandoned v2-package plan is not the answer.",
+ "annotation_rationale": "The query restates the drift problem and the v1-pin constraint; the session opens with a large proto listing plus greps and gate output, so the first gold message is a thin decision buried under tool output. The first distractor is the rejected v2 redesign, the second a prior labels-map breakage with a different mechanism, the third unrelated CLI work. The field number, the Timestamp type and the compatibility proofs appear only in the gold messages, which makes the delta facts unambiguous."
+}

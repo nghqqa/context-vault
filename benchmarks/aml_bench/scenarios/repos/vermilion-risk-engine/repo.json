@@ -1,0 +1,19 @@
+{
+ "repo_id": "vermilion-risk-engine",
+ "language": "zh",
+ "domain": "支付交易实时风控规则引擎: 规则编译、特征加载、命中决策与灰度发布",
+ "stack": ["Go 1.22", "Redis 7", "gRPC", "Protobuf"],
+ "layout": {
+  "cmd/server/main.go": "服务入口: 装配 gRPC 判定服务与日切等后台任务",
+  "internal/rule/compiler.go": "规则 DSL 编译为可执行判定表达式",
+  "internal/decision/engine.go": "命中决策主流程: 取特征、逐条规则判定、输出动作",
+  "internal/feature/window.go": "实时特征滑窗: 事件计数与游标推进",
+  "internal/feature/loader.go": "判定时从 Redis 拉取特征快照",
+  "internal/feature/provider.go": "离线与外部只读特征的注册与读取",
+  "internal/metric/counter.go": "风控指标计数与日切清零",
+  "internal/gray/bucket.go": "灰度分桶: 商户到灰度桶的映射",
+  "internal/rpc/interceptor.go": "gRPC 统一拦截器: 重试、超时与恢复",
+  "internal/api/v1/decision.proto": "对外 gRPC 判定接口定义"
+ },
+ "conventions": "判定主链路上的任何改动都必须带回归用例, 用例与被测模块同目录提交; 灰度相关改动先在白名单商户上观察一晚再放量; 提交信息用「模块: 摘要」格式; 沟通与文档以中文为主, 标识符、命令、日志保留英文。"
+}

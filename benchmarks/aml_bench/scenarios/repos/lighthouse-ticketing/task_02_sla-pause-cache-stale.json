@@ -1,0 +1,122 @@
+{
+ "task_slug": "sla-pause-cache-stale",
+ "scenario": "cache_invalidation",
+ "task_type": "bug_fix",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "工单在详情页点了暂停再恢复计时以后，页面上的剩余处理时长还是暂停前的那个数，要过半个多小时才自己跳对。帮我看下 SLA 剩余时长这块是不是哪里缓存没刷。",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "暂停恢复后剩余时长显示旧值排查",
+   "started_ts": 1794985200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "客服主管反馈：工单详情页点了暂停、再恢复计时，剩余处理时长还是暂停前的旧值，等半小时左右又自己变对。前端强刷也没用，说明不是浏览器缓存，从后端查起。"
+    },
+    {
+     "role": "tool",
+     "content": "$ redis-cli -h cache-01 get sla:remain:88213\n\"17842\"\n$ redis-cli -h cache-01 ttl sla:remain:88213\n(integer) 1497\n# 该单恢复计时后库内重算应剩 22960，缓存里还是暂停前的旧值 17842，键剩余寿命约 25 分钟"
+    },
+    {
+     "role": "assistant",
+     "content": "根因：pause_ticket() 暂停时只更新了数据库的 paused_at，没有清缓存键 sla:remain:{ticket_id}（TTL 30 分钟），恢复计时后前端读到的一直是暂停前算好的旧剩余值，直到 TTL 过期才自愈。修复：在暂停和恢复两条路径里，写库成功后立刻补 cache.delete(key) 显式失效；TTL 兜底维持 30 分钟不变。",
+     "evidence_id": "E1"
+    },
+    {
+     "role": "user",
+     "content": "为什么恢复计时不直接重算？"
+    },
+    {
+     "role": "assistant",
+     "content": "resume 里读缓存是为了详情页提速，命中就直接返回，只有 miss 才重算并回填，旧值因此一直被命中。显式删键后，下一次读自然走重算。"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "预发验证与上线确认",
+   "started_ts": 1795057200000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "预发验证过没？别又带一个同类问题上线。"
+    },
+    {
+     "role": "assistant",
+     "content": "预发挑了三张暂停状态的单复现整条路径：删键后首次读返回 22960，与库内重算一致，连跑 20 组无偏差。TTL 调短那个过渡提议维持不采纳，按显式失效上线。"
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [
+  {
+   "evidence_id": "E1",
+   "key_facts": ["pause_ticket() 暂停时只更新了数据库", "sla:remain:{ticket_id}", "cache.delete(key)"],
+   "why": "暂停路径漏清缓存键的根因、涉及的键名与两条路径显式删键的修法，都只在这条消息里给出，是回答剩余时长为何显示旧值的完整依据"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d1",
+   "title": "调短 TTL 靠过期兜底的过渡提议",
+   "started_ts": 1794902400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "剩余时长偶尔显示旧值这个事，这周先别动业务代码，把缓存 TTL 从 30 分钟压到 2 分钟，靠过期兜底，误差最多 2 分钟，行不行？"
+    },
+    {
+     "role": "assistant",
+     "content": "能顶一阵：改的只是 settings 里的 TTL 常量，误差窗口变小，代价是缓存过期重建的次数翻十五倍。"
+    },
+    {
+     "role": "user",
+     "content": "压测看数据库吃不消，重建太频繁，这条作废，还是从失效时机上根治。"
+    }
+   ],
+   "why": "词面上同样围绕剩余时长显示旧值与缓存 TTL，但调短 TTL 只是被作废的过渡方案，不是最终修复，照它回答会给出已被推翻的做法"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "坐席转组后技能组缓存未刷新",
+   "started_ts": 1794794400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "坐席转组后派单还按旧技能组走，被派到不熟悉账务类工单的坐席那里，也是过一阵自己好。skill:list:agents 这个键在转组时没人刷，要不要顺手一起处理？"
+    },
+    {
+     "role": "assistant",
+     "content": "那是另一个问题：转组接口写完库没有刷新技能组缓存，办法是转组成功后重建 skill:list:agents 并把版本号加一。它和 SLA 剩余时长是两套键、两个模块，别混在一起改。"
+    }
+   ],
+   "why": "同是改了数据、缓存没刷、过段时间自愈的形状，也在 Redis 键上，容易与 SLA 剩余时长的缓存问题混为一谈；但模块、键与修法都不同"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "列表搜索关键词高亮误伤转义串",
+   "started_ts": 1794447000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "工单列表搜索关键词高亮，把转义后的字符实体也一起标黄了，看着很乱。"
+    },
+    {
+     "role": "assistant",
+     "content": "api/views/ticket_views.py 里先转义再高亮导致匹配到实体串，改成先高亮再转义即可，改动很小，不涉及存储。"
+    }
+   ],
+   "why": "同仓库视图层小修，与 SLA 计时、缓存失效完全无关，词面不重叠"
+  }
+ ],
+ "expected_evidence": "正确的检索必须返回 E1：剩余时长显示旧值的根因是 pause_ticket() 只写库、没有失效缓存键 sla:remain:{ticket_id}，恢复后一直命中旧值直到 TTL 过期；修复是在暂停与恢复两条路径写库成功后补 cache.delete(key) 显式删键。d1 的调短 TTL 是已作废的过渡方案，d2 是技能组缓存的另一类问题。",
+ "annotation_rationale": "查询问 SLA 剩余时长在暂停恢复后不更新的原因，E1 同时给出根因与修复，是金标。d1 词面上同样围绕剩余时长旧值与 TTL，但那是被作废的过渡方案；d2 症状同形（缓存未失效、自愈）但属于技能组缓存；d3 是无关小修。缓存键名与显式删键的调用这两条关键事实只存在于金标。"
+}

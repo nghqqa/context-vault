@@ -1,0 +1,132 @@
+{
+  "task_slug": "alert-grouping-fingerprint",
+  "scenario": "superseded_plan",
+  "task_type": "bug_fix",
+  "difficulty": "medium",
+  "difficulty_tags": ["stale_stronger_keyword_match"],
+  "query": "告警聚合现在线上跑的是哪种分组策略？早先那版按标签分组、靠时间窗攒一波再发的设计，在告警量上来之后还适用吗？群里说法不一，我该按哪版理解？",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "聚合方案定稿：指纹去重取代攒批",
+      "started_ts": 1763078400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "聚合这块今天必须定稿：之前按标签分组攒批的那版，告警量破千之后通知延迟明显，群里倾向换掉。先把取舍讲清楚。"
+        },
+        {
+          "role": "assistant",
+          "content": "定稿：平台侧改为先做指纹去重——把 labels 排序后哈希成 alert fingerprint，重复事件只累加计数、不再逐条外发；合并动作按 fingerprint 前缀聚类完成，窗口大小按各簇的近邻密度动态计算；旧的攒批窗口实现随本次上线一并废弃，internal/grouping/cluster.go 是唯一入口，评估引擎只消费合并后的结果。",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "旧的攒批代码还留着吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "代码先保留一个迭代做回滚兜底，但入口已经切到新实现，攒批分支不会再被走到，下个迭代删除。"
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "新方案的回放量化验证",
+      "started_ts": 1763337600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "上线前把效果量化，不然群里又要各说各话。"
+        },
+        {
+          "role": "tool",
+          "content": "$ go test ./internal/grouping/ -run TestReplay30k -count=1 -v\n=== RUN   TestReplay30k\nreplayed=30000 merged=18634 notified=11366 false_merge=0\n--- PASS: TestReplay30k (2.31s)\nok  github.com/maidong/alert-platform/internal/grouping  2.40s"
+        },
+        {
+          "role": "assistant",
+          "content": "量化结论：回放 3 万条历史记录，新方案比旧的攒批窗口少发 62% 的通知，误合并为 0，聚类结果与人工复核一致；压测用例已并入 grouping 的常规回归，可以上线。",
+          "evidence_id": "E2"
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["把 labels 排序后哈希成 alert fingerprint", "按 fingerprint 前缀聚类", "旧的攒批窗口实现随本次上线一并废弃"],
+      "why": "查询问现行聚合是什么方案、旧设计是否还适用，这条消息给出新方案的完整定义，并明确旧方案已废弃，是现行行为的唯一权威描述。"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["比旧的攒批窗口少发 62% 的通知", "误合并为 0"],
+      "why": "查询问是否还适用，这条消息用量化回放结果佐证新方案取代旧方案的收益，补全取舍依据。"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d1",
+      "title": "早期按标签分组加时间窗的攒批方案",
+      "started_ts": 1759708800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "告警风暴的时候通知炸了，先做个聚合顶一下，早先没有这层。"
+        },
+        {
+          "role": "assistant",
+          "content": "旧方案：在 internal/grouping/cluster.go 里按标签的 job 与 severity 两个维度做分组，同一分组内的告警用 5 分钟时间窗攒一波，窗口关闭才统一外发；group_interval 固定 5 分钟，当时评估对每天几百条的告警量是适用的，聚合能省下八成重复通知；这只是过渡实现。"
+        },
+        {
+          "role": "user",
+          "content": "先这样，量大了再说。这版后来怎么处理的？"
+        },
+        {
+          "role": "assistant",
+          "content": "告警量破千后那版攒批方案已经废弃，入口换成了新的实现，别再按它理解线上行为。"
+        }
+      ],
+      "why": "与查询里的分组策略、标签、时间窗、告警量、适用等说法几乎逐词对应，但它描述的攒批方案已被指纹方案取代，照它回答会给出已废弃的旧设计。"
+    },
+    {
+      "hardness": "hard",
+      "kind": "same_subsystem_other_problem",
+      "session_id": "d2",
+      "title": "恢复通知先于触发通知到达",
+      "started_ts": 1763424000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "还有个怪事：恢复通知比触发通知先到，群里都懵了。"
+        },
+        {
+          "role": "assistant",
+          "content": "internal/rule/engine.go 的评估与恢复事件写入是异步的，恢复先落库就会先外发；给恢复通知加序号校验，乱序的延后重排，现象消除。与聚合方案无关。"
+        }
+      ],
+      "why": "同是通知行为的异常，但根因在评估与恢复事件的异步写入，与聚合实现的更替无关。"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "渠道配置热加载不生效",
+      "started_ts": 1763510400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "改了通知渠道的配置要重启才生效，热加载是不是坏的？"
+        },
+        {
+          "role": "assistant",
+          "content": "internal/notify/router.go 的热加载只重读了配置文件，没有重建渠道客户端，旧连接一直复用；补上客户端重建逻辑后改配置即时生效。与聚合演进无关。"
+        }
+      ],
+      "why": "渠道配置热加载的独立缺陷，与聚合方案、时间窗或指纹设计均无关。"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1（现行方案：把 labels 排序后哈希成 alert fingerprint 去重，按 fingerprint 前缀聚类，旧的攒批窗口实现已废弃）与 E2（量化验证：回放 3 万条记录少发 62% 通知、误合并为 0）。d1 是已被取代的旧攒批方案，不能当作现行答案。",
+  "annotation_rationale": "查询同时问现行聚合方案与旧攒批设计是否还适用，字面上与旧的按标签分组加时间窗方案重合度更高，必须结合时间先后识别 d1 已被 E1 的新方案取代；E2 提供量化验证。d2、d3 为同仓库其它问题。"
+}

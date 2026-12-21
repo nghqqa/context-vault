@@ -1,0 +1,150 @@
+{
+ "task_slug": "conditional-tile-requests",
+ "scenario": "no_relevant_history",
+ "task_type": "feature",
+ "difficulty": "medium",
+ "difficulty_tags": [],
+ "query": "Mobile clients redownload every tile when their local cache expires even though the imagery rarely changes. I want /tile to speak conditional HTTP properly — a strong validator plus 304 handling — but I don't know what we could use as the validator or whether revalidation was ever explored in this repo. Anything in our past sessions to build on?",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "Retire the legacy PNG fallback",
+   "started_ts": 1738713600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Vector clients are fully rolled out now — can we delete the old PNG rasterizer fallback path? Keeping two render formats is dead weight and the lint config keeps nagging about it."
+    },
+    {
+     "role": "tool",
+     "content": "$ grep -rn \"renderPNG\\|image/png\" internal --include=*.go | grep -v _test\ninternal/http/handlers.go:141:\tif acceptPNG(r) {\ninternal/http/handlers.go:143:\t\trenderPNG(w, env)\ninternal/tile/render.go:203:func renderPNG(env *tilepb.TileEnvelope) ([]byte, error) {\ninternal/tile/render.go:219:\treturn png.Encode(buf, img)"
+    },
+    {
+     "role": "assistant",
+     "content": "Removed the PNG branch in handlers.go and renderPNG from render.go; responses are envelope-only from 1.9.0 onward, and the changelog flags it as breaking for any straggler client still sending the old Accept header. Deleting the acceptPNG helper and its fixtures as well, then running the envelope suite to be sure."
+    },
+    {
+     "role": "tool",
+     "content": "$ go build ./... && go test ./internal/tile/ ./internal/http/ -count=1\nok  \ttilehub/internal/tile\t2.114s\nok  \ttilehub/internal/http\t1.402s\n$ gofmt -l internal\n$ golangci-lint run --timeout 3m | tail -2\n0 issues"
+    }
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "Dev seeder worker flag",
+   "started_ts": 1740009600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Seeding my dev box takes 40 minutes and I do it twice a week; can the seeder fetch tiles in parallel?"
+    },
+    {
+     "role": "assistant",
+     "content": "Added a -workers flag to the dev seeder, default 4 with a max of 16 and a per-host cap so a local PostGIS stays responsive; the 40-minute seed drops to about 6 minutes on my laptop."
+    },
+    {
+     "role": "tool",
+     "content": "$ hyperfine --runs 3 './devseed seed --bbox 8.4,55.3,8.6,55.5 --workers 8'\n  Time (mean ± σ):  6.1 min ± 0.2 min\n  Baseline (before): 39.8 min ± 0.7 min\nlocal PostGIS CPU stays under 40% throughout; no lock contention observed on segments"
+    }
+   ]
+  },
+  {
+   "session_id": "s3",
+   "title": "PostGIS 3.4 upgrade drill",
+   "started_ts": 1741046400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Before the PostGIS 3.4 maintenance window tonight, is there anything we should rehearse so the cutover is boring?"
+    },
+    {
+     "role": "tool",
+     "content": "$ pg_upgrade --check --old-datadir /pg/15 --new-datadir /pg/16\n*Clusters are compatible*\n$ pgbench -c 8 -T 120 -f tile_load.sql shadow\ntps = 412.7 (including connections establishing)\nlatency average = 19.2 ms, p99 = 61.8 ms"
+    },
+    {
+     "role": "assistant",
+     "content": "Drilled the upgrade on the staging shadow: pg_upgrade --check is clean, recreated spatial indexes after the copy in nine minutes, and a 30-minute replayed tile workload kept p99 render within 5% of baseline. Runbook updated with the reindex step."
+    }
+   ]
+  }
+ ],
+ "gold_evidence": [],
+ "misleading_evidence": [
+  {
+   "session_id": "d2",
+   "message_indexes": [2],
+   "why": "这条 ETag 结论最容易被检索命中且看起来像现成答案；但它只是否定了 S3 ETag 作为存储层稳定标识并改用 MD5 sidecar，没有任何 /tile 条件请求、强校验器或 304 的实现信息，返回它会让实现者误以为该问题已有结论。"
+  },
+  {
+   "session_id": "d1",
+   "message_indexes": [1],
+   "why": "Cache-Control 调优会话词面上贴近 HTTP 缓存，但只调整了 max-age 新鲜度窗口，没有 If-None-Match、校验器来源或 304 处理，无法支撑查询要做的条件请求功能。"
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d1",
+   "title": "Cache-Control freshness after style launch",
+   "started_ts": 1739145600000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "When terrain-shaded launched, riders kept seeing the old basemap for hours after the switch. What did we change so that stops happening?"
+    },
+    {
+     "role": "assistant",
+     "content": "Responses only carried Cache-Control: max-age=604800, so clients never asked the server again inside the week and style switches waited for local expiry. We shortened max-age to 86400 for style-bearing responses and documented that freshness alone cannot make a style switch instant. That is purely expiry tuning — validators were explicitly left for a future change."
+    }
+   ],
+   "why": "词面上贴近 HTTP 缓存话题，但只调了 max-age 新鲜度；没有任何 ETag、If-None-Match、校验器来源或 304 的方案，不能回答查询。"
+  },
+  {
+   "hardness": "hard",
+   "kind": "same_subsystem_other_problem",
+   "session_id": "d2",
+   "title": "S3 ETag instability after rewrites",
+   "started_ts": 1738022400000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "For cache integrity checking, can we trust the S3 ETag to detect rewritten objects?"
+    },
+    {
+     "role": "tool",
+     "content": "$ tilehub-cacheaudit etag --prefix tiles-v2/13 --sample 200\nobject tiles-v2/13/4203/2903  etag=ac9f18e2  rewritten(identical bytes)  etag=5b71cc04\nobject tiles-v2/13/4204/2903  etag=77ae0911  rewritten(identical bytes)  etag=77ae0911\n14 of 200 sampled objects minted a new etag after a byte-identical multipart rewrite"
+    },
+    {
+     "role": "assistant",
+     "content": "Multipart uploads mint a fresh S3 ETag on every rewrite even for identical bytes, so it is not a stable content identifier for us. The audit tool kept MD5 sidecars instead. This stays entirely at the storage layer; nothing here decides what the HTTP API should hand to clients as a revalidation token."
+    }
+   ],
+   "why": "通篇讨论 ETag 但结论是 S3 ETag 在 multipart 重写后不稳定、仅用于存储层校验；既没有客户端条件请求的实现，也没有稳定的校验器方案，貌似能回答实则不能。"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Render queue alert thresholds",
+   "started_ts": 1740960000000,
+   "messages": [
+    {
+     "role": "user",
+     "content": "On-call keeps getting paged for render queue spikes that self-heal in seconds — four pages last night, all of them nothing burgers. Can we tune the alerts?"
+    },
+    {
+     "role": "tool",
+     "content": "$ curl -sS http://prometheus.internal/api/v1/query --data-urlencode 'query=quantile_over_time(0.99, render_queue_depth[7d])'\n{\"resultType\":\"vector\",\"value\":[[1740960000,\"118\"],[1741046400,\"933\"],[1741132800,\"204\"]]}"
+    },
+    {
+     "role": "assistant",
+     "content": "Page threshold now queue_depth > 900 sustained 10 minutes, with a ticket-only warning at 400; the p99 series shows only one excursion above 900 all week, so paging stops for self-healing bumps while real saturation still trips."
+    }
+   ],
+   "why": "同一仓库的告警调参工作，与 HTTP 条件请求毫无交集。"
+  }
+ ],
+ "expected_evidence": "正确结果是返回空：历史里没有任何关于 HTTP 条件请求、If-None-Match、304 或客户端校验器的会话，实现需要新设计（例如对编码后的瓦片字节计算稳定摘要，并在 handlers.go 中处理 If-None-Match 返回 304）。绝不应把 d2 的 S3 ETag 结论当作已有方案返回，也不应把 d1 的 max-age 调优当作条件请求实现。",
+ "annotation_rationale": "查询询问条件请求与校验器的历史，词面上 'ETag' 与 'validators' 会让 d2、d1 排在最前，但两者分别是存储层完整性结论与纯新鲜度调优，都不含功能实现——这正是 no_relevant_history 要考察的貌似相关却无解的情形。三个历史会话（PNG 回退移除、seeder 并发、PostGIS 演练）均为同仓库无关工作。d3 是软干扰。"
+}

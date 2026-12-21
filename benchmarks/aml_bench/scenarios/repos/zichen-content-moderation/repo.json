@@ -1,0 +1,19 @@
+{
+ "repo_id": "zichen-content-moderation",
+ "language": "zh",
+ "domain": "UGC 内容审核服务：文本与图片审核的规则+模型混合决策、灰度放量、审核结果缓存与申诉回溯",
+ "stack": ["Python 3.11", "FastAPI", "Redis 7", "ONNX Runtime"],
+ "layout": {
+  "app/api/review.py": "审核提交与结果查询的 FastAPI 接口，单条与批量入口",
+  "app/core/pipeline.py": "审核编排：规则先行、模型兜底，把各路结论合并成最终动作",
+  "app/core/text_clean.py": "送审前的文本规范化：Unicode 清洗与不可见字符处理",
+  "app/core/image_prep.py": "图片预处理：解码、缩放、EXIF 剥离",
+  "app/rules/engine.py": "敏感词与正则规则匹配引擎，含词库热更新入口",
+  "app/models/onnx_cls.py": "ONNX Runtime 分类推理封装，文本与图片共用",
+  "app/models/labels.py": "模型输出类别到审核动作的映射表",
+  "app/cache/verdict_cache.py": "审核结论 Redis 缓存的读写与失效",
+  "app/services/appeal.py": "申诉工单与人工复核回溯",
+  "tests/test_rules_engine.py": "规则引擎单元测试"
+ },
+ "conventions": "决策顺序固定为规则先行、模型兜底，任何人不得倒置；影响审核结论的改动必须先在灰度环境观察 48 小时并对比误杀率再放量；单测用 pytest，合入前本地必须全绿；Redis 键统一小写加冒号分层；线上事故先写中文复盘再动代码，发布说明与复盘中文为主、标识符与命令保留英文。"
+}

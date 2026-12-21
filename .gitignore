@@ -23,3 +23,20 @@ docs/HANDOFF.md
 # impeccable 设计评审快照 (本地 backlog, 工具产物)
 .impeccable/
 .zcode/
+
+# AML 竞赛配置档的默认工作目录 (独立竞赛 Vault — 评测数据, 永不入库)
+competition/aml/work/
+
+# AML 代理评测的派生语料与临时产物 (由 scenarios/ + seed 确定性重建)
+benchmarks/aml_bench/fixtures/
+benchmarks/aml_bench/fixtures_all/
+benchmarks/aml_bench/fixtures_v2/
+benchmarks/aml_bench/fixtures_scale/
+benchmarks/aml_bench/__pycache__/
+
+# AML 代理评测的完整逐单元结果 (每个 0.5~3MB+, 由种子 + 引擎确定性重建; 入库 summary.json / report / csv)
+# run_phase2.py 的布局多两层: results/<时间戳>-phase2/<实验>/<时间戳>/results.json
+benchmarks/aml_bench/results/*/results.json
+benchmarks/aml_bench/results/**/results.json
+# 第二阶段的本地工作目录: 剖析 / 规模测试的原始 JSON 与日志、调试脚本 (结论写进 docs/aml/*.md)
+benchmarks/aml_bench/results/_phase2_work/

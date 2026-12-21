@@ -1,0 +1,148 @@
+{
+  "task_slug": "regional-pool-requeue-leftover",
+  "scenario": "superseded_plan",
+  "task_type": "bug_fix",
+  "difficulty": "medium",
+  "difficulty_tags": ["stale_stronger_keyword_match"],
+  "query": "After the pools v2 cutover last week, anyone who declines a match offer gets stuck on 'Searching…' with their ticket still QUEUED — they never pop again. The rollout notes said the per-region pools were retired in favor of one global pool. Where is the leftover write that bypasses the global pool?",
+  "history": [
+    {
+      "session_id": "s1",
+      "title": "Declined tickets stuck searching after the pools v2 cutover",
+      "started_ts": 1736294400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Since Thursday's pools v2 cutover, support is drowning in one pattern: a player declines a match offer, and from that moment the client sits on 'Searching…' forever — the dashboard keeps the ticket QUEUED and it never pops again. Fresh searches after a relog work fine, so it is specifically the decline flow. The rollout deck said the old per-region pools were retired and everything moves to the single global pool, which makes me think something is still writing the old way. Can you find the leftover?"
+        },
+        {
+          "role": "assistant",
+          "content": "The symptom smells like a write landing on a key that the scanner no longer reads. I will compare the key construction across the enqueue, scan and decline paths in internal/queue/pool.go, and then inspect live Redis key activity around a declined ticket."
+        },
+        {
+          "role": "tool",
+          "content": "$ sed -n '52,110p' internal/queue/pool.go\nfunc Enqueue(t Ticket) error {\n    payload, _ := json.Marshal(t)\n    return r.ZAdd(globalPoolKey(), redis.Z{Score: float64(t.EnqueuedAt), Member: payload}).Err()\n}\n\nfunc ScanBatch(n int) ([]Ticket, error) {\n    raw, err := r.ZPopMin(globalPoolKey(), int64(n)).Result()\n    ...\n}\n\nfunc RequeueDeclined(t Ticket) error {\n    payload, _ := json.Marshal(t)\n    return r.ZAdd(poolKey(t.Region), redis.Z{Score: float64(t.EnqueuedAt), Member: payload}).Err()\n}\n\nfunc poolKey(region string) string  { return \"pool:\" + region } // v1 regional pools\nfunc globalPoolKey() string         { return \"pool:global\" }    // v2 single pool"
+        },
+        {
+          "role": "tool",
+          "content": "$ redis-cli zcard pool:global\n14\n$ redis-cli --scan --pattern 'pool:*'\npool:global\npool:eu\npool:na\n$ redis-cli zcard pool:eu\n37\n$ redis-cli zcard pool:na\n12\n$ redis-cli zrange pool:eu 0 2\ntk_9f21\ntk_a07c\ntk_5e10"
+        },
+        {
+          "role": "assistant",
+          "content": "Root cause found. The decline path was never migrated off the v1 layout: RequeueDeclined in internal/queue/pool.go still calls poolKey(t.Region), the old helper that assembles the regional zset names, so a declined player is written back into pool:eu / pool:na while the v2 scan loop only reads the single global zset pool:global. Nothing consumes those keys anymore — 37 and 12 abandoned tickets are sitting there right now — which is exactly why the entry never pops again. Fix: route the re-enqueue through globalPoolKey(), delete the poolKey helper, and gate it with a regression test that declines an entry and asserts it is scannable from the global zset. go test ./internal/queue/... passes with the patch.",
+          "evidence_id": "E1"
+        },
+        {
+          "role": "user",
+          "content": "Classic migration leftover. Ship it behind the weekly canary?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yes — the patch is three lines plus the regression test, and it goes out with 2.4.1 on the EU canary first."
+        }
+      ]
+    },
+    {
+      "session_id": "s2",
+      "title": "Canary verification for the decline requeue fix",
+      "started_ts": 1736380800000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "The EU canary looks stable. Before we announce the incident closed, prove the stuck pattern is actually gone."
+        },
+        {
+          "role": "assistant",
+          "content": "Canary on the EU fleet after the 2.4.1 cut: we replayed 12k decline events from the shadow traffic recorder — zero tickets left sitting in the retired regional zsets, and every declined entry reappeared in pool:global within one scan interval. Support's stuck-search backlog drained to zero overnight, so the decline flow is healthy again. Closing the incident and promoting the regression test into the weekly suite.",
+          "evidence_id": "E2"
+        },
+        {
+          "role": "user",
+          "content": "Nice. The retired keys get TTL-flushed in tomorrow's cleanup job, then."
+        }
+      ]
+    }
+  ],
+  "gold_evidence": [
+    {
+      "evidence_id": "E1",
+      "key_facts": ["RequeueDeclined", "poolKey(t.Region)", "only reads the single global zset pool:global"],
+      "why": "根因 (decline 路径没有随 v2 迁移, RequeueDeclined 仍写区域 zset) 与修复方向 (改走 globalPoolKey) 都只在这条消息里; 它出现在读码与 Redis 现场检查之后, 查询的词面命中前面的报障而不是它"
+    },
+    {
+      "evidence_id": "E2",
+      "key_facts": ["zero tickets left sitting in the retired regional zsets", "replayed 12k decline events"],
+      "why": "查询问'哪里的遗留写入绕过了全局池', 这条消息给出修复后的验证结果 (回放拒绝事件后区域 zset 清零), 与 E1 分属两个会话"
+    }
+  ],
+  "distractors": [
+    {
+      "hardness": "stale",
+      "kind": "superseded_solution",
+      "session_id": "d1",
+      "title": "Pools v1 design sign-off (per-region pools)",
+      "started_ts": 1734480000000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design sign-off for pools v1 before season start, please: one sorted set per region — pool:eu, pool:na, pool:ap — scored by enqueue timestamp so the longest-waiting ticket pops first. Regional isolation keeps ping sane, and declines go straight back into the same regional pool with their original timestamp so nobody loses their place."
+        },
+        {
+          "role": "assistant",
+          "content": "Agreed, v1 ships that way: EnqueueTicket and the decline path both write the regional key pool:<region>, and the ticket payload keeps its original timestamp so a declined offer re-enters at the front of its region. This is the 2.3 layout; we can revisit a global pool later if cross-region ping complaints pile up, but treat regional pools as the plan of record until the v2 cutover replaces them."
+        },
+        {
+          "role": "user",
+          "content": "Perfect, document it as the plan of record."
+        },
+        {
+          "role": "assistant",
+          "content": "Done — and since this plan was superseded by the v2 cutover in January, the doc now lives in the postmortem folder only, not in the engineering handbook."
+        }
+      ],
+      "why": "这是被 v2 推翻的旧设计说明, 关键词 (per-region pools / declines / ticket / pool:eu / cutover) 与查询几乎完全重合, 但它描述的正是已被废弃的区域池方案, 不是答案"
+    },
+    {
+      "hardness": "hard",
+      "kind": "similar_symptom_other_root_cause",
+      "session_id": "d2",
+      "title": "Stuck-search reports traced to backgrounded clients",
+      "started_ts": 1735862400000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Two tickets this week look like the stuck-search reports: players sit on 'Searching…' for 10+ minutes, but the dashboard shows their ticket left the queue ages ago and a match was offered. Server side looks healthy — where do these come from?"
+        },
+        {
+          "role": "tool",
+          "content": "$ grep -n 'Subject' internal/notify/notifier.go | head -3\nsubject := \"matchfound.\" + t.Region\n$ nats sub 'matchfound.*' --count 50 | tail -3\n[51] Delivered 50/50 — no gaps on the server stream\n$ kubectl logs deploy/matchd --since=2h | grep -c 'match delivered'\n1843"
+        },
+        {
+          "role": "assistant",
+          "content": "Server-side delivery is clean, so the loss is on the device: both players had backgrounded the client during the search, and mobile OS push throttling ate the match-found popup. The client never rendered the offer and kept polling a UI state that says Searching, while the ticket itself had already moved on. The fix lands on the client: foreground the search screen on push receipt and render the pending offer from the ticket status endpoint. Not a server defect — the pool and the notification path behave correctly here."
+        }
+      ],
+      "why": "同样是'卡在 Searching'的现象, 但根因在客户端推送节流, 服务器池与通知路径均正常; 与'拒绝后票不再出现'的复现路径不同, 也不含任何迁移遗留写入的事实"
+    },
+    {
+      "hardness": "soft",
+      "kind": "unrelated_work",
+      "session_id": "d3",
+      "title": "Season tier thresholds for the new ranked season",
+      "started_ts": 1735257600000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "New season starts Monday and the board wants tighter Diamond gating. The tier gate in internal/score/mmr.go currently lets anyone within 180 MMR of the boundary into Diamond lobbies; product wants 120 with a two-week grace window."
+        },
+        {
+          "role": "assistant",
+          "content": "Change the gate constant from 180 to 120 and wire the grace window through the season config loader; the wait-time inflation in the scorer already compensates for longer queues at high tiers, so no scanner change is needed. Ship behind the season flag and watch Diamond queue times for a day."
+        }
+      ],
+      "why": "同仓库的赛季分段门槛调整, 与拒绝后再入队、池键迁移完全无关, 词面上也与查询几乎不重叠"
+    }
+  ],
+  "expected_evidence": "正确的检索必须返回 E1 (根因: RequeueDeclined 仍用 poolKey(t.Region) 写已被废弃的区域 zset, 而 v2 扫描只读 pool:global; 修复是改走 globalPoolKey() 并加回归测试) 和 E2 (canary 验证: 回放 12k 拒绝事件后区域 zset 清零)。只返回 v1 设计 (d1) 或客户端推送问题 (d2) 都不算答对。",
+  "annotation_rationale": "查询复述了卡死现象与'区域池已废弃'的背景, 词面上与旧 v1 设计会话 (d1) 高度重合——这正是 superseded_plan 的陷阱; 真正的答案在 s1 的读码与 Redis 现场检查之后才出现。d2 是相似症状 (卡在 Searching) 但根因在客户端推送节流; d3 是赛季门槛调整的无关工作。E1/E2 的关键事实 (RequeueDeclined、poolKey(t.Region)、区域 zset 清零) 未出现在查询与任何干扰里, 可唯一区分金标。"
+}

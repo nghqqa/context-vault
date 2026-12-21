@@ -1,0 +1,86 @@
+{
+ "task_slug": "rebind-race-cross-device-upstream",
+ "scenario": "concurrency_lock",
+ "task_type": "bug_fix",
+ "difficulty": "hard",
+ "difficulty_tags": ["vocabulary_mismatch", "solution_in_later_message"],
+ "query": "昨晚骨干网闪断，几万台终端在同一两分钟里涌回来重连。连接数稳住以后，平台侧发现有几十台设备的上报数据被记到了别的设备名下，而且一旦错就一直错，把网关实例挨个重启过才恢复正常。帮我查一下接入侧哪里会造成这种张冠李戴，以及为什么错了不会自己恢复？",
+ "history": [
+  {
+   "session_id": "s1",
+   "title": "重连风暴后的持续错绑排查",
+   "started_ts": 1762896000000,
+   "messages": [
+    {"role": "user", "content": "昨晚网络闪断那事的后续来了：风暴重连结束、连接数稳住后，上游清出来一批错绑——有设备的数据挂着别的设备的名字进了下游，而且这批是持续错不是偶发，重启进程才清干净。值班还问会不会影响现网发大报文的设备，我说先查清楚再回复他们。你先把接入侧会话这块从头到尾捋一遍，先别动手改。"},
+    {"role": "assistant", "content": "我先把 bind 与解绑的调用顺序和注册表的数据结构看清楚，再下结论。"},
+    {"role": "tool", "content": "$ sed -n '36,92p' gateway-server/src/main/java/com/xingtu/gateway/session/DeviceSessionRegistry.java\n  private final ConcurrentHashMap<String, DeviceSession> sessions = new ConcurrentHashMap<>();\n\n  public void bind(DeviceSession s) {\n    sessions.put(s.deviceId(), s);\n  }\n\n  public void unbind(DeviceSession s) {\n    sessions.remove(s.deviceId());   // 按 key 删，不校验是不是同一个会话\n  }\n\n  // channelInactive -> unbind；重新鉴权成功 -> bind\n  // 查不到会话的帧先落 pendingRebind 等重绑\n  private static final Map<String, RouteBinding> pendingRebind = new HashMap<>();"},
+    {"role": "tool", "content": "$ grep -c 'channelInactive' /var/log/xingtu/gateway.log.20251112\n48721\n$ grep 'rebind-fallback' /var/log/xingtu/gateway.log.20251112 | tail -4\n2025-11-12 02:14:07 WARN rebind-fallback no session, stash pendingRebind deviceId=864895F2\n2025-11-12 02:14:09 WARN rebind-fallback no session, stash pendingRebind deviceId=6C1E90A3\n2025-11-12 02:15:31 WARN rebind-fallback no session, stash pendingRebind deviceId=864895F2\n2025-11-12 02:16:02 WARN rebind-fallback no session, stash pendingRebind deviceId=A3B17C00"},
+    {"role": "user", "content": "你先说依据。风暴重连的时序为什么会颠倒？旧连接明明是先断的那个。"},
+    {"role": "assistant", "content": "依据在回调路径上：旧连接的 channelInactive 要等内核处理完 FIN、再排进 EventLoop 队列，风暴时队列被读写事件塞满，回调普遍延迟好几秒；而新连接的鉴权走独立的入站管线，bind 先落表很常见。时序颠倒不是玄学，是队列积压的正常结果，日志里 02:14:07 和 02:15:31 同一 deviceId 两次 stash 也能对上。"},
+    {"role": "assistant", "content": "绑定与解绑之间没有先后保证：风暴之下旧 Channel 的 channelInactive 常常晚于新连接 bind 到达，unbind 是按 key 删的，会把刚注册的新会话挤掉——这是『会话丢失』的来源。至于错绑，我怀疑出在 pendingRebind 这张兜底表上：它是跨线程共享的 plain HashMap，风暴里十几个线程并发读写。"},
+    {"role": "user", "content": "那为什么错一次就一直错下去？"},
+    {"role": "tool", "content": "$ jstack 1 | grep -c 'DeviceSessionRegistry'\n14\n$ cat /tmp/stuck-devices.txt | head -4\n864895F2 binding=topic=up/telemetry/p3 holder=conn#77121 since=02:14:09\n6C1E90A3 binding=topic=up/telemetry/p7 holder=conn#77124 since=02:14:09\n$ grep -n 'new HashMap' gateway-server/src/main/java/com/xingtu/gateway/session/DeviceSessionRegistry.java\n58:  private static final Map<String, RouteBinding> pendingRebind = new HashMap<>();"},
+    {"role": "assistant", "evidence_id": "E1", "content": "根因闭环了，错绑的源头就是 pendingRebind：风暴期间十几个 EventLoop 线程并发写这张 plain HashMap，内部桶被写坏后键值错位，deviceId 取出来的是别的连接的 RouteBinding，上行帧就被盖了别人的章；而表里的坏条目在重新鉴权前不会被覆盖，所以那批设备一直错绑，重启进程清空静态表才恢复。修复三件事：解绑改成 `sessions.remove(deviceId, session)` 双参身份删除，旧连接的解绑挤不掉新会话；会话对象带上 `connSeq`（AtomicLong 连接序号），bind 时取号，解绑只有序号仍是最新才生效；pendingRebind 整个下线，查不到绑定的帧直接退回重新鉴权，不再用兜底表猜路由。改完以后在回放脚本里加一条断言，注册表与下游的 deviceId 定期对账，防止这类问题再悄悄溜进来。"},
+    {"role": "user", "content": "照这个改，正常下线的路径别弄丢。"}
+   ]
+  },
+  {
+   "session_id": "s2",
+   "title": "修复后的风暴复测",
+   "started_ts": 1763078400000,
+   "messages": [
+    {"role": "user", "content": "改完在测试床压一轮再上，值班那边只认数据。"},
+    {"role": "assistant", "evidence_id": "E2", "content": "复测数据：8000 条模拟连接做风暴重连，并让旧连接的关闭事件统一延迟 3 秒投递来放大竞态窗口；修复前每轮必现 40 条以上错绑，修复后连跑 10 轮零错绑，会话注册表与下游收到的 deviceId 逐一比对全部一致。"},
+    {"role": "user", "content": "复测报告给值班发一份，把竞态窗口怎么放大的也写清楚。"},
+    {"role": "assistant", "content": "写清楚了：让旧连接的关闭事件延迟 3 秒投递，就是把真实风暴里出现过的回调乱序固定成可复现条件；8000 条连接跑一轮要触发上千次竞争，修复前十轮轮轮命中，修复后十轮全干净。"},
+    {"role": "user", "content": "行，把这组压测参数固化进回放脚本。"}
+   ]
+  }
+ ],
+ "distractors": [
+  {
+   "hardness": "hard",
+   "kind": "similar_symptom_other_root_cause",
+   "session_id": "d1",
+   "title": "字段序号复用导致的错位旧案",
+   "started_ts": 1758499200000,
+   "messages": [
+    {"role": "user", "content": "9 月也出过一次『数据挂错设备』，那次跟这次是同一类问题吗？"},
+    {"role": "assistant", "content": "不是一类。那次是协议侧的：v2 协议一个废弃字段的序号被新版本复用，旧网关按旧序号解码，数值整体错位一格，看起来像串了设备。修的是 proto 字段分配规范——废弃序号保留不复用，解码侧补未知字段跳过。跟会话、跟下游投递都没关系。"}
+   ],
+   "why": "同为『数据挂到别的设备名下』的症状, 但根因在协议字段序号复用, 与会话竞态无关, 不含任何本次修复事实"
+  },
+  {
+   "hardness": "stale",
+   "kind": "superseded_solution",
+   "session_id": "d2",
+   "title": "WeakHashMap 自动清会话的尝试",
+   "started_ts": 1754956800000,
+   "messages": [
+    {"role": "user", "content": "会话表老有僵尸条目，要不要换 WeakHashMap，Channel 回收条目就跟着没了？"},
+    {"role": "assistant", "content": "试过一版 WeakHashMap，拿连接对象当引用键。后来废弃了：回收时机不可控，掉线高峰反而堆积，还引发过一次内存上涨，方向被推翻。清理必须显式走 unbind，不能指望引用自动回收。"}
+   ],
+   "why": "同在会话表的数据结构上做文章, 词面像并发问题的答案; 但该方案已被废弃推翻, 且与重连竞态的修复无关"
+  },
+  {
+   "hardness": "soft",
+   "kind": "unrelated_work",
+   "session_id": "d3",
+   "title": "Producer 攒批参数调优",
+   "started_ts": 1763596800000,
+   "messages": [
+    {"role": "user", "content": "上行高峰时下游攒批太大，端到端延迟毛刺明显。"},
+    {"role": "assistant", "content": "把 UpstreamKafkaProducer 的 linger.ms 从 50 降到 20，batch.size 维持 64KB；压测下 p99 延迟降三成五，吞吐基本持平。"},
+    {"role": "user", "content": "那这次错绑会不会跟攒批也有关系？"},
+    {"role": "assistant", "content": "攒批只影响发送时延，不影响路由正确性，是两码事，不用混在一起查。"}
+   ],
+   "why": "同一仓库的无关工作 (投递攒批参数), 与会话竞态和错绑无关"
+  }
+ ],
+ "gold_evidence": [
+  {"evidence_id": "E1", "key_facts": ["sessions.remove(deviceId, session)", "connSeq", "AtomicLong 连接序号"], "why": "根因 (按 key 删除挤掉新会话、并发写坏兜底表) 与三项修复只完整出现在这条消息"},
+  {"evidence_id": "E2", "key_facts": ["8000 条模拟连接", "延迟 3 秒投递", "逐一比对全部一致"], "why": "查询问为什么不会自愈与怎么确认, 复测方法与结果只在这条消息"}
+ ],
+ "expected_evidence": "正确检索必须返回 E1（根因：重连风暴下旧连接的解绑把新会话挤掉，帧落到被并发写坏的 pendingRebind 兜底表导致键值错位且不自愈；修复：sessions.remove(deviceId, session) 双参身份删除、connSeq 连接序号控制解绑时效、下线兜底表改回退重鉴权）和 E2（8000 条模拟连接、旧连接关闭延迟 3 秒的风暴复测，连跑 10 轮零错绑）。",
+ "annotation_rationale": "查询完全用业务语言描述症状（终端重连、数据挂错设备名下、重启才恢复），不含任何实现词汇；金标用会话注册表、双参删除、连接序号、并发写坏 HashMap 等实现术语回答，词面几乎不重合，满足词汇错位。d1 是相似症状的协议字段错位旧案，d2 是已废弃的 WeakHashMap 方向，d3 是无关的攒批调参；金标独有事实未出现在查询与干扰中。"
+}

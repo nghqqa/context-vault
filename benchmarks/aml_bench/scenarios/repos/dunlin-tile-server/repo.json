@@ -1,0 +1,19 @@
+{
+ "repo_id": "dunlin-tile-server",
+ "language": "en",
+ "domain": "Map tile server for a cycling app: on-demand web-mercator tile rendering with a route highlight overlay, an S3-backed tile cache and PostGIS route data",
+ "stack": ["Go 1.22", "Protobuf", "S3", "PostGIS"],
+ "layout": {
+  "internal/config/config.go": "env and YAML config loading with typed defaults",
+  "internal/tile/pyramid.go": "web-mercator tile math: z/x/y addressing and geographic tile bounds in degrees",
+  "internal/tile/render.go": "on-demand tile rendering from PostGIS segments into a raster canvas",
+  "internal/tile/encode.go": "protobuf tile envelope encoding and scratch buffer handling",
+  "internal/cache/store.go": "two-level tile cache: in-process LRU in front of the S3 object cache",
+  "internal/cache/keys.go": "cache object key construction for tiles and route overlay variants",
+  "internal/route/geometry.go": "route polyline decoding, simplification and projected-metres clipping boxes",
+  "internal/route/overlay.go": "draws the highlighted route onto rendered tiles for /route-tile",
+  "internal/db/queries.go": "PostGIS queries for segments, elevation and way attributes",
+  "internal/http/handlers.go": "/tile and /route-tile HTTP handlers, deadlines and cache headers"
+ },
+ "conventions": "All Go code is gofmt-ed and gated by golangci-lint; every bug fix ships with a table-driven regression test in the same package plus a CHANGELOG entry. Tiles are addressed z/x/y with zoom 0-19, styles are named basemap or terrain-shaded, and cache object keys live under a versioned namespace (tiles-v2 today) that must be bumped whenever the key layout changes. Fleet rollouts go to a staging soak first and on-call reviews tilehub-cacheaudit output before promotion."
+}
