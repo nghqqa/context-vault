@@ -236,12 +236,16 @@ def test_validator_requires_a_gold_only_delta_fact(tmp_path):
 def test_run_bench_smoke_on_exemplars(tmp_path):
     import run_bench
     results = tmp_path / "results"
+    results.mkdir()
+    (results / "00_decoy.txt").write_text("ignore", encoding="utf-8")
     real_ledger = BENCH / "results" / "holdout_runs.jsonl"
     ledger_before = real_ledger.read_bytes() if real_ledger.is_file() else None
     argv = ["--scenarios", str(EXAMPLES), "--split", "holdout", "--limit", "4", "--results-dir", str(results),
             "--variants", "keyword", "bm25", "cv-default", "cv-aml"]
     assert run_bench.main(argv) == 0
-    out = next(results.iterdir())
+    run_dirs = [p for p in results.iterdir() if p.is_dir() and (p / "results.json").is_file()]
+    assert len(run_dirs) == 1, f"预期恰好 1 个实验结果目录, 实际: {sorted(p.name for p in results.iterdir())}"
+    out = run_dirs[0]
     res = json.loads((out / "results.json").read_text(encoding="utf-8"))
     assert (out / "report.md").is_file() and (out / "metrics.csv").is_file() and (out / "units.csv").is_file()
     assert set(res["summary"]) == {"keyword", "bm25", "cv-default", "cv-aml", "cv-aml-nomem"}
