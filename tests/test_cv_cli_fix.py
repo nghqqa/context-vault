@@ -24,6 +24,8 @@ from types import SimpleNamespace
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _isolation as iso  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import cv  # noqa: E402
 
@@ -294,8 +296,14 @@ def test_list_top_pipe_survives_gbk_console(isolated):
     home, vault = isolated
     src = chain_rollout(home / ".codex" / "sessions" / "2026" / "11" / "01")
     cv.cmd_export(SimpleNamespace(vault=str(vault), source=str(src), drop_developer=False))
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    env = iso.make_isolated_env(
+        root=home.parent,
+        vault=vault,
+        allowed_roots=(home.parent,),
+        base_env=iso.sanitize_env(),
+    )
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
     r = subprocess.run([sys.executable, str(REPO_ROOT / "tools" / "cv.py"),
                         "--vault", str(vault), "list", "--top"],
                        cwd=str(REPO_ROOT), env=env,
@@ -321,8 +329,14 @@ def test_migrate_eof_stdin_cancels_cleanly(isolated):
     干净退出无栈, 已导出快照保留。"""
     home, vault = isolated
     src = chain_rollout(home / ".codex" / "sessions" / "2026" / "11" / "01")
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    env = iso.make_isolated_env(
+        root=home.parent,
+        vault=vault,
+        allowed_roots=(home.parent,),
+        base_env=iso.sanitize_env(),
+    )
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
     r = subprocess.run([sys.executable, str(REPO_ROOT / "tools" / "cv.py"),
                         "--vault", str(vault), "migrate", str(src), "--target", "markdown"],
                        cwd=str(REPO_ROOT), env=env, stdin=subprocess.DEVNULL,
