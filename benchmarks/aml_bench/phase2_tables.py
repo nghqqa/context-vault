@@ -43,7 +43,9 @@ def table(headers, rows):
 
 
 def load(exp_dir: Path) -> dict:
-    sub = next(p for p in exp_dir.iterdir() if p.is_dir() and (p / "summary.json").is_file())
+    # 两种布局: run_bench 直接输出 (summary.json 就在本目录) 与 run_phase2 (多一层时间戳目录)
+    sub = exp_dir if (exp_dir / "summary.json").is_file() else \
+        next(p for p in exp_dir.iterdir() if p.is_dir() and (p / "summary.json").is_file())
     summary = json.loads((sub / "summary.json").read_text(encoding="utf-8"))
     units = defaultdict(list)
     with open(sub / "units.csv", encoding="utf-8", newline="") as fh:
