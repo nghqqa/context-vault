@@ -1,7 +1,7 @@
 {
   "profile": "local",
   "version": 1,
-  "description": "零第三方依赖、完全离线的本地基线: 现有词法检索 (代码感知角色加权 BM25 + 规则记忆抽取 v2 + 记忆融合)。不连接任何外部 API; 即使运行环境里设了 CV_EMBEDDINGS_URL 等变量也不会被接上。",
+  "description": "零第三方依赖、完全离线的本地基线: 消息级证据检索 (代码感知角色加权 BM25 + 按对话轮次组装相邻证据 + Token 预算裁剪, 单次响应总预算 2048 token) + 规则记忆抽取 v2。不连接任何外部 API; 即使运行环境里设了 CV_EMBEDDINGS_URL 等变量也不会被接上。规则记忆投票、错误证据治理、弃答默认关闭 (第二阶段的规模套件上没有证明收益, 见 docs/aml/phase2-ablation.md)。",
   "rules_baseline": "AML Cycle 2 (2026-09-20 ~ 2026-11-19) 暂定开发基准; 第三届规则截至 2026-12-20 未公布",
   "isolation": {
     "vault_dir": "vault-local",
@@ -19,7 +19,15 @@
   },
   "retrieval": {
     "mode": "lexical",
-    "memory_fusion": true,
+    "strategy": "evidence",
+    "index_text": "default",
+    "memory_fusion": false,
+    "evidence": {
+      "total_budget": 2048,
+      "memory": "off",
+      "govern": false,
+      "abstain": "off"
+    },
     "dense": {
       "enabled": false,
       "url_env": "CV_AML_EMBED_URL",
@@ -46,16 +54,20 @@
     "implemented": [
       "Add / Search 同步契约 (aml-sync-v1): 必填校验、幂等重放、409 冲突、Token / Bearer / X-Api-Key 鉴权",
       "user_id 租户隔离 (每租户独立 Vault 目录、索引与记忆表)",
-      "代码感知分词 + 角色加权 BM25 (块级) 与快照演进链折叠",
-      "规则记忆抽取 v2 (中英标记词) 与记忆 / 快照双路融合排序",
-      "消息时间戳保留 (块级 ts) 与 created_at 回溯"
+      "代码感知分词 + 角色加权 BM25 (块级); 消息级证据检索, 稳定并列键, 证据 ID = 快照ID:b块序号",
+      "相邻证据组装: 按对话轮次扩展、合并去重、长文本截取 (行边界、重复行折叠、尾部保留)",
+      "四级 Token 预算 (单条 / 相邻 / 会话 / 单次响应); 本档单次响应 2048 token",
+      "规则记忆抽取 v2 (中英标记词) 与记忆表; 本档不参与排序 (memory=off, 可选 boost / items)",
+      "写入增量化: 单事务提交、增量索引快路径、尾块 postings、重复块归属按链走序迁移",
+      "消息时间戳保留 (块级 ts) 与 created_at 回溯",
+      "可选开关 (本档关闭): 错误证据治理重排、证据不足弃答 (observe / on)"
     ],
     "not_implemented": [
       "独立稠密向量召回 (现有 dense 仅在 BM25 候选池上做 RRF 重排, 且本档默认关闭)",
       "LLM 记忆抽取 / 查询改写 (第二届规则限定 gpt-4o-mini; 配置已预留, 代码未实现)",
       "Reranker 重排 (第二届规则不限模型; 配置已预留, 代码未实现)",
-      "消息级 chunk 检索与相邻证据组装",
-      "Token 预算自适应的证据裁剪 (top_k 固定 100 条 400 字符摘录)"
+      "跨语言查询的桥接 (中文查英文历史或反之: V2 dev 该困难族 R@10 38.9%, 纯词法对不上)",
+      "规模自适应的排序治理 (治理重排与记忆投票在 500 会话规模上都会压掉真证据, 默认关闭)"
     ]
   }
 }

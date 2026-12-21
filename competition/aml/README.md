@@ -11,9 +11,10 @@ Context Vault 首先是正式开源产品；本目录只把"竞赛怎么跑"声�
 
 | | `profiles/local.json` | `profiles/coding.json` |
 |---|---|---|
-| 定位 | 第一阶段离线基线 | Coding Memory 竞赛档 |
+| 定位 | 离线基线（第二阶段配置） | Coding Memory 竞赛档 |
 | 第三方依赖 / 外部 API | 无 / 不连接 | 无 / 默认不连接 |
-| 检索 | 现有词法检索（代码感知角色加权 BM25 + 规则记忆抽取 v2 + 记忆融合） | 同左 |
+| 检索 | 消息级证据路径：代码感知角色加权 BM25 → 按对话轮次组装相邻证据 → 合并去重 → Token 预算裁剪（单次响应 2048 token） | 同左 |
+| 规则记忆投票 / 治理重排 / 弃答 | 关闭（可选开关） | 关闭（可选开关） |
 | Vault | `work/vault-local`（独立） | `work/vault-coding`（独立） |
 | 监听 | `127.0.0.1:8793` | `127.0.0.1:8794` |
 | 鉴权 | 可选（设了 `CV_AML_TOKEN` 即生效） | **强制**（缺失拒绝启动） |
@@ -21,6 +22,21 @@ Context Vault 首先是正式开源产品；本目录只把"竞赛怎么跑"声�
 | Embedding / LLM / Reranker | 关闭（环境里设了也不接） | 默认关闭；仅预留环境变量名 |
 
 两档共用同一份代码（`tools/aml_adapter.py` + `tools/aml_protocol.py`），差别只在配置档。
+
+## 第二阶段（竞赛就绪）之后的检索配置
+
+两档的检索配置相同，取值依据是 `docs/aml/phase2-ablation.md` 里的 dev 与规模套件实验：
+
+| 开关 | 取值 | 依据 |
+|---|---|---|
+| `retrieval.strategy` | `evidence` | V1 dev：R@10 34.7（第一阶段路径）→ 98.7；完整证据率 8.0 → 97.3 |
+| `retrieval.evidence.total_budget` | 2048 | V1 / V2 dev 上与不设总预算同分（最长单元 2017 token）；规模套件 500 会话时不设上限会返回 28,541 token |
+| `retrieval.evidence.memory` | `off` | 规则记忆投票在 500 会话规模上把 MRR 从 85.4 压到 72.9，并让「同一种报错出现在两个模块」的任务丢证据 |
+| `retrieval.evidence.govern` | `off` | 治理重排在小语料上 MRR +0.3 ~ +0.6，在 500 会话规模上 R@10 −12.5、检索延迟 ×10 |
+| `retrieval.evidence.abstain` | `off` | 词法置信特征上没有「零误拒」的工作点（见 phase2-ablation） |
+| `retrieval.index_text` | `default` | 全文索引档在 V1 / V2 dev 上没有可测增益 |
+
+请求里的 `strategy` / `budget_tokens` 仍可逐次覆盖（非官方扩展字段）。第一阶段的 `legacy` 路径原样保留，作为对照。
 
 ## 启动
 

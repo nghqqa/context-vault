@@ -285,6 +285,7 @@ Context Vault 实现 AML（Agent Memory Leaderboard）的**同步 Add / Search �
 - **Add**：`POST /add`，必填 `request_id` / `messages` / `user_id` / `session_id`；消息保持原始顺序、角色与 `timestamp`（Unix 毫秒）。**写入并立即可检索后**才返回 `200 {"success": true, "request_id", "user_id", "session_id"}`（三个 ID 逐字节回显）。
 - **幂等**：相同 `request_id` + 相同 payload → 重放（`idempotent_replay: true`，跨服务重启保持）；相同 `request_id` + 不同 payload → `409`。
 - **Search**：`POST /search`，必填 `query` / `user_id` / `top_k`（可选 `options`）。响应 `{"data": [{"id", "content", "score", "created_at"}]}`，按相关性降序，条数不超过 `top_k`（上限 1000）；无结果返回 `{"data": []}`。`id` 稳定（快照 ID + 块序号 / 记忆内容哈希），`created_at` 回溯到消息来源时间。
+  默认走**消息级证据路径**：一条结果是一条完整消息（不是 400 字符摘录），命中一句提问时连同同一轮对话里的工具回显、根因、修复与验证一起返回（按 `[role]` 分段），超长日志按行边界截取并保留结尾的结论；每次响应有 Token 预算（默认单条 1024、单次响应总量见配置档）。非官方可选字段：`strategy`（`evidence` / `message` / `legacy`）、`budget_tokens`（本次响应的总预算）；条目上另带非官方的 `metadata`（角色、截取区间、是否截取、治理标记），评测方可以忽略。
 - **隔离**：`user_id` 是唯一检索边界——每个租户独立的 Vault 目录、索引与记忆表；`session_id` 只用于组织来源，不限制跨会话检索。**`user_id` 缺失返回 422**：AML 流量永远不会读写你的个人主库。
 - **鉴权**：`Authorization: Token <k>` / `Authorization: Bearer <k>` / `X-Api-Key: <k>`（常量时间比较）；`GET /health` 免鉴权，任意 2xx 即健康。
 - **错误**：字段校验失败 `422`（`detail.errors` 给出字段位置）；无法解析 `400`；超过请求体上限 `413`（默认 64 MiB，`CV_AML_MAX_BODY_MB` 可调）；存储暂不可用 `503`；内部错误 `500`。错误体统一为 `{"error", "detail": {"reason", "errors"}}`，不含密钥与消息正文；访问日志只记录租户哈希，不记录 `user_id` / `request_id` / 消息内容。
@@ -318,7 +319,7 @@ docker build -f Dockerfile.aml -t context-vault-aml .
 docker run -p 8000:8000 -e CV_AML_TOKEN="$CV_AML_TOKEN" -v aml-vault:/data/aml context-vault-aml
 ```
 
-> Python API 保持兼容：`AMLMemoryAdapter.add(...) / search(...)` 签名与返回结构不变（结果条目增量附带 `id` / `created_at`）。
+> Python API 保持兼容：`AMLMemoryAdapter.add(...) / search(...)` 签名与返回结构不变（结果条目增量附带 `id` / `created_at`；`search` 多两个可选参数 `strategy` / `budget_tokens`，返回里多一个 `evidence` 诊断字典）。第一阶段的检索路径以 `strategy="legacy"` 原样保留。检索策略与证据组装的说明见 [docs/aml/evidence-engine.md](aml/evidence-engine.md)。
 
 ---
 
@@ -385,7 +386,7 @@ cv repair                 # 一次性 lineage 与历史用量回填（幂等）
 | `CV_SERVE_TOKEN` | `cv serve` 鉴权密钥 | 服务端与 MCP/脚本侧设为同值 |
 | `CV_VAULT_SVC` | 显式覆盖常驻服务地址 | 默认由 `vault/serve.json` 自动发现 |
 | `CV_REDACT_SECRETS` | 全局入库敏感信息脱敏 | 设为 `1` 时 `export` / AML `add` 自动对常见密钥打码 |
-| `CV_EMBEDDINGS_URL` | 可选稠密向量端点 | 优先于 `vault/ai_config.json`；配置后 `/search` 与 AML 自动启用 RRF 重排 |
+| `CV_EMBEDDINGS_URL` | 可选稠密向量端点 | 优先于 `vault/ai_config.json`；配置后 `/search` 自动启用 RRF 重排；AML Search 只在 `strategy=legacy` 时启用（默认的 `evidence` 路径是纯词法的，见 [docs/aml/evidence-engine.md](aml/evidence-engine.md)） |
 | `CV_EMBEDDINGS_MODEL` | 向量模型名 | 默认 `nomic-embed-text` |
 | `CV_LLM_URL` | 本地/兼容 LLM 对话端点 | 供 `cv semantic refine` / `titles` 使用 |
 | `CV_LLM_MODEL` | LLM 模型名 | 默认 `qwen2.5:7b` |
@@ -395,6 +396,8 @@ cv repair                 # 一次性 lineage 与历史用量回填（幂等）
 | `CV_AML_MAX_TENANTS` | 租户适配器 LRU 上限 | 默认 64；淘汰后下次访问自动重开 |
 | `CV_AML_LOG_LEVEL` | AML 服务日志级别 | 默认 `INFO`（每请求一行，只记租户哈希）；高吞吐评测可设 `WARNING` |
 | `CV_AML_WORKDIR` | 配置档工作目录 | 存放配置档声明的独立 Vault；默认 `<配置档目录>/../work` |
+| `CV_AML_STRATEGY` | AML Search 的默认检索策略 | 默认 `evidence`（消息级证据）；`message` 只返回整条消息不带相邻；`legacy` = 第一阶段路径（含记忆融合与可选的稠密 RRF 重排）。请求里的 `strategy` 字段优先 |
+| `CV_AML_EVIDENCE_<参数>` | 证据路径的可调参数（名称大写） | 如 `CV_AML_EVIDENCE_TOTAL_BUDGET=2048`、`ITEM_BUDGET`、`CONTEXT_BUDGET`、`MEMORY`（off / boost / items）、`GOVERN`、`ABSTAIN`（off / observe / on）、`INDEX_TEXT`（default / full）；完整列表见 `tools/cv_evidence.py` 的 `EvidenceConfig` |
 | `CV_SNAPSHOT_INTERVAL_MIN` | `sync --debounce` 最小快照间隔（分钟） | 默认 `30`；设为 `0` 关闭节流 |
 | `CV_MEMORY_ENGINE` | 默认记忆提取引擎 | 默认 `v2`；可选 `rule` 或 `module:Class` |
 | `CV_DECAY_FLOOR` | 检索时间衰减保底值 (`0.0`–`1.0`) | 默认 `0.65`（精确标识符/错误码查询自动抬高至 `0.80`） |

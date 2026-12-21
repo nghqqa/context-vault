@@ -302,8 +302,19 @@ def test_profile_carries_retrieval_strategy_and_evidence_settings(tmp_path):
     assert rt.env_updates["CV_AML_EVIDENCE_MERGE"] == "off" and rt.env_updates["CV_AML_EVIDENCE_MEMORY"] == "off"
     assert any("检索策略: message" in line and "索引文本: full" in line for line in rt.report)
     # 不带这些字段的配置档 (第一阶段的原样): 解析结果里不出现策略相关变量, 适配器用自己的默认值
-    rt = resolve_runtime(_args("--workdir", str(tmp_path / "work2"), profile=PROFILE_DIR / "local.json"), CLEAN_ENV)
+    def strip(body):
+        for key in ("strategy", "index_text", "evidence"):
+            body["retrieval"].pop(key, None)
+    rt = resolve_runtime(_args("--workdir", str(tmp_path / "work2"), profile=write(strip)), CLEAN_ENV)
     assert rt.env_updates["CV_AML_STRATEGY"] == "evidence" and "CV_AML_EVIDENCE_MEMORY" not in rt.env_updates
+    # 随版本发布的配置档 = 第二阶段在 dev 上选定的终版配置 (见 docs/aml/phase2-ablation.md)
+    for name in ("local", "coding"):
+        env = {**CLEAN_ENV, "CV_AML_TOKEN": "unit-test-token"}     # coding 档强制鉴权
+        rt = resolve_runtime(_args("--workdir", str(tmp_path / f"work-{name}"), profile=PROFILE_DIR / f"{name}.json"), env)
+        assert rt.env_updates["CV_AML_STRATEGY"] == "evidence"
+        assert rt.env_updates["CV_AML_EVIDENCE_TOTAL_BUDGET"] == "2048"
+        assert rt.env_updates["CV_AML_EVIDENCE_MEMORY"] == "off", "记忆投票在规模套件上压掉真证据, 竞赛档不用"
+        assert rt.env_updates["CV_AML_EVIDENCE_GOVERN"] == "off" and rt.env_updates["CV_AML_EVIDENCE_ABSTAIN"] == "off"
 
 
 def test_environment_overrides_profile_retrieval_settings(tmp_path):
