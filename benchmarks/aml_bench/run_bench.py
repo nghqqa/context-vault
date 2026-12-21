@@ -82,6 +82,10 @@ VARIANTS = {
                     "strategy": "evidence", "env": {"MEMORY": "off", "ITEM_BUDGET": "0", "CONTEXT_BUDGET": "0"}},
     "cv-ev-budget": {"kind": "http", "doc": "B4 消息级 + 预算约束证据组装 (单条 1024 / 相邻 512; 总预算见 @N; 记忆关闭)",
                      "strategy": "evidence", "env": {"MEMORY": "off"}},
+    "cv-ev-budget-l": {"kind": "http", "doc": "B4 的宽档 (单条 2048 / 相邻 1024; 记忆关闭)",
+                       "strategy": "evidence", "env": {"MEMORY": "off", "ITEM_BUDGET": "2048", "CONTEXT_BUDGET": "1024"}},
+    "cv-ev-final": {"kind": "http", "doc": "终版配置: B4 + 规则记忆投票 + 治理重排 (不弃答); 总预算见 @N",
+                    "strategy": "evidence", "env": {"MEMORY": "boost", "GOVERN": "on", "ABSTAIN": "off"}},
     "cv-ev-gov-only": {"kind": "http", "doc": "B4 + 错误证据治理 (只调排序, 不弃答; 记忆关闭)",
                        "strategy": "evidence", "env": {"MEMORY": "off", "GOVERN": "on"}},
     "cv-ev-abstain-observe": {"kind": "http", "doc": "B4 + 治理 + 弃答 observe (只上报置信特征, 不丢弃; 阈值曲线用)",
@@ -1039,8 +1043,9 @@ def write_outputs(res: dict, out_dir: Path):
 
 
 def ledger_holdout(res: dict, ledger: Path):
-    """保留测试集只能作为冻结参考: 每次评估 holdout 都登记一行, 报告里提示累计次数。"""
-    if res["meta"]["split"] == "dev":
+    """保留测试集只能作为冻结参考: 每次评估 holdout 都登记一行, 报告里提示累计次数。
+    dev 划分与规模压力套件 (程序化、无 dev / holdout 之分) 不登记。"""
+    if res["meta"]["split"] == "dev" or res["meta"].get("suite") == "scale":
         return 0
     ledger.parent.mkdir(parents=True, exist_ok=True)
     n = 0

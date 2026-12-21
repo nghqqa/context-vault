@@ -40,27 +40,34 @@ LADDER = ["cv-aml", "cv-ev-msg", "cv-ev-nb", "cv-ev-merge", "cv-ev-budget", "cv-
           "cv-ev-msg-mem", "cv-ev-budget-mem"]
 EXPERIMENTS = {
     "v1-dev-ladder": ["--suite", "v1", "--split", "dev", "--noise", "default",
-                      "--variants", *LADDER, "cv-ev-abstain-observe", "cv-block-bm25", "keyword", "bm25"],
+                      "--variants", *LADDER, "cv-ev-abstain-observe", "cv-ev-final@2048", "cv-block-bm25",
+                      "keyword", "bm25"],
     "v1-dev-budget": ["--suite", "v1", "--split", "dev", "--noise", "default",
                       "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-budget-mem@1024",
                       "cv-ev-budget-mem@2048", "cv-ev-budget-mem@4096", "cv-ev-gov-only@2048", "cv-ev-full@2048",
-                      "keyword@2048", "bm25@2048"],
+                      "cv-ev-budget-l@2048", "cv-ev-budget-l@4096", "cv-ev-final@1024", "cv-ev-final@2048",
+                      "cv-ev-final@4096", "keyword@2048", "bm25@2048"],
     "v1-dev-fulltext": ["--suite", "v1", "--split", "dev", "--noise", "default",
                         "--variants", "cv-ev-budget", "cv-ev-full", "cv-ev-full@2048"],
     "v1-dev-noise": ["--suite", "v1", "--split", "dev", "--noise", "all",
-                     "--variants", "cv-aml", "cv-ev-budget", "cv-ev-budget@2048", "keyword", "bm25"],
+                     "--variants", "cv-aml", "cv-ev-budget", "cv-ev-budget@2048", "cv-ev-final@2048", "keyword",
+                     "bm25"],
     "v2-dev-ladder": ["--suite", "v2", "--split", "dev", "--noise", "default",
                       "--variants", "cv-aml", "cv-ev-msg", "cv-ev-nb", "cv-ev-merge", "cv-ev-budget", "cv-ev-full",
-                      "cv-ev-gov-only", "cv-ev-abstain-observe", "cv-block-bm25", "keyword", "bm25"],
+                      "cv-ev-gov-only", "cv-ev-abstain-observe", "cv-ev-final@2048", "cv-block-bm25", "keyword",
+                      "bm25"],
     "v2-dev-budget": ["--suite", "v2", "--split", "dev", "--noise", "default",
                       "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-budget-mem@2048",
-                      "cv-ev-gov-only@2048", "cv-ev-full@2048", "keyword@2048", "bm25@2048"],
+                      "cv-ev-gov-only@2048", "cv-ev-full@2048", "cv-ev-budget-l@2048", "cv-ev-budget-l@4096",
+                      "cv-ev-final@1024", "cv-ev-final@2048", "cv-ev-final@4096", "keyword@2048", "bm25@2048"],
 }
 for _n in (10, 50, 100, 500):
-    EXPERIMENTS[f"scale-{_n}"] = ["--suite", "scale", "--scale-size", str(_n),
-                                  "--variants", "cv-aml", "cv-ev-msg", "cv-ev-budget", "cv-ev-budget@2048", "keyword", "bm25"]
-# 配置冻结后的最终确认: 各跑一次, 登记 holdout 账本 (把 <B> 换成 dev 上选定的预算)
-FINAL = ["cv-aml", "cv-ev-budget", "cv-block-bm25", "keyword", "bm25"]
+    # 规模套件没有 dev / holdout 之分, 也不登记 holdout 账本; --split dev 只是为了不触发账本逻辑
+    EXPERIMENTS[f"scale-{_n}"] = ["--suite", "scale", "--split", "dev", "--scale-size", str(_n),
+                                  "--variants", "cv-aml", "cv-ev-msg", "cv-ev-budget", "cv-ev-budget@2048",
+                                  "cv-ev-final@2048", "keyword", "bm25"]
+# 配置冻结后的最终确认: 各跑一次, 登记 holdout 账本
+FINAL = ["cv-aml", "cv-ev-budget@2048", "cv-ev-final@2048", "cv-block-bm25", "keyword", "bm25"]
 HOLDOUT_FINAL = {
     "v1-holdout-final": ["--suite", "v1", "--split", "holdout", "--noise", "default", "--variants", *FINAL],
     "v2-holdout-final": ["--suite", "v2", "--split", "holdout", "--noise", "default", "--variants", *FINAL],
