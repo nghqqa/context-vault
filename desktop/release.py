@@ -25,6 +25,18 @@ from pathlib import Path
 DESKTOP = Path(__file__).resolve().parent
 ROOT = DESKTOP.parent
 
+EXPECTED_MCP_TOOLS = frozenset({
+    "vault_search",
+    "vault_context",
+    "vault_recent",
+    "vault_snapshot",
+    "vault_remember",
+    "vault_memorize",
+    "vault_handoff",
+    "vault_stats",
+    "vault_evidence",
+})
+
 
 def _load_py_modules(pyproject_path: Path | None = None) -> list[str]:
     """复用 desktop/build.py 的唯一解析入口 (避免模块名与第三方 build 包冲突)。"""
@@ -191,9 +203,15 @@ def smoke_test_exe(ver: str, *, dist_dir: Path | None = None) -> None:
         frames = [json.loads(ln) for ln in mcp_res.stdout.splitlines() if ln.strip()]
         init_ver = frames[0]["result"]["serverInfo"]["version"]
         tools = frames[1]["result"]["tools"]
-        if init_ver != ver or len(tools) != 8:
-            raise RuntimeError(f"EXE --mcp 元数据异常: version={init_ver}, tools={len(tools)}")
-    print(f"[release] EXE isolated smoke OK: v{ver}, {exe.stat().st_size:,} bytes, {len(covered)} py-modules, 8 MCP tools")
+        tool_names = {t["name"] for t in tools}
+        if init_ver != ver or tool_names != EXPECTED_MCP_TOOLS:
+            missing = sorted(EXPECTED_MCP_TOOLS - tool_names)
+            extra = sorted(tool_names - EXPECTED_MCP_TOOLS)
+            raise RuntimeError(
+                f"EXE --mcp 元数据异常: version={init_ver}, tools={len(tools)}, "
+                f"missing={missing}, extra={extra}"
+            )
+    print(f"[release] EXE isolated smoke OK: v{ver}, {exe.stat().st_size:,} bytes, {len(covered)} py-modules, {len(EXPECTED_MCP_TOOLS)} MCP tools")
 
 
 def ensure_pages_deployed(head_sha: str, wait_sec: int = 90) -> None:

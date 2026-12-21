@@ -60,6 +60,7 @@ py-modules = [
   "aml_profile",
   "cv_retrieval",
   "cv_evidence",
+  "cv_evidence_service",
   "cv_governance",
   "antigravity_batch",
 ]
