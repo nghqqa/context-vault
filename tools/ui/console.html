@@ -120,6 +120,10 @@
         <button class="btn" id="snap-mem-btn" onclick="snapMemToggle()" aria-pressed="false"
           title="跨会话长期记忆库：检索决策、偏好与压缩摘要，回溯原快照出处"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2.5h8a1 1 0 0 1 1 1v10l-5-2.8-5 2.8v-10a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>记忆库</span></button>
       </div>
+      <div class="seg" id="snap-search-mode" role="group" aria-label="检索模式">
+        <button type="button" class="btn on" id="snap-mode-normal" aria-pressed="true" onclick="setSnapSearchMode('normal')">普通搜索</button>
+        <button type="button" class="btn" id="snap-mode-deep" aria-pressed="false" onclick="setSnapSearchMode('deep')">深度检索</button>
+      </div>
       <div class="ctl-search">
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input type="search" id="snap-q" placeholder="检索全库历史会话 — 关键词、项目名或文件路径…" aria-label="筛选快照或记忆"
@@ -131,6 +135,33 @@
         title="每个会话只列演进链的最新版本; 再点显示全部历史版本">仅最新版本</button>
       <button class="btn" id="snap-nodecay" onclick="snapNoDecayToggle()" aria-pressed="false"
         title="按相关度排序，不因年代久远降低旧记忆/老代码权重">不衰减</button>
+    </div>
+    <div class="ev-filter-bar" id="ev-filter-bar" role="region" aria-label="深度检索筛选条件" hidden>
+      <label class="ev-f-field"><span>项目</span><input type="text" id="ev-project" placeholder="项目名或路径（可选）" onkeydown="if(event.key==='Enter')runEvidenceSearch()"></label>
+      <label class="ev-f-field"><span>来源</span><select id="ev-agent" onchange="onEvFilterChange()">
+        <option value="">全部 Agent</option>
+        <option value="antigravity">Antigravity</option>
+        <option value="zcode">ZCode</option>
+        <option value="codex">Codex</option>
+        <option value="claude">Claude Code</option>
+        <option value="dsh">DeepSeek Harness</option>
+      </select></label>
+      <label class="ev-f-field"><span>时间</span><select id="ev-since" onchange="onEvFilterChange()">
+        <option value="">全部时间</option>
+        <option value="24h">近 24 小时</option>
+        <option value="7d">近 7 天</option>
+        <option value="30d">近 30 天</option>
+        <option value="90d">近 90 天</option>
+      </select></label>
+      <label class="ev-f-field"><span>预算</span><select id="ev-budget" onchange="onEvFilterChange()">
+        <option value="1024">1,024 tokens</option>
+        <option value="2048" selected>2,048 tokens</option>
+        <option value="4096">4,096 tokens</option>
+        <option value="8192">8,192 tokens</option>
+      </select></label>
+      <label class="ev-chk"><input type="checkbox" id="ev-inc-mem" onchange="onEvFilterChange()"><span>含记忆</span></label>
+      <label class="ev-chk" title="复制或导出时应用正则脱敏（不保证识别全部敏感信息）"><input type="checkbox" id="ev-redact"><span>脱敏复制/导出</span></label>
+      <button type="button" class="btn sm" id="ev-clear-btn" onclick="clearEvidenceSearch()">清空</button>
     </div>
     <div class="snap-subbar">
       <div class="agent-pills" id="snap-agent-bar" role="group" aria-label="按来源筛选">
@@ -604,6 +635,45 @@
     </div>
   </div>
   <div id="sk-dw-body"></div>
+</dialog>
+<dialog class="ev-ho-dlg" id="ev-handoff-dlg" aria-labelledby="ev-ho-title" closedby="any">
+  <div class="dw-head">
+    <div style="min-width:0">
+      <h2 id="ev-ho-title">生成任务交接包</h2>
+      <p class="dw-sub">生成可粘贴至新会话的结构化上下文简报（仅本地组装）</p>
+    </div>
+    <div class="dw-head-acts">
+      <button type="button" class="dw-close" aria-label="关闭任务交接包对话框" onclick="closeEvidenceHandoff()">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3.5 3.5l9 9m0-9-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="ev-ho-body">
+    <label class="ev-ho-label" for="ev-ho-task">任务描述</label>
+    <textarea id="ev-ho-task" class="ev-ho-task" rows="2" placeholder="描述接下来要在新会话中继续推进的任务…"></textarea>
+    <div class="ev-ho-modes" role="radiogroup" aria-label="证据来源模式">
+      <label class="ev-ho-radio" id="ev-ho-mode-sel-wrap"><input type="radio" name="ev-ho-mode" id="ev-ho-mode-sel" value="selected" onchange="onEvidenceHandoffModeChange()"><span><b>基于已选证据生成</b><small id="ev-ho-sel-hint">当前未勾选证据</small></span></label>
+      <label class="ev-ho-radio"><input type="radio" name="ev-ho-mode" id="ev-ho-mode-qry" value="query" checked onchange="onEvidenceHandoffModeChange()"><span><b>按当前任务重新检索生成</b><small>忽略勾选，按上方任务描述重新召回片段</small></span></label>
+    </div>
+    <div class="ev-ho-opts">
+      <label class="ev-f-field"><span>预算</span><select id="ev-ho-budget">
+        <option value="1000">1K tokens</option>
+        <option value="2000">2K tokens</option>
+        <option value="4000" selected>4K tokens</option>
+        <option value="8000">8K tokens</option>
+      </select></label>
+      <label class="ev-chk"><input type="checkbox" id="ev-ho-mem" checked><span>附加项目有效记忆</span></label>
+      <label class="ev-chk" title="应用正则脱敏（不保证识别全部敏感信息）"><input type="checkbox" id="ev-ho-redact"><span>脱敏输出</span></label>
+      <button type="button" class="btn primary sm" id="ev-ho-gen-btn" onclick="generateEvidenceHandoff()">生成预览</button>
+    </div>
+    <div id="ev-ho-note" class="ev-ho-note" hidden></div>
+    <div id="ev-ho-meta" class="ev-ho-meta"></div>
+    <pre class="ev-ho-pre" id="ev-ho-pre">选择生成方式后点击「生成预览」。</pre>
+    <div class="ev-ho-foot">
+      <button type="button" class="btn sm" id="ev-ho-copy-btn" onclick="copyEvidenceHandoff()" disabled>复制交接包</button>
+      <button type="button" class="btn sm primary" id="ev-ho-dl-btn" onclick="downloadEvidenceHandoff()" disabled>导出 .md 文件</button>
+    </div>
+  </div>
 </dialog>
 <script>
 /*__CONSOLE_JS__*/

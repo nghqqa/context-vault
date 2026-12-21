@@ -64,9 +64,60 @@ def _get_memory_compile_rules(h, ctx: _ServerCtx, q: dict):
         h._json({"error": str(e)}, 400)
 
 
+def _parse_bool_arg(raw, name: str, *, default: bool = False) -> bool:
+    if raw is None or raw == "":
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return bool(raw)
+    if isinstance(raw, str):
+        v = raw.strip().lower()
+        if v in ("1", "true", "yes", "on"):
+            return True
+        if v in ("0", "false", "no", "off"):
+            return False
+    raise ValueError(f"invalid {name}: 需要布尔值")
+
+
+def _parse_budget_arg(raw, *, default: int = 2048, lo: int = 128, hi: int = 32000, allow_zero: bool = True) -> int:
+    if raw is None or raw == "":
+        return default
+    val = _parse_int_arg(raw, "budget_tokens")
+    if allow_zero and val == 0:
+        return 0
+    if val < 0:
+        raise ValueError("invalid budget_tokens: 不能为负数")
+    return max(lo, min(hi, val))
+
+
 def _get_handoff(h, ctx: _ServerCtx, q: dict):
     c = _cv()
+    has_id = bool(str(q.get("id") or "").strip())
+    has_query = bool(str(q.get("query") or "").strip())
+    if has_id and has_query:
+        return h._json({"error": "id 与 query 不能同时传入"}, 400)
     try:
+        if has_query:
+            import cv_evidence_service as _evs
+            bt = _parse_budget_arg(q.get("budget_tokens"), default=4000, lo=200, hi=32000, allow_zero=False)
+            lim = _parse_int_arg(q.get("limit", 8) or 8, "limit", lo=1, hi=50)
+            inc_mem = _parse_bool_arg(q.get("include_memories"), "include_memories", default=True)
+            redact = _parse_bool_arg(q.get("redact"), "redact", default=False)
+            ctx.idx.rebuild()
+            res = _evs.build_task_handoff_api(
+                ctx.vault,
+                str(q.get("query") or "").strip(),
+                index=ctx.idx,
+                project=str(q.get("project") or "").strip() or None,
+                agent=str(q.get("agent") or "").strip() or None,
+                since=str(q.get("since") or "").strip() or None,
+                limit=lim,
+                budget_tokens=bt,
+                include_memories=inc_mem,
+                redact=redact,
+            )
+            return h._json(res)
         bt = _parse_int_arg(q.get("budget_tokens", 4000), "budget_tokens")
         inc_raw = str(q.get("include_memories", "1")).strip().lower()
         inc_mem = inc_raw not in ("0", "false", "no", "off")
@@ -80,7 +131,189 @@ def _get_handoff(h, ctx: _ServerCtx, q: dict):
         h._json(res)
     except c.SnapshotNotFound as e:
         h._json({"error": str(e)}, 404)
-    except ValueError as e:
+    except (ValueError, TypeError) as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _run_evidence(h, ctx: _ServerCtx, params: dict):
+    import cv_evidence_service as _evs
+    raw_q = params.get("query")
+    if raw_q is None:
+        raw_q = params.get("q")
+    query = str(raw_q or "").strip()
+    if not query:
+        return h._json({"error": "query 不能为空"}, 400)
+    try:
+        lim_raw = params.get("limit")
+        limit = 8 if lim_raw is None or lim_raw == "" else _parse_int_arg(lim_raw, "limit", lo=1, hi=50)
+        budget_tokens = _parse_budget_arg(params.get("budget_tokens"), default=2048, lo=128, hi=32000, allow_zero=True)
+        include_memories = _parse_bool_arg(params.get("include_memories"), "include_memories", default=False)
+        include_history = _parse_bool_arg(params.get("include_history"), "include_history", default=False)
+        project = str(params.get("project") or "").strip() or None
+        agent = str(params.get("agent") or "").strip() or None
+        since = str(params.get("since") or "").strip() or None
+        ctx.idx.rebuild()
+        res = _evs.search_vault_evidence(
+            ctx.vault,
+            query,
+            index=ctx.idx,
+            project=project,
+            agent=agent,
+            since=since,
+            limit=limit,
+            budget_tokens=budget_tokens,
+            include_memories=include_memories,
+            include_history=include_history,
+        )
+        h._json(res)
+    except (ValueError, TypeError) as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _get_evidence(h, ctx: _ServerCtx, q: dict):
+    return _run_evidence(h, ctx, q)
+
+
+def _post_evidence_search(h, ctx: _ServerCtx, body: dict):
+    return _run_evidence(h, ctx, body)
+
+
+def _post_evidence_export(h, ctx: _ServerCtx, body: dict):
+    import cv_evidence_service as _evs
+    c = _cv()
+    try:
+        raw_q = body.get("query")
+        if raw_q is None:
+            raw_q = body.get("q")
+        query = str(raw_q or "").strip()
+        task = str(body.get("task") or query).strip()
+        selections = body.get("selections")
+        if selections is not None and not isinstance(selections, list):
+            raise ValueError("invalid selections: 需要数组")
+        if selections is not None and not selections:
+            raise ValueError("请至少选择一条证据")
+        if selections is None and not query:
+            raise ValueError("query 或 selections 至少需要提供一项")
+        budget_tokens = _parse_budget_arg(body.get("budget_tokens"), default=4000, lo=128, hi=32000, allow_zero=True)
+        redact = _parse_bool_arg(body.get("redact"), "redact", default=False)
+        include_memories = _parse_bool_arg(body.get("include_memories"), "include_memories", default=False)
+        fmt_raw = str(body.get("format") or "markdown").strip().lower()
+        if fmt_raw in ("markdown", "md"):
+            fmt = "markdown"
+        elif fmt_raw in ("text", "txt"):
+            fmt = "text"
+        else:
+            raise ValueError("invalid format: 仅支持 markdown 或 text")
+        project = str(body.get("project") or "").strip() or None
+        agent = str(body.get("agent") or "").strip() or None
+        since = str(body.get("since") or "").strip() or None
+        lim_raw = body.get("limit")
+        limit = 8 if lim_raw is None or lim_raw == "" else _parse_int_arg(lim_raw, "limit", lo=1, hi=50)
+
+        ctx.idx.rebuild()
+        if selections is not None:
+            res = _evs.hydrate_evidence_selection(
+                ctx.vault,
+                selections,
+                index=ctx.idx,
+                query=query,
+                budget_tokens=budget_tokens,
+                project=project,
+                agent=agent,
+                since=since,
+            )
+            selected_only = True
+        else:
+            res = _evs.search_vault_evidence(
+                ctx.vault,
+                query,
+                index=ctx.idx,
+                project=project,
+                agent=agent,
+                since=since,
+                limit=limit,
+                budget_tokens=budget_tokens,
+                include_memories=include_memories,
+            )
+            selected_only = False
+
+        if fmt == "text":
+            content = _evs.format_evidence_text(res, redact=redact)
+            redacted_count = 0
+            if redact:
+                _, redacted_count = _evs.format_evidence_markdown(
+                    res, task=task, redact=True, include_memories=include_memories, selected_only=selected_only
+                )
+            filename = "context-vault-evidence.txt"
+        else:
+            content, redacted_count = _evs.format_evidence_markdown(
+                res,
+                task=task,
+                redact=redact,
+                include_memories=include_memories,
+                selected_only=selected_only,
+            )
+            filename = "context-vault-evidence.md"
+
+        est = int(res.get("estimated_tokens") or 0)
+        tokens_est = est if est > 0 else (max(1, (len(content.encode("utf-8")) + 3) // 4) if content else 0)
+        h._json({
+            "format": fmt,
+            "content": content,
+            "tokens_est": tokens_est,
+            "redacted_count": int(redacted_count or 0),
+            "evidence_count": len(res.get("results") or []),
+            "trimmed": bool(res.get("trimmed")),
+            "filename": filename,
+        })
+    except c.SnapshotNotFound as e:
+        h._json({"error": str(e)}, 404)
+    except (ValueError, TypeError) as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_handoff_task(h, ctx: _ServerCtx, body: dict):
+    import cv_evidence_service as _evs
+    c = _cv()
+    try:
+        raw_q = body.get("query")
+        if raw_q is None:
+            raw_q = body.get("task")
+        query = str(raw_q or "").strip()
+        selections = body.get("selections")
+        if selections is not None and not isinstance(selections, list):
+            raise ValueError("invalid selections: 需要数组")
+        if selections is not None and not selections:
+            raise ValueError("请至少选择一条证据")
+        if selections is None and not query:
+            raise ValueError("query 或 selections 至少需要提供一项")
+        lim_raw = body.get("limit")
+        limit = 8 if lim_raw is None or lim_raw == "" else _parse_int_arg(lim_raw, "limit", lo=1, hi=50)
+        budget_tokens = _parse_budget_arg(body.get("budget_tokens"), default=4000, lo=200, hi=32000, allow_zero=False)
+        include_memories = _parse_bool_arg(body.get("include_memories"), "include_memories", default=True)
+        redact = _parse_bool_arg(body.get("redact"), "redact", default=False)
+        project = str(body.get("project") or "").strip() or None
+        agent = str(body.get("agent") or "").strip() or None
+        since = str(body.get("since") or "").strip() or None
+
+        ctx.idx.rebuild()
+        res = _evs.build_task_handoff_api(
+            ctx.vault,
+            query,
+            index=ctx.idx,
+            project=project,
+            agent=agent,
+            since=since,
+            limit=limit,
+            budget_tokens=budget_tokens,
+            include_memories=include_memories,
+            selections=selections,
+            redact=redact,
+        )
+        h._json(res)
+    except c.SnapshotNotFound as e:
+        h._json({"error": str(e)}, 404)
+    except (ValueError, TypeError) as e:
         h._json({"error": str(e)}, 400)
 
 
@@ -495,6 +728,7 @@ GET_ROUTES = {
     "/memory": _get_memory,
     "/memory/compile_rules": _get_memory_compile_rules,
     "/handoff": _get_handoff,
+    "/evidence": _get_evidence,
     "/semantic/status": _get_semantic_status,
     "/ledger": _get_ledger,
     "/ledger/usage": _get_ledger_usage,
@@ -512,6 +746,9 @@ GET_ROUTES = {
 
 
 POST_ROUTES = {
+    "/evidence/search": _post_evidence_search,
+    "/evidence/export": _post_evidence_export,
+    "/handoff/task": _post_handoff_task,
     "/memory/extract": _post_memory_extract,
     "/memory/dedup": _post_memory_dedup,
     "/memory/add": _post_memory_add,

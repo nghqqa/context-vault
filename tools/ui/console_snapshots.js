@@ -8,12 +8,19 @@ function setSnapAgent(a){
 }
 const projOpenState={};
 
+function _inEvMode(){return typeof evMode!=="undefined"&&!!evMode}
 function updateSnapTreeBtn(){
   const b=$("#snap-tree-btn"),lbBtn=$("#snap-list-btn"),mbBtn=$("#snap-mem-btn"),qEl=$("#snap-q");
-  const isList=!snapTreeMode&&!snapMemMode;
+  const isDeep=!snapTreeMode&&!snapMemMode&&_inEvMode();
+  const isList=!snapTreeMode&&!snapMemMode&&!isDeep;
   if(b){b.setAttribute("aria-pressed",snapTreeMode?"true":"false");b.classList.toggle("on",snapTreeMode)}
   if(mbBtn){mbBtn.setAttribute("aria-pressed",snapMemMode?"true":"false");mbBtn.classList.toggle("on",snapMemMode)}
   if(lbBtn){lbBtn.setAttribute("aria-pressed",isList?"true":"false");lbBtn.classList.toggle("on",isList)}
+  const nmBtn=$("#snap-mode-normal"),dpBtn=$("#snap-mode-deep"),evBar=$("#ev-filter-bar"),goBtn=$("#snap-go-btn");
+  if(nmBtn){nmBtn.setAttribute("aria-pressed",isDeep?"false":"true");nmBtn.classList.toggle("on",!isDeep)}
+  if(dpBtn){dpBtn.setAttribute("aria-pressed",isDeep?"true":"false");dpBtn.classList.toggle("on",isDeep)}
+  if(evBar)evBar.hidden=!isDeep;
+  if(goBtn)goBtn.textContent=isDeep?"检索":"筛选";
   const sb=$("#snap-sort"),lb=$("#snap-leaves"),ndb=$("#snap-nodecay"),ab=$("#snap-agent-bar");
   if(sb)sb.style.display=isList?"":"none";
   if(lb)lb.style.display=isList?"":"none";
@@ -22,20 +29,24 @@ function updateSnapTreeBtn(){
   if(qEl){
     qEl.placeholder=snapMemMode?"检索跨会话记忆 — 历史决策、架构约定或用户偏好…"
       :snapTreeMode?"即时筛选项目名或目录路径…"
+      :isDeep?"深度检索工程经验 — 报错信息、实现方案、文件或决策…"
       :"检索全库历史会话 — 关键词、项目名或文件路径…";
   }
 }
 function snapTreeToggle(force){
+  if(typeof evMode!=="undefined")evMode=false;
   snapMemMode=false;snapTreeMode=(typeof force==="boolean")?force:!snapTreeMode;
   updateSnapTreeBtn();
   if(snapTreeMode){loadProjectTree()}else{snapMode==="search"?snapSearch(true):renderSnaps()}
 }
 function snapMemToggle(force){
+  if(typeof evMode!=="undefined")evMode=false;
   snapTreeMode=false;snapMemMode=(typeof force==="boolean")?force:!snapMemMode;
   updateSnapTreeBtn();
   if(snapMemMode){loadMemoryView()}else{snapMode==="search"?snapSearch(true):renderSnaps()}
 }
 function openMemoryView(){
+  if(typeof evMode!=="undefined")evMode=false;
   setTab("snap");
   snapTreeMode=false;snapMemMode=true;
   updateSnapTreeBtn();
@@ -46,6 +57,7 @@ function onSnapQueryInput(){
   const q=($("#snap-q")&&$("#snap-q").value||"").trim();
   if(snapMemMode){snapInputTimer=setTimeout(()=>loadMemoryView(),220);return}
   if(snapTreeMode){snapInputTimer=setTimeout(()=>loadProjectTree(),220);return}
+  if(_inEvMode())return;
   if(!q&&snapMode==="search"){snapInputTimer=setTimeout(()=>loadSnaps(),180)}
 }
 function snapLeavesToggle(){
@@ -67,12 +79,18 @@ function snapNoDecayToggle(){
 async function refreshSnaps(){
   if(snapMemMode){try{await loadMemoryView()}catch(e){}return}
   if(snapTreeMode){try{await loadProjectTree()}catch(e){}return}
+  if(_inEvMode()){
+    if(typeof evQuery!=="undefined"&&evQuery){try{await runEvidenceSearch()}catch(e){}}
+    else if(typeof renderEvidenceIdle==="function")renderEvidenceIdle();
+    return;
+  }
   if(snapMode==="search"){try{await snapSearch()}catch(e){}return}
   await renderSnaps();
 }
 const LIM=30;
 
 async function loadSnaps(page){
+  if(typeof evMode!=="undefined")evMode=false;
   snapTreeMode=false;snapMemMode=false;updateSnapTreeBtn();
   if(typeof page==="number")snapPage=Math.max(0,page);else snapPage=0;
   snapMode="recent";snapQuery="";
@@ -88,6 +106,7 @@ async function snapSearch(keepPage){
   const q=$("#snap-q").value.trim();
   if(snapMemMode)return loadMemoryView();
   if(snapTreeMode)return loadProjectTree();
+  if(_inEvMode())return runEvidenceSearch();
   if(!q)return loadSnaps();
   if(!keepPage)snapPage=0;
   snapMode="search";snapQuery=q;
