@@ -660,11 +660,17 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
     seen_text: set = set()
     assembled: list = []
     views: dict = {}
+    used = 0
+    trimmed = False
     for ev in cands:
         if len(assembled) >= limit:
             break
         if ev.source_type == "memory":
+            if total_budget and assembled and used + ev.token_estimate > total_budget:
+                trimmed = True
+                break
             assembled.append(ev)
+            used += ev.token_estimate
             continue
         view = views.get(ev.snapshot_id)
         if view is None:
@@ -698,6 +704,11 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
             continue
         ev.content = body
         ev.token_estimate = R.estimate_tokens(body)
+        if total_budget and assembled and used + ev.token_estimate > total_budget:
+            # 预算取的是排序后的连续前缀: 装不下就停, 不再为后面的候选读快照、做渲染
+            # (否则候选池有多大, 一次检索就要读多少个快照文件, 哪怕最终一条都返回不了)
+            trimmed = True
+            break
         ev.provenance = {
             "blocks": _ranges(blocks_for_render), "spans": spans, "truncated": trunc,
             "context_blocks": len(blocks_for_render) - 1, "_view": view,
@@ -707,19 +718,15 @@ def search_evidence(adapter, query: str, *, top_k: int = 100, budget_tokens=None
         covered.update((ev.snapshot_id, i) for i in blocks_for_render)
         session_used[ev.session_id] = session_used.get(ev.session_id, 0) + ev.token_estimate
         assembled.append(ev)
+        used += ev.token_estimate
 
     selected: list = []
-    used = 0
-    trimmed = False
     for ev in assembled:
-        if total_budget and selected and used + ev.token_estimate > total_budget:
-            trimmed = True
-            break
         if total_budget and not selected and ev.token_estimate > total_budget and ev.source_type == "message":
             _refit(ev, total_budget, cfg, profile)
             trimmed = True
+            used = ev.token_estimate
         selected.append(ev)
-        used += ev.token_estimate
     info.update({"assembled": len(assembled), "selected": len(selected), "returned_tokens": used,
                  "total_budget": total_budget or None})
     top_score = selected[0].score if selected else 1.0

@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""第二阶段实验编排 — 一条命令跑完消融阶梯、预算档位、记忆开关、全文索引、噪声曲线、V2 高难任务与规模套件。
+
+    python benchmarks/aml_bench/run_phase2.py                       # 全部 dev 实验 (不含 holdout)
+    python benchmarks/aml_bench/run_phase2.py --only v1-dev-ladder v2-dev-ladder
+    python benchmarks/aml_bench/run_phase2.py --holdout-final        # 配置冻结后: V1 / V2 holdout 各跑一次
+
+每个实验是一次 run_bench.run(): 固定语料 (种子决定)、固定查询、固定 top_k, 只改变被比较的那一个变量。
+结果写在 results/<时间戳>-phase2/<实验名>/ (summary.json / report.md / metrics.csv / units.csv; 完整 results.json
+体积大, 只留本地)。dev 实验不写 holdout 账本; --holdout-final 才会各登记一次。
+
+实验与它回答的问题:
+  v1-dev-ladder     B0 原始路径 → B1 消息级 → B2 固定相邻扩展 → B3 相邻合并去重 → B4 预算组装 → B5 治理; 记忆开关
+  v1-dev-budget     同一方案在 512 / 1024 / 2048 / 4096 / 8192 token 总预算下的质量与体量; 参照方案套同一预算
+  v1-dev-fulltext   全文索引档 (tool 回显与长消息全文进索引) 的增益与代价
+  v1-dev-noise      四档噪声曲线 (Relevant vs Noisy)
+  v2-dev-ladder     高难任务套件上的同一阶梯 (按困难族分项)
+  v2-dev-budget     高难任务套件上的预算档位
+  scale-10/50/100/500  规模压力套件: 历史会话从 10 条到 500 条时的召回与延迟
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime as dt
+import io
+import json
+from pathlib import Path
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import run_bench  # noqa: E402
+
+RESULTS = HERE / "results"
+BUDGETS = (512, 1024, 2048, 4096, 8192)
+LADDER = ["cv-aml", "cv-ev-msg", "cv-ev-nb", "cv-ev-merge", "cv-ev-budget", "cv-ev-gov-only", "cv-ev-gov",
+          "cv-ev-msg-mem", "cv-ev-budget-mem"]
+EXPERIMENTS = {
+    "v1-dev-ladder": ["--suite", "v1", "--split", "dev", "--noise", "default",
+                      "--variants", *LADDER, "cv-ev-abstain-observe", "cv-block-bm25", "keyword", "bm25"],
+    "v1-dev-budget": ["--suite", "v1", "--split", "dev", "--noise", "default",
+                      "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-budget-mem@2048",
+                      "cv-ev-gov@2048", "keyword@2048", "bm25@2048"],
+    "v1-dev-fulltext": ["--suite", "v1", "--split", "dev", "--noise", "default",
+                        "--variants", "cv-ev-budget", "cv-ev-full", "cv-ev-full@2048"],
+    "v1-dev-noise": ["--suite", "v1", "--split", "dev", "--noise", "all",
+                     "--variants", "cv-aml", "cv-ev-budget", "cv-ev-budget@2048", "keyword", "bm25"],
+    "v2-dev-ladder": ["--suite", "v2", "--split", "dev", "--noise", "default",
+                      "--variants", "cv-aml", "cv-ev-msg", "cv-ev-nb", "cv-ev-merge", "cv-ev-budget", "cv-ev-full",
+                      "cv-ev-gov-only", "cv-ev-abstain-observe", "cv-block-bm25", "keyword", "bm25"],
+    "v2-dev-budget": ["--suite", "v2", "--split", "dev", "--noise", "default",
+                      "--variants", *["cv-ev-budget@" + str(b) for b in BUDGETS], "cv-ev-full@2048",
+                      "cv-ev-gov@2048", "keyword@2048", "bm25@2048"],
+}
+for _n in (10, 50, 100, 500):
+    EXPERIMENTS[f"scale-{_n}"] = ["--suite", "scale", "--scale-size", str(_n),
+                                  "--variants", "cv-aml", "cv-ev-msg", "cv-ev-budget", "cv-ev-budget@2048", "keyword", "bm25"]
+# 配置冻结后的最终确认: 各跑一次, 登记 holdout 账本 (把 <B> 换成 dev 上选定的预算)
+FINAL = ["cv-aml", "cv-ev-budget", "cv-block-bm25", "keyword", "bm25"]
+HOLDOUT_FINAL = {
+    "v1-holdout-final": ["--suite", "v1", "--split", "holdout", "--noise", "default", "--variants", *FINAL],
+    "v2-holdout-final": ["--suite", "v2", "--split", "holdout", "--noise", "default", "--variants", *FINAL],
+}
+
+
+def run_experiment(name: str, argv: list, out_root: Path) -> dict:
+    out = out_root / name
+    t0 = time.perf_counter()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = run_bench.main([*argv, "--results-dir", str(out), "--primary", "cv-ev-budget" if "cv-ev-budget" in argv else argv[argv.index("--variants") + 1]])
+    if code != 0:
+        raise RuntimeError(f"{name}: run_bench 退出码 {code}\n{buf.getvalue()[-2000:]}")
+    (out / "run.log").write_text(buf.getvalue(), encoding="utf-8", newline="\n")
+    summary_path = next(p for p in out.iterdir() if p.is_dir()) / "summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    return {"name": name, "argv": argv, "seconds": round(time.perf_counter() - t0, 1),
+            "dir": str(summary_path.parent.relative_to(out_root.parent)), "units": summary["meta"]["units_evaluated"],
+            "variants": list(summary["summary"]), "git_commit": summary["meta"]["git_commit"][:7],
+            "git_dirty": summary["meta"]["git_dirty"]}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="第二阶段实验编排")
+    ap.add_argument("--only", nargs="+", default=None, choices=list(EXPERIMENTS) + list(HOLDOUT_FINAL))
+    ap.add_argument("--seed", type=int, default=20261220)
+    ap.add_argument("--holdout-final", action="store_true",
+                    help="配置冻结之后才用: V1 / V2 的 holdout 各评估一次并登记账本")
+    ap.add_argument("--tag", default="phase2")
+    args = ap.parse_args(argv)
+    names = args.only or list(HOLDOUT_FINAL if args.holdout_final else EXPERIMENTS)
+    table = HOLDOUT_FINAL if args.holdout_final else EXPERIMENTS
+    for n in names:
+        if n not in table:
+            raise SystemExit(f"实验 {n} 不在 {'--holdout-final' if args.holdout_final else 'dev'} 集合里")
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    out_root = RESULTS / f"{stamp}-{args.tag}"
+    out_root.mkdir(parents=True, exist_ok=True)
+    runs = []
+    for name in names:
+        print(f"=== {name} ...", flush=True)
+        info = run_experiment(name, [*table[name], "--seed", str(args.seed)], out_root)
+        runs.append(info)
+        print(f"    {info['units']} 单元, {len(info['variants'])} 个方案, {info['seconds']} s  →  {info['dir']}", flush=True)
+    with open(out_root / "index.json", "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps({"generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "seed": args.seed, "runs": runs}, ensure_ascii=False, indent=1) + "\n")
+    print(f"\n全部完成: {out_root}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
