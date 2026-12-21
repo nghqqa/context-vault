@@ -216,7 +216,7 @@ def test_full_text_index_makes_log_tail_searchable(tmp_path):
     assert len(results["full"]) == 1 and "RootCauseMarker" in results["full"][0]["content"]
     full = results["full"][0]
     assert full["metadata"]["truncated"] is True and R.estimate_tokens(full["content"]) <= 1024, "超预算时长日志只取区间"
-    assert full["metadata"]["spans"]["0"][0][0] > 500, "带回的是日志尾部, 不再是前 500 字符"
+    assert any(s > 500 for s, _e in full["metadata"]["spans"]["0"]), "带回的是日志尾部, 不再是前 500 字符"
 
 
 # ================================================================ 长文本截取
@@ -244,7 +244,8 @@ def test_fit_text_keeps_root_cause_at_log_tail_on_line_boundaries():
     assert "ingestworker" in body, "命中的查询词所在行必须被带回"
     assert _whole_lines(body, set(lines)), "区间边界必须落在行边界上, 不能从一行中间切断"
     assert R.estimate_tokens(body) <= 220
-    assert body.rstrip().endswith(E.ELLIPSIS), "尾部有省略标记"
+    if spans[-1][1] < len(text):               # 末尾被截掉时才有尾部省略标记 (尾部保留可能正好把结尾带回)
+        assert body.rstrip().endswith(E.ELLIPSIS), "尾部有省略标记"
     if not body.startswith(lines[0]):
         assert body.startswith(E.ELLIPSIS), "起点之前的省略要有标记"
     assert E.ELLIPSIS in body.split("\n", 1)[1], "区间之间 / 折叠处要有标记"
@@ -382,8 +383,10 @@ def test_total_budget_keeps_a_contiguous_prefix_and_never_returns_nothing_for_a_
     assert [i["id"] for i in tight["results"]] == [i["id"] for i in full[:tight["total"]]], "取排序的连续前缀"
     assert R.estimate_tokens(full[0]["content"]) > 96, "不设预算时首条证据明显大于 96 token"
     assert all(R.estimate_tokens(i["content"]) <= 96 for i in tight["results"])
-    assert tight["results"][0]["metadata"]["context_blocks"] == 0, "首条装不下时退成只保留锚点"
-    assert "IngestWorker" in tight["results"][0]["content"]
+    first = tight["results"][0]
+    assert "IngestWorker" in first["content"]
+    assert "根因是" in first["content"] and first["metadata"]["context_blocks"] >= 1, \
+        "首条装不下时以总预算为单条上限重渲染: 锚点 + 截取后的相邻上下文, 而不是只留一句提问"
 
 
 def test_session_budget_limits_how_much_one_session_can_take(ad):
@@ -472,3 +475,43 @@ def test_short_narrative_neighbours_are_kept_whole_under_budget(ad):
         assert needle in top["content"], "结论句必须整句带回, 不能参与预算均分"
     assert R.estimate_tokens(top["content"]) <= 1024 + 16, "单条证据的总预算仍是硬上限"
     assert top["metadata"]["truncated"] is True and "… " in top["content"] or "…" in top["content"]
+
+
+def test_fit_text_reserves_the_tail_for_conclusions_without_query_words():
+    """尾部保留的回归测试: 长工具回显的结论在末尾, 且不含任何查询词 — 只按「查询命中 + 信号行」选区间会把它截掉
+    (V2 fix_buried_in_tool_output: 不设预算 100% → 设预算 0%)。"""
+    head = "$ python scripts/dedupe_features.py --dry-run"
+    lines = [head] + _filler(200) + ["summary: run_scoped_then_rename enabled, append_enabled: false"]
+    text = "\n".join(lines) + "\n"
+    profile = R.QueryProfile("duplicate feature rows")
+    body, spans, truncated = E.fit_text(text, 300, profile)
+    assert truncated and "run_scoped_then_rename" in body and body.rstrip().endswith(lines[-1]), "末尾的结论必须带回"
+    assert head in body, "开头 (命令行) 也要带回"
+    assert R.estimate_tokens(body) <= 300 and _whole_lines(body, set(lines))
+    assert E.ELLIPSIS in body, "中间被截掉的部分要有省略标记"
+
+
+def _long_log_session(n: int = 140) -> list:
+    log = "$ kubectl logs worker-7\n" + "\n".join(_filler(n))
+    return [{"role": "user", "timestamp": T0, "content": "IngestWorker 为什么丢数据？"},
+            {"role": "tool", "timestamp": T0 + MIN, "content": log}]
+
+
+def test_anchor_yields_its_unused_budget_to_a_long_tool_output(ad):
+    """锚点 (一句用户提问) 用不完的单条预算让给相邻的长工具回显: 相邻预算 512 不再是死上限
+    (此前一条 ~1900 token 的日志只带回 512 token 的开头), 单条总预算仍是硬上限。"""
+    ad.add(_long_log_session(), session_id="s1", extract_memory=False)
+    item = ad.search("IngestWorker", top_k=10, include_memories=False)["results"][0]
+    assert item["metadata"]["truncated"] is True
+    tokens = R.estimate_tokens(item["content"])
+    assert 512 + 200 < tokens <= 1024 + 8, f"工具回显应拿到远多于 512 token, 得到 {tokens}"
+
+
+def test_first_item_over_total_budget_keeps_truncated_context(ad):
+    """首条证据超出总预算时, 返回锚点 + 截取后的相邻上下文 (以总预算为单条上限), 而不是只留一句提问。"""
+    ad.add(_long_log_session(), session_id="s1", extract_memory=False)
+    res = ad.search("IngestWorker", top_k=10, include_memories=False, budget_tokens=400)
+    top = res["results"][0]
+    assert res["trimmed"] is True and R.estimate_tokens(top["content"]) <= 400
+    assert top["metadata"]["context_blocks"] == 1 and "kubectl logs" in top["content"]
+    assert R.estimate_tokens(top["content"]) > 300, "截取后的上下文要真的占用预算, 而不是象征性带一行"

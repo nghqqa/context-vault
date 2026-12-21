@@ -34,6 +34,7 @@ MIN_CONTEXT_TOKENS = 16       # 相邻块分到的预算低于此值就整块不
 NARRATIVE_WHOLE_TOKENS = 256  # 不超过这个长度的 user / assistant 相邻块整块带入, 不参与预算均分
 MAX_WINDOWS = 3               # 一条长消息最多取几个区间
 FIRST_WINDOW_SHARE = 0.6      # 首个区间最多占单条预算的比例 (其余留给未覆盖的查询词)
+TAIL_SHARE = 0.25             # 长文本截取时留给末尾的比例: 工具回显 / 长叙述的结论通常在最后 (最终结果、验证、异常的最后一行)
 ELLIPSIS = "…"
 SIGNAL_RE = re.compile(                       # 报错 / 失败 / 通过 等信号行: 截取时的次级锚点
     r"Traceback|Exception|\bError\b|\berr\b|panic|fatal|FAIL(?:ED|URE)?|\bassert\b|uncaught|"
@@ -295,10 +296,30 @@ def fit_text(text: str, budget_tokens: int, profile=None) -> tuple:
     costs = [R.estimate_tokens(ln) for _o, ln in kept]
     has_hits = any(query_hit)
 
-    chosen: list = []
+    # 尾部保留: 只按「查询命中 + 信号行」选区间, 会把末尾的结论截掉 — 而长工具回显的最终结果、修复后的验证、
+    # 堆栈的最后一行都在末尾, 且往往不含查询词 (V2 fix_buried_in_tool_output: 不设预算 100% → 设预算 0%)。
+    # 末尾若干行 (至多 TAIL_SHARE) 先定下来, 其余预算再按权重选区间; 区间相邻时会合并。
     covered = [False] * len(kept)
-    remaining = budget_tokens
-    first_cap = int(budget_tokens * FIRST_WINDOW_SHARE) if has_hits else budget_tokens
+    main_budget = budget_tokens
+    tail_budget = int(budget_tokens * TAIL_SHARE)
+    if tail_budget >= MIN_CONTEXT_TOKENS and len(kept) > 1:
+        acc, k = 0, len(kept)
+        while k - 1 >= 0 and acc + costs[k - 1] <= tail_budget:
+            k -= 1
+            acc += costs[k]
+        if 0 < k <= len(kept) - 1:            # 至少一行在尾部之前, 至少一行在尾部里 (最后一行自己就超份额时不保留)
+            for t in range(k, len(kept)):
+                covered[t] = True
+            main_budget = budget_tokens - acc
+            tail_range = (k, len(kept) - 1)
+        else:
+            tail_range = None
+    else:
+        tail_range = None
+
+    chosen: list = []
+    remaining = main_budget
+    first_cap = int(main_budget * FIRST_WINDOW_SHARE) if has_hits else main_budget
     caps = []
     for n in range(MAX_WINDOWS):
         cap = first_cap if n == 0 else remaining
@@ -315,14 +336,18 @@ def fit_text(text: str, budget_tokens: int, profile=None) -> tuple:
         remaining -= sum(costs[i:j + 1])
     if not chosen:
         chosen.append([0, 0])
+    if tail_range is not None:
+        chosen.append([tail_range[0], tail_range[1]])
 
-    # 剩余预算还给首个区间: 向两侧扩展上下文 (不超过首个区间的预算上限)
+    # 剩余预算还给首个区间: 向两侧扩展上下文。还有查询命中没被覆盖时, 扩展不超过首个区间的预算上限 (给后续区间留量);
+    # 命中都已覆盖 (或本来就没有命中) 时, 剩余预算全部给它 — 留着不用只会让长日志白白少带回一段。
     if remaining >= MIN_CONTEXT_TOKENS and chosen[0][1] - chosen[0][0] >= 0:
         i, j = chosen[0]
-        head_room = int(budget_tokens * FIRST_WINDOW_SHARE) if has_hits else budget_tokens
+        head_room = int(main_budget * FIRST_WINDOW_SHARE) if has_hits else main_budget
         used = sum(costs[i:j + 1])
-        can = min(remaining, max(0, head_room - used))
-        left, right = i, len(kept) - 1 - j
+        hits_left = any(query_hit[k] and not covered[k] for k in range(len(kept)))
+        can = remaining if not hits_left else min(remaining, max(0, head_room - used))
+        left, right = i, (tail_range[0] if tail_range is not None else len(kept)) - 1 - j   # 尾部已单独保留, 不再重复扩展进去
         while can >= MIN_CONTEXT_TOKENS and (left > 0 or right > 0):
             grew = False
             if left > 0 and costs[i - 1] <= can:
@@ -476,7 +501,12 @@ def _render(view: _SnapshotView, anchor: int, blocks: list, cfg: EvidenceConfig,
         # 上下文分配顺序: assistant 结论 → tool 回显 → 用户提问; 同类按离锚点的距离
         order = sorted(ctx, key=lambda i: ({"assistant": 0, "tool": 1}.get(view.roles[i], 2), abs(i - anchor)))
         room = (item_budget - a_tokens) if item_budget else None          # 单条证据预算里还剩多少 (硬上限)
-        soft = cfg.context_budget or 0                                     # 相邻上下文预算 (起始值)
+        soft = cfg.context_budget or 0                                     # 相邻上下文预算 (锚点必须让出的份额)
+        if room is not None and soft:
+            # 锚点用不完的那一份让给相邻上下文: 锚点常常只是用户的一句提问 (几十 token), 证据本身在它后面的
+            # 长工具回显 / diff 里; 死守相邻预算会让一条 2000 token 的日志只带回 512 token 的开头
+            # (V2 实测: fix_buried_in_tool_output 不设预算 100% → 相邻预算 512 时 0%)。
+            soft = max(soft, room)
         if room is None and not soft:
             remaining = None                      # 两级预算都不限: 相邻块整块带入
         elif room is not None:
@@ -524,17 +554,31 @@ def _render(view: _SnapshotView, anchor: int, blocks: list, cfg: EvidenceConfig,
 
 
 def _refit(ev: R.Evidence, budget: int, cfg: EvidenceConfig, profile) -> None:
-    """总预算装不下首条证据时, 只保留锚点区间 (不带相邻上下文) 重新渲染。"""
+    """首条证据超出总预算: 以总预算为单条上限重新渲染 — 锚点 + 截取后的相邻上下文, 而不是只留锚点
+    (锚点常常只是用户的一句提问, 证据在它后面的工具回显里; 只留锚点等于返回了一条没有答案的提问)。
+    带全部相邻块仍装不下 (角色标签等开销) 时, 按「结论 → 工具回显 → 用户提问」的顺序从后往前少带一块再试;
+    连锚点都装不下才退成只保留锚点并截到预算以内 (保证不为空)。"""
     view = ev.provenance.get("_view")
-    body, spans, trunc, _c = _render(view, ev.anchor, [ev.anchor],
-                                     EvidenceConfig(**{**_cfg_dict(cfg), "context_budget": 0}), profile,
-                                     max(budget, MIN_CONTEXT_TOKENS))
+    budget = max(budget, MIN_CONTEXT_TOKENS)
+    ctx = [i for lo, hi in (ev.provenance.get("blocks") or []) for i in range(lo, hi + 1) if i != ev.anchor]
+    ctx.sort(key=lambda i: ({"assistant": 0, "tool": 1}.get(view.roles[i], 2), abs(i - ev.anchor)))
+    body = None
+    for n in range(len(ctx), -1, -1):
+        blocks = [ev.anchor, *ctx[:n]]
+        cand, spans, trunc, _c = _render(view, ev.anchor, blocks, cfg, profile, budget)
+        if cand.strip() and R.estimate_tokens(cand) <= budget:
+            body = cand
+            break
+    if body is None:
+        blocks = [ev.anchor]
+        body, spans, trunc, _c = _render(view, ev.anchor, blocks,
+                                         EvidenceConfig(**{**_cfg_dict(cfg), "context_budget": 0}), profile, budget)
     ev.content = body
     ev.token_estimate = R.estimate_tokens(body)
     ev.provenance["spans"] = spans
-    ev.provenance["blocks"] = [[ev.anchor, ev.anchor]]
+    ev.provenance["blocks"] = _ranges(blocks)
     ev.provenance["truncated"] = trunc
-    ev.provenance["context_blocks"] = 0
+    ev.provenance["context_blocks"] = len(blocks) - 1
 
 
 def _cfg_dict(cfg: EvidenceConfig) -> dict:
