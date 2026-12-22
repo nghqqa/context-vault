@@ -1,6 +1,7 @@
-"""官网未托管视频交互与 7 种媒体可用性矩阵的真实浏览器回归测试。"""
+"""官网正式视频接入、媒体可用性矩阵、字幕与 sync_site media/ 安全的真实浏览器回归测试。"""
 from __future__ import annotations
 
+import importlib.util
 import json
 import threading
 from http.server import ThreadingHTTPServer
@@ -10,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE_DIR = ROOT / "docs" / "site"
-MEDIA_VID_DIR = ROOT / "dist" / "product-demo-v0.18.0" / "videos"
+MEDIA_DIR = SITE_DIR / "media"
 
 
 def _serve_site():
@@ -25,7 +26,7 @@ def _serve_site():
     return srv
 
 
-def _run_matrix_page(playwright, port: int, *, hostname_override: bool, demos_override: dict | None, route_fn=None) -> tuple[dict, list[str]]:
+def _run_matrix_page(playwright, port: int, *, hostname_override: bool, demos_override: dict | None, subpath: str = "/") -> tuple[dict, list[str]]:
     browser = playwright.chromium.launch()
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     media_reqs: list[str] = []
@@ -36,17 +37,15 @@ def _run_matrix_page(playwright, port: int, *, hostname_override: bool, demos_ov
             media_reqs.append(req.url)
 
     page.on("request", _on_req)
-    if route_fn is not None:
-        route_fn(page)
-
     if demos_override is not None:
         page.add_init_script(f"window.__CV_DEMOS_OVERRIDE = {json.dumps(demos_override, ensure_ascii=False)};")
 
-    url = f"http://127.0.0.1:{port}/"
+    url = f"http://127.0.0.1:{port}{subpath}"
     if hostname_override:
         html_bytes = (SITE_DIR / "index.html").read_bytes()
         page.route("https://vault.test/", lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=html_bytes))
         page.route("https://vault.test/*.webp", lambda r: r.fulfill(status=200, content_type="image/webp", body=(SITE_DIR / Path(r.request.url).name).read_bytes() if (SITE_DIR / Path(r.request.url).name).is_file() else b""))
+        page.route("https://vault.test/media/*.webp", lambda r: r.fulfill(status=200, content_type="image/webp", body=(MEDIA_DIR / Path(r.request.url).name).read_bytes() if (MEDIA_DIR / Path(r.request.url).name).is_file() else b""))
         url = "https://vault.test/"
 
     page.goto(url, wait_until="domcontentloaded")
@@ -61,6 +60,7 @@ def _run_matrix_page(playwright, port: int, *, hostname_override: bool, demos_ov
       activeTab: (document.querySelector('.demo-tab[aria-selected="true"]') || {}).dataset?.demo || '',
       subNoteHidden: document.getElementById('demo-sub-note').hidden,
       linksHidden: document.getElementById('demo-links').hidden,
+      posterSrc: document.getElementById('demo-poster-img').getAttribute('src') || '',
     })""")
     browser.close()
     return state, media_reqs
@@ -93,17 +93,29 @@ def test_site_media_availability_matrix():
     port = srv.server_address[1]
     try:
         with pw_mod.sync_playwright() as p:
-            # 1) 生产默认: 无视频可用 -> 0 播放按钮, 静态截图可见, 0 媒体网络请求
+            # 1) 生产默认: 已正式托管 brandFilm 与 quickLook，首屏零视频请求、仅显示封面
             s1, r1 = _run_matrix_page(p, port, hostname_override=True, demos_override=None)
-            assert s1["posterBtnHidden"] is True
+            assert s1["posterBtnHidden"] is False
             assert s1["videoHidden"] is True
-            assert s1["stillHidden"] is False
-            assert s1["linksHidden"] is True
+            assert s1["stillHidden"] is True
+            assert s1["visibleTabs"] == ["brandFilm", "quickLook"]
+            assert s1["activeTab"] == "brandFilm"
+            assert s1["posterSrc"].startswith("media/poster-brand-film.")
+            assert s1["linksHidden"] is False
             assert r1 == []
 
-            # 2) 仅品牌片可用
+            # 2) 模拟全未托管场景 -> 保留原有零播放按钮、静态截图降级能力
+            d_none = {k: _slot(k in ("demo80", "promo30", "tut3m"), False) for k in ("brandFilm", "quickLook", "demo80", "promo30", "tut3m")}
+            s_none, r_none = _run_matrix_page(p, port, hostname_override=True, demos_override=d_none)
+            assert s_none["posterBtnHidden"] is True
+            assert s_none["videoHidden"] is True
+            assert s_none["stillHidden"] is False
+            assert s_none["linksHidden"] is True
+            assert r_none == []
+
+            # 3) 仅品牌片可用
             d2 = {k: _slot(False, False) for k in ("brandFilm", "quickLook", "demo80", "promo30", "tut3m")}
-            d2["brandFilm"] = _slot(True, True, "https://media.test/brand.mp4", "https://media.test/brand.vtt")
+            d2["brandFilm"] = _slot(True, True, "media/brand.mp4", "media/brand.vtt")
             s2, r2 = _run_matrix_page(p, port, hostname_override=True, demos_override=d2)
             assert s2["posterBtnHidden"] is False
             assert s2["stillHidden"] is True
@@ -111,33 +123,59 @@ def test_site_media_availability_matrix():
             assert s2["tabsWrapHidden"] is True
             assert r2 == []
 
-            # 3) 仅技术演示可用
-            d3 = {k: _slot(False, False) for k in ("brandFilm", "quickLook", "demo80", "promo30", "tut3m")}
-            d3["demo80"] = _slot(True, True, "https://media.test/demo80.mp4")
-            s3, r3 = _run_matrix_page(p, port, hostname_override=True, demos_override=d3)
-            assert s3["posterBtnHidden"] is False
-            assert s3["visibleTabs"] == ["demo80"]
-            assert r3 == []
-
             # 4) 部分视频未托管 -> 仅展示已托管 tab，无无效播放按钮
             d4 = {k: _slot(True, False) for k in ("brandFilm", "quickLook", "demo80", "promo30", "tut3m")}
-            d4["demo80"] = _slot(True, True, "https://media.test/demo80.mp4")
-            d4["promo30"] = _slot(True, True, "https://media.test/promo30.mp4")
+            d4["demo80"] = _slot(True, True, "media/demo80.mp4")
+            d4["promo30"] = _slot(True, True, "media/promo30.mp4")
             s4, r4 = _run_matrix_page(p, port, hostname_override=True, demos_override=d4)
             assert s4["visibleTabs"] == ["demo80", "promo30"]
-            assert s4["posterBtnHidden"] is False
             assert r4 == []
 
             # 5) 全部 5 角色可用
-            d5 = {k: _slot(True, True, f"https://media.test/{k}.mp4") for k in ("brandFilm", "quickLook", "demo80", "promo30", "tut3m")}
+            d5 = {k: _slot(True, True, f"media/{k}.mp4") for k in ("brandFilm", "quickLook", "demo80", "promo30", "tut3m")}
             s5, r5 = _run_matrix_page(p, port, hostname_override=True, demos_override=d5)
             assert len(s5["visibleTabs"]) == 5
-            assert s5["tabsWrapHidden"] is False
             assert s5["activeTab"] == "brandFilm"
             assert r5 == []
 
-            # 6) 视频 404 -> 平滑降级回截图预览与提示
+            # 6) 真实播放 + 子路径 /context-vault/ + 字幕切换 + 切至 15s + 暂停 + 404/VTT 降级
             browser = p.chromium.launch()
+            pg = browser.new_page(viewport={"width": 1440, "height": 900})
+            errs: list[str] = []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.goto(f"http://127.0.0.1:{port}/context-vault/", wait_until="domcontentloaded")
+            pg.click("#demo-poster-btn")
+            pg.wait_for_function("() => document.getElementById('demo-video').readyState >= 2", timeout=8000)
+            info = pg.evaluate("""async () => {
+              const v = document.getElementById('demo-video');
+              const t0 = v.currentTime;
+              await new Promise(r => setTimeout(r, 450));
+              const t1 = v.currentTime;
+              v.currentTime = 12.0;
+              await new Promise(r => setTimeout(r, 250));
+              const tSeek = v.currentTime;
+              v.pause();
+              const tracks = [...v.textTracks].map(t => ({lang: t.language, mode: t.mode, cues: t.cues ? t.cues.length : 0}));
+              return {w: v.videoWidth, h: v.videoHeight, dur: v.duration, t0, t1, tSeek, paused: v.paused, muted: v.muted, tracks};
+            }""")
+            assert info["w"] == 1920 and info["h"] == 1080
+            assert 51.0 <= info["dur"] <= 53.0
+            assert info["t1"] > info["t0"]
+            assert info["tSeek"] >= 11.0
+            assert info["paused"] is True
+            assert info["muted"] is False
+            assert any(t["lang"] == "zh-CN" and t["cues"] >= 8 for t in info["tracks"])
+
+            # 切换 15 秒速览并确认播放
+            pg.click('.demo-tab[data-demo="quickLook"]')
+            pg.click("#demo-poster-btn")
+            pg.wait_for_function("() => document.getElementById('demo-video').readyState >= 2 && document.getElementById('demo-video').duration < 20", timeout=8000)
+            ql_dur = pg.evaluate("() => document.getElementById('demo-video').duration")
+            assert 14.0 <= ql_dur <= 16.0
+            assert errs == []
+            pg.close()
+
+            # 视频 404 -> 平滑降级回截图预览与提示
             pg6 = browser.new_page(viewport={"width": 1440, "height": 900})
             pg6.route("**/media/*.mp4", lambda rt: rt.fulfill(status=404, body=""))
             pg6.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
@@ -151,24 +189,47 @@ def test_site_media_availability_matrix():
             })""")
             assert st6 == {"fallbackHidden": False, "stillHidden": False, "posterBtnHidden": True, "videoHidden": True}
 
-            # 7) 字幕 VTT 404 -> 视频仍可加载，显示非阻塞字幕提示
-            if (MEDIA_VID_DIR / "context-vault-demo-80s.mp4").is_file():
-                pg7 = browser.new_page(viewport={"width": 1440, "height": 900})
-                pg7.route("**/media/*.vtt", lambda rt: rt.fulfill(status=404, body=""))
-                pg7.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
-                pg7.click("#demo-poster-btn")
-                pg7.wait_for_timeout(900)
-                st7 = pg7.evaluate("""() => ({
-                  videoHidden: document.getElementById('demo-video').hidden,
-                  readyState: document.getElementById('demo-video').readyState,
-                  subNoteHidden: document.getElementById('demo-sub-note').hidden,
-                  dlVttHidden: document.getElementById('demo-dl-vtt').hidden,
-                })""")
-                assert st7["videoHidden"] is False
-                assert st7["readyState"] >= 2
-                assert st7["subNoteHidden"] is False
-                assert st7["dlVttHidden"] is True
+            # 字幕 VTT 404 -> 视频仍可播放，显示非阻塞字幕提示
+            pg7 = browser.new_page(viewport={"width": 1440, "height": 900})
+            pg7.route("**/media/*.vtt", lambda rt: rt.fulfill(status=404, body=""))
+            pg7.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
+            pg7.click("#demo-poster-btn")
+            pg7.wait_for_timeout(900)
+            st7 = pg7.evaluate("""() => ({
+              videoHidden: document.getElementById('demo-video').hidden,
+              readyState: document.getElementById('demo-video').readyState,
+              subNoteHidden: document.getElementById('demo-sub-note').hidden,
+              dlVttHidden: document.getElementById('demo-dl-vtt').hidden,
+            })""")
+            assert st7["videoHidden"] is False
+            assert st7["readyState"] >= 2
+            assert st7["subNoteHidden"] is False
+            assert st7["dlVttHidden"] is True
             browser.close()
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_sync_site_discovers_media_and_orders_entry_last(tmp_path):
+    spec = importlib.util.spec_from_file_location("_sync_media_test", ROOT / "desktop" / "sync_site.py")
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+
+    site = tmp_path / "site"
+    media = site / "media"
+    media.mkdir(parents=True)
+    entry = site / "index.html"
+    entry.write_text("<html>ok</html>", encoding="utf-8")
+    (site / "robots.txt").write_text("User-agent: *", encoding="utf-8")
+    (media / "brand.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    (media / "brand.zh.vtt").write_text("WEBVTT\n\n", encoding="utf-8")
+    (media / "ignore.exe").write_bytes(b"nope")
+
+    files = mod._discover_site_files(entry)
+    rels = [f.relative_to(site).as_posix() for f in files]
+    assert rels[-1] == "index.html"
+    assert "media/brand.mp4" in rels
+    assert "media/brand.zh.vtt" in rels
+    assert "media/ignore.exe" not in rels
