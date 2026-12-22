@@ -1,0 +1,177 @@
+{
+  "scenarios": {
+    "empty": {
+      "v0.19.1": {
+        "version": "0.19.1",
+        "defer_index": false,
+        "import_ms": 201.96,
+        "build_server_ms": 51.78,
+        "http_root_ms": 9.43,
+        "http_stats_ms": 11.79,
+        "load_index_ms": 0.0
+      },
+      "v0.20.0_manual": {
+        "version": "0.20.0",
+        "defer_index": false,
+        "import_ms": 41.38,
+        "build_server_ms": 17.33,
+        "http_root_ms": 8.41,
+        "http_stats_ms": 8.84,
+        "load_index_ms": 0.0,
+        "autotrack_ms": 2.06,
+        "enqueued": 0,
+        "events_added": 0
+      },
+      "v0.20.0_assisted": {
+        "version": "0.20.0",
+        "defer_index": false,
+        "import_ms": 42.99,
+        "build_server_ms": 18.65,
+        "http_root_ms": 9.65,
+        "http_stats_ms": 9.87,
+        "load_index_ms": 0.0,
+        "autotrack_first_ms": 4.16,
+        "autotrack_events": 0,
+        "resync_new_events": 0,
+        "peak_mem_kb": 9.0,
+        "db_delta_kb": 0.0
+      }
+    },
+    "1k": {
+      "v0.19.1": {
+        "version": "0.19.1",
+        "defer_index": false,
+        "import_ms": 201.19,
+        "build_server_ms": 42.25,
+        "http_root_ms": 9.59,
+        "http_stats_ms": 13.69,
+        "load_index_ms": 0.0
+      },
+      "v0.20.0_manual": {
+        "version": "0.20.0",
+        "defer_index": false,
+        "import_ms": 43.95,
+        "build_server_ms": 24.88,
+        "http_root_ms": 9.02,
+        "http_stats_ms": 11.66,
+        "load_index_ms": 0.0,
+        "autotrack_ms": 3.73,
+        "enqueued": 0,
+        "events_added": 0
+      },
+      "v0.20.0_assisted": {
+        "version": "0.20.0",
+        "defer_index": false,
+        "import_ms": 42.2,
+        "build_server_ms": 23.25,
+        "http_root_ms": 9.56,
+        "http_stats_ms": 12.3,
+        "load_index_ms": 0.0,
+        "autotrack_first_ms": 284.02,
+        "autotrack_events": 10,
+        "resync_new_events": 0,
+        "peak_mem_kb": 167.3,
+        "db_delta_kb": 8.0
+      }
+    },
+    "6k_async": {
+      "v0.19.1": {
+        "version": "0.19.1",
+        "defer_index": true,
+        "import_ms": 45.42,
+        "build_server_ms": 5.62,
+        "http_root_ms": 9.15,
+        "http_stats_ms": 34.52,
+        "load_index_ms": 21.98
+      },
+      "v0.20.0_manual": {
+        "version": "0.20.0",
+        "defer_index": true,
+        "import_ms": 43.85,
+        "build_server_ms": 5.4,
+        "http_root_ms": 9.17,
+        "http_stats_ms": 28.5,
+        "load_index_ms": 20.99,
+        "autotrack_ms": 3.7,
+        "enqueued": 0,
+        "events_added": 0
+      },
+      "v0.20.0_assisted": {
+        "version": "0.20.0",
+        "defer_index": true,
+        "import_ms": 41.72,
+        "build_server_ms": 5.22,
+        "http_root_ms": 8.65,
+        "http_stats_ms": 27.21,
+        "load_index_ms": 23.17,
+        "autotrack_first_ms": 311.94,
+        "autotrack_events": 10,
+        "resync_new_events": 0,
+        "peak_mem_kb": 167.3,
+        "db_delta_kb": 12.0
+      }
+    },
+    "10k_async": {
+      "v0.19.1": {
+        "version": "0.19.1",
+        "defer_index": true,
+        "import_ms": 44.05,
+        "build_server_ms": 6.68,
+        "http_root_ms": 8.47,
+        "http_stats_ms": 39.81,
+        "load_index_ms": 21.13
+      },
+      "v0.20.0_manual": {
+        "version": "0.20.0",
+        "defer_index": true,
+        "import_ms": 41.03,
+        "build_server_ms": 6.11,
+        "http_root_ms": 42.84,
+        "http_stats_ms": 40.06,
+        "load_index_ms": 18.65,
+        "autotrack_ms": 3.64,
+        "enqueued": 0,
+        "events_added": 0
+      },
+      "v0.20.0_assisted": {
+        "version": "0.20.0",
+        "defer_index": true,
+        "import_ms": 40.54,
+        "build_server_ms": 5.67,
+        "http_root_ms": 9.09,
+        "http_stats_ms": 40.64,
+        "load_index_ms": 21.2,
+        "autotrack_first_ms": 321.38,
+        "autotrack_events": 10,
+        "resync_new_events": 0,
+        "peak_mem_kb": 167.3,
+        "db_delta_kb": 8.0
+      }
+    }
+  },
+  "disclaimer": "隔离合成 Vault 同机交错基准结果",
+  "cursors_100k": {
+    "cursors": 100000,
+    "insert_ms": 628.5,
+    "lookup_us": 42.0,
+    "db_delta_mb": 14.8
+  },
+  "crash_and_memory": {
+    "crash_recovered": 1,
+    "done_after_recovery": 10,
+    "events_added": 10,
+    "mem_kb_10_cycles": [
+      3.5,
+      3.7,
+      3.9,
+      4.0,
+      4.2,
+      4.3,
+      4.5,
+      4.6,
+      4.8,
+      5.0
+    ],
+    "mem_growth_kb": 1.5
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "invite_dismissed_persisted": true,
+  "home_has_autotrack": true,
+  "home_has_conflict": true,
+  "modal_center_dx": 0.0,
+  "modal_center_dy": 0.01,
+  "ws_correction_saved_via_ui": true,
+  "ws_correction_detail": {
+    "ev": "ev_5724c65aebe1d7d4",
+    "target": "ws_c5ef0320958a",
+    "actual": "ws_c5ef0320958a",
+    "corrs": 1
+  },
+  "evidence_modal_esc_closed": true,
+  "big_tl_rendered": true,
+  "big_tl_pager_visible": true,
+  "primary_modes_count": 2,
+  "exp_badge_visible": true,
+  "zoom200_720px_no_overflow": true,
+  "mobile_390_home_no_overflow": true,
+  "mobile_390_timeline_no_overflow": true,
+  "console_errors": []
+}

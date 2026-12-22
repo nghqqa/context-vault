@@ -1,0 +1,2189 @@
+{
+  "disclaimer": "100% 合成数据评测结果，仅用于工程质量验证与版本回归对比，不代表真实用户生产环境准确率。",
+  "dataset_meta": {
+    "version": "3.0.0",
+    "description": "100% synthetic Gen-3 independent evaluation corpus for Context Vault v0.20.0 RC2",
+    "total_projects": 42,
+    "dev_projects": 26,
+    "blind_val_projects": 16,
+    "total_messages": 1680,
+    "dev_messages": 1040,
+    "blind_val_messages": 640,
+    "blind_val_ratio": 0.381,
+    "conflict_scenarios_total": 84,
+    "conflict_scenarios_blind": 32,
+    "domains": [
+      "business",
+      "community",
+      "content",
+      "design",
+      "education",
+      "finance",
+      "office",
+      "ops",
+      "personal",
+      "photography",
+      "research",
+      "software",
+      "study",
+      "thesis",
+      "video"
+    ],
+    "agents": [
+      "antigravity",
+      "claude-code",
+      "codex",
+      "cursor",
+      "gemini-cli"
+    ],
+    "blind_val_sha256": "722d46d9db7d80a083f8e2d81dffb45aadac3f54ef7d0e96026f065c377205c4",
+    "split_policy": "Whole-project split (26 dev + 16 unseen frozen blind_val), frozen BEFORE evaluation"
+  },
+  "blind_val_sha_verified": true,
+  "results": {
+    "dev_manual": {
+      "split": "dev",
+      "mode": "manual",
+      "projects": 26,
+      "messages": 1040,
+      "events_added": 0,
+      "new_task_high_conf": {
+        "P": {
+          "num": 0,
+          "den": 0,
+          "pct": null
+        },
+        "R": {
+          "num": 0,
+          "den": 156,
+          "pct": 0.0
+        },
+        "cov": {
+          "num": 0,
+          "den": 0,
+          "pct": null
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 0,
+        "den": 286,
+        "pct": 0.0
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 0,
+        "den": 286,
+        "pct": 0.0
+      },
+      "auto_link_precision_strict": {
+        "num": 0,
+        "den": 0,
+        "pct": null
+      },
+      "auto_link_coverage": {
+        "num": 0,
+        "den": 286,
+        "pct": 0.0
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "status": "N/A"
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 104,
+        "pct": 0.0
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 78,
+        "pct": 0.0
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 104,
+        "pct": 0.0
+      },
+      "event_type_acc_top1": {
+        "num": 182,
+        "den": 1014,
+        "pct": 17.95
+      },
+      "conflict_recall": {
+        "num": 0,
+        "den": 52,
+        "pct": 0.0
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 0.02,
+        "ms_per_msg": 0.0,
+        "peak_mem_kb": 1.6
+      },
+      "failure_counts": {
+        "new_task_fn": 156,
+        "ev_mismatch": 832,
+        "link_miss_top1": 286,
+        "conflict_miss": 52
+      },
+      "failures_sample": [
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d01",
+          "msg": "帮我制作 离线考勤异常申诉流程",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "帮我制作 离线考勤异常申诉流程"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d01",
+          "expected": "g3d01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "开始处理 优化室内定位漂移算法。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_started",
+          "got": [],
+          "msg": "开始处理 优化室内定位漂移算法。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d01",
+          "expected": "g3d01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "优化室内定位漂移算法 草稿已完成，细节还没复核。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "优化室内定位漂移算法 草稿已完成，细节还没复核。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_proposed",
+          "got": [],
+          "msg": "建议先尝试 Wi-Fi 指纹辅助定位。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d01",
+          "msg": "请帮忙整理 节假日调休规则配置表。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "请帮忙整理 节假日调休规则配置表。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "requirement_added",
+          "got": [],
+          "msg": "严禁 静默采集用户后台位置。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "不做 手动签退，改成 地理围栏自动签退。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d01",
+          "expected": "g3d01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "接着完善 优化室内定位漂移算法。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_started",
+          "got": [],
+          "msg": "接着完善 优化室内定位漂移算法。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "verification_recorded",
+          "got": [],
+          "msg": "exit_code=1\nFAIL: check failed"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d01",
+          "msg": "测试已经全部通过，没有问题。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "测试已经全部通过，没有问题。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d01",
+          "msg": "定位模块已编译完成，但弱网回归测试失败。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "failure_reported",
+          "got": [],
+          "msg": "定位模块已编译完成，但弱网回归测试失败。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "verification_recorded",
+          "got": [],
+          "msg": "exit_code=0\n8 passed"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d01",
+          "expected": "g3d01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "已完成 优化室内定位漂移算法。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "已完成 优化室内定位漂移算法。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d01",
+          "expected": "g3d01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "确认没问题，优化室内定位漂移算法 可以交付了。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "acceptance_confirmed",
+          "got": [],
+          "msg": "确认没问题，优化室内定位漂移算法 可以交付了。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "以下是 AI 汇报：\n已全部完成并上线。\n另外请问：下一步是什么？"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_proposed",
+          "got": [],
+          "msg": "推荐使用 指纹打卡插件 作为备选。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d01",
+          "msg": "帮我编写 考勤接口压测脚本。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "帮我编写 考勤接口压测脚本。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d01",
+          "expected": "g3d01_t2",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "开始整理 导出月度考勤统计报表。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_started",
+          "got": [],
+          "msg": "开始整理 导出月度考勤统计报表。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "当前被阻塞，等待 测试机 iOS 描述文件 提供后才能继续。"
+        }
+      ]
+    },
+    "dev_assisted": {
+      "split": "dev",
+      "mode": "assisted",
+      "projects": 26,
+      "messages": 1040,
+      "events_added": 856,
+      "new_task_high_conf": {
+        "P": {
+          "num": 151,
+          "den": 151,
+          "pct": 100.0
+        },
+        "R": {
+          "num": 151,
+          "den": 156,
+          "pct": 96.79
+        },
+        "cov": {
+          "num": 151,
+          "den": 151,
+          "pct": 100.0
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 279,
+        "den": 286,
+        "pct": 97.55
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 0,
+        "den": 286,
+        "pct": 0.0
+      },
+      "auto_link_precision_strict": {
+        "num": 279,
+        "den": 279,
+        "pct": 100.0
+      },
+      "auto_link_coverage": {
+        "num": 279,
+        "den": 286,
+        "pct": 97.55
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "status": "N/A"
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 104,
+        "pct": 0.0
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 78,
+        "pct": 0.0
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 104,
+        "pct": 0.0
+      },
+      "event_type_acc_top1": {
+        "num": 982,
+        "den": 1014,
+        "pct": 96.84
+      },
+      "conflict_recall": {
+        "num": 45,
+        "den": 52,
+        "pct": 86.54
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 926.07,
+        "ms_per_msg": 0.89,
+        "peak_mem_kb": 727.9
+      },
+      "failure_counts": {
+        "link_miss_top1": 7,
+        "ev_mismatch": 27,
+        "status_fp": 5,
+        "new_task_fn": 5,
+        "conflict_miss": 7
+      },
+      "failures_sample": [
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d01",
+          "expected": "g3d01_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 维护旧版蓝牙信标固件 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 维护旧版蓝牙信标固件 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d02",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the gRPC-Web proxy requirement anymore."
+        },
+        {
+          "kind": "status_fp",
+          "pid": "g3d03",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "> 昨天原话：\"已完成 整理过渡金属配合物 DFT 基准结果\""
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d04",
+          "msg": "记得核对 字幕行宽换行规范。",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3d04_t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d04",
+          "expected": "g3d04_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 剪辑三支竖屏花絮预告 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d04",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 剪辑三支竖屏花絮预告 工作。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d05",
+          "msg": "帮我核对 VIP 客户回访日程。",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3d05_t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "status_fp",
+          "pid": "g3d05",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "> 昨天原话：\"已完成 拆解新用户首周激活漏斗\""
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d05",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "恢复推进 暂停信息流买量实验。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d06",
+          "expected": "task_started",
+          "got": [
+            "decision_made"
+          ],
+          "msg": "开始处理 敲定敦煌至张掖七天自驾路线。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d06",
+          "msg": "去程机票已出票，但是返程酒店预订失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d06",
+          "expected": "g3d06_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置可可西里延伸支线 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d06",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置可可西里延伸支线 工作。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d07",
+          "msg": "Please build flashcard deck for matrix decompositions.",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3d07_t1",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d07",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the computer graphics demo requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d08",
+          "msg": "装修硬装已验收，但是燃气开户审批失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d08",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂缓第三方外卖平台上架 工作。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d09",
+          "expected": "g3d09_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置历史纸质票据全量扫描 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d09",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置历史纸质票据全量扫描 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d10",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the XML output format requirement anymore."
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d11",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停英文周刊翻译支线 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d12",
+          "msg": "Validation accuracy looks high, but holdout benchmark failed.",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d12",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the raw waveform GAN requirement anymore."
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d13",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停每月音频书评录制 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d14",
+          "msg": "知识库已更新发布，但是工单路由接口失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d14",
+          "expected": "g3d14_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置自动语音外呼回访试点 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d14",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置自动语音外呼回访试点 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d15",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the glassmorphic blur cards requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d16",
+          "msg": "硬件电路已焊接完成，但是串口上传数据失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        }
+      ]
+    },
+    "dev_auto_organize": {
+      "split": "dev",
+      "mode": "auto_organize",
+      "projects": 26,
+      "messages": 1040,
+      "events_added": 856,
+      "new_task_high_conf": {
+        "P": {
+          "num": 151,
+          "den": 151,
+          "pct": 100.0
+        },
+        "R": {
+          "num": 151,
+          "den": 156,
+          "pct": 96.79
+        },
+        "cov": {
+          "num": 151,
+          "den": 151,
+          "pct": 100.0
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 279,
+        "den": 286,
+        "pct": 97.55
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 0,
+        "den": 286,
+        "pct": 0.0
+      },
+      "auto_link_precision_strict": {
+        "num": 279,
+        "den": 279,
+        "pct": 100.0
+      },
+      "auto_link_coverage": {
+        "num": 279,
+        "den": 286,
+        "pct": 97.55
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 151,
+        "pct": 0.0
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 104,
+        "pct": 0.0
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 78,
+        "pct": 0.0
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 104,
+        "pct": 0.0
+      },
+      "event_type_acc_top1": {
+        "num": 982,
+        "den": 1014,
+        "pct": 96.84
+      },
+      "conflict_recall": {
+        "num": 45,
+        "den": 52,
+        "pct": 86.54
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 1559.83,
+        "ms_per_msg": 1.5,
+        "peak_mem_kb": 608.2
+      },
+      "failure_counts": {
+        "link_miss_top1": 7,
+        "ev_mismatch": 27,
+        "status_fp": 5,
+        "new_task_fn": 5,
+        "conflict_miss": 7
+      },
+      "failures_sample": [
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d01",
+          "expected": "g3d01_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 维护旧版蓝牙信标固件 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d01",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 维护旧版蓝牙信标固件 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d02",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the gRPC-Web proxy requirement anymore."
+        },
+        {
+          "kind": "status_fp",
+          "pid": "g3d03",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "> 昨天原话：\"已完成 整理过渡金属配合物 DFT 基准结果\""
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d04",
+          "msg": "记得核对 字幕行宽换行规范。",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3d04_t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d04",
+          "expected": "g3d04_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 剪辑三支竖屏花絮预告 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d04",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 剪辑三支竖屏花絮预告 工作。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d05",
+          "msg": "帮我核对 VIP 客户回访日程。",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3d05_t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "status_fp",
+          "pid": "g3d05",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "> 昨天原话：\"已完成 拆解新用户首周激活漏斗\""
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d05",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "恢复推进 暂停信息流买量实验。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d06",
+          "expected": "task_started",
+          "got": [
+            "decision_made"
+          ],
+          "msg": "开始处理 敲定敦煌至张掖七天自驾路线。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d06",
+          "msg": "去程机票已出票，但是返程酒店预订失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d06",
+          "expected": "g3d06_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置可可西里延伸支线 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d06",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置可可西里延伸支线 工作。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3d07",
+          "msg": "Please build flashcard deck for matrix decompositions.",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3d07_t1",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d07",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the computer graphics demo requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d08",
+          "msg": "装修硬装已验收，但是燃气开户审批失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d08",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂缓第三方外卖平台上架 工作。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d09",
+          "expected": "g3d09_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置历史纸质票据全量扫描 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d09",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置历史纸质票据全量扫描 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d10",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the XML output format requirement anymore."
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d11",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停英文周刊翻译支线 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d12",
+          "msg": "Validation accuracy looks high, but holdout benchmark failed.",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d12",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the raw waveform GAN requirement anymore."
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d13",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停每月音频书评录制 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d14",
+          "msg": "知识库已更新发布，但是工单路由接口失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d14",
+          "expected": "g3d14_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置自动语音外呼回访试点 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d14",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置自动语音外呼回访试点 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d15",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the glassmorphic blur cards requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d16",
+          "msg": "硬件电路已焊接完成，但是串口上传数据失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        }
+      ]
+    },
+    "blind_val_manual": {
+      "split": "blind_val",
+      "mode": "manual",
+      "projects": 16,
+      "messages": 640,
+      "events_added": 0,
+      "new_task_high_conf": {
+        "P": {
+          "num": 0,
+          "den": 0,
+          "pct": null
+        },
+        "R": {
+          "num": 0,
+          "den": 96,
+          "pct": 0.0
+        },
+        "cov": {
+          "num": 0,
+          "den": 0,
+          "pct": null
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 0,
+        "den": 176,
+        "pct": 0.0
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 0,
+        "den": 176,
+        "pct": 0.0
+      },
+      "auto_link_precision_strict": {
+        "num": 0,
+        "den": 0,
+        "pct": null
+      },
+      "auto_link_coverage": {
+        "num": 0,
+        "den": 176,
+        "pct": 0.0
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "status": "N/A"
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 64,
+        "pct": 0.0
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 48,
+        "pct": 0.0
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 64,
+        "pct": 0.0
+      },
+      "event_type_acc_top1": {
+        "num": 112,
+        "den": 624,
+        "pct": 17.95
+      },
+      "conflict_recall": {
+        "num": 0,
+        "den": 32,
+        "pct": 0.0
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 0.01,
+        "ms_per_msg": 0.0,
+        "peak_mem_kb": 0.4
+      },
+      "failure_counts": {
+        "new_task_fn": 96,
+        "ev_mismatch": 512,
+        "link_miss_top1": 176,
+        "conflict_miss": 32
+      },
+      "failures_sample": [
+        {
+          "kind": "new_task_fn",
+          "pid": "g3b01",
+          "msg": "帮我制作 爽约黑名单申诉审批页",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "帮我制作 爽约黑名单申诉审批页"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b01",
+          "expected": "g3b01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "开始处理 优化热门科室放号并发防超卖。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_started",
+          "got": [],
+          "msg": "开始处理 优化热门科室放号并发防超卖。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b01",
+          "expected": "g3b01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "优化热门科室放号并发防超卖 草稿已完成，细节还没复核。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "优化热门科室放号并发防超卖 草稿已完成，细节还没复核。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_proposed",
+          "got": [],
+          "msg": "建议先尝试 排队候补自动补位。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3b01",
+          "msg": "请帮忙整理 老年人放大字号关怀模式。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "请帮忙整理 老年人放大字号关怀模式。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "requirement_added",
+          "got": [],
+          "msg": "严禁 明文日志输出患者身份证号。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "不做 轮询查询余号，改成 增量推送号源状态。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b01",
+          "expected": "g3b01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "接着完善 优化热门科室放号并发防超卖。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_started",
+          "got": [],
+          "msg": "接着完善 优化热门科室放号并发防超卖。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "verification_recorded",
+          "got": [],
+          "msg": "exit_code=1\nFAIL: check failed"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b01",
+          "msg": "测试已经全部通过，没有问题。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "测试已经全部通过，没有问题。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b01",
+          "msg": "锁号逻辑已开发完成，但是高并发压测失败。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "failure_reported",
+          "got": [],
+          "msg": "锁号逻辑已开发完成，但是高并发压测失败。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "verification_recorded",
+          "got": [],
+          "msg": "exit_code=0\n8 passed"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b01",
+          "expected": "g3b01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "已完成 优化热门科室放号并发防超卖。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "已完成 优化热门科室放号并发防超卖。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b01",
+          "expected": "g3b01_t1",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "确认没问题，优化热门科室放号并发防超卖 可以交付了。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "acceptance_confirmed",
+          "got": [],
+          "msg": "确认没问题，优化热门科室放号并发防超卖 可以交付了。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "以下是 AI 汇报：\n已全部完成并上线。\n另外请问：下一步是什么？"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_proposed",
+          "got": [],
+          "msg": "推荐使用 人脸实名认证 作为备选。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3b01",
+          "msg": "帮我编写 医保卡绑卡异常提示文案。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "帮我编写 医保卡绑卡异常提示文案。"
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b01",
+          "expected": "g3b01_t2",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "开始整理 配置诊前三十天复诊提醒模板。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_started",
+          "got": [],
+          "msg": "开始整理 配置诊前三十天复诊提醒模板。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "当前被阻塞，等待 医院信息科提供测试号源库 提供后才能继续。"
+        }
+      ]
+    },
+    "blind_val_assisted": {
+      "split": "blind_val",
+      "mode": "assisted",
+      "projects": 16,
+      "messages": 640,
+      "events_added": 525,
+      "new_task_high_conf": {
+        "P": {
+          "num": 94,
+          "den": 94,
+          "pct": 100.0
+        },
+        "R": {
+          "num": 94,
+          "den": 96,
+          "pct": 97.92
+        },
+        "cov": {
+          "num": 94,
+          "den": 94,
+          "pct": 100.0
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 171,
+        "den": 176,
+        "pct": 97.16
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 0,
+        "den": 176,
+        "pct": 0.0
+      },
+      "auto_link_precision_strict": {
+        "num": 171,
+        "den": 171,
+        "pct": 100.0
+      },
+      "auto_link_coverage": {
+        "num": 171,
+        "den": 176,
+        "pct": 97.16
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "status": "N/A"
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 64,
+        "pct": 0.0
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 48,
+        "pct": 0.0
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 64,
+        "pct": 0.0
+      },
+      "event_type_acc_top1": {
+        "num": 602,
+        "den": 624,
+        "pct": 96.47
+      },
+      "conflict_recall": {
+        "num": 26,
+        "den": 32,
+        "pct": 81.25
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 721.36,
+        "ms_per_msg": 1.127,
+        "peak_mem_kb": 364.8
+      },
+      "failure_counts": {
+        "ev_mismatch": 19,
+        "new_task_fn": 2,
+        "link_miss_top1": 5,
+        "status_fp": 3,
+        "conflict_miss": 6
+      },
+      "failures_sample": [
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "failure_reported",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "锁号逻辑已开发完成，但是高并发压测失败。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3b01",
+          "msg": "帮我安排一下 压测报告并发曲线附录。",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3b01_t1",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停体检套餐在线团购模块 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b02",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the satellite radar fusion requirement anymore."
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b03",
+          "expected": "g3b03_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置虚拟漫游三维展厅制作 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b03",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置虚拟漫游三维展厅制作 工作。"
+        },
+        {
+          "kind": "status_fp",
+          "pid": "g3b04",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "> 昨天原话：\"已完成 完成小户型收纳专访音频精剪\""
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b04",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "恢复推进 暂停城市线下听友见面圆桌。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b05",
+          "msg": "Schema published, but federation composition CI failed.",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b05",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the subscription webhooks requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b06",
+          "msg": "酒店订单已确认，但是机场接送机预订失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b06",
+          "expected": "g3b06_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置奈良一日延伸支线 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b06",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置奈良一日延伸支线 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b07",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停明信片与徽章周边打样 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b08",
+          "msg": "Lifecycle policies applied, yet billing export pipeline failed.",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b08",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the multi-cloud arbitrage requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b09",
+          "msg": "目录索引已迁移完成，但 OCR 批量识别失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b09",
+          "expected": "g3b09_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置庭审录音批量自动转写 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b09",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置庭审录音批量自动转写 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b10",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停演示实验器材慢动作录像 工作。"
+        },
+        {
+          "kind": "status_fp",
+          "pid": "g3b11",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "> 昨天原话：\"已完成 定稿浅焙手冲咖啡豆袋标签排版\""
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b11",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "恢复推进 暂停夏季商场快闪店展位筹备。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b12",
+          "msg": "Focus rings updated, but screen-reader regression checks failed.",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b12",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the custom audio chimes requirement anymore."
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3b12",
+          "msg": "Please verify reduced-motion preference tokens.",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3b12_t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b13",
+          "expected": "g3b13_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置实体摄影画册众筹计划 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b13",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置实体摄影画册众筹计划 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b14",
+          "expected": "failure_reported",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "凭证抽样已汇总完成，但金额勾稽核对失败。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b14",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停三年前旧账手工电子补录 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b15",
+          "msg": "理线槽已固定安装，但拓展坞外接双屏输出失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        }
+      ]
+    },
+    "blind_val_auto_organize": {
+      "split": "blind_val",
+      "mode": "auto_organize",
+      "projects": 16,
+      "messages": 640,
+      "events_added": 525,
+      "new_task_high_conf": {
+        "P": {
+          "num": 94,
+          "den": 94,
+          "pct": 100.0
+        },
+        "R": {
+          "num": 94,
+          "den": 96,
+          "pct": 97.92
+        },
+        "cov": {
+          "num": 94,
+          "den": 94,
+          "pct": 100.0
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 171,
+        "den": 176,
+        "pct": 97.16
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 0,
+        "den": 176,
+        "pct": 0.0
+      },
+      "auto_link_precision_strict": {
+        "num": 171,
+        "den": 171,
+        "pct": 100.0
+      },
+      "auto_link_coverage": {
+        "num": 171,
+        "den": 176,
+        "pct": 97.16
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 94,
+        "pct": 0.0
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 64,
+        "pct": 0.0
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 48,
+        "pct": 0.0
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 64,
+        "pct": 0.0
+      },
+      "event_type_acc_top1": {
+        "num": 602,
+        "den": 624,
+        "pct": 96.47
+      },
+      "conflict_recall": {
+        "num": 26,
+        "den": 32,
+        "pct": 81.25
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 1313.93,
+        "ms_per_msg": 2.053,
+        "peak_mem_kb": 380.9
+      },
+      "failure_counts": {
+        "ev_mismatch": 19,
+        "new_task_fn": 2,
+        "link_miss_top1": 5,
+        "status_fp": 3,
+        "conflict_miss": 6
+      },
+      "failures_sample": [
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "failure_reported",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "锁号逻辑已开发完成，但是高并发压测失败。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3b01",
+          "msg": "帮我安排一下 压测报告并发曲线附录。",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3b01_t1",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b01",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停体检套餐在线团购模块 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b02",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the satellite radar fusion requirement anymore."
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b03",
+          "expected": "g3b03_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置虚拟漫游三维展厅制作 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b03",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置虚拟漫游三维展厅制作 工作。"
+        },
+        {
+          "kind": "status_fp",
+          "pid": "g3b04",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "> 昨天原话：\"已完成 完成小户型收纳专访音频精剪\""
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b04",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "恢复推进 暂停城市线下听友见面圆桌。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b05",
+          "msg": "Schema published, but federation composition CI failed.",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b05",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the subscription webhooks requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b06",
+          "msg": "酒店订单已确认，但是机场接送机预订失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b06",
+          "expected": "g3b06_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置奈良一日延伸支线 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b06",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置奈良一日延伸支线 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b07",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停明信片与徽章周边打样 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b08",
+          "msg": "Lifecycle policies applied, yet billing export pipeline failed.",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b08",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the multi-cloud arbitrage requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b09",
+          "msg": "目录索引已迁移完成，但 OCR 批量识别失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b09",
+          "expected": "g3b09_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置庭审录音批量自动转写 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b09",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置庭审录音批量自动转写 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b10",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停演示实验器材慢动作录像 工作。"
+        },
+        {
+          "kind": "status_fp",
+          "pid": "g3b11",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "> 昨天原话：\"已完成 定稿浅焙手冲咖啡豆袋标签排版\""
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b11",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "恢复推进 暂停夏季商场快闪店展位筹备。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b12",
+          "msg": "Focus rings updated, but screen-reader regression checks failed.",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b12",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the custom audio chimes requirement anymore."
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "g3b12",
+          "msg": "Please verify reduced-motion preference tokens.",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "g3b12_t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3b13",
+          "expected": "g3b13_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置实体摄影画册众筹计划 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b13",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置实体摄影画册众筹计划 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b14",
+          "expected": "failure_reported",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "凭证抽样已汇总完成，但金额勾稽核对失败。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b14",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停三年前旧账手工电子补录 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b15",
+          "msg": "理线槽已固定安装，但拓展坞外接双屏输出失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -277,6 +277,90 @@ def _get_ops_mcp_policy(h, ctx: _ServerCtx, q: dict):
         _handle_err(h, exc)
 
 
+# ---------------- v0.20.0 自动工作追踪路由 ----------------
+
+def _get_autotrack_settings(h, ctx: _ServerCtx, q: dict):
+    import cv_autotrack as AT
+    try:
+        h._json(AT.get_autotrack_settings(ctx.vault))
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _get_autotrack_digest(h, ctx: _ServerCtx, q: dict):
+    import cv_autotrack as AT
+    try:
+        pid = str(q.get("project_id") or q.get("project") or "").strip() or None
+        ws = str(q.get("workstream_id") or q.get("workstream") or "").strip() or None
+        h._json(AT.get_autotrack_digest(ctx.vault, project_id=pid, workstream_id=ws))
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _get_autotrack_events(h, ctx: _ServerCtx, q: dict):
+    import cv_autotrack as AT
+    try:
+        lim = _parse_int_arg(q.get("limit", 80) or 80, "limit", lo=1, hi=500)
+        off = _parse_int_arg(q.get("offset", 0) or 0, "offset", lo=0, hi=50000)
+        h._json(AT.list_work_events(
+            ctx.vault,
+            project_id=str(q.get("project_id") or q.get("project") or "").strip() or None,
+            workstream_id=str(q.get("workstream_id") or q.get("workstream") or "").strip() or None,
+            agent=str(q.get("agent") or "").strip() or None,
+            event_type=str(q.get("event_type") or "").strip() or None,
+            review_status=str(q.get("review_status") or "").strip() or None,
+            conflict_only=_bool_q(q.get("conflict_only")),
+            since=str(q.get("since") or "").strip() or None,
+            aggregate=_bool_q(q.get("aggregate"), default=True),
+            limit=lim,
+            offset=off,
+        ))
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _get_autotrack_evidence(h, ctx: _ServerCtx, q: dict):
+    import cv_autotrack as AT
+    try:
+        eid = str(q.get("event_id") or q.get("id") or "").strip()
+        if not eid:
+            return h._json({"error": "缺少 event_id 参数"}, 400)
+        h._json(AT.get_work_event_evidence(ctx.vault, eid))
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _get_autotrack_undo_log(h, ctx: _ServerCtx, q: dict):
+    import cv_autotrack as AT
+    try:
+        lim = _parse_int_arg(q.get("limit", 30) or 30, "limit", lo=1, hi=100)
+        pid = str(q.get("project_id") or q.get("project") or "").strip() or None
+        items = AT.list_undo_log(ctx.vault, project_id=pid, limit=lim)
+        h._json({"items": items, "total": len(items)})
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _get_autotrack_corrections(h, ctx: _ServerCtx, q: dict):
+    import cv_autotrack as AT
+    try:
+        pid = str(q.get("project_id") or q.get("project") or "").strip() or None
+        items = AT.list_corrections(ctx.vault, project_id=pid)
+        h._json({"items": items, "total": len(items)})
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _get_autotrack_backfill_estimate(h, ctx: _ServerCtx, q: dict):
+    import cv_autotrack as AT
+    try:
+        scope = str(q.get("scope") or "7d").strip()
+        pid = str(q.get("project_id") or q.get("project") or "").strip() or None
+        h._json(AT.estimate_backfill(ctx.vault, scope=scope, project_ref=pid))
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
 # ---------------- POST 处理器 ----------------
 
 def _post_proj_create(h, ctx: _ServerCtx, body: dict):
@@ -703,6 +787,141 @@ def _post_ops_mcp_policy(h, ctx: _ServerCtx, body: dict):
         _handle_err(h, exc)
 
 
+def _post_autotrack_settings(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        with ctx._write_lock:
+            res = AT.update_autotrack_settings(
+                ctx.vault,
+                mode=body.get("mode") if "mode" in body else None,
+                paused=bool(body["paused"]) if "paused" in body else None,
+                enabled_projects=body.get("enabled_projects") if "enabled_projects" in body else None,
+                disabled_projects=body.get("disabled_projects") if "disabled_projects" in body else None,
+                invite_dismissed=bool(body["invite_dismissed"]) if "invite_dismissed" in body else None,
+            )
+            ctx.cache.clear()
+        h._json(res)
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _post_autotrack_pause(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        with ctx._write_lock:
+            res = AT.update_autotrack_settings(ctx.vault, paused=bool(body.get("paused", True)))
+        h._json(res)
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _post_autotrack_review(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        eid = str(body.get("event_id") or "").strip()
+        if not eid:
+            return h._json({"error": "缺少 event_id"}, 400)
+        with ctx._write_lock:
+            res = AT.review_work_event(
+                ctx.vault,
+                eid,
+                str(body.get("action") or ""),
+                target_task_id=str(body.get("target_task_id") or ""),
+                workstream_id=str(body.get("workstream_id") or ""),
+                title=str(body.get("title") or ""),
+                note=str(body.get("note") or ""),
+                expected_user_modified_at=body.get("expected_user_modified_at") if "expected_user_modified_at" in body else None,
+                expected_task_revision=body.get("expected_task_revision") if "expected_task_revision" in body else None,
+            )
+            ctx.cache.clear()
+        h._json(res)
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _post_autotrack_batch_review(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        ids = body.get("event_ids") if isinstance(body.get("event_ids"), list) else []
+        with ctx._write_lock:
+            res = AT.batch_review_events(ctx.vault, ids, str(body.get("action") or ""))
+            ctx.cache.clear()
+        h._json(res)
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _post_autotrack_undo(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        uid = _parse_int_arg(body.get("undo_id"), "undo_id", lo=1)
+        with ctx._write_lock:
+            res = AT.undo_autotrack(ctx.vault, uid)
+            ctx.cache.clear()
+        code = 409 if res.get("conflict") else (200 if res.get("ok") else 400)
+        h._json(res, code)
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _post_autotrack_clear(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        if not bool(body.get("confirm", False)):
+            return h._json({"error": "清除派生候选需要显式 confirm=true（不会影响原始快照与已确认待办）"}, 400)
+        pid = str(body.get("project_id") or "").strip() or None
+        keep_conf = bool(body.get("keep_confirmed", True))
+        inc_rej = bool(body.get("include_rejected", False))
+        with ctx._write_lock:
+            res = AT.clear_derived_data(ctx.vault, project_id=pid, keep_confirmed=keep_conf, include_rejected=inc_rej)
+            ctx.cache.clear()
+        h._json({"ok": True, **res})
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _post_autotrack_backfill(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        scope = str(body.get("scope") or "7d").strip()
+        pid = str(body.get("project_id") or body.get("project") or "").strip() or None
+        lim = _parse_int_arg(body.get("limit", 50) or 50, "limit", lo=1, hi=500)
+        with ctx._write_lock:
+            res = AT.enqueue_backfill(ctx.vault, scope=scope, project_ref=pid, limit=lim)
+            if body.get("process_now"):
+                proc = AT.process_queue_batch(ctx.vault, max_items=min(lim, 20), yield_sec=0.0)
+                res["processed"] = proc
+            ctx.cache.clear()
+        h._json(res)
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _post_autotrack_correction_delete(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        cid = str(body.get("corr_id") or "").strip()
+        if not cid:
+            return h._json({"error": "缺少 corr_id"}, 400)
+        with ctx._write_lock:
+            res = AT.delete_correction(ctx.vault, cid)
+        h._json(res)
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _post_autotrack_process_now(h, ctx: _ServerCtx, body: dict):
+    import cv_autotrack as AT
+    try:
+        lim = _parse_int_arg(body.get("max_items", 5) or 5, "max_items", lo=1, hi=25)
+        with ctx._write_lock:
+            res = AT.process_queue_batch(ctx.vault, max_items=lim, yield_sec=0.0)
+            ctx.cache.clear()
+        h._json({"ok": True, **res})
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
 GET_ROUTES = {
     "/continue/projects": _get_continue_projects,
     "/continue/resume": _get_continue_resume,
@@ -717,6 +936,13 @@ GET_ROUTES = {
     "/handoff/project": _get_handoff_project,
     "/handoff/project/options": _get_handoff_project_options,
     "/ops/mcp-policy": _get_ops_mcp_policy,
+    "/autotrack/settings": _get_autotrack_settings,
+    "/autotrack/digest": _get_autotrack_digest,
+    "/autotrack/events": _get_autotrack_events,
+    "/autotrack/event/evidence": _get_autotrack_evidence,
+    "/autotrack/undo-log": _get_autotrack_undo_log,
+    "/autotrack/corrections": _get_autotrack_corrections,
+    "/autotrack/backfill/estimate": _get_autotrack_backfill_estimate,
 }
 
 POST_ROUTES = {
@@ -743,4 +969,13 @@ POST_ROUTES = {
     "/progress/extract": _post_progress_extract,
     "/handoff/project": _post_handoff_project,
     "/ops/mcp-policy": _post_ops_mcp_policy,
+    "/autotrack/settings": _post_autotrack_settings,
+    "/autotrack/pause": _post_autotrack_pause,
+    "/autotrack/review": _post_autotrack_review,
+    "/autotrack/batch-review": _post_autotrack_batch_review,
+    "/autotrack/undo": _post_autotrack_undo,
+    "/autotrack/clear": _post_autotrack_clear,
+    "/autotrack/backfill": _post_autotrack_backfill,
+    "/autotrack/correction/delete": _post_autotrack_correction_delete,
+    "/autotrack/process-now": _post_autotrack_process_now,
 }

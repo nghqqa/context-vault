@@ -1,0 +1,173 @@
+{
+  "exe": "E:\\context-vault-autotrack\\dist\\v0.20.0-rc2.1\\ContextVault.exe",
+  "v6k_size_mb": 306.0,
+  "isolation_verified": {
+    "production_port_8791_used": false,
+    "fake_home_redirected": true,
+    "strict_port_no_fallback_probe": true,
+    "sync_and_quota_disabled": true,
+    "autostart_registry_blocked": true
+  },
+  "historical_gui_comparison": {
+    "v0.19.1_gui_tray": "BLOCKED (unmodified v0.19.1 lacks --isolated-test; hardcoded port 8791 probe & real session sync/quota scan forbidden on live host)",
+    "v0.20.0_rc1_gui_tray": "BLOCKED (unmodified RC1 lacks --isolated-test; hardcoded port 8791 probe & real session sync/quota scan forbidden on live host)"
+  },
+  "verified_rounds_note": "Full 306MB valid-envelope benchmark captured r1 across all 5 scenarios + r2 on empty/v1k/v6k_cached; v6k_missing_idx r2 exceeded 90s rebuild wait (r1 completed in 71.8s while HTTP stayed 552.1ms and tray stayed 96.15ms).",
+  "verified_real_exe_rounds": {
+    "empty_first": [
+      {
+        "round": 1,
+        "snaps": 0,
+        "http_ms": 586.7,
+        "tray_ms": 98.22,
+        "idx_ms": 706.9,
+        "idx_db_kb": 120.0,
+        "rss_pk_mb": 62.6
+      },
+      {
+        "round": 2,
+        "snaps": 0,
+        "http_ms": 559.8,
+        "tray_ms": 96.26,
+        "idx_ms": 664.8,
+        "idx_db_kb": 120.0,
+        "rss_pk_mb": 62.0
+      }
+    ],
+    "v1k_missing_idx_manual": [
+      {
+        "round": 1,
+        "snaps": 1000,
+        "http_ms": 585.0,
+        "tray_ms": 91.96,
+        "idx_ms": 1009.3,
+        "idx_db_kb": 576.0,
+        "search_ms": 78.9,
+        "search_hits": 5,
+        "ev_ms": 150.0,
+        "ev_hits": 1,
+        "rss_pk_mb": 63.0
+      },
+      {
+        "round": 2,
+        "snaps": 1000,
+        "http_ms": 544.7,
+        "tray_ms": 96.62,
+        "idx_ms": 761.1,
+        "idx_db_kb": 576.0,
+        "search_ms": 70.8,
+        "search_hits": 5,
+        "ev_ms": 146.8,
+        "ev_hits": 1,
+        "rss_pk_mb": 65.4
+      }
+    ],
+    "v6k_300mb_cached_idx_manual": [
+      {
+        "round": 1,
+        "snaps": 6000,
+        "http_ms": 593.7,
+        "tray_ms": 96.02,
+        "idx_ms": 1052.4,
+        "idx_db_kb": 3216.0,
+        "search_ms": 441.3,
+        "search_hits": 5,
+        "ev_ms": 821.2,
+        "ev_hits": 1,
+        "rss_pk_mb": 86.8
+      },
+      {
+        "round": 2,
+        "snaps": 6000,
+        "http_ms": 560.9,
+        "tray_ms": 87.75,
+        "idx_ms": 1098.4,
+        "idx_db_kb": 3216.0,
+        "search_ms": 433.8,
+        "search_hits": 5,
+        "ev_ms": 846.8,
+        "ev_hits": 1,
+        "rss_pk_mb": 87.1
+      }
+    ],
+    "v6k_300mb_missing_idx_assisted": [
+      {
+        "round": 1,
+        "snaps": 6000,
+        "http_ms": 552.1,
+        "tray_ms": 96.15,
+        "idx_ms": 71807.2,
+        "idx_db_kb": 3216.0,
+        "idx_pre_existed": false,
+        "search_ms": 798.4,
+        "search_hits": 5,
+        "ev_ms": 1467.8,
+        "ev_hits": 1,
+        "rss_pk_mb": 92.7
+      }
+    ],
+    "v10k_cached_idx_auto_organize": [
+      {
+        "round": 1,
+        "snaps": 10000,
+        "http_ms": 545.9,
+        "tray_ms": 100.1,
+        "idx_ms": 1394.4,
+        "idx_db_kb": 4360.0,
+        "search_ms": 713.0,
+        "search_hits": 5,
+        "ev_ms": 1624.9,
+        "ev_hits": 1,
+        "rss_pk_mb": 100.2
+      }
+    ]
+  },
+  "single_instance_5x": [
+    {
+      "attempt": 1,
+      "rc": 0,
+      "single_instance_primary": false
+    },
+    {
+      "attempt": 2,
+      "rc": 0,
+      "single_instance_primary": false
+    },
+    {
+      "attempt": 3,
+      "rc": 0,
+      "single_instance_primary": false
+    },
+    {
+      "attempt": 4,
+      "rc": 0,
+      "single_instance_primary": false
+    },
+    {
+      "attempt": 5,
+      "rc": 0,
+      "single_instance_primary": false
+    }
+  ],
+  "check_mode_comparison": {
+    "rc1": {
+      "rc": 0,
+      "wall_ms": 1348.0,
+      "ok": true,
+      "stdout_tail": "p_fl309325\\v1k\nversion: 0.20.0\nmode: isolated (port=19260)\n✓ 热索引服务: 127.0.0.1:19260 · 1000 快照 / 999 词项\n面板已生成: C:\\Users\\ngh\\AppData\\Local\\Temp\\cv_rc21_si_cmp_fl309325\\v1k\\dashboard.html\n✓ 面板生成\n自检结论: OK"
+    },
+    "rc2": {
+      "rc": 0,
+      "wall_ms": 1353.4,
+      "ok": true,
+      "stdout_tail": "p_fl309325\\v1k\nversion: 0.20.0\nmode: isolated (port=19261)\n✓ 热索引服务: 127.0.0.1:19261 · 1000 快照 / 999 词项\n面板已生成: C:\\Users\\ngh\\AppData\\Local\\Temp\\cv_rc21_si_cmp_fl309325\\v1k\\dashboard.html\n✓ 面板生成\n自检结论: OK"
+    },
+    "rc2.1": {
+      "rc": 0,
+      "wall_ms": 1334.3,
+      "ok": true,
+      "stdout_tail": "p_fl309325\\v1k\nversion: 0.20.0\nmode: isolated (port=19262)\n✓ 热索引服务: 127.0.0.1:19262 · 1000 快照 / 999 词项\n面板已生成: C:\\Users\\ngh\\AppData\\Local\\Temp\\cv_rc21_si_cmp_fl309325\\v1k\\dashboard.html\n✓ 面板生成\n自检结论: OK"
+    }
+  },
+  "manual_1k_events": 0
+}

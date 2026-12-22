@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Context Vault v0.20.0 — 自动工作追踪交互原型（合成数据）</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --bg-canvas:light-dark(#f4f4f2,#18191b);
+  --bg-surface:light-dark(#ffffff,#202225);
+  --bg-subtle:light-dark(#f8f8f6,#272a2e);
+  --bg-inset:light-dark(#ecece8,#2f3338);
+  --line:light-dark(#d4d4d0,#383c42);
+  --line-soft:light-dark(#e6e6e2,#2c3035);
+  --line-strong:light-dark(#111111,#d4d6d8);
+  --ink:light-dark(#0a0a0a,#ededeb);
+  --ink-2:light-dark(#333333,#b8bcc2);
+  --ink-3:light-dark(#666662,#9aa0a8);
+  --acc:#e1251b;
+  --cta:light-dark(#141414,#ededeb);
+  --cta-ink:light-dark(#ffffff,#111111);
+  --link:light-dark(#1d5bbf,#6ea8fe);
+  --link-soft:light-dark(#edf4ff,rgba(110,168,254,.14));
+  --ok:light-dark(#157a3f,#3fb950);
+  --ok-bg:light-dark(#eaf7ef,rgba(63,185,80,.13));
+  --ok-line:light-dark(#a8dec0,rgba(63,185,80,.35));
+  --warn:light-dark(#9a5200,#f5b027);
+  --warn-bg:light-dark(#fef5e7,rgba(245,176,39,.13));
+  --warn-line:light-dark(#edd09a,rgba(245,176,39,.34));
+  --err:light-dark(#990f0f,#ff7070);
+  --err-bg:light-dark(#fdf0f0,rgba(255,112,112,.13));
+  --err-line:light-dark(#eabcbc,rgba(255,112,112,.35));
+  --cv-rim:light-dark(transparent,#424852);
+  --sans:"Helvetica Neue","Inter","Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"JetBrains Mono","Cascadia Code",Consolas,"SF Mono",ui-monospace,monospace;
+  --rad:2px;
+}
+:root[data-theme="dark"]{color-scheme:dark}
+:root[data-theme="light"]{color-scheme:light}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+body{
+  background:var(--bg-canvas);color:var(--ink);
+  font:13.5px/1.58 var(--sans);font-feature-settings:"tnum";
+  display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100dvh;
+  -webkit-font-smoothing:antialiased;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+.mono{font-family:var(--mono);font-size:12px}
+.hint{color:var(--ink-3);font-size:12px}
+.sidebar{
+  background:var(--bg-surface);border-right:1px solid var(--line);
+  display:flex;flex-direction:column;position:sticky;top:0;height:100dvh;
+}
+.brand{
+  display:flex;align-items:center;gap:9px;padding:0 16px;height:52px;
+  border-bottom:1px solid var(--line-soft);font-weight:650;font-size:14.5px;white-space:nowrap;
+}
+.brand-tag{
+  margin-left:auto;font:600 10.5px/1 var(--mono);color:var(--ink-3);
+  border:1px solid var(--line);background:var(--bg-subtle);padding:3px 5px;border-radius:var(--rad);
+}
+.cv-mark .cv-rim{stroke:var(--cv-rim)}
+.nav{padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.nav button{
+  display:flex;align-items:center;justify-content:space-between;width:100%;
+  background:none;border:none;color:var(--ink-2);padding:8px 11px;border-radius:var(--rad);
+  cursor:pointer;text-align:left;font-size:13.5px;
+}
+.nav button:hover{background:var(--bg-subtle);color:var(--ink)}
+.nav button.on{background:var(--bg-inset);color:var(--ink);font-weight:650;box-shadow:inset 0 0 0 1px var(--line)}
+.nav .badge{
+  font:600 11px/1.2 var(--mono);padding:1px 6px;border-radius:999px;
+  border:1px solid var(--line);background:var(--bg-surface);color:var(--ink-2);
+}
+.nav .badge.warn{color:var(--warn);border-color:var(--warn-line);background:var(--warn-bg)}
+.side-foot{
+  margin-top:auto;padding:12px 14px;border-top:1px solid var(--line-soft);
+  display:flex;flex-direction:column;gap:10px;font-size:12px;color:var(--ink-3);
+}
+.theme-sw{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:2px;
+  background:var(--bg-subtle);border:1px solid var(--line);border-radius:var(--rad);padding:2px;
+}
+.theme-sw button{background:none;border:none;font-size:11.5px;padding:3px 0;cursor:pointer;color:var(--ink-3);border-radius:var(--rad)}
+.theme-sw button[aria-pressed="true"]{background:var(--bg-surface);color:var(--ink);font-weight:600}
+
+.workspace{display:flex;flex-direction:column;min-width:0}
+.topbar{
+  height:52px;background:var(--bg-surface);border-bottom:1px solid var(--line);
+  padding:0 24px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:10;
+}
+.topbar h1{font-size:15px;font-weight:650;white-space:nowrap}
+.proto-pill{
+  font:500 11px/1.2 var(--mono);color:var(--ink-2);background:var(--bg-subtle);
+  border:1px solid var(--line);padding:4px 8px;border-radius:var(--rad);white-space:nowrap;
+}
+.top-acts{margin-left:auto;display:flex;align-items:center;gap:8px}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:32px;padding:0 12px;border:1px solid var(--line);border-radius:var(--rad);
+  background:var(--bg-surface);color:var(--ink);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;
+}
+.btn:hover{border-color:var(--line-strong);background:var(--bg-subtle)}
+.btn.primary{background:var(--cta);color:var(--cta-ink);border-color:var(--cta)}
+.btn.primary:hover{opacity:.9}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.btn.xs{height:24px;padding:0 8px;font-size:11.5px}
+.btn.ghost{background:none;border-color:transparent;color:var(--link);padding:0 4px}
+.btn.ghost:hover{background:var(--link-soft);border-color:transparent}
+
+.main{padding:22px 24px 64px;max-width:1160px;width:100%}
+.banner{
+  border:1px solid var(--line);background:var(--bg-subtle);padding:9px 14px;
+  margin-bottom:18px;font-size:12px;color:var(--ink-2);display:flex;flex-wrap:wrap;
+  align-items:center;justify-content:space-between;gap:8px;border-radius:var(--rad);
+}
+.banner b{color:var(--ink)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:6px;vertical-align:middle}
+.dot.paused{background:var(--warn)}
+
+.hero{
+  border:1px solid var(--line);background:var(--bg-surface);padding:22px 24px;
+  margin-bottom:16px;border-radius:var(--rad);
+}
+.hero-kicker{font:500 12px/1.3 var(--sans);color:var(--ink-3);margin-bottom:6px}
+.hero-title{font-size:21px;font-weight:700;letter-spacing:-.01em;margin-bottom:6px}
+.hero-sub{color:var(--ink-2);max-width:72ch;margin-bottom:16px}
+.hero-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+
+.grid-2{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px;align-items:start}
+.panel{border:1px solid var(--line);background:var(--bg-surface);border-radius:var(--rad);margin-bottom:16px}
+.panel-h{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:11px 16px;border-bottom:1px solid var(--line-soft);min-height:42px;
+}
+.panel-h h2{font-size:13px;font-weight:650;letter-spacing:.02em;color:var(--ink-2)}
+.panel-b{padding:12px 16px}
+
+.digest-strip{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;
+  background:var(--line-soft);border:1px solid var(--line);margin-bottom:16px;border-radius:var(--rad);overflow:hidden;
+}
+.digest-cell{background:var(--bg-surface);padding:12px 16px;display:flex;flex-direction:column;gap:2px}
+.digest-cell .num{font:650 22px/1.2 var(--mono)}
+.digest-cell .lbl{font-size:12px;color:var(--ink-2)}
+
+.row{padding:11px 0;border-bottom:1px solid var(--line-soft);display:flex;gap:12px;justify-content:space-between;align-items:flex-start}
+.row:last-child{border-bottom:none;padding-bottom:2px}
+.row:first-child{padding-top:2px}
+.row-main{min-width:0;flex:1}
+.row-title{font-weight:550;color:var(--ink);margin-bottom:3px;word-break:break-word}
+.row-meta{font-size:12px;color:var(--ink-3);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.row-acts{display:flex;flex-wrap:wrap;gap:6px;flex:none}
+
+.chip{
+  display:inline-flex;align-items:center;gap:4px;font:500 11px/1.3 var(--mono);
+  padding:2px 6px;border-radius:var(--rad);border:1px solid var(--line);
+  background:var(--bg-subtle);color:var(--ink-2);white-space:nowrap;
+}
+.chip.ok{color:var(--ok);border-color:var(--ok-line);background:var(--ok-bg)}
+.chip.warn{color:var(--warn);border-color:var(--warn-line);background:var(--warn-bg)}
+.chip.err{color:var(--err);border-color:var(--err-line);background:var(--err-bg)}
+.chip.plain{border-color:var(--line-soft);background:transparent}
+
+.ws-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ws-card{border:1px solid var(--line-soft);background:var(--bg-subtle);padding:12px;border-radius:var(--rad)}
+.ws-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.ws-name{font-weight:650;font-size:13.5px}
+
+.tl-item{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;padding:10px 0;border-bottom:1px solid var(--line-soft)}
+.tl-item:last-child{border-bottom:none}
+.tl-time{font:500 12px/1.5 var(--mono);color:var(--ink-3)}
+.tl-body{min-width:0}
+
+.mode-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.mode-card{
+  border:1px solid var(--line);background:var(--bg-surface);padding:12px;border-radius:var(--rad);
+  cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:4px;
+}
+.mode-card.on{border-color:var(--line-strong);background:var(--bg-inset);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.mode-card b{font-size:13px}
+.mode-card p{font-size:12px;color:var(--ink-2)}
+
+.setting-row{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:10px 0;border-bottom:1px solid var(--line-soft);
+}
+.setting-row:last-child{border-bottom:none}
+.setting-row label{font-weight:550;cursor:pointer}
+.setting-row input[type=checkbox]{width:16px;height:16px;accent-color:var(--cta);cursor:pointer}
+
+.sync-card{
+  border:1px solid var(--line);background:var(--bg-subtle);padding:12px;border-radius:var(--rad);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;
+}
+.sync-input{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.sync-input input,.sync-input select,select.inline-sel{
+  height:32px;border:1px solid var(--line);background:var(--bg-surface);padding:0 9px;border-radius:var(--rad);font-size:12.5px;
+}
+.sync-input input{flex:1;min-width:220px}
+
+.empty{color:var(--ink-3);font-size:12.5px;padding:14px 0}
+.toast{
+  position:fixed;right:20px;bottom:20px;z-index:80;
+  background:var(--cta);color:var(--cta-ink);padding:9px 14px;border-radius:var(--rad);
+  font-size:12.5px;max-width:360px;box-shadow:0 10px 28px rgba(0,0,0,.22);
+}
+
+dialog{
+  margin:auto;border:1px solid var(--line-strong);border-radius:var(--rad);
+  background:var(--bg-surface);color:var(--ink);width:min(560px,calc(100vw - 24px));
+  padding:0;box-shadow:0 18px 48px rgba(0,0,0,.3);
+}
+dialog::backdrop{background:rgba(10,12,15,.44)}
+.dlg-h{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line-soft)}
+.dlg-h h3{font-size:14.5px;font-weight:650}
+.dlg-b{padding:16px;max-height:70vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.kv{display:grid;grid-template-columns:108px minmax(0,1fr);gap:8px;font-size:12.5px}
+.kv dt{color:var(--ink-3)}
+.excerpt-box{border:1px solid var(--line-soft);background:var(--bg-subtle);padding:10px 12px;font-size:12.5px;white-space:pre-wrap;word-break:break-word;border-radius:var(--rad)}
+pre.proto-code{
+  background:var(--bg-subtle);border:1px solid var(--line-soft);padding:10px 12px;
+  font:11.5px/1.5 var(--mono);overflow-x:auto;border-radius:var(--rad);
+}
+details summary{cursor:pointer;font-weight:600;font-size:13px;padding:6px 0;color:var(--ink-2)}
+
+@media(max-width:920px){
+  html,body{max-width:100%;overflow-x:hidden}
+  body{grid-template-columns:minmax(0,1fr);min-height:100dvh}
+  .sidebar{position:static;height:auto;border-right:none;border-bottom:1px solid var(--line);min-width:0;max-width:100%}
+  .brand{padding:0 12px;height:46px}
+  .nav{flex-direction:row;overflow-x:auto;padding:6px 10px;gap:4px;max-width:100%;min-width:0;-webkit-overflow-scrolling:touch}
+  .nav button{width:auto;flex:none;white-space:nowrap;padding:6px 10px;gap:6px}
+  .side-foot{display:none}
+  .workspace{min-width:0;max-width:100%}
+  .topbar{padding:8px 12px;flex-wrap:wrap;height:auto;min-height:48px;gap:8px;max-width:100%}
+  .top-acts{margin-left:0;flex-wrap:wrap;width:100%}
+  .proto-pill{display:none}
+  .main{padding:12px 12px 64px;max-width:100%;min-width:0;overflow-x:hidden}
+  .banner,.hero,.panel,.panel-h,.panel-b,.digest-strip,.ws-card{max-width:100%;min-width:0}
+  .panel-h{flex-wrap:wrap;gap:6px;padding:10px 12px}
+  .panel-b{padding:10px 12px}
+  .hero{padding:14px 14px}
+  .hero-title{font-size:18px;word-break:break-word}
+  .hero-sub,.banner span,.row-title,.row-meta{overflow-wrap:anywhere;word-break:break-word}
+  .grid-2,.ws-grid,.mode-grid,.digest-strip{grid-template-columns:minmax(0,1fr)}
+  .row{flex-direction:column;gap:8px}
+  .row-acts{width:100%}
+  .tl-item{grid-template-columns:46px minmax(0,1fr);gap:8px}
+  .chip{white-space:normal;max-width:100%}
+}
+</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">
+    <svg class="cv-mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <rect class="cv-rim" x="1.5" y="1.5" width="21" height="21" rx="3" fill="#16181c" stroke-width="0.8"/>
+      <path d="M5 4.8H19V7.9H8.5V16.1H19V19.2H5Z" fill="#fff"/>
+      <rect x="10.8" y="10.2" width="8.2" height="3.6" rx="0.7" fill="#e1251b"/>
+    </svg>
+    <span>Context Vault</span>
+    <span class="brand-tag">v0.20 PoC</span>
+  </div>
+  <nav class="nav" aria-label="自动工作追踪原型导航">
+    <button type="button" id="nav-home" class="on" onclick="go('home')"><span>继续工作</span><span class="badge warn" id="bdg-pend">0</span></button>
+    <button type="button" id="nav-tasks" onclick="go('tasks')"><span>待办与工作线</span><span class="badge" id="bdg-tasks">0</span></button>
+    <button type="button" id="nav-timeline" onclick="go('timeline')"><span>自动时间线</span><span class="badge" id="bdg-ev">0</span></button>
+    <button type="button" id="nav-changes" onclick="go('changes')"><span>需求变更</span><span class="badge" id="bdg-chg">0</span></button>
+    <button type="button" id="nav-settings" onclick="go('settings')"><span>追踪设置</span></button>
+  </nav>
+  <div class="side-foot">
+    <div><span class="dot" id="foot-dot"></span><span id="foot-mode">智能辅助 · 本机规则</span></div>
+    <div>100% 合成数据，不读写你的真实 Vault。</div>
+    <div class="theme-sw" role="group" aria-label="主题切换">
+      <button type="button" data-th="light" onclick="setTheme('light')">浅色</button>
+      <button type="button" data-th="dark" onclick="setTheme('dark')">深色</button>
+      <button type="button" data-th="auto" onclick="setTheme('auto')">系统</button>
+    </div>
+  </div>
+</aside>
+
+<div class="workspace">
+  <header class="topbar">
+    <h1 id="page-title">继续工作</h1>
+    <span class="proto-pill">隔离原型 · 接入真实 Layer 1 规则 PoC</span>
+    <div class="top-acts">
+      <button type="button" class="btn sm" onclick="openSyncDlg()">同步示例对话</button>
+      <button type="button" class="btn sm" onclick="resetDemo()">重置演示</button>
+    </div>
+  </header>
+
+  <main class="main" id="main-content">
+    <div class="banner">
+      <span><b>Phase 1 验证原型：</b>你只管和 AI 工作，Context Vault 帮你记住进度。当前所有事件均由本机标准库规则引擎实时计算，<b>未连接真实生产库</b>。</span>
+      <button type="button" class="btn xs" onclick="toggleThemeQuick()">切换浅/深色</button>
+    </div>
+
+    <section id="view-home"></section>
+    <section id="view-tasks" hidden></section>
+    <section id="view-timeline" hidden></section>
+    <section id="view-changes" hidden></section>
+    <section id="view-settings" hidden></section>
+  </main>
+</div>
+
+<dialog id="sync-dlg" aria-labelledby="sync-dlg-title">
+  <div class="dlg-h">
+    <h3 id="sync-dlg-title">同步一段示例对话（实时调用 PoC 规则引擎）</h3>
+    <button type="button" class="btn xs" onclick="document.getElementById('sync-dlg').close()">关闭</button>
+  </div>
+  <div class="dlg-b">
+    <p class="hint">可重复点击同一批次验证幂等去重（重复同步新增记录应为 0）。</p>
+    <div id="sync-batch-list"></div>
+    <hr style="border:none;border-top:1px solid var(--line-soft)">
+    <div>
+      <b style="font-size:12.5px">自定义一句对话即时测试（中英文均可）</b>
+      <div class="sync-input">
+        <select id="custom-role" aria-label="发言角色">
+          <option value="user">用户</option>
+          <option value="assistant">AI 助手</option>
+        </select>
+        <select id="custom-agent" aria-label="来源客户端">
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex</option>
+          <option value="gemini">Gemini</option>
+        </select>
+        <input type="text" id="custom-txt" placeholder="例如：不需要注册功能，改为手机号直接登录">
+        <button type="button" class="btn primary sm" onclick="syncCustom()">分析并同步</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="why-dlg" aria-labelledby="why-dlg-title">
+  <div class="dlg-h">
+    <h3 id="why-dlg-title">证据来源与识别依据</h3>
+    <button type="button" class="btn xs" onclick="document.getElementById('why-dlg').close()">关闭</button>
+  </div>
+  <div class="dlg-b" id="why-dlg-body"></div>
+</dialog>
+
+<div class="toast" id="toast" hidden role="status"></div>
+
+<script>
+let STATE = null, VIEW = "home";
+const ORIGIN_LBL = {
+  user_direct:"用户直接", agent_proposal:"AI 建议", agent_report:"AI 汇报",
+  tool_structured:"工具结果", user_pasted:"引用/粘贴", rule_inferred:"规则推断"
+};
+const STATUS_LBL = {
+  todo:"待处理", in_progress:"进行中", blocked:"阻塞", paused:"已暂停", done:"已完成", cancelled:"已取消"
+};
+const VER_LBL = {unverified:"未验证", evidence_recorded:"有记录", passed:"验证通过", failed:"验证失败"};
+const MODE_LBL = {manual:"手动管理", assisted:"智能辅助", auto_organize:"自动整理"};
+
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function toast(msg){
+  const el=document.getElementById("toast");
+  el.textContent=msg;el.hidden=false;
+  clearTimeout(toast._t);toast._t=setTimeout(()=>el.hidden=true,3200);
+}
+function fmtTime(ts){
+  const s=String(ts||"");
+  const m=s.match(/T(\d{2}:\d{2})/);
+  return m?m[1]:s.slice(0,10)||"--:--";
+}
+function setTheme(t){
+  const root=document.documentElement;
+  if(t==="auto"){root.removeAttribute("data-theme");}else{root.setAttribute("data-theme",t);}
+  localStorage.setItem("cv-proto-theme",t);
+  document.querySelectorAll(".theme-sw button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.th===t)));
+}
+function toggleThemeQuick(){
+  const cur=document.documentElement.getAttribute("data-theme");
+  setTheme(cur==="dark"?"light":"dark");
+}
+async function apiGet(u){const r=await fetch(u);if(!r.ok)throw new Error(await r.text());return r.json()}
+async function apiPost(u,b){
+  const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
+  return d;
+}
+function go(v){
+  VIEW=v;
+  ["home","tasks","timeline","changes","settings"].forEach(k=>{
+    document.getElementById("view-"+k).hidden=(k!==v);
+    document.getElementById("nav-"+k).classList.toggle("on",k===v);
+  });
+  const titles={home:"继续工作",tasks:"待办与工作线",timeline:"自动时间线",changes:"需求变更",settings:"追踪设置"};
+  document.getElementById("page-title").textContent=titles[v]||v;
+  render();
+}
+function taskTitle(tid){
+  const t=(STATE.tasks||[]).find(x=>x.task_id===tid);
+  return t?t.title:tid;
+}
+function wsName(wid){
+  const w=(STATE.workstreams||[]).find(x=>x.workstream_id===wid);
+  return w?w.name:"未分线（项目级）";
+}
+function openSyncDlg(){
+  const box=document.getElementById("sync-batch-list");
+  box.innerHTML=(STATE.sample_batches||[]).map(b=>{
+    const done=STATE.applied_batches.includes(b.id);
+    return `<div class="sync-card"><div><b>${esc(b.title)}</b>${done?' <span class="chip ok">已同步过（可再点测去重）</span>':""}<div class="hint">${esc(b.desc)}（${b.message_count} 条）</div></div>`+
+      `<button type="button" class="btn sm primary" onclick="syncBatch('${esc(b.id)}')">同步</button></div>`;
+  }).join("");
+  document.getElementById("sync-dlg").showModal();
+}
+async function syncBatch(bid){
+  try{
+    const r=await apiPost("/api/sync-batch",{batch_id:bid});
+    STATE=r.state;render();
+    document.getElementById("sync-dlg").close();
+    toast(`同步完成：新增 ${r.added} 条事件，游标去重跳过 ${r.skipped_cursor} 条，冲突 ${r.conflicts} 处（${r.elapsed_ms}ms）`);
+  }catch(e){toast(e.message)}
+}
+async function syncCustom(){
+  const txt=document.getElementById("custom-txt").value.trim();
+  if(!txt){toast("请输入一句测试对话");return}
+  try{
+    const r=await apiPost("/api/sync-batch",{
+      role:document.getElementById("custom-role").value,
+      agent:document.getElementById("custom-agent").value,
+      custom_text:txt
+    });
+    STATE=r.state;document.getElementById("custom-txt").value="";render();
+    document.getElementById("sync-dlg").close();
+    toast(`已分析：新增 ${r.added} 条事件（${r.elapsed_ms}ms）`);
+  }catch(e){toast(e.message)}
+}
+async function reviewEv(eid,action,extra){
+  try{
+    const r=await apiPost("/api/review",{event_id:eid,action:action,...(extra||{})});
+    STATE=r.state;render();
+    toast(action==="confirm"?"已确认（已写入撤销栈）":action==="reject"?"已驳回/忽略":action==="link_task"?"已关联到已有任务":"已纠正工作线并记住偏好");
+  }catch(e){toast(e.message)}
+}
+async function undoOp(uid){
+  try{
+    const r=await apiPost("/api/undo",{undo_id:uid});
+    STATE=r.state;render();
+    toast(r.ok?"已撤销该次变更":"无法撤销");
+  }catch(e){toast(e.message)}
+}
+async function saveSetting(patch,msg){
+  try{
+    const r=await apiPost("/api/settings",patch);
+    STATE=r.state;render();
+    if(msg)toast(msg);
+  }catch(e){toast(e.message)}
+}
+async function resetDemo(){
+  const r=await apiPost("/api/reset",{});
+  STATE=r.state;render();
+  toast("已重置为初始合成演示状态");
+}
+function openWhy(eid){
+  const ev=(STATE.events||[]).find(x=>x.event_id===eid);
+  if(!ev)return;
+  const wsOpts=(STATE.workstreams||[]).map(w=>`<option value="${esc(w.workstream_id)}"${w.workstream_id===ev.workstream_id?" selected":""}>${esc(w.name)}${w.status==="paused"?"（已暂停）":""}</option>`).join("");
+  const taskOpts=(STATE.tasks||[]).map(t=>`<option value="${esc(t.task_id)}"${t.task_id===ev.matched_task_id?" selected":""}>${esc(t.title)}</option>`).join("");
+  document.getElementById("why-dlg-body").innerHTML=`
+    <dl class="kv">
+      <dt>事件类型</dt><dd><span class="chip">${esc(ev.event_label)}</span> <span class="chip plain">${esc(ORIGIN_LBL[ev.origin]||ev.origin)}</span></dd>
+      <dt>来源快照</dt><dd class="mono">${esc(ev.snapshot_id)} #${ev.block_idx} · ${esc(ev.agent)} · ${esc(fmtTime(ev.ts))} <span class="hint">（模拟只读预览）</span></dd>
+      <dt>置信度</dt><dd class="mono">${(ev.confidence*100).toFixed(0)}% (${esc(ev.confidence_band)})</dd>
+      <dt>当前工作线</dt><dd>${esc(ev.workstream_name)} <span class="hint">· ${esc(ev.workstream_basis)}</span></dd>
+      <dt>验证 / 验收</dt><dd>${esc(VER_LBL[ev.verification_status]||ev.verification_status)} / ${ev.acceptance_status==="accepted"?"已验收":"待验收"}</dd>
+      <dt>关联任务</dt><dd>${ev.matched_task_id?esc(taskTitle(ev.matched_task_id)):"未关联"} ${ev.match_score?`<span class="hint mono">(匹配分 ${ev.match_score})</span>`:""}</dd>
+    </dl>
+    <div><b style="font-size:12px">原始摘录（已脱敏）：</b><div class="excerpt-box" style="margin-top:4px">${esc(ev.excerpt)}</div></div>
+    <div><b style="font-size:12px">为什么识别成这项工作：</b>
+      <ul style="padding-left:18px;font-size:12.5px;color:var(--ink-2);margin-top:4px">
+        ${(ev.reasons||[]).map(x=>`<li>${esc(x)}</li>`).join("")}
+        ${(ev.match_reasons||[]).map(x=>`<li>匹配依据：${esc(x)}</li>`).join("")}
+      </ul>
+    </div>
+    ${ev.conflict_flags&&ev.conflict_flags.length?`<div class="chip err" style="align-self:flex-start">检测到冲突/保护：${esc(ev.conflict_flags.join(", "))}</div>`:""}
+    <hr style="border:none;border-top:1px solid var(--line-soft)">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="hint" style="min-width:72px">纠正工作线</span>
+        <select class="inline-sel" id="dlg-ws-sel">${wsOpts}</select>
+        <button type="button" class="btn xs" onclick="reviewEv('${esc(ev.event_id)}','set_workstream',{workstream_id:document.getElementById('dlg-ws-sel').value});document.getElementById('why-dlg').close()">保存并记住</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="hint" style="min-width:72px">关联已有任务</span>
+        <select class="inline-sel" id="dlg-t-sel" style="max-width:280px">${taskOpts}</select>
+        <button type="button" class="btn xs" onclick="reviewEv('${esc(ev.event_id)}','link_task',{target_task_id:document.getElementById('dlg-t-sel').value});document.getElementById('why-dlg').close()">确认关联</button>
+      </div>
+    </div>`;
+  document.getElementById("why-dlg").showModal();
+}
+
+function renderHome(){
+  const s=STATE.recent_summary||{};
+  const pend=STATE.pending_confirmations||[];
+  const lastUndo=(STATE.undo_log||[]).find(u=>!u.undone);
+  const wsHtml=(STATE.workstreams||[]).map(w=>{
+    const stCls=w.status==="paused"?"warn":(w.status==="completed"?"ok":"");
+    const stTxt=w.status==="paused"?"已暂停":(w.status==="completed"?"已完成":"进行中");
+    const ts=(STATE.tasks||[]).filter(t=>t.workstream_id===w.workstream_id);
+    return `<div class="ws-card"><div class="ws-card-top"><span class="ws-name">${esc(w.name)}</span><span class="chip ${stCls}">${stTxt}</span></div>`+
+      `<div class="hint">${ts.length?esc(ts.map(t=>t.title).slice(0,2).join("；")):"暂无任务"}</div></div>`;
+  }).join("");
+
+  const pendHtml=pend.length?pend.slice(0,6).map(ev=>{
+    const isConf=ev.conflict_flags&&ev.conflict_flags.length;
+    const isAcc=ev.event_type==="completion_reported"||ev.event_type==="acceptance_confirmed";
+    return `<div class="row"><div class="row-main">
+      <div class="row-title">${esc(ev.summary)}</div>
+      <div class="row-meta">
+        <span class="chip ${isConf?"err":"warn"}">${esc(isConf?"冲突/保护":ev.event_label)}</span>
+        <span class="chip plain">${esc(ORIGIN_LBL[ev.origin]||ev.origin)}</span>
+        <span>${esc(ev.workstream_name)}</span>
+        <span>· ${esc(fmtTime(ev.ts))}</span>
+        ${ev.matched_task_id?`<span>· 关联「${esc(taskTitle(ev.matched_task_id))}」</span>`:""}
+      </div>
+    </div><div class="row-acts">
+      <button type="button" class="btn xs primary" onclick="reviewEv('${esc(ev.event_id)}','confirm')">${isAcc?"确认完成":"确认"}</button>
+      <button type="button" class="btn xs" onclick="reviewEv('${esc(ev.event_id)}','reject')">${isAcc?"仍在处理":"忽略"}</button>
+      <button type="button" class="btn xs ghost" onclick="openWhy('${esc(ev.event_id)}')">查看依据</button>
+    </div></div>`;
+  }).join(""):`<div class="empty">目前没有需要你确认的事项。</div>`;
+
+  const recentChanges=(STATE.events||[]).slice(0,4).map(ev=>`
+    <div class="row"><div class="row-main">
+      <div class="row-title">${esc(ev.summary)}</div>
+      <div class="row-meta"><span class="chip">${esc(ev.event_label)}</span><span>${esc(ev.agent)}</span><span>· ${esc(ORIGIN_LBL[ev.origin]||ev.origin)}</span></div>
+    </div><button type="button" class="btn xs ghost" onclick="openWhy('${esc(ev.event_id)}')">来源</button></div>`).join("");
+
+  document.getElementById("view-home").innerHTML=`
+    <div class="hero">
+      <div class="hero-kicker">欢迎回来，你上次做到这里。</div>
+      <div class="hero-title">${esc(STATE.project.display_name)}</div>
+      <p class="hero-sub">正在进行 v0.20.0 自动工作追踪设计；官网 2.0 有部署与构建记录（待最终验收），品牌影片已交付，AML 研究已封存暂停（不会自动建议重启）。</p>
+      <div class="hero-acts">
+        <button type="button" class="btn primary" onclick="openSyncDlg()">同步示例对话试试</button>
+        <button type="button" class="btn" onclick="go('timeline')">查看自动变化</button>
+        ${lastUndo?`<button type="button" class="btn ghost" onclick="undoOp(${lastUndo.undo_id})">撤销上次整理：${esc(lastUndo.label.slice(0,18))}…</button>`:""}
+      </div>
+    </div>
+
+    <div class="digest-strip">
+      <div class="digest-cell"><span class="num">${s.new_task_candidates||0}</span><span class="lbl">发现新的工作要求</span></div>
+      <div class="digest-cell"><span class="num">${s.linked_progress||0}</span><span class="lbl">自动关联已有任务</span></div>
+      <div class="digest-cell"><span class="num">${s.possible_done||0}</span><span class="lbl">可能完成（待验收）</span></div>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <div class="panel">
+          <div class="panel-h"><h2>需要你确认（${pend.length}）</h2><span class="hint">低打扰聚合 · 不会弹窗打断工作</span></div>
+          <div class="panel-b">${pendHtml}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-h"><h2>多工作线状态</h2><button type="button" class="btn xs ghost" onclick="go('tasks')">管理待办 →</button></div>
+          <div class="panel-b"><div class="ws-grid">${wsHtml}</div></div>
+        </div>
+      </div>
+      <div>
+        <div class="panel">
+          <div class="panel-h"><h2>最近自动整理</h2><button type="button" class="btn xs ghost" onclick="go('timeline')">完整时间线 →</button></div>
+          <div class="panel-b">${recentChanges||'<div class="empty">暂无记录</div>'}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-h"><h2>边界与诚实说明</h2></div>
+          <div class="panel-b hint" style="display:flex;flex-direction:column;gap:6px">
+            <div>• AI 在普通文本中说“测试通过”仅标记为<b>未验证汇报</b>，不会视为独立验证证据。</div>
+            <div>• 用户粘贴的历史汇报已自动隔离，不会变成新指令或验收记录。</div>
+            <div>• 当前模式：<b>${esc(MODE_LBL[STATE.mode]||STATE.mode)}</b>${STATE.paused_global?"（已暂停追踪）":""}。</div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderTasks(){
+  const newCands=(STATE.events||[]).filter(e=>e.event_type==="task_requested"&&e.match_action==="new_task_candidate"&&e.review_status==="pending");
+  const rows=(STATE.tasks||[]).map(t=>{
+    const stCls=t.status==="blocked"?"err":(t.status==="paused"?"warn":(t.status==="done"?"ok":""));
+    const reports=(t.agent_reports||[]);
+    return `<div class="row"><div class="row-main">
+      <div class="row-title"><span class="chip ${stCls}">${esc(STATUS_LBL[t.status]||t.status)}</span> ${esc(t.title)} <span class="chip plain">${esc(t.workstream_name||"未分线")}</span></div>
+      <div class="row-meta">
+        <span>验证：${esc(VER_LBL[t.verification_status]||t.verification_status)}</span>
+        <span>· 验收：${t.acceptance_status==="accepted"?"已验收":"待验收"}</span>
+        ${t.user_confirmed?'<span class="chip ok">用户已确认（受保护）</span>':'<span class="chip">自动候选</span>'}
+        ${reports.length?`<span>· 已关联 ${reports.length} 条跨 AI 汇报（${[...new Set(reports.map(r=>r.agent))].join(", ")}）</span>`:""}
+      </div>
+      ${reports.length?`<div style="margin-top:6px;display:flex;flex-direction:column;gap:3px">${reports.slice(-3).map(r=>`<div class="hint">· [${esc(r.agent)} / ${esc(ORIGIN_LBL[r.origin]||r.origin)}] ${esc(r.summary)}${r.conflict_flags&&r.conflict_flags.length?' <span class="chip err">冲突</span>':""}</div>`).join("")}</div>`:""}
+    </div></div>`;
+  }).join("");
+
+  const candHtml=newCands.length?newCands.map(ev=>`
+    <div class="row"><div class="row-main">
+      <div class="row-title">${esc(ev.summary)}</div>
+      <div class="row-meta"><span class="chip warn">待确认新任务</span><span>${esc(ev.workstream_name)}</span><span>· ${esc(ev.agent)}</span></div>
+    </div><div class="row-acts">
+      <button type="button" class="btn xs primary" onclick="reviewEv('${esc(ev.event_id)}','confirm')">加入待办</button>
+      <button type="button" class="btn xs" onclick="openWhy('${esc(ev.event_id)}')">关联已有/改线</button>
+      <button type="button" class="btn xs" onclick="reviewEv('${esc(ev.event_id)}','reject')">忽略</button>
+    </div></div>`).join(""):`<div class="empty">暂无待确认的新任务候选。点击右上角「同步示例对话」试试！</div>`;
+
+  document.getElementById("view-tasks").innerHTML=`
+    <div class="panel"><div class="panel-h"><h2>自动发现的新任务候选（${newCands.length}）</h2><span class="hint">不确定是否重复时保留候选，不自动合并</span></div><div class="panel-b">${candHtml}</div></div>
+    <div class="panel"><div class="panel-h"><h2>已有任务与多 AI 关联记录（${(STATE.tasks||[]).length}）</h2><span class="hint">已暂停工作线不会自动恢复</span></div><div class="panel-b">${rows}</div></div>`;
+}
+
+function renderTimeline(){
+  const evs=STATE.events||[];
+  const html=evs.length?evs.map(ev=>{
+    const cCls=ev.conflict_flags&&ev.conflict_flags.length?"err":(ev.is_quoted_or_pasted?"warn":(ev.origin==="tool_structured"&&ev.verification_status==="passed"?"ok":""));
+    return `<div class="tl-item"><div class="tl-time">${esc(fmtTime(ev.ts))}</div><div class="tl-body">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:3px">
+        <span class="chip ${cCls}">${esc(ev.event_label)}</span>
+        <span class="chip plain">${esc(ORIGIN_LBL[ev.origin]||ev.origin)}</span>
+        <span class="hint">${esc(ev.agent)} · ${esc(ev.workstream_name)}</span>
+        ${ev.review_status!=="pending"?`<span class="chip ok">${esc(ev.review_status==="confirmed"?"已确认":(ev.review_status==="rejected"?"已忽略":"已替代"))}</span>`:""}
+      </div>
+      <div class="row-title" style="font-weight:500">${esc(ev.summary)}</div>
+      <div class="row-meta">
+        ${ev.matched_task_id?`<span>关联任务：${esc(taskTitle(ev.matched_task_id))}</span>`:""}
+        <button type="button" class="btn xs ghost" onclick="openWhy('${esc(ev.event_id)}')">查看依据 / 纠正归属</button>
+      </div>
+    </div></div>`;
+  }).join(""):`<div class="empty">暂无时间线事件</div>`;
+  document.getElementById("view-timeline").innerHTML=`<div class="panel"><div class="panel-h"><h2>自动追踪时间线（共 ${evs.length} 条事件）</h2><span class="hint">点击任意条目的「查看依据」可跳看来源并纠正工作线</span></div><div class="panel-b">${html}</div></div>`;
+}
+
+function renderChanges(){
+  const chgs=STATE.requirement_changes||[];
+  const html=chgs.length?chgs.map(ev=>`
+    <div class="row"><div class="row-main">
+      <div class="row-title">${esc(ev.summary)}</div>
+      <div class="row-meta">
+        <span class="chip ${ev.event_type==="requirement_changed"?"warn":""}">${esc(ev.event_label)}</span>
+        <span>${esc(ev.workstream_name)}</span>
+        ${ev.supersedes_event_id?`<span class="chip">疑似替代旧要求 ${esc(ev.supersedes_event_id.slice(0,10))}</span>`:""}
+        <span class="hint">· ${esc(ev.review_status==="pending"?"待确认":ev.review_status)}</span>
+      </div>
+    </div><div class="row-acts">
+      ${ev.review_status==="pending"?`<button type="button" class="btn xs primary" onclick="reviewEv('${esc(ev.event_id)}','confirm')">确认生效</button><button type="button" class="btn xs" onclick="reviewEv('${esc(ev.event_id)}','reject')">驳回</button>`:""}
+      <button type="button" class="btn xs ghost" onclick="openWhy('${esc(ev.event_id)}')">来源</button>
+    </div></div>`).join(""):`<div class="empty">暂无需求变更记录。</div>`;
+  document.getElementById("view-changes").innerHTML=`<div class="panel"><div class="panel-h"><h2>需求新增、变更与撤回</h2><span class="hint">旧要求被替代后仍保留历史</span></div><div class="panel-b">${html}</div></div>`;
+}
+
+function renderSettings(){
+  const mode=STATE.mode;
+  const undoRows=(STATE.undo_log||[]).map(u=>`
+    <div class="row"><div class="row-main"><div class="row-title">${esc(u.label)}</div><div class="row-meta mono">${esc(u.action)} · ${esc(fmtTime(u.created_at))}</div></div>`+
+    (u.undone?'<span class="chip">已撤销</span>':`<button type="button" class="btn xs" onclick="undoOp(${u.undo_id})">撤销</button>`)+`</div>`).join("");
+  const clients=Object.entries(STATE.client_switches||{}).map(([k,on])=>`
+    <div class="setting-row"><label for="cli-${esc(k)}">分析来自 ${esc(k)} 的新对话</label>
+    <input id="cli-${esc(k)}" type="checkbox" ${on?"checked":""} onchange="saveSetting({client_switches:{${esc(k)}:this.checked}},'已更新客户端来源开关')"></div>`).join("");
+
+  document.getElementById("view-settings").innerHTML=`
+    <div class="panel"><div class="panel-h"><h2>自动化模式</h2><span class="hint">默认为只分析新对话，升级不扩大权限</span></div><div class="panel-b">
+      <div class="mode-grid">
+        <button type="button" class="mode-card ${mode==="manual"?"on":""}" onclick="saveSetting({mode:'manual'},'已切换为手动管理（停止自动分析）')"><b>手动管理</b><p>保持 v0.19.0 行为，不自动分析聊天。</p></button>
+        <button type="button" class="mode-card ${mode==="assisted"?"on":""}" onclick="saveSetting({mode:'assisted'},'已切换为智能辅助（推荐）')"><b>智能辅助（推荐）</b><p>自动整理候选与进度，重要变化交给你确认。</p></button>
+        <button type="button" class="mode-card ${mode==="auto_organize"?"on":""}" onclick="saveSetting({mode:'auto_organize'},'已切换为自动整理（高置信可逆操作）')"><b>自动整理</b><p>高置信任务自动加入待办并可撤销，仍严禁伪造验收。</p></button>
+      </div>
+      <div class="setting-row"><label for="sw-pause">暂停全局自动追踪</label><input id="sw-pause" type="checkbox" ${STATE.paused_global?"checked":""} onchange="saveSetting({paused_global:this.checked},this.checked?'已暂停自动追踪':'已恢复自动追踪')"></div>
+      <div class="setting-row"><label>只分析新产生的对话（禁止默认扫描历史会话）</label><span class="chip ok">已强制开启</span></div>
+      <div class="setting-row"><label>在本机处理，不发送到外部服务</label><span class="chip ok">已强制开启</span></div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn sm" onclick="saveSetting({clear_candidates:true},'已清理所有未确认候选')">清理未确认候选</button>
+      </div>
+    </div></div>
+    <div class="panel"><div class="panel-h"><h2>客户端来源开关</h2></div><div class="panel-b">${clients}</div></div>
+    <div class="panel"><div class="panel-h"><h2>最近自动处理记录与一键撤销（${(STATE.undo_log||[]).length}）</h2></div><div class="panel-b">${undoRows||'<div class="empty">暂无处理记录</div>'}</div></div>
+    <div class="panel"><div class="panel-h"><h2>专业设置与模拟契约</h2><span class="chip warn">部分为模拟设计</span></div><div class="panel-b">
+      <details><summary>Layer 2：MCP 主动汇报协议契约（模拟设计，未接入正式服务）</summary>
+        <pre class="proto-code">{
+  "project_id": "proj_cv",
+  "workstream_id": "ws_web",
+  "task_id": "t_web2",
+  "event_type": "progress_report",
+  "summary": "完成新版官网首页布局",
+  "evidence_refs": [{"snapshot_id":"cv_...","block":12}],
+  "next_step": "验证移动端视频播放",
+  "source": "agent",
+  "idempotency_key": "codex:sess_42:progress:1"
+}</pre>
+      </details>
+      <details><summary>Layer 3：可选语义分析接口（Mock 预算门控，零联网零费用）</summary>
+        <p class="hint" style="margin-top:6px">仅在规则引擎置信度处于不确定区间（如 medium + candidate_link）时按预算触发，默认完全关闭。</p>
+      </details>
+      <details><summary>排除目录列表（示例）</summary>
+        <p class="hint mono" style="margin-top:6px">${esc((STATE.excluded_dirs||[]).join(", "))}</p>
+      </details>
+    </div></div>`;
+}
+
+function render(){
+  if(!STATE)return;
+  const s=STATE.recent_summary||{};
+  document.getElementById("bdg-pend").textContent=String(s.pending_total||0);
+  document.getElementById("bdg-tasks").textContent=String((STATE.tasks||[]).length);
+  document.getElementById("bdg-ev").textContent=String((STATE.events||[]).length);
+  document.getElementById("bdg-chg").textContent=String((STATE.requirement_changes||[]).length);
+  document.getElementById("foot-mode").textContent=(MODE_LBL[STATE.mode]||STATE.mode)+(STATE.paused_global?" · 已暂停":" · 本机规则");
+  document.getElementById("foot-dot").classList.toggle("paused",!!STATE.paused_global||STATE.mode==="manual");
+  if(VIEW==="home")renderHome();
+  else if(VIEW==="tasks")renderTasks();
+  else if(VIEW==="timeline")renderTimeline();
+  else if(VIEW==="changes")renderChanges();
+  else if(VIEW==="settings")renderSettings();
+}
+
+(async function boot(){
+  setTheme(localStorage.getItem("cv-proto-theme")||"light");
+  try{STATE=await apiGet("/api/state");render();}
+  catch(e){document.getElementById("view-home").innerHTML=`<div class="empty">无法连接本地原型服务：${esc(e.message)}</div>`}
+})();
+</script>
+</body>
+</html>

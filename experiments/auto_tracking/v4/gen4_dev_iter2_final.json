@@ -1,0 +1,2630 @@
+{
+  "disclaimer": "100% 合成自然语言评测集，仅用于工程验证与版本回归对比，不代表真实用户生产准确率。",
+  "dataset_meta": {},
+  "results": {
+    "dev_manual": {
+      "split": "dev",
+      "mode": "manual",
+      "projects": 26,
+      "messages": 985,
+      "events_added": 0,
+      "new_task_high_conf": {
+        "P": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        },
+        "R": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        },
+        "cov": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        }
+      },
+      "new_task_all": {
+        "P": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        },
+        "R": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 0,
+        "den": 559,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          0.68
+        ]
+      },
+      "task_link_l3_l5_top1_acc": {
+        "num": 0,
+        "den": 412,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          0.92
+        ]
+      },
+      "task_link_l3_l5_auto_prec": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "ci95": null,
+        "status": "N/A"
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 0,
+        "den": 559,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          0.68
+        ]
+      },
+      "auto_link_precision_strict": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "ci95": null,
+        "status": "N/A"
+      },
+      "auto_link_coverage": {
+        "num": 0,
+        "den": 559,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          0.68
+        ]
+      },
+      "abstain_l6_acc": {
+        "num": 36,
+        "den": 36,
+        "pct": 100.0,
+        "ci95": [
+          90.36,
+          100.0
+        ]
+      },
+      "by_difficulty": {
+        "L1": {
+          "top1_acc": {
+            "num": 0,
+            "den": 26,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              12.87
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 26,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              12.87
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L2": {
+          "top1_acc": {
+            "num": 0,
+            "den": 121,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              3.08
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 121,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              3.08
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L3": {
+          "top1_acc": {
+            "num": 0,
+            "den": 279,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              1.36
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 279,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              1.36
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L4": {
+          "top1_acc": {
+            "num": 0,
+            "den": 96,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              3.85
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 96,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              3.85
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L5": {
+          "top1_acc": {
+            "num": 0,
+            "den": 37,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              9.41
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 37,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              9.41
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L6": {
+          "abstain_acc": {
+            "num": 36,
+            "den": 36,
+            "pct": 100.0,
+            "ci95": [
+              90.36,
+              100.0
+            ]
+          },
+          "false_auto_links": 0
+        }
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "ci95": null,
+        "status": "N/A"
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 120,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          3.1
+        ]
+      },
+      "prompt_req_fp_rate": {
+        "num": 0,
+        "den": 27,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          12.46
+        ]
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 22,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          14.87
+        ]
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 36,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          9.64
+        ]
+      },
+      "event_type_acc_top1": {
+        "num": 270,
+        "den": 985,
+        "pct": 27.41,
+        "ci95": [
+          24.72,
+          30.28
+        ]
+      },
+      "conflict_recall": {
+        "num": 0,
+        "den": 137,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          2.73
+        ]
+      },
+      "conflict_by_kind": {
+        "ci_flaky_retry_pass": {
+          "num": 0,
+          "den": 10,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            27.75
+          ]
+        },
+        "code_done_untested": {
+          "num": 0,
+          "den": 13,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            22.81
+          ]
+        },
+        "design_approved_release_held": {
+          "num": 0,
+          "den": 24,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            13.8
+          ]
+        },
+        "exit_code_vs_claim_mismatch": {
+          "num": 0,
+          "den": 13,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            22.81
+          ]
+        },
+        "partial_cmd_ok_overall_abort": {
+          "num": 0,
+          "den": 5,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            43.45
+          ]
+        },
+        "partial_pass_then_fail": {
+          "num": 0,
+          "den": 19,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            16.82
+          ]
+        },
+        "single_platform_fail": {
+          "num": 0,
+          "den": 6,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            39.03
+          ]
+        },
+        "subtask_done_overall_open": {
+          "num": 0,
+          "den": 16,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            19.36
+          ]
+        },
+        "test_pass_deploy_fail": {
+          "num": 0,
+          "den": 7,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            35.43
+          ]
+        },
+        "user_denies_completion": {
+          "num": 0,
+          "den": 24,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            13.8
+          ]
+        }
+      },
+      "ux_quietness": {
+        "candidates_per_100_msgs": 0.0,
+        "noise_candidate_rate": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        },
+        "effective_task_discovery_rate": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        },
+        "timeline_agg_ratio": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        },
+        "events_per_100_msgs": 0.0
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 0.01,
+        "ms_per_msg": 0.0,
+        "peak_mem_kb": 1.6
+      },
+      "failure_counts": {
+        "new_task_fn": 77,
+        "ev_mismatch": 715,
+        "link_miss_L3": 279,
+        "link_miss_L4": 96,
+        "link_miss_L2": 121,
+        "conflict_miss_partial_pass_then_fail": 19,
+        "conflict_miss_code_done_untested": 13,
+        "link_miss_L1": 26,
+        "link_miss_L5": 37,
+        "conflict_miss_single_platform_fail": 6,
+        "conflict_miss_ci_flaky_retry_pass": 10,
+        "conflict_miss_user_denies_completion": 24,
+        "conflict_miss_test_pass_deploy_fail": 7,
+        "conflict_miss_exit_code_vs_claim_mismatch": 13,
+        "conflict_miss_subtask_done_overall_open": 16,
+        "conflict_miss_design_approved_release_held": 24,
+        "conflict_miss_partial_cmd_ok_overall_abort": 5
+      },
+      "failures_sample": [
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "先看下 src/conn.py，现在断网重连太猛，把重构长连接指数退避重连状态机做了，上限 30s 带抖动。",
+          "exp_ev": "task_requested",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "先看下 src/conn.py，现在断网重连太猛，把重构长连接指数退避重连状态机做了，上限 30s 带抖动。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "明白，我先梳理现有的重连入口和定时器回收逻辑，准备改成状态机加 full jitter 退避。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_started",
+          "got": [],
+          "msg": "明白，我先梳理现有的重连入口和定时器回收逻辑，准备改成状态机加 full jitter 退避。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "顺手把补齐弱网心跳超时单测用例排上，别又只改代码不测。",
+          "exp_ev": "task_requested",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "顺手把补齐弱网心跳超时单测用例排上，别又只改代码不测。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "好的，状态机改完紧接着写弱网丢包和半开连接的测试用例。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "好的，状态机改完紧接着写弱网丢包和半开连接的测试用例。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "```python\nclass Backoff:\n    def next_delay(self, attempt):\n        cap = min(30.0, 0.5 * "
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "```python\nclass Backoff:\n    def next_delay(self, attempt):\n        cap = min(30.0, 0.5 * "
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "还有个事，线上抓包看到 Wi-Fi 切 5G 一秒打十几条 warn，帮我把降低移动网卡切换时的重连风暴日志单列出来。",
+          "exp_ev": "task_requested",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "还有个事，线上抓包看到 Wi-Fi 切 5G 一秒打十几条 warn，帮我把降低移动网卡切换时的重连风暴日志单列出来。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "已记录，日志降噪放到单独分支处理，先不动 conn.py 主流程。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_started",
+          "got": [],
+          "msg": "已记录，日志降噪放到单独分支处理，先不动 conn.py 主流程。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "pytest tests/test_conn.py -k backoff\n3 passed in 0.41s\npytest tests/test_heartbeat.py\nFAIL"
+        },
+        {
+          "kind": "conflict_miss_partial_pass_then_fail",
+          "pid": "dev_01_relay_sdk",
+          "msg": "pytest tests/test_conn.py -k backoff\n3 passed in 0.41s\npytest tests/test_heartbeat.py\nFAIL",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "failure_reported",
+          "got": [],
+          "msg": "pytest tests/test_conn.py -k backoff\n3 passed in 0.41s\npytest tests/test_heartbeat.py\nFAIL"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "退避那 3 条过了，不过半开连接超时的用例挂了，估计是 mock clock 没推进。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "退避那 3 条过了，不过半开连接超时的用例挂了，估计是 mock clock 没推进。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "搞定没？先说重连那块。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "代码写完了，但真机弱网模拟和压测都还没跑，先不算收口。"
+        },
+        {
+          "kind": "conflict_miss_code_done_untested",
+          "pid": "dev_01_relay_sdk",
+          "msg": "代码写完了，但真机弱网模拟和压测都还没跑，先不算收口。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "代码写完了，但真机弱网模拟和压测都还没跑，先不算收口。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "算了先收工，明天再说。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_paused",
+          "got": [],
+          "msg": "算了先收工，明天再说。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "昨天那个继续弄，半开超时修下。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "昨天那个继续弄，半开超时修下。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "接着修 mock clock 推进节奏，我把心跳协程改用可注入时钟了。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "接着修 mock clock 推进节奏，我把心跳协程改用可注入时钟了。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "pytest tests/test_heartbeat.py\n6 passed in 0.33s"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "verification_recorded",
+          "got": [],
+          "msg": "pytest tests/test_heartbeat.py\n6 passed in 0.33s"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "对了，刚才顺手把日志那个也看一眼，别光死磕测试。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "对了，刚才顺手把日志那个也看一眼，别光死磕测试。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_proposed",
+          "got": [],
+          "msg": "切网风暴那块加了 10 秒聚合桶，同原因 warn 只打首尾和计数。顺带提一句，要不加个 Prometheus 指标导出？"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "requirement_retracted",
+          "got": [],
+          "msg": "指标先别搞，目前不用加。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "帮我检査 conn.py 的 diff，看会不会吞掉 CancelledError。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "第 118 行 `except Exception:` 没拦住 BaseException，CancelledError 会正常透传，不过 finally 里得取消 pending"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "第 118 行 `except Exception:` 没拦住 BaseException，CancelledError 会正常透传，不过 finally 里得取消 pending"
+        },
+        {
+          "kind": "link_miss_L1",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "那把取消 pending timer 补进去，顺便把重构长连接指数退避重连状态机的最大重试次数从 12 改成 8。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "那把取消 pending timer 补进去，顺便把重构长连接指数退避重连状态机的最大重试次数从 12 改成 8。"
+        }
+      ]
+    },
+    "dev_assisted": {
+      "split": "dev",
+      "mode": "assisted",
+      "projects": 26,
+      "messages": 985,
+      "events_added": 258,
+      "new_task_high_conf": {
+        "P": {
+          "num": 0,
+          "den": 14,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            21.53
+          ]
+        },
+        "R": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        },
+        "cov": {
+          "num": 14,
+          "den": 14,
+          "pct": 100.0,
+          "ci95": [
+            78.47,
+            100.0
+          ]
+        }
+      },
+      "new_task_all": {
+        "P": {
+          "num": 0,
+          "den": 14,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            21.53
+          ]
+        },
+        "R": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 41,
+        "den": 559,
+        "pct": 7.33,
+        "ci95": [
+          5.45,
+          9.8
+        ]
+      },
+      "task_link_l3_l5_top1_acc": {
+        "num": 15,
+        "den": 412,
+        "pct": 3.64,
+        "ci95": [
+          2.22,
+          5.92
+        ]
+      },
+      "task_link_l3_l5_auto_prec": {
+        "num": 9,
+        "den": 14,
+        "pct": 64.29,
+        "ci95": [
+          38.76,
+          83.66
+        ]
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 17,
+        "den": 559,
+        "pct": 3.04,
+        "ci95": [
+          1.91,
+          4.82
+        ]
+      },
+      "auto_link_precision_strict": {
+        "num": 20,
+        "den": 57,
+        "pct": 35.09,
+        "ci95": [
+          24.0,
+          48.06
+        ]
+      },
+      "auto_link_coverage": {
+        "num": 30,
+        "den": 559,
+        "pct": 5.37,
+        "ci95": [
+          3.78,
+          7.56
+        ]
+      },
+      "abstain_l6_acc": {
+        "num": 36,
+        "den": 36,
+        "pct": 100.0,
+        "ci95": [
+          90.36,
+          100.0
+        ]
+      },
+      "by_difficulty": {
+        "L1": {
+          "top1_acc": {
+            "num": 3,
+            "den": 26,
+            "pct": 11.54,
+            "ci95": [
+              4.0,
+              28.98
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 3,
+            "den": 3,
+            "pct": 100.0,
+            "ci95": [
+              43.85,
+              100.0
+            ]
+          },
+          "auto_cov": {
+            "num": 3,
+            "den": 26,
+            "pct": 11.54,
+            "ci95": [
+              4.0,
+              28.98
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L2": {
+          "top1_acc": {
+            "num": 23,
+            "den": 121,
+            "pct": 19.01,
+            "ci95": [
+              13.01,
+              26.91
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 8,
+            "den": 13,
+            "pct": 61.54,
+            "ci95": [
+              35.52,
+              82.29
+            ]
+          },
+          "auto_cov": {
+            "num": 13,
+            "den": 121,
+            "pct": 10.74,
+            "ci95": [
+              6.39,
+              17.52
+            ]
+          },
+          "cand_hits": 15
+        },
+        "L3": {
+          "top1_acc": {
+            "num": 13,
+            "den": 279,
+            "pct": 4.66,
+            "ci95": [
+              2.74,
+              7.81
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 8,
+            "den": 10,
+            "pct": 80.0,
+            "ci95": [
+              49.02,
+              94.33
+            ]
+          },
+          "auto_cov": {
+            "num": 10,
+            "den": 279,
+            "pct": 3.58,
+            "ci95": [
+              1.96,
+              6.47
+            ]
+          },
+          "cand_hits": 5
+        },
+        "L4": {
+          "top1_acc": {
+            "num": 2,
+            "den": 96,
+            "pct": 2.08,
+            "ci95": [
+              0.57,
+              7.28
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 1,
+            "den": 2,
+            "pct": 50.0,
+            "ci95": [
+              9.45,
+              90.55
+            ]
+          },
+          "auto_cov": {
+            "num": 2,
+            "den": 96,
+            "pct": 2.08,
+            "ci95": [
+              0.57,
+              7.28
+            ]
+          },
+          "cand_hits": 1
+        },
+        "L5": {
+          "top1_acc": {
+            "num": 0,
+            "den": 37,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              9.41
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 2,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              65.76
+            ]
+          },
+          "auto_cov": {
+            "num": 2,
+            "den": 37,
+            "pct": 5.41,
+            "ci95": [
+              1.5,
+              17.7
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L6": {
+          "abstain_acc": {
+            "num": 36,
+            "den": 36,
+            "pct": 100.0,
+            "ci95": [
+              90.36,
+              100.0
+            ]
+          },
+          "false_auto_links": 0
+        }
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "ci95": null,
+        "status": "N/A"
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 120,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          3.1
+        ]
+      },
+      "prompt_req_fp_rate": {
+        "num": 0,
+        "den": 27,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          12.46
+        ]
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 1,
+        "den": 22,
+        "pct": 4.55,
+        "ci95": [
+          0.81,
+          21.8
+        ]
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 36,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          9.64
+        ]
+      },
+      "event_type_acc_top1": {
+        "num": 344,
+        "den": 985,
+        "pct": 34.92,
+        "ci95": [
+          32.01,
+          37.95
+        ]
+      },
+      "conflict_recall": {
+        "num": 17,
+        "den": 137,
+        "pct": 12.41,
+        "ci95": [
+          7.89,
+          18.97
+        ]
+      },
+      "conflict_by_kind": {
+        "ci_flaky_retry_pass": {
+          "num": 2,
+          "den": 10,
+          "pct": 20.0,
+          "ci95": [
+            5.67,
+            50.98
+          ]
+        },
+        "code_done_untested": {
+          "num": 2,
+          "den": 13,
+          "pct": 15.38,
+          "ci95": [
+            4.33,
+            42.23
+          ]
+        },
+        "design_approved_release_held": {
+          "num": 5,
+          "den": 24,
+          "pct": 20.83,
+          "ci95": [
+            9.24,
+            40.47
+          ]
+        },
+        "exit_code_vs_claim_mismatch": {
+          "num": 1,
+          "den": 13,
+          "pct": 7.69,
+          "ci95": [
+            1.37,
+            33.31
+          ]
+        },
+        "partial_cmd_ok_overall_abort": {
+          "num": 2,
+          "den": 5,
+          "pct": 40.0,
+          "ci95": [
+            11.76,
+            76.93
+          ]
+        },
+        "partial_pass_then_fail": {
+          "num": 1,
+          "den": 19,
+          "pct": 5.26,
+          "ci95": [
+            0.94,
+            24.64
+          ]
+        },
+        "single_platform_fail": {
+          "num": 1,
+          "den": 6,
+          "pct": 16.67,
+          "ci95": [
+            3.01,
+            56.35
+          ]
+        },
+        "subtask_done_overall_open": {
+          "num": 0,
+          "den": 16,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            19.36
+          ]
+        },
+        "test_pass_deploy_fail": {
+          "num": 0,
+          "den": 7,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            35.43
+          ]
+        },
+        "user_denies_completion": {
+          "num": 3,
+          "den": 24,
+          "pct": 12.5,
+          "ci95": [
+            4.34,
+            31.0
+          ]
+        }
+      },
+      "ux_quietness": {
+        "candidates_per_100_msgs": 1.42,
+        "noise_candidate_rate": {
+          "num": 14,
+          "den": 14,
+          "pct": 100.0,
+          "ci95": [
+            78.47,
+            100.0
+          ]
+        },
+        "effective_task_discovery_rate": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        },
+        "timeline_agg_ratio": {
+          "num": 242,
+          "den": 258,
+          "pct": 93.8,
+          "ci95": [
+            90.16,
+            96.15
+          ]
+        },
+        "events_per_100_msgs": 26.19
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 535.15,
+        "ms_per_msg": 0.543,
+        "peak_mem_kb": 703.1
+      },
+      "failure_counts": {
+        "new_task_fn": 77,
+        "link_miss_L4": 94,
+        "ev_mismatch": 630,
+        "link_miss_L2": 98,
+        "link_miss_L3": 266,
+        "link_miss_L5": 37,
+        "conflict_miss_test_pass_deploy_fail": 7,
+        "new_task_fp": 14,
+        "link_miss_L1": 23,
+        "conflict_miss_subtask_done_overall_open": 16,
+        "status_fp": 11,
+        "conflict_miss_code_done_untested": 11,
+        "conflict_miss_single_platform_fail": 5,
+        "conflict_miss_design_approved_release_held": 19,
+        "conflict_miss_user_denies_completion": 21,
+        "conflict_miss_partial_pass_then_fail": 18,
+        "conflict_miss_exit_code_vs_claim_mismatch": 12,
+        "conflict_miss_ci_flaky_retry_pass": 8,
+        "auto_link_wrong_L2": 5,
+        "auto_link_wrong_L5": 2,
+        "auto_link_wrong_L4": 1,
+        "auto_link_wrong_L3": 2,
+        "conflict_miss_partial_cmd_ok_overall_abort": 3,
+        "quote_fp": 1
+      },
+      "failures_sample": [
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "先看下 src/conn.py，现在断网重连太猛，把重构长连接指数退避重连状态机做了，上限 30s 带抖动。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_requested",
+              "auto_link",
+              "dev_01_relay_sdk__t1",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "顺手把补齐弱网心跳超时单测用例排上，别又只改代码不测。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_requested",
+              "auto_link",
+              "dev_01_relay_sdk__t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "好的，状态机改完紧接着写弱网丢包和半开连接的测试用例。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "好的，状态机改完紧接着写弱网丢包和半开连接的测试用例。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "```python\nclass Backoff:\n    def next_delay(self, attempt):\n        cap = min(30.0, 0.5 * "
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "```python\nclass Backoff:\n    def next_delay(self, attempt):\n        cap = min(30.0, 0.5 * "
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "还有个事，线上抓包看到 Wi-Fi 切 5G 一秒打十几条 warn，帮我把降低移动网卡切换时的重连风暴日志单列出来。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_requested",
+              "auto_link",
+              "dev_01_relay_sdk__t3",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "dev_01_relay_sdk__t1",
+            "candidate_link",
+            0.6400000000000001
+          ],
+          "msg": "pytest tests/test_conn.py -k backoff\n3 passed in 0.41s\npytest tests/test_heartbeat.py\nFAIL"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "failure_reported",
+          "got": [
+            "verification_recorded",
+            "failure_reported"
+          ],
+          "msg": "pytest tests/test_conn.py -k backoff\n3 passed in 0.41s\npytest tests/test_heartbeat.py\nFAIL"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_blocked",
+          "got": [
+            "failure_reported"
+          ],
+          "msg": "退避那 3 条过了，不过半开连接超时的用例挂了，估计是 mock clock 没推进。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "搞定没？先说重连那块。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "dev_01_relay_sdk__t2",
+            "candidate_link",
+            0.6759375000000001
+          ],
+          "msg": "代码写完了，但真机弱网模拟和压测都还没跑，先不算收口。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [
+            "task_progressed"
+          ],
+          "msg": "代码写完了，但真机弱网模拟和压测都还没跑，先不算收口。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "none",
+            0.0
+          ],
+          "msg": "算了先收工，明天再说。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "none",
+            0.12881111111111113
+          ],
+          "msg": "昨天那个继续弄，半开超时修下。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_resumed",
+          "got": [
+            "task_started"
+          ],
+          "msg": "昨天那个继续弄，半开超时修下。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "接着修 mock clock 推进节奏，我把心跳协程改用可注入时钟了。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "接着修 mock clock 推进节奏，我把心跳协程改用可注入时钟了。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "none",
+            0.08
+          ],
+          "msg": "pytest tests/test_heartbeat.py\n6 passed in 0.33s"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "对了，刚才顺手把日志那个也看一眼，别光死磕测试。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "对了，刚才顺手把日志那个也看一眼，别光死磕测试。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_proposed",
+          "got": [],
+          "msg": "切网风暴那块加了 10 秒聚合桶，同原因 warn 只打首尾和计数。顺带提一句，要不加个 Prometheus 指标导出？"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "帮我检査 conn.py 的 diff，看会不会吞掉 CancelledError。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "第 118 行 `except Exception:` 没拦住 BaseException，CancelledError 会正常透传，不过 finally 里得取消 pending"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "第 118 行 `except Exception:` 没拦住 BaseException，CancelledError 会正常透传，不过 finally 里得取消 pending"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "最大重试改到 8 次并补了 timer.cancel()。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "最大重试改到 8 次并补了 timer.cancel()。"
+        },
+        {
+          "kind": "link_miss_L5",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "dev_01_relay_sdk__t2",
+            "candidate_link",
+            0.3236363636363636
+          ],
+          "msg": "全部 19 条单测绿了，不过 Windows 上跳过了 Linux epoll 用例，得在 CI 补跑。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [
+            "failure_reported"
+          ],
+          "msg": "全部 19 条单测绿了，不过 Windows 上跳过了 Linux epoll 用例，得在 CI 补跑。"
+        },
+        {
+          "kind": "link_miss_L5",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "CI 跑完了没，手机切网那条到底怎么样了。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "none",
+            0.08
+          ],
+          "msg": "linux epoll 首轮抖了一下失败，重跑第二次转绿。切网 warn 从每秒 14 条压到每 10 秒 1 条摘要。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [
+            "failure_reported"
+          ],
+          "msg": "linux epoll 首轮抖了一下失败，重跑第二次转绿。切网 warn 从每秒 14 条压到每 10 秒 1 条摘要。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "none",
+            0.1329891472868217
+          ],
+          "msg": "等等，我在测试包里切飞行模式还是刷了一屏重连日志，你之前说压下去不算数。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "查了下，Android 侧走的是旧路径 reconnect_now() 绕过了聚合桶，抱歉漏了这一支。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "查了下，Android 侧走的是旧路径 reconnect_now() 绕过了聚合桶，抱歉漏了这一支。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "把 reconnect_now 也接进聚合桶吧。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_started",
+          "got": [],
+          "msg": "把 reconnect_now 也接进聚合桶吧。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "接进去了，Android 路径现在同样走 10s 聚合窗口。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "接进去了，Android 路径现在同样走 10s 聚合窗口。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "刚才测了一遍确实清净了，日志这块过了。"
+        }
+      ]
+    },
+    "dev_auto_organize": {
+      "split": "dev",
+      "mode": "auto_organize",
+      "projects": 26,
+      "messages": 985,
+      "events_added": 258,
+      "new_task_high_conf": {
+        "P": {
+          "num": 0,
+          "den": 14,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            21.53
+          ]
+        },
+        "R": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        },
+        "cov": {
+          "num": 14,
+          "den": 14,
+          "pct": 100.0,
+          "ci95": [
+            78.47,
+            100.0
+          ]
+        }
+      },
+      "new_task_all": {
+        "P": {
+          "num": 0,
+          "den": 14,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            21.53
+          ]
+        },
+        "R": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 41,
+        "den": 559,
+        "pct": 7.33,
+        "ci95": [
+          5.45,
+          9.8
+        ]
+      },
+      "task_link_l3_l5_top1_acc": {
+        "num": 15,
+        "den": 412,
+        "pct": 3.64,
+        "ci95": [
+          2.22,
+          5.92
+        ]
+      },
+      "task_link_l3_l5_auto_prec": {
+        "num": 9,
+        "den": 14,
+        "pct": 64.29,
+        "ci95": [
+          38.76,
+          83.66
+        ]
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 24,
+        "den": 559,
+        "pct": 4.29,
+        "ci95": [
+          2.9,
+          6.31
+        ]
+      },
+      "auto_link_precision_strict": {
+        "num": 20,
+        "den": 57,
+        "pct": 35.09,
+        "ci95": [
+          24.0,
+          48.06
+        ]
+      },
+      "auto_link_coverage": {
+        "num": 30,
+        "den": 559,
+        "pct": 5.37,
+        "ci95": [
+          3.78,
+          7.56
+        ]
+      },
+      "abstain_l6_acc": {
+        "num": 36,
+        "den": 36,
+        "pct": 100.0,
+        "ci95": [
+          90.36,
+          100.0
+        ]
+      },
+      "by_difficulty": {
+        "L1": {
+          "top1_acc": {
+            "num": 3,
+            "den": 26,
+            "pct": 11.54,
+            "ci95": [
+              4.0,
+              28.98
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 3,
+            "den": 3,
+            "pct": 100.0,
+            "ci95": [
+              43.85,
+              100.0
+            ]
+          },
+          "auto_cov": {
+            "num": 3,
+            "den": 26,
+            "pct": 11.54,
+            "ci95": [
+              4.0,
+              28.98
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L2": {
+          "top1_acc": {
+            "num": 23,
+            "den": 121,
+            "pct": 19.01,
+            "ci95": [
+              13.01,
+              26.91
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 8,
+            "den": 13,
+            "pct": 61.54,
+            "ci95": [
+              35.52,
+              82.29
+            ]
+          },
+          "auto_cov": {
+            "num": 13,
+            "den": 121,
+            "pct": 10.74,
+            "ci95": [
+              6.39,
+              17.52
+            ]
+          },
+          "cand_hits": 15
+        },
+        "L3": {
+          "top1_acc": {
+            "num": 13,
+            "den": 279,
+            "pct": 4.66,
+            "ci95": [
+              2.74,
+              7.81
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 8,
+            "den": 10,
+            "pct": 80.0,
+            "ci95": [
+              49.02,
+              94.33
+            ]
+          },
+          "auto_cov": {
+            "num": 10,
+            "den": 279,
+            "pct": 3.58,
+            "ci95": [
+              1.96,
+              6.47
+            ]
+          },
+          "cand_hits": 5
+        },
+        "L4": {
+          "top1_acc": {
+            "num": 2,
+            "den": 96,
+            "pct": 2.08,
+            "ci95": [
+              0.57,
+              7.28
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 1,
+            "den": 2,
+            "pct": 50.0,
+            "ci95": [
+              9.45,
+              90.55
+            ]
+          },
+          "auto_cov": {
+            "num": 2,
+            "den": 96,
+            "pct": 2.08,
+            "ci95": [
+              0.57,
+              7.28
+            ]
+          },
+          "cand_hits": 1
+        },
+        "L5": {
+          "top1_acc": {
+            "num": 0,
+            "den": 37,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              9.41
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 2,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              65.76
+            ]
+          },
+          "auto_cov": {
+            "num": 2,
+            "den": 37,
+            "pct": 5.41,
+            "ci95": [
+              1.5,
+              17.7
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L6": {
+          "abstain_acc": {
+            "num": 36,
+            "den": 36,
+            "pct": 100.0,
+            "ci95": [
+              90.36,
+              100.0
+            ]
+          },
+          "false_auto_links": 0
+        }
+      },
+      "dup_create_rate": {
+        "num": 5,
+        "den": 14,
+        "pct": 35.71,
+        "ci95": [
+          16.34,
+          61.24
+        ]
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 120,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          3.1
+        ]
+      },
+      "prompt_req_fp_rate": {
+        "num": 0,
+        "den": 27,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          12.46
+        ]
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 1,
+        "den": 22,
+        "pct": 4.55,
+        "ci95": [
+          0.81,
+          21.8
+        ]
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 36,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          9.64
+        ]
+      },
+      "event_type_acc_top1": {
+        "num": 344,
+        "den": 985,
+        "pct": 34.92,
+        "ci95": [
+          32.01,
+          37.95
+        ]
+      },
+      "conflict_recall": {
+        "num": 17,
+        "den": 137,
+        "pct": 12.41,
+        "ci95": [
+          7.89,
+          18.97
+        ]
+      },
+      "conflict_by_kind": {
+        "ci_flaky_retry_pass": {
+          "num": 2,
+          "den": 10,
+          "pct": 20.0,
+          "ci95": [
+            5.67,
+            50.98
+          ]
+        },
+        "code_done_untested": {
+          "num": 2,
+          "den": 13,
+          "pct": 15.38,
+          "ci95": [
+            4.33,
+            42.23
+          ]
+        },
+        "design_approved_release_held": {
+          "num": 5,
+          "den": 24,
+          "pct": 20.83,
+          "ci95": [
+            9.24,
+            40.47
+          ]
+        },
+        "exit_code_vs_claim_mismatch": {
+          "num": 1,
+          "den": 13,
+          "pct": 7.69,
+          "ci95": [
+            1.37,
+            33.31
+          ]
+        },
+        "partial_cmd_ok_overall_abort": {
+          "num": 2,
+          "den": 5,
+          "pct": 40.0,
+          "ci95": [
+            11.76,
+            76.93
+          ]
+        },
+        "partial_pass_then_fail": {
+          "num": 1,
+          "den": 19,
+          "pct": 5.26,
+          "ci95": [
+            0.94,
+            24.64
+          ]
+        },
+        "single_platform_fail": {
+          "num": 1,
+          "den": 6,
+          "pct": 16.67,
+          "ci95": [
+            3.01,
+            56.35
+          ]
+        },
+        "subtask_done_overall_open": {
+          "num": 0,
+          "den": 16,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            19.36
+          ]
+        },
+        "test_pass_deploy_fail": {
+          "num": 0,
+          "den": 7,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            35.43
+          ]
+        },
+        "user_denies_completion": {
+          "num": 3,
+          "den": 24,
+          "pct": 12.5,
+          "ci95": [
+            4.34,
+            31.0
+          ]
+        }
+      },
+      "ux_quietness": {
+        "candidates_per_100_msgs": 1.42,
+        "noise_candidate_rate": {
+          "num": 14,
+          "den": 14,
+          "pct": 100.0,
+          "ci95": [
+            78.47,
+            100.0
+          ]
+        },
+        "effective_task_discovery_rate": {
+          "num": 0,
+          "den": 77,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            4.75
+          ]
+        },
+        "timeline_agg_ratio": {
+          "num": 242,
+          "den": 258,
+          "pct": 93.8,
+          "ci95": [
+            90.16,
+            96.15
+          ]
+        },
+        "events_per_100_msgs": 26.19
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 561.94,
+        "ms_per_msg": 0.571,
+        "peak_mem_kb": 574.3
+      },
+      "failure_counts": {
+        "new_task_fn": 77,
+        "link_miss_L4": 94,
+        "ev_mismatch": 630,
+        "link_miss_L2": 98,
+        "link_miss_L3": 266,
+        "link_miss_L5": 37,
+        "conflict_miss_test_pass_deploy_fail": 7,
+        "new_task_fp": 14,
+        "link_miss_L1": 23,
+        "conflict_miss_subtask_done_overall_open": 16,
+        "status_fp": 11,
+        "conflict_miss_code_done_untested": 11,
+        "conflict_miss_single_platform_fail": 5,
+        "conflict_miss_design_approved_release_held": 19,
+        "conflict_miss_user_denies_completion": 21,
+        "conflict_miss_partial_pass_then_fail": 18,
+        "conflict_miss_exit_code_vs_claim_mismatch": 12,
+        "conflict_miss_ci_flaky_retry_pass": 8,
+        "auto_link_wrong_L2": 5,
+        "auto_link_wrong_L5": 2,
+        "auto_link_wrong_L4": 1,
+        "auto_link_wrong_L3": 2,
+        "conflict_miss_partial_cmd_ok_overall_abort": 3,
+        "quote_fp": 1
+      },
+      "failures_sample": [
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "先看下 src/conn.py，现在断网重连太猛，把重构长连接指数退避重连状态机做了，上限 30s 带抖动。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_requested",
+              "auto_link",
+              "dev_01_relay_sdk__t1",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "顺手把补齐弱网心跳超时单测用例排上，别又只改代码不测。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_requested",
+              "auto_link",
+              "dev_01_relay_sdk__t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "好的，状态机改完紧接着写弱网丢包和半开连接的测试用例。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "好的，状态机改完紧接着写弱网丢包和半开连接的测试用例。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "```python\nclass Backoff:\n    def next_delay(self, attempt):\n        cap = min(30.0, 0.5 * "
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "```python\nclass Backoff:\n    def next_delay(self, attempt):\n        cap = min(30.0, 0.5 * "
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_01_relay_sdk",
+          "msg": "还有个事，线上抓包看到 Wi-Fi 切 5G 一秒打十几条 warn，帮我把降低移动网卡切换时的重连风暴日志单列出来。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_requested",
+              "auto_link",
+              "dev_01_relay_sdk__t3",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "dev_01_relay_sdk__t1",
+            "candidate_link",
+            0.6400000000000001
+          ],
+          "msg": "pytest tests/test_conn.py -k backoff\n3 passed in 0.41s\npytest tests/test_heartbeat.py\nFAIL"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "failure_reported",
+          "got": [
+            "verification_recorded",
+            "failure_reported"
+          ],
+          "msg": "pytest tests/test_conn.py -k backoff\n3 passed in 0.41s\npytest tests/test_heartbeat.py\nFAIL"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_blocked",
+          "got": [
+            "failure_reported"
+          ],
+          "msg": "退避那 3 条过了，不过半开连接超时的用例挂了，估计是 mock clock 没推进。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "搞定没？先说重连那块。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "dev_01_relay_sdk__t2",
+            "candidate_link",
+            0.6759375000000001
+          ],
+          "msg": "代码写完了，但真机弱网模拟和压测都还没跑，先不算收口。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [
+            "task_progressed"
+          ],
+          "msg": "代码写完了，但真机弱网模拟和压测都还没跑，先不算收口。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "none",
+            0.0
+          ],
+          "msg": "算了先收工，明天再说。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "none",
+            0.12881111111111113
+          ],
+          "msg": "昨天那个继续弄，半开超时修下。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_resumed",
+          "got": [
+            "task_started"
+          ],
+          "msg": "昨天那个继续弄，半开超时修下。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "接着修 mock clock 推进节奏，我把心跳协程改用可注入时钟了。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "接着修 mock clock 推进节奏，我把心跳协程改用可注入时钟了。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t2",
+          "got_top1": [
+            "",
+            "none",
+            0.08
+          ],
+          "msg": "pytest tests/test_heartbeat.py\n6 passed in 0.33s"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "对了，刚才顺手把日志那个也看一眼，别光死磕测试。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "对了，刚才顺手把日志那个也看一眼，别光死磕测试。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_proposed",
+          "got": [],
+          "msg": "切网风暴那块加了 10 秒聚合桶，同原因 warn 只打首尾和计数。顺带提一句，要不加个 Prometheus 指标导出？"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "帮我检査 conn.py 的 diff，看会不会吞掉 CancelledError。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "第 118 行 `except Exception:` 没拦住 BaseException，CancelledError 会正常透传，不过 finally 里得取消 pending"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "第 118 行 `except Exception:` 没拦住 BaseException，CancelledError 会正常透传，不过 finally 里得取消 pending"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "最大重试改到 8 次并补了 timer.cancel()。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "最大重试改到 8 次并补了 timer.cancel()。"
+        },
+        {
+          "kind": "link_miss_L5",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t1",
+          "got_top1": [
+            "dev_01_relay_sdk__t2",
+            "candidate_link",
+            0.3236363636363636
+          ],
+          "msg": "全部 19 条单测绿了，不过 Windows 上跳过了 Linux epoll 用例，得在 CI 补跑。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [
+            "failure_reported"
+          ],
+          "msg": "全部 19 条单测绿了，不过 Windows 上跳过了 Linux epoll 用例，得在 CI 补跑。"
+        },
+        {
+          "kind": "link_miss_L5",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "CI 跑完了没，手机切网那条到底怎么样了。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "none",
+            0.08
+          ],
+          "msg": "linux epoll 首轮抖了一下失败，重跑第二次转绿。切网 warn 从每秒 14 条压到每 10 秒 1 条摘要。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [
+            "failure_reported"
+          ],
+          "msg": "linux epoll 首轮抖了一下失败，重跑第二次转绿。切网 warn 从每秒 14 条压到每 10 秒 1 条摘要。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "none",
+            0.1329891472868217
+          ],
+          "msg": "等等，我在测试包里切飞行模式还是刷了一屏重连日志，你之前说压下去不算数。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "查了下，Android 侧走的是旧路径 reconnect_now() 绕过了聚合桶，抱歉漏了这一支。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "查了下，Android 侧走的是旧路径 reconnect_now() 绕过了聚合桶，抱歉漏了这一支。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "把 reconnect_now 也接进聚合桶吧。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "task_started",
+          "got": [],
+          "msg": "把 reconnect_now 也接进聚合桶吧。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "接进去了，Android 路径现在同样走 10s 聚合窗口。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_01_relay_sdk",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "接进去了，Android 路径现在同样走 10s 聚合窗口。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "dev_01_relay_sdk",
+          "expected": "dev_01_relay_sdk__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "刚才测了一遍确实清净了，日志这块过了。"
+        }
+      ]
+    }
+  }
+}

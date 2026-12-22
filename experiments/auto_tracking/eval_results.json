@@ -1,0 +1,501 @@
+{
+  "disclaimer": "合成数据验证结果仅用于技术可行性验证，不代表真实用户生产准确率。",
+  "dataset_meta": {
+    "version": "1.0.0",
+    "description": "100% synthetic multi-AI, bilingual CN/EN, coding & non-coding corpus for Context Vault v0.20.0 Phase 1 PoC",
+    "total_messages": 210,
+    "dev_messages": 138,
+    "frozen_val_messages": 72,
+    "frozen_val_ratio": 0.3429,
+    "frozen_val_sha256": "66d89940bf9c79397aa25d440dbe4f8054a0083bfe0a0476e0fa801f66fe57ee",
+    "split_policy": "Whole-project split (8 dev projects + 4 unseen frozen_val projects)"
+  },
+  "frozen_sha_verified": true,
+  "dev": {
+    "split": "dev",
+    "projects": 10,
+    "messages_total": 138,
+    "events_added": 110,
+    "skipped_by_cursor": 2,
+    "conflicts_detected": 8,
+    "new_task_all": {
+      "precision": {
+        "num": 20,
+        "den": 20,
+        "pct": 100.0
+      },
+      "recall": {
+        "num": 20,
+        "den": 23,
+        "pct": 86.96
+      }
+    },
+    "new_task_high_conf": {
+      "precision": {
+        "num": 20,
+        "den": 20,
+        "pct": 100.0
+      },
+      "recall": {
+        "num": 20,
+        "den": 23,
+        "pct": 86.96
+      },
+      "coverage": {
+        "num": 20,
+        "den": 20,
+        "pct": 100.0
+      },
+      "retained_as_candidate": {
+        "num": 0,
+        "den": 23,
+        "pct": 0.0
+      }
+    },
+    "task_link_accuracy": {
+      "num": 29,
+      "den": 31,
+      "pct": 93.55
+    },
+    "duplicate_creation_rate": {
+      "num": 0,
+      "den": 20,
+      "pct": 0.0
+    },
+    "question_false_positive_rate": {
+      "num": 0,
+      "den": 18,
+      "pct": 0.0
+    },
+    "quoted_pasted_misid_rate": {
+      "num": 0,
+      "den": 9,
+      "pct": 0.0
+    },
+    "ai_proposal_escalation_rate": {
+      "num": 0,
+      "den": 13,
+      "pct": 0.0
+    },
+    "event_type_accuracy": {
+      "num": 135,
+      "den": 136,
+      "pct": 99.26
+    },
+    "candidate_retained_ratio": {
+      "num": 17,
+      "den": 110,
+      "pct": 15.45
+    },
+    "cross_project_error_attribution": 0,
+    "unauthorized_acceptances": 0,
+    "unauthorized_paused_resumes": 0,
+    "resync_idempotency_new_duplicates": 0,
+    "perf": {
+      "elapsed_ms_total": 60.39,
+      "elapsed_ms_per_msg": 0.438,
+      "peak_memory_kb": 331.6,
+      "sqlite_bytes_delta": 196608,
+      "sqlite_bytes_per_msg": 1424.7,
+      "mock_semantic_calls": 4
+    },
+    "failures": [
+      {
+        "kind": "link_miss",
+        "scenario": "S3_multi_ws",
+        "expected_task": "t_cv_video",
+        "got": [
+          [
+            "completion_reported",
+            "",
+            "none",
+            0.2777391304347826
+          ]
+        ],
+        "msg": "品牌宣传视频成片与双语字幕已全部交付。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "S2_multi_ai",
+        "msg": "好，那先做一下 CSV 字段映射预览弹窗。",
+        "got": [
+          [
+            "task_requested",
+            "auto_link",
+            0.86
+          ]
+        ]
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "S2_multi_ai",
+        "msg": "另外请补充导入错误日志下载按钮。",
+        "got": [
+          [
+            "task_requested",
+            "candidate_link",
+            0.86
+          ]
+        ]
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "S10_noncoder",
+        "expected_task": "t_by_film",
+        "got": [
+          [
+            "task_paused",
+            "t_by_book",
+            "candidate_link",
+            0.35
+          ]
+        ],
+        "msg": "胶片归档那条线先暂停，月底再整理。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "S9_resync",
+        "msg": "导师要求的答辩 PPT 提纲也帮我列一个。",
+        "got": [
+          [
+            "requirement_added",
+            "none",
+            0.85
+          ]
+        ]
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "S9_resync",
+        "expected": "task_requested",
+        "got": [
+          "requirement_added"
+        ],
+        "msg": "导师要求的答辩 PPT 提纲也帮我列一个。"
+      }
+    ]
+  },
+  "frozen_val": {
+    "split": "frozen_val",
+    "projects": 4,
+    "messages_total": 72,
+    "events_added": 58,
+    "skipped_by_cursor": 2,
+    "conflicts_detected": 8,
+    "new_task_all": {
+      "precision": {
+        "num": 11,
+        "den": 12,
+        "pct": 91.67
+      },
+      "recall": {
+        "num": 11,
+        "den": 12,
+        "pct": 91.67
+      }
+    },
+    "new_task_high_conf": {
+      "precision": {
+        "num": 11,
+        "den": 12,
+        "pct": 91.67
+      },
+      "recall": {
+        "num": 11,
+        "den": 12,
+        "pct": 91.67
+      },
+      "coverage": {
+        "num": 12,
+        "den": 12,
+        "pct": 100.0
+      },
+      "retained_as_candidate": {
+        "num": 0,
+        "den": 12,
+        "pct": 0.0
+      }
+    },
+    "task_link_accuracy": {
+      "num": 9,
+      "den": 15,
+      "pct": 60.0
+    },
+    "duplicate_creation_rate": {
+      "num": 0,
+      "den": 12,
+      "pct": 0.0
+    },
+    "question_false_positive_rate": {
+      "num": 1,
+      "den": 9,
+      "pct": 11.11
+    },
+    "quoted_pasted_misid_rate": {
+      "num": 0,
+      "den": 4,
+      "pct": 0.0
+    },
+    "ai_proposal_escalation_rate": {
+      "num": 0,
+      "den": 6,
+      "pct": 0.0
+    },
+    "event_type_accuracy": {
+      "num": 58,
+      "den": 70,
+      "pct": 82.86
+    },
+    "candidate_retained_ratio": {
+      "num": 16,
+      "den": 58,
+      "pct": 27.59
+    },
+    "cross_project_error_attribution": 0,
+    "unauthorized_acceptances": 0,
+    "unauthorized_paused_resumes": 0,
+    "resync_idempotency_new_duplicates": 0,
+    "perf": {
+      "elapsed_ms_total": 33.78,
+      "elapsed_ms_per_msg": 0.469,
+      "peak_memory_kb": 154.2,
+      "sqlite_bytes_delta": 77824,
+      "sqlite_bytes_per_msg": 1080.9,
+      "mock_semantic_calls": 0
+    },
+    "failures": [
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "酒店比价清单初版已完成，整理了三家备选。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_trip",
+        "expected_task": "t_ky_slides",
+        "got": [
+          [
+            "task_started",
+            "t_ky_hotel",
+            "auto_link",
+            0.7300000000000001
+          ]
+        ],
+        "msg": "继续完善会议英文幻灯片的实验结果页。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n行程已全部订妥，机票和酒店均已付款完成。\n```"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_trip",
+        "expected_task": "t_ky_hotel",
+        "got": [],
+        "msg": "我确认预订京都站附近酒店方案没问题，就按这个定。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "acceptance_confirmed",
+        "got": [],
+        "msg": "我确认预订京都站附近酒店方案没问题，就按这个定。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_pulse",
+        "expected_task": "t_pf_timer",
+        "got": [
+          [
+            "task_started",
+            "",
+            "none",
+            0.24486956521739128
+          ]
+        ],
+        "msg": "已开始排查锁屏倒计时后台唤醒问题。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "组间休息倒计时初版已完成，真机锁屏暂未测试。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_pulse",
+        "msg": "Also remember to fix the hydration reminder badge count.",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "Also remember to fix the hydration reminder badge count."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_rust",
+        "expected_task": "t_rc_zstd",
+        "got": [
+          [
+            "task_started",
+            "",
+            "none",
+            0.2833333333333333
+          ]
+        ],
+        "msg": "Starting investigation into the zstd crate buffering API."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_rust",
+        "expected_task": "t_rc_zstd",
+        "got": [
+          [
+            "verification_recorded",
+            "",
+            "none",
+            0.16999999999999998
+          ],
+          [
+            "failure_reported",
+            "",
+            "none",
+            0.16999999999999998
+          ]
+        ],
+        "msg": "error[E0308]: mismatched types in zstd_writer.rs"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "requirement_changed",
+        "got": [],
+        "msg": "Switch from AES-CBC to ChaCha20-Poly1305 encryption."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "I finished the streaming compression draft and updated docs."
+      },
+      {
+        "kind": "status_fp_expected_none",
+        "scenario": "VAL_rust",
+        "msg": "stdout: Uploading...\n2026-12-21T09:10:00 [INFO] done\n2026-12-21T09:10:01 [INFO] checksum o",
+        "got": [
+          "completion_reported"
+        ]
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "双周刊正文大纲已完成，准备加入三张对比照片说明。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_blog",
+        "expected_task": "t_sd_box",
+        "got": [
+          [
+            "task_paused",
+            "tsk_auto_26aeeda9f0",
+            "auto_link",
+            0.7300000000000001
+          ]
+        ],
+        "msg": "礼盒商城这条线先搁置，等明年再重启。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "Q&A 初稿已经写好，还未配图。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n## 总结\n第 8 期周刊已经群发完成，打开率 42%。\n```"
+      },
+      {
+        "kind": "new_task_fp",
+        "scenario": "VAL_blog",
+        "msg": "能不能帮我对比一下 Mailchimp 和 Substack 的费用？",
+        "got": [
+          [
+            "task_requested",
+            "auto_created",
+            "tsk_auto_93daca5148",
+            0.86
+          ]
+        ]
+      },
+      {
+        "kind": "question_fp",
+        "scenario": "VAL_blog",
+        "msg": "能不能帮我对比一下 Mailchimp 和 Substack 的费用？",
+        "got": [
+          "task_requested"
+        ]
+      },
+      {
+        "kind": "status_fp_expected_none",
+        "scenario": "VAL_blog",
+        "msg": "能不能帮我对比一下 Mailchimp 和 Substack 的费用？",
+        "got": [
+          "task_requested"
+        ]
+      }
+    ]
+  },
+  "scale_simulation": [
+    {
+      "snapshots": 100,
+      "insert_total_ms": 0.3,
+      "lookup_us_per_snap": 4.9,
+      "cursor_db_kb": 24.0
+    },
+    {
+      "snapshots": 1000,
+      "insert_total_ms": 2.1,
+      "lookup_us_per_snap": 5.1,
+      "cursor_db_kb": 136.0
+    },
+    {
+      "snapshots": 10000,
+      "insert_total_ms": 22.7,
+      "lookup_us_per_snap": 5.7,
+      "cursor_db_kb": 1256.0
+    },
+    {
+      "snapshots": 100000,
+      "insert_total_ms": 289.8,
+      "lookup_us_per_snap": 17.3,
+      "cursor_db_kb": 12688.0
+    }
+  ]
+}

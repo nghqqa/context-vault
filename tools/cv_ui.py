@@ -15,6 +15,7 @@ _CONSOLE_JS_PARTS = (
     "console_core.js",
     "console_continue.js",
     "console_continue_hub.js",
+    "console_autotrack.js",
     "console_overview.js",
     "console_memory.js",
     "console_snapshots.js",

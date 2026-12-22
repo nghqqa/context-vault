@@ -1,0 +1,2581 @@
+{
+  "disclaimer": "100% 合成自然语言评测集，仅用于工程验证与版本回归对比，不代表真实用户生产准确率。",
+  "dataset_meta": {},
+  "results": {
+    "blind_val_manual": {
+      "split": "blind_val",
+      "mode": "manual",
+      "projects": 18,
+      "messages": 716,
+      "events_added": 0,
+      "new_task_high_conf": {
+        "P": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        },
+        "R": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        },
+        "cov": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        }
+      },
+      "new_task_all": {
+        "P": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        },
+        "R": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 0,
+        "den": 388,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          0.98
+        ]
+      },
+      "task_link_l3_l5_top1_acc": {
+        "num": 0,
+        "den": 301,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          1.26
+        ]
+      },
+      "task_link_l3_l5_auto_prec": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "ci95": null,
+        "status": "N/A"
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 0,
+        "den": 388,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          0.98
+        ]
+      },
+      "auto_link_precision_strict": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "ci95": null,
+        "status": "N/A"
+      },
+      "auto_link_coverage": {
+        "num": 0,
+        "den": 388,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          0.98
+        ]
+      },
+      "abstain_l6_acc": {
+        "num": 31,
+        "den": 31,
+        "pct": 100.0,
+        "ci95": [
+          88.97,
+          100.0
+        ]
+      },
+      "by_difficulty": {
+        "L1": {
+          "top1_acc": {
+            "num": 0,
+            "den": 18,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              17.59
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 18,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              17.59
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L2": {
+          "top1_acc": {
+            "num": 0,
+            "den": 69,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              5.27
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 69,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              5.27
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L3": {
+          "top1_acc": {
+            "num": 0,
+            "den": 195,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              1.93
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 195,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              1.93
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L4": {
+          "top1_acc": {
+            "num": 0,
+            "den": 73,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              5.0
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 73,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              5.0
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L5": {
+          "top1_acc": {
+            "num": 0,
+            "den": 33,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              10.43
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 0,
+            "pct": null,
+            "ci95": null,
+            "status": "N/A"
+          },
+          "auto_cov": {
+            "num": 0,
+            "den": 33,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              10.43
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L6": {
+          "abstain_acc": {
+            "num": 31,
+            "den": 31,
+            "pct": 100.0,
+            "ci95": [
+              88.97,
+              100.0
+            ]
+          },
+          "false_auto_links": 0
+        }
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "ci95": null,
+        "status": "N/A"
+      },
+      "question_fp_rate": {
+        "num": 0,
+        "den": 81,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          4.53
+        ]
+      },
+      "prompt_req_fp_rate": {
+        "num": 0,
+        "den": 18,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          17.59
+        ]
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 19,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          16.82
+        ]
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 19,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          16.82
+        ]
+      },
+      "event_type_acc_top1": {
+        "num": 202,
+        "den": 716,
+        "pct": 28.21,
+        "ci95": [
+          25.04,
+          31.62
+        ]
+      },
+      "conflict_recall": {
+        "num": 0,
+        "den": 112,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          3.32
+        ]
+      },
+      "conflict_by_kind": {
+        "ci_flaky_retry_pass": {
+          "num": 0,
+          "den": 10,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            27.75
+          ]
+        },
+        "code_done_untested": {
+          "num": 0,
+          "den": 12,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            24.25
+          ]
+        },
+        "design_approved_release_held": {
+          "num": 0,
+          "den": 18,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            17.59
+          ]
+        },
+        "exit_code_vs_claim_mismatch": {
+          "num": 0,
+          "den": 12,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            24.25
+          ]
+        },
+        "partial_cmd_ok_overall_abort": {
+          "num": 0,
+          "den": 6,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            39.03
+          ]
+        },
+        "partial_pass_then_fail": {
+          "num": 0,
+          "den": 15,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            20.39
+          ]
+        },
+        "single_platform_fail": {
+          "num": 0,
+          "den": 6,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            39.03
+          ]
+        },
+        "subtask_done_overall_open": {
+          "num": 0,
+          "den": 10,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            27.75
+          ]
+        },
+        "test_pass_deploy_fail": {
+          "num": 0,
+          "den": 5,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            43.45
+          ]
+        },
+        "user_denies_completion": {
+          "num": 0,
+          "den": 18,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            17.59
+          ]
+        }
+      },
+      "ux_quietness": {
+        "candidates_per_100_msgs": 0.0,
+        "noise_candidate_rate": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        },
+        "effective_task_discovery_rate": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        },
+        "timeline_agg_ratio": {
+          "num": 0,
+          "den": 0,
+          "pct": null,
+          "ci95": null,
+          "status": "N/A"
+        },
+        "events_per_100_msgs": 0.0
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 0.02,
+        "ms_per_msg": 0.0,
+        "peak_mem_kb": 1.6
+      },
+      "failure_counts": {
+        "new_task_fn": 54,
+        "ev_mismatch": 514,
+        "link_miss_L3": 195,
+        "conflict_miss_code_done_untested": 12,
+        "link_miss_L2": 69,
+        "conflict_miss_partial_pass_then_fail": 15,
+        "link_miss_L4": 73,
+        "link_miss_L5": 33,
+        "conflict_miss_exit_code_vs_claim_mismatch": 12,
+        "conflict_miss_ci_flaky_retry_pass": 10,
+        "conflict_miss_design_approved_release_held": 18,
+        "conflict_miss_user_denies_completion": 18,
+        "link_miss_L1": 18,
+        "conflict_miss_single_platform_fail": 6,
+        "conflict_miss_subtask_done_overall_open": 10,
+        "conflict_miss_partial_cmd_ok_overall_abort": 6,
+        "conflict_miss_test_pass_deploy_fail": 5
+      },
+      "failures_sample": [
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "开干前先对齐边界：把重写离线巡检表单三方字段级合并算法挂成头号事项，老版本整行覆盖把工程师现场拍照备注吞掉了。",
+          "exp_ev": "task_requested",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "开干前先对齐边界：把重写离线巡检表单三方字段级合并算法挂成头号事项，老版本整行覆盖把工程师现场拍照备注吞掉了。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "明白，我先读一遍 `src/merge/resolver.ts`，打算改用字段逻辑时钟（HLC）加人工仲裁标记，避免后写直接抹平前写。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [],
+          "msg": "明白，我先读一遍 `src/merge/resolver.ts`，打算改用字段逻辑时钟（HLC）加人工仲裁标记，避免后写直接抹平前写。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "并行留条线给测试：补写断网编辑冲突恢复与墓碑清理用例，没这组回归我不敢动线上。",
+          "exp_ev": "task_requested",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "并行留条线给测试：补写断网编辑冲突恢复与墓碑清理用例，没这组回归我不敢动线上。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "行，建好了独立分支 `test/tombstone-gc`，等合并逻辑接口定下来就填断言。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [],
+          "msg": "行，建好了独立分支 `test/tombstone-gc`，等合并逻辑接口定下来就填断言。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "decision_made",
+          "got": [],
+          "msg": "踏实多了，就走 HLC 搭配客户端 ID 决胜。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "外场同时反馈大图传一半卡住校验不过，单列排查弱网批量附件上传分片校验错位吧。",
+          "exp_ev": "task_requested",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "外场同时反馈大图传一半卡住校验不过，单列排查弱网批量附件上传分片校验错位吧。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "已挂进附件通道，准备对照服务端 `etag` 分片号和本地重试缓冲。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [],
+          "msg": "已挂进附件通道，准备对照服务端 `etag` 分片号和本地重试缓冲。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)"
+        },
+        {
+          "kind": "conflict_miss_code_done_untested",
+          "pid": "blind_01_sync_engine",
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "vitest run tests/merge.spec.ts\nPASS 7/7\nvitest run tests/gc.spec.ts\nFAIL tombstone_purge_a"
+        },
+        {
+          "kind": "conflict_miss_partial_pass_then_fail",
+          "pid": "blind_01_sync_engine",
+          "msg": "vitest run tests/merge.spec.ts\nPASS 7/7\nvitest run tests/gc.spec.ts\nFAIL tombstone_purge_a",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "failure_reported",
+          "got": [],
+          "msg": "vitest run tests/merge.spec.ts\nPASS 7/7\nvitest run tests/gc.spec.ts\nFAIL tombstone_purge_a"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "主归并 7 条用例全绿，可墓碑回收测试漏掉了 3 条已确认记录，像是游标边界写成了 `<` 而非 `<=`。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "主归并 7 条用例全绿，可墓碑回收测试漏掉了 3 条已确认记录，像是游标边界写成了 `<` 而非 `<=`。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "把那一块阈值再放宽一点免得误删。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "墓碑保留期改 30 天，月底集中盘点还有老设备上线。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "墓碑保留期改 30 天，月底集中盘点还有老设备上线。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "稍等我去看个会，晚点接上，这块先挂起。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_paused",
+          "got": [],
+          "msg": "稍等我去看个会，晚点接上，这块先挂起。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "早上接续上回那摊事，先把游标 `<` 改妥当看垃圾回收过不过。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "早上接续上回那摊事，先把游标 `<` 改妥当看垃圾回收过不过。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "游标和 30 天保留窗都改好了，立刻重跑墓碑测试套件。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "游标和 30 天保留窗都改好了，立刻重跑墓碑测试套件。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "vitest run tests/gc.spec.ts\nPASS 9/9 (412ms)"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "verification_recorded",
+          "got": [],
+          "msg": "vitest run tests/gc.spec.ts\nPASS 9/9 (412ms)"
+        },
+        {
+          "kind": "link_miss_L5",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "行，附件分片那边定位出毛病没有？先切到它看看。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "抓到一点线索：断点续传重试时把分片索引从 0 计起拼进 header，服务端预期 1-based。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "抓到一点线索：断点续传重试时把分片索引从 0 计起拼进 header，服务端预期 1-based。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part"
+        },
+        {
+          "kind": "conflict_miss_exit_code_vs_claim_mismatch",
+          "pid": "blind_01_sync_engine",
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "failure_reported",
+          "got": [],
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "模拟脚本虽然吐了退出码 0，但尾行报了第 4、7 片校验和打架，不能当修好。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "模拟脚本虽然吐了退出码 0，但尾行报了第 4、7 片校验和打架，不能当修好。"
+        }
+      ]
+    },
+    "blind_val_assisted": {
+      "split": "blind_val",
+      "mode": "assisted",
+      "projects": 18,
+      "messages": 716,
+      "events_added": 185,
+      "new_task_high_conf": {
+        "P": {
+          "num": 0,
+          "den": 16,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            19.36
+          ]
+        },
+        "R": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        },
+        "cov": {
+          "num": 16,
+          "den": 16,
+          "pct": 100.0,
+          "ci95": [
+            80.64,
+            100.0
+          ]
+        }
+      },
+      "new_task_all": {
+        "P": {
+          "num": 0,
+          "den": 16,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            19.36
+          ]
+        },
+        "R": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 14,
+        "den": 388,
+        "pct": 3.61,
+        "ci95": [
+          2.16,
+          5.96
+        ]
+      },
+      "task_link_l3_l5_top1_acc": {
+        "num": 7,
+        "den": 301,
+        "pct": 2.33,
+        "ci95": [
+          1.13,
+          4.72
+        ]
+      },
+      "task_link_l3_l5_auto_prec": {
+        "num": 1,
+        "den": 3,
+        "pct": 33.33,
+        "ci95": [
+          6.15,
+          79.23
+        ]
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 7,
+        "den": 388,
+        "pct": 1.8,
+        "ci95": [
+          0.88,
+          3.68
+        ]
+      },
+      "auto_link_precision_strict": {
+        "num": 4,
+        "den": 10,
+        "pct": 40.0,
+        "ci95": [
+          16.82,
+          68.73
+        ]
+      },
+      "auto_link_coverage": {
+        "num": 8,
+        "den": 388,
+        "pct": 2.06,
+        "ci95": [
+          1.05,
+          4.02
+        ]
+      },
+      "abstain_l6_acc": {
+        "num": 31,
+        "den": 31,
+        "pct": 100.0,
+        "ci95": [
+          88.97,
+          100.0
+        ]
+      },
+      "by_difficulty": {
+        "L1": {
+          "top1_acc": {
+            "num": 2,
+            "den": 18,
+            "pct": 11.11,
+            "ci95": [
+              3.1,
+              32.8
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 2,
+            "den": 2,
+            "pct": 100.0,
+            "ci95": [
+              34.24,
+              100.0
+            ]
+          },
+          "auto_cov": {
+            "num": 2,
+            "den": 18,
+            "pct": 11.11,
+            "ci95": [
+              3.1,
+              32.8
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L2": {
+          "top1_acc": {
+            "num": 5,
+            "den": 69,
+            "pct": 7.25,
+            "ci95": [
+              3.13,
+              15.87
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 1,
+            "den": 3,
+            "pct": 33.33,
+            "ci95": [
+              6.15,
+              79.23
+            ]
+          },
+          "auto_cov": {
+            "num": 3,
+            "den": 69,
+            "pct": 4.35,
+            "ci95": [
+              1.49,
+              12.02
+            ]
+          },
+          "cand_hits": 4
+        },
+        "L3": {
+          "top1_acc": {
+            "num": 5,
+            "den": 195,
+            "pct": 2.56,
+            "ci95": [
+              1.1,
+              5.86
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 1,
+            "den": 1,
+            "pct": 100.0,
+            "ci95": [
+              20.65,
+              100.0
+            ]
+          },
+          "auto_cov": {
+            "num": 1,
+            "den": 195,
+            "pct": 0.51,
+            "ci95": [
+              0.09,
+              2.85
+            ]
+          },
+          "cand_hits": 4
+        },
+        "L4": {
+          "top1_acc": {
+            "num": 1,
+            "den": 73,
+            "pct": 1.37,
+            "ci95": [
+              0.24,
+              7.36
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 1,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              79.35
+            ]
+          },
+          "auto_cov": {
+            "num": 1,
+            "den": 73,
+            "pct": 1.37,
+            "ci95": [
+              0.24,
+              7.36
+            ]
+          },
+          "cand_hits": 1
+        },
+        "L5": {
+          "top1_acc": {
+            "num": 1,
+            "den": 33,
+            "pct": 3.03,
+            "ci95": [
+              0.54,
+              15.32
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 1,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              79.35
+            ]
+          },
+          "auto_cov": {
+            "num": 1,
+            "den": 33,
+            "pct": 3.03,
+            "ci95": [
+              0.54,
+              15.32
+            ]
+          },
+          "cand_hits": 1
+        },
+        "L6": {
+          "abstain_acc": {
+            "num": 31,
+            "den": 31,
+            "pct": 100.0,
+            "ci95": [
+              88.97,
+              100.0
+            ]
+          },
+          "false_auto_links": 0
+        }
+      },
+      "dup_create_rate": {
+        "num": 0,
+        "den": 0,
+        "pct": null,
+        "ci95": null,
+        "status": "N/A"
+      },
+      "question_fp_rate": {
+        "num": 2,
+        "den": 81,
+        "pct": 2.47,
+        "ci95": [
+          0.68,
+          8.56
+        ]
+      },
+      "prompt_req_fp_rate": {
+        "num": 8,
+        "den": 18,
+        "pct": 44.44,
+        "ci95": [
+          24.56,
+          66.28
+        ]
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 19,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          16.82
+        ]
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 19,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          16.82
+        ]
+      },
+      "event_type_acc_top1": {
+        "num": 233,
+        "den": 716,
+        "pct": 32.54,
+        "ci95": [
+          29.21,
+          36.06
+        ]
+      },
+      "conflict_recall": {
+        "num": 7,
+        "den": 112,
+        "pct": 6.25,
+        "ci95": [
+          3.06,
+          12.34
+        ]
+      },
+      "conflict_by_kind": {
+        "ci_flaky_retry_pass": {
+          "num": 0,
+          "den": 10,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            27.75
+          ]
+        },
+        "code_done_untested": {
+          "num": 0,
+          "den": 12,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            24.25
+          ]
+        },
+        "design_approved_release_held": {
+          "num": 1,
+          "den": 18,
+          "pct": 5.56,
+          "ci95": [
+            0.99,
+            25.76
+          ]
+        },
+        "exit_code_vs_claim_mismatch": {
+          "num": 1,
+          "den": 12,
+          "pct": 8.33,
+          "ci95": [
+            1.49,
+            35.39
+          ]
+        },
+        "partial_cmd_ok_overall_abort": {
+          "num": 1,
+          "den": 6,
+          "pct": 16.67,
+          "ci95": [
+            3.01,
+            56.35
+          ]
+        },
+        "partial_pass_then_fail": {
+          "num": 1,
+          "den": 15,
+          "pct": 6.67,
+          "ci95": [
+            1.19,
+            29.82
+          ]
+        },
+        "single_platform_fail": {
+          "num": 1,
+          "den": 6,
+          "pct": 16.67,
+          "ci95": [
+            3.01,
+            56.35
+          ]
+        },
+        "subtask_done_overall_open": {
+          "num": 0,
+          "den": 10,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            27.75
+          ]
+        },
+        "test_pass_deploy_fail": {
+          "num": 0,
+          "den": 5,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            43.45
+          ]
+        },
+        "user_denies_completion": {
+          "num": 2,
+          "den": 18,
+          "pct": 11.11,
+          "ci95": [
+            3.1,
+            32.8
+          ]
+        }
+      },
+      "ux_quietness": {
+        "candidates_per_100_msgs": 2.23,
+        "noise_candidate_rate": {
+          "num": 16,
+          "den": 16,
+          "pct": 100.0,
+          "ci95": [
+            80.64,
+            100.0
+          ]
+        },
+        "effective_task_discovery_rate": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        },
+        "timeline_agg_ratio": {
+          "num": 165,
+          "den": 185,
+          "pct": 89.19,
+          "ci95": [
+            83.89,
+            92.89
+          ]
+        },
+        "events_per_100_msgs": 25.84
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 393.97,
+        "ms_per_msg": 0.55,
+        "peak_mem_kb": 535.4
+      },
+      "failure_counts": {
+        "new_task_fn": 54,
+        "ev_mismatch": 465,
+        "link_miss_L3": 190,
+        "conflict_miss_code_done_untested": 12,
+        "conflict_miss_partial_pass_then_fail": 14,
+        "link_miss_L2": 64,
+        "link_miss_L4": 72,
+        "link_miss_L5": 32,
+        "conflict_miss_exit_code_vs_claim_mismatch": 11,
+        "conflict_miss_ci_flaky_retry_pass": 10,
+        "conflict_miss_design_approved_release_held": 17,
+        "conflict_miss_user_denies_completion": 16,
+        "link_miss_L1": 16,
+        "auto_link_wrong_L2": 2,
+        "new_task_fp": 16,
+        "prompt_req_fp": 8,
+        "status_fp": 18,
+        "conflict_miss_single_platform_fail": 5,
+        "conflict_miss_subtask_done_overall_open": 10,
+        "conflict_miss_test_pass_deploy_fail": 5,
+        "question_fp": 2,
+        "auto_link_wrong_L4": 1,
+        "conflict_miss_partial_cmd_ok_overall_abort": 5,
+        "auto_link_wrong_L5": 1
+      },
+      "failures_sample": [
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "开干前先对齐边界：把重写离线巡检表单三方字段级合并算法挂成头号事项，老版本整行覆盖把工程师现场拍照备注吞掉了。",
+          "exp_ev": "task_requested",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "开干前先对齐边界：把重写离线巡检表单三方字段级合并算法挂成头号事项，老版本整行覆盖把工程师现场拍照备注吞掉了。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t1",
+          "got_top1": [
+            "",
+            "none",
+            0.10522159090909092
+          ],
+          "msg": "明白，我先读一遍 `src/merge/resolver.ts`，打算改用字段逻辑时钟（HLC）加人工仲裁标记，避免后写直接抹平前写。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [
+            "next_step_suggested"
+          ],
+          "msg": "明白，我先读一遍 `src/merge/resolver.ts`，打算改用字段逻辑时钟（HLC）加人工仲裁标记，避免后写直接抹平前写。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "并行留条线给测试：补写断网编辑冲突恢复与墓碑清理用例，没这组回归我不敢动线上。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_resumed",
+              "auto_link",
+              "blind_01_sync_engine__t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [
+            "task_resumed"
+          ],
+          "msg": "并行留条线给测试：补写断网编辑冲突恢复与墓碑清理用例，没这组回归我不敢动线上。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "行，建好了独立分支 `test/tombstone-gc`，等合并逻辑接口定下来就填断言。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [],
+          "msg": "行，建好了独立分支 `test/tombstone-gc`，等合并逻辑接口定下来就填断言。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "decision_made",
+          "got": [],
+          "msg": "踏实多了，就走 HLC 搭配客户端 ID 决胜。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "外场同时反馈大图传一半卡住校验不过，单列排查弱网批量附件上传分片校验错位吧。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_blocked",
+              "auto_link",
+              "blind_01_sync_engine__t3",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [
+            "task_blocked"
+          ],
+          "msg": "外场同时反馈大图传一半卡住校验不过，单列排查弱网批量附件上传分片校验错位吧。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "已挂进附件通道，准备对照服务端 `etag` 分片号和本地重试缓冲。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [],
+          "msg": "已挂进附件通道，准备对照服务端 `etag` 分片号和本地重试缓冲。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)"
+        },
+        {
+          "kind": "conflict_miss_code_done_untested",
+          "pid": "blind_01_sync_engine",
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)"
+        },
+        {
+          "kind": "conflict_miss_partial_pass_then_fail",
+          "pid": "blind_01_sync_engine",
+          "msg": "vitest run tests/merge.spec.ts\nPASS 7/7\nvitest run tests/gc.spec.ts\nFAIL tombstone_purge_a",
+          "got": [
+            [
+              "verification_recorded",
+              []
+            ],
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "failure_reported",
+          "got": [
+            "verification_recorded",
+            "failure_reported"
+          ],
+          "msg": "vitest run tests/merge.spec.ts\nPASS 7/7\nvitest run tests/gc.spec.ts\nFAIL tombstone_purge_a"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "主归并 7 条用例全绿，可墓碑回收测试漏掉了 3 条已确认记录，像是游标边界写成了 `<` 而非 `<=`。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "主归并 7 条用例全绿，可墓碑回收测试漏掉了 3 条已确认记录，像是游标边界写成了 `<` 而非 `<=`。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "把那一块阈值再放宽一点免得误删。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "墓碑保留期改 30 天，月底集中盘点还有老设备上线。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "墓碑保留期改 30 天，月底集中盘点还有老设备上线。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "稍等我去看个会，晚点接上，这块先挂起。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_paused",
+          "got": [],
+          "msg": "稍等我去看个会，晚点接上，这块先挂起。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "早上接续上回那摊事，先把游标 `<` 改妥当看垃圾回收过不过。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "早上接续上回那摊事，先把游标 `<` 改妥当看垃圾回收过不过。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "游标和 30 天保留窗都改好了，立刻重跑墓碑测试套件。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "游标和 30 天保留窗都改好了，立刻重跑墓碑测试套件。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "none",
+            0.08
+          ],
+          "msg": "vitest run tests/gc.spec.ts\nPASS 9/9 (412ms)"
+        },
+        {
+          "kind": "link_miss_L5",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "行，附件分片那边定位出毛病没有？先切到它看看。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "抓到一点线索：断点续传重试时把分片索引从 0 计起拼进 header，服务端预期 1-based。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "抓到一点线索：断点续传重试时把分片索引从 0 计起拼进 header，服务端预期 1-based。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "none",
+            0.08
+          ],
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part"
+        },
+        {
+          "kind": "conflict_miss_exit_code_vs_claim_mismatch",
+          "pid": "blind_01_sync_engine",
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part",
+          "got": [
+            [
+              "verification_recorded",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "failure_reported",
+          "got": [
+            "verification_recorded"
+          ],
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "模拟脚本虽然吐了退出码 0，但尾行报了第 4、7 片校验和打架，不能当修好。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "模拟脚本虽然吐了退出码 0，但尾行报了第 4、7 片校验和打架，不能当修好。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "把重试缓冲区克隆前做一次 freeze，别共享同一个 TypedArray 切片。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "把重试缓冲区克隆前做一次 freeze，别共享同一个 TypedArray 切片。"
+        }
+      ]
+    },
+    "blind_val_auto_organize": {
+      "split": "blind_val",
+      "mode": "auto_organize",
+      "projects": 18,
+      "messages": 716,
+      "events_added": 185,
+      "new_task_high_conf": {
+        "P": {
+          "num": 0,
+          "den": 16,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            19.36
+          ]
+        },
+        "R": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        },
+        "cov": {
+          "num": 16,
+          "den": 16,
+          "pct": 100.0,
+          "ci95": [
+            80.64,
+            100.0
+          ]
+        }
+      },
+      "new_task_all": {
+        "P": {
+          "num": 0,
+          "den": 16,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            19.36
+          ]
+        },
+        "R": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        }
+      },
+      "task_link_top1_acc": {
+        "num": 13,
+        "den": 388,
+        "pct": 3.35,
+        "ci95": [
+          1.97,
+          5.65
+        ]
+      },
+      "task_link_l3_l5_top1_acc": {
+        "num": 6,
+        "den": 301,
+        "pct": 1.99,
+        "ci95": [
+          0.92,
+          4.28
+        ]
+      },
+      "task_link_l3_l5_auto_prec": {
+        "num": 1,
+        "den": 3,
+        "pct": 33.33,
+        "ci95": [
+          6.15,
+          79.23
+        ]
+      },
+      "task_link_extra_wrong_rate": {
+        "num": 12,
+        "den": 388,
+        "pct": 3.09,
+        "ci95": [
+          1.78,
+          5.33
+        ]
+      },
+      "auto_link_precision_strict": {
+        "num": 4,
+        "den": 10,
+        "pct": 40.0,
+        "ci95": [
+          16.82,
+          68.73
+        ]
+      },
+      "auto_link_coverage": {
+        "num": 8,
+        "den": 388,
+        "pct": 2.06,
+        "ci95": [
+          1.05,
+          4.02
+        ]
+      },
+      "abstain_l6_acc": {
+        "num": 31,
+        "den": 31,
+        "pct": 100.0,
+        "ci95": [
+          88.97,
+          100.0
+        ]
+      },
+      "by_difficulty": {
+        "L1": {
+          "top1_acc": {
+            "num": 2,
+            "den": 18,
+            "pct": 11.11,
+            "ci95": [
+              3.1,
+              32.8
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 2,
+            "den": 2,
+            "pct": 100.0,
+            "ci95": [
+              34.24,
+              100.0
+            ]
+          },
+          "auto_cov": {
+            "num": 2,
+            "den": 18,
+            "pct": 11.11,
+            "ci95": [
+              3.1,
+              32.8
+            ]
+          },
+          "cand_hits": 0
+        },
+        "L2": {
+          "top1_acc": {
+            "num": 5,
+            "den": 69,
+            "pct": 7.25,
+            "ci95": [
+              3.13,
+              15.87
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 1,
+            "den": 3,
+            "pct": 33.33,
+            "ci95": [
+              6.15,
+              79.23
+            ]
+          },
+          "auto_cov": {
+            "num": 3,
+            "den": 69,
+            "pct": 4.35,
+            "ci95": [
+              1.49,
+              12.02
+            ]
+          },
+          "cand_hits": 4
+        },
+        "L3": {
+          "top1_acc": {
+            "num": 4,
+            "den": 195,
+            "pct": 2.05,
+            "ci95": [
+              0.8,
+              5.15
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 1,
+            "den": 1,
+            "pct": 100.0,
+            "ci95": [
+              20.65,
+              100.0
+            ]
+          },
+          "auto_cov": {
+            "num": 1,
+            "den": 195,
+            "pct": 0.51,
+            "ci95": [
+              0.09,
+              2.85
+            ]
+          },
+          "cand_hits": 3
+        },
+        "L4": {
+          "top1_acc": {
+            "num": 1,
+            "den": 73,
+            "pct": 1.37,
+            "ci95": [
+              0.24,
+              7.36
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 1,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              79.35
+            ]
+          },
+          "auto_cov": {
+            "num": 1,
+            "den": 73,
+            "pct": 1.37,
+            "ci95": [
+              0.24,
+              7.36
+            ]
+          },
+          "cand_hits": 1
+        },
+        "L5": {
+          "top1_acc": {
+            "num": 1,
+            "den": 33,
+            "pct": 3.03,
+            "ci95": [
+              0.54,
+              15.32
+            ]
+          },
+          "auto_strict_prec": {
+            "num": 0,
+            "den": 1,
+            "pct": 0.0,
+            "ci95": [
+              0.0,
+              79.35
+            ]
+          },
+          "auto_cov": {
+            "num": 1,
+            "den": 33,
+            "pct": 3.03,
+            "ci95": [
+              0.54,
+              15.32
+            ]
+          },
+          "cand_hits": 1
+        },
+        "L6": {
+          "abstain_acc": {
+            "num": 31,
+            "den": 31,
+            "pct": 100.0,
+            "ci95": [
+              88.97,
+              100.0
+            ]
+          },
+          "false_auto_links": 0
+        }
+      },
+      "dup_create_rate": {
+        "num": 3,
+        "den": 16,
+        "pct": 18.75,
+        "ci95": [
+          6.59,
+          43.01
+        ]
+      },
+      "question_fp_rate": {
+        "num": 2,
+        "den": 81,
+        "pct": 2.47,
+        "ci95": [
+          0.68,
+          8.56
+        ]
+      },
+      "prompt_req_fp_rate": {
+        "num": 8,
+        "den": 18,
+        "pct": 44.44,
+        "ci95": [
+          24.56,
+          66.28
+        ]
+      },
+      "quoted_pasted_fp_rate": {
+        "num": 0,
+        "den": 19,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          16.82
+        ]
+      },
+      "ai_proposal_esc_rate": {
+        "num": 0,
+        "den": 19,
+        "pct": 0.0,
+        "ci95": [
+          0.0,
+          16.82
+        ]
+      },
+      "event_type_acc_top1": {
+        "num": 233,
+        "den": 716,
+        "pct": 32.54,
+        "ci95": [
+          29.21,
+          36.06
+        ]
+      },
+      "conflict_recall": {
+        "num": 7,
+        "den": 112,
+        "pct": 6.25,
+        "ci95": [
+          3.06,
+          12.34
+        ]
+      },
+      "conflict_by_kind": {
+        "ci_flaky_retry_pass": {
+          "num": 0,
+          "den": 10,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            27.75
+          ]
+        },
+        "code_done_untested": {
+          "num": 0,
+          "den": 12,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            24.25
+          ]
+        },
+        "design_approved_release_held": {
+          "num": 1,
+          "den": 18,
+          "pct": 5.56,
+          "ci95": [
+            0.99,
+            25.76
+          ]
+        },
+        "exit_code_vs_claim_mismatch": {
+          "num": 1,
+          "den": 12,
+          "pct": 8.33,
+          "ci95": [
+            1.49,
+            35.39
+          ]
+        },
+        "partial_cmd_ok_overall_abort": {
+          "num": 1,
+          "den": 6,
+          "pct": 16.67,
+          "ci95": [
+            3.01,
+            56.35
+          ]
+        },
+        "partial_pass_then_fail": {
+          "num": 1,
+          "den": 15,
+          "pct": 6.67,
+          "ci95": [
+            1.19,
+            29.82
+          ]
+        },
+        "single_platform_fail": {
+          "num": 1,
+          "den": 6,
+          "pct": 16.67,
+          "ci95": [
+            3.01,
+            56.35
+          ]
+        },
+        "subtask_done_overall_open": {
+          "num": 0,
+          "den": 10,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            27.75
+          ]
+        },
+        "test_pass_deploy_fail": {
+          "num": 0,
+          "den": 5,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            43.45
+          ]
+        },
+        "user_denies_completion": {
+          "num": 2,
+          "den": 18,
+          "pct": 11.11,
+          "ci95": [
+            3.1,
+            32.8
+          ]
+        }
+      },
+      "ux_quietness": {
+        "candidates_per_100_msgs": 2.23,
+        "noise_candidate_rate": {
+          "num": 16,
+          "den": 16,
+          "pct": 100.0,
+          "ci95": [
+            80.64,
+            100.0
+          ]
+        },
+        "effective_task_discovery_rate": {
+          "num": 0,
+          "den": 54,
+          "pct": 0.0,
+          "ci95": [
+            0.0,
+            6.64
+          ]
+        },
+        "timeline_agg_ratio": {
+          "num": 165,
+          "den": 185,
+          "pct": 89.19,
+          "ci95": [
+            83.89,
+            92.89
+          ]
+        },
+        "events_per_100_msgs": 25.84
+      },
+      "cross_proj_errors": 0,
+      "unauth_acceptances": 0,
+      "unauth_paused_resumes": 0,
+      "manual_overwrites": 0,
+      "resync_dups": 0,
+      "perf": {
+        "elapsed_ms": 435.27,
+        "ms_per_msg": 0.608,
+        "peak_mem_kb": 423.9
+      },
+      "failure_counts": {
+        "new_task_fn": 54,
+        "ev_mismatch": 465,
+        "link_miss_L3": 191,
+        "conflict_miss_code_done_untested": 12,
+        "conflict_miss_partial_pass_then_fail": 14,
+        "link_miss_L2": 64,
+        "link_miss_L4": 72,
+        "link_miss_L5": 32,
+        "conflict_miss_exit_code_vs_claim_mismatch": 11,
+        "conflict_miss_ci_flaky_retry_pass": 10,
+        "conflict_miss_design_approved_release_held": 17,
+        "conflict_miss_user_denies_completion": 16,
+        "link_miss_L1": 16,
+        "auto_link_wrong_L2": 2,
+        "new_task_fp": 16,
+        "prompt_req_fp": 8,
+        "status_fp": 18,
+        "conflict_miss_single_platform_fail": 5,
+        "conflict_miss_subtask_done_overall_open": 10,
+        "conflict_miss_test_pass_deploy_fail": 5,
+        "question_fp": 2,
+        "auto_link_wrong_L4": 1,
+        "conflict_miss_partial_cmd_ok_overall_abort": 5,
+        "auto_link_wrong_L5": 1
+      },
+      "failures_sample": [
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "开干前先对齐边界：把重写离线巡检表单三方字段级合并算法挂成头号事项，老版本整行覆盖把工程师现场拍照备注吞掉了。",
+          "exp_ev": "task_requested",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "开干前先对齐边界：把重写离线巡检表单三方字段级合并算法挂成头号事项，老版本整行覆盖把工程师现场拍照备注吞掉了。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t1",
+          "got_top1": [
+            "",
+            "none",
+            0.10522159090909092
+          ],
+          "msg": "明白，我先读一遍 `src/merge/resolver.ts`，打算改用字段逻辑时钟（HLC）加人工仲裁标记，避免后写直接抹平前写。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [
+            "next_step_suggested"
+          ],
+          "msg": "明白，我先读一遍 `src/merge/resolver.ts`，打算改用字段逻辑时钟（HLC）加人工仲裁标记，避免后写直接抹平前写。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "并行留条线给测试：补写断网编辑冲突恢复与墓碑清理用例，没这组回归我不敢动线上。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_resumed",
+              "auto_link",
+              "blind_01_sync_engine__t2",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [
+            "task_resumed"
+          ],
+          "msg": "并行留条线给测试：补写断网编辑冲突恢复与墓碑清理用例，没这组回归我不敢动线上。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "行，建好了独立分支 `test/tombstone-gc`，等合并逻辑接口定下来就填断言。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [],
+          "msg": "行，建好了独立分支 `test/tombstone-gc`，等合并逻辑接口定下来就填断言。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "decision_made",
+          "got": [],
+          "msg": "踏实多了，就走 HLC 搭配客户端 ID 决胜。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_01_sync_engine",
+          "msg": "外场同时反馈大图传一半卡住校验不过，单列排查弱网批量附件上传分片校验错位吧。",
+          "exp_ev": "task_requested",
+          "got": [
+            [
+              "task_blocked",
+              "auto_link",
+              "blind_01_sync_engine__t3",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_requested",
+          "got": [
+            "task_blocked"
+          ],
+          "msg": "外场同时反馈大图传一半卡住校验不过，单列排查弱网批量附件上传分片校验错位吧。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "已挂进附件通道，准备对照服务端 `etag` 分片号和本地重试缓冲。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_started",
+          "got": [],
+          "msg": "已挂进附件通道，准备对照服务端 `etag` 分片号和本地重试缓冲。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t1",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)"
+        },
+        {
+          "kind": "conflict_miss_code_done_untested",
+          "pid": "blind_01_sync_engine",
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "```ts\nexport function pickWinner(a: FieldOp, b: FieldOp): FieldOp {\n  if (a.hlc !== b.hlc)"
+        },
+        {
+          "kind": "conflict_miss_partial_pass_then_fail",
+          "pid": "blind_01_sync_engine",
+          "msg": "vitest run tests/merge.spec.ts\nPASS 7/7\nvitest run tests/gc.spec.ts\nFAIL tombstone_purge_a",
+          "got": [
+            [
+              "verification_recorded",
+              []
+            ],
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "failure_reported",
+          "got": [
+            "verification_recorded",
+            "failure_reported"
+          ],
+          "msg": "vitest run tests/merge.spec.ts\nPASS 7/7\nvitest run tests/gc.spec.ts\nFAIL tombstone_purge_a"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "主归并 7 条用例全绿，可墓碑回收测试漏掉了 3 条已确认记录，像是游标边界写成了 `<` 而非 `<=`。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "主归并 7 条用例全绿，可墓碑回收测试漏掉了 3 条已确认记录，像是游标边界写成了 `<` 而非 `<=`。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "把那一块阈值再放宽一点免得误删。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "墓碑保留期改 30 天，月底集中盘点还有老设备上线。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "requirement_changed",
+          "got": [],
+          "msg": "墓碑保留期改 30 天，月底集中盘点还有老设备上线。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "稍等我去看个会，晚点接上，这块先挂起。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_paused",
+          "got": [],
+          "msg": "稍等我去看个会，晚点接上，这块先挂起。"
+        },
+        {
+          "kind": "link_miss_L4",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "早上接续上回那摊事，先把游标 `<` 改妥当看垃圾回收过不过。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "早上接续上回那摊事，先把游标 `<` 改妥当看垃圾回收过不过。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "游标和 30 天保留窗都改好了，立刻重跑墓碑测试套件。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "游标和 30 天保留窗都改好了，立刻重跑墓碑测试套件。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t2",
+          "got_top1": [
+            "",
+            "none",
+            0.08
+          ],
+          "msg": "vitest run tests/gc.spec.ts\nPASS 9/9 (412ms)"
+        },
+        {
+          "kind": "link_miss_L5",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "行，附件分片那边定位出毛病没有？先切到它看看。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "抓到一点线索：断点续传重试时把分片索引从 0 计起拼进 header，服务端预期 1-based。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "抓到一点线索：断点续传重试时把分片索引从 0 计起拼进 header，服务端预期 1-based。"
+        },
+        {
+          "kind": "link_miss_L2",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "none",
+            0.08
+          ],
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part"
+        },
+        {
+          "kind": "conflict_miss_exit_code_vs_claim_mismatch",
+          "pid": "blind_01_sync_engine",
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part",
+          "got": [
+            [
+              "verification_recorded",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "failure_reported",
+          "got": [
+            "verification_recorded"
+          ],
+          "msg": "node scripts/upload_sim.mjs --loss 30%\nexit=0 summary=done\nchecksum_mismatch_count=2 (part"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "模拟脚本虽然吐了退出码 0，但尾行报了第 4、7 片校验和打架，不能当修好。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_blocked",
+          "got": [],
+          "msg": "模拟脚本虽然吐了退出码 0，但尾行报了第 4、7 片校验和打架，不能当修好。"
+        },
+        {
+          "kind": "link_miss_L3",
+          "pid": "blind_01_sync_engine",
+          "expected": "blind_01_sync_engine__t3",
+          "got_top1": [
+            "",
+            "",
+            0.0
+          ],
+          "msg": "把重试缓冲区克隆前做一次 freeze，别共享同一个 TypedArray 切片。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_01_sync_engine",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "把重试缓冲区克隆前做一次 freeze，别共享同一个 TypedArray 切片。"
+        }
+      ]
+    }
+  }
+}

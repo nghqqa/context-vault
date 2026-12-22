@@ -356,3 +356,96 @@ def register_continuity_cli(sub) -> None:
     pset.add_argument("--clear-allowed-projects", action="store_true")
     pset.add_argument("--format", choices=("text", "json"), default="text")
     pset.set_defaults(func=cmd_mcp_policy)
+
+    at = sub.add_parser("autotrack", help="自动工作追踪：设置、时间线、历史回溯与撤销")
+    atsub = at.add_subparsers(dest="at_cmd", required=True)
+    at_st = atsub.add_parser("status", help="查看当前追踪状态与模式")
+    at_st.add_argument("--format", choices=("text", "json"), default="text")
+    at_st.set_defaults(func=cmd_autotrack)
+
+    at_m = atsub.add_parser("mode", help="设置追踪模式 (manual / assisted；正式版暂未开放 auto_organize)")
+    at_m.add_argument("value", choices=("manual", "assisted"))
+    at_m.add_argument("--format", choices=("text", "json"), default="text")
+    at_m.set_defaults(func=cmd_autotrack)
+
+    at_ev = atsub.add_parser("events", help="查看自动整理的工作事件")
+    at_ev.add_argument("--project", default="")
+    at_ev.add_argument("--limit", type=int, default=30)
+    at_ev.add_argument("--format", choices=("text", "json"), default="text")
+    at_ev.set_defaults(func=cmd_autotrack)
+
+    at_bf = atsub.add_parser("backfill", help="显式按范围回溯历史会话")
+    at_bf.add_argument("--scope", choices=("24h", "7d", "30d", "all"), default="7d")
+    at_bf.add_argument("--project", default="")
+    at_bf.add_argument("--limit", type=int, default=50)
+    at_bf.add_argument("--dry-run", action="store_true")
+    at_bf.add_argument("--format", choices=("text", "json"), default="text")
+    at_bf.set_defaults(func=cmd_autotrack)
+
+    at_un = atsub.add_parser("undo", help="撤销一次自动整理操作")
+    at_un.add_argument("undo_id", type=int)
+    at_un.add_argument("--format", choices=("text", "json"), default="text")
+    at_un.set_defaults(func=cmd_autotrack)
+
+    at_cl = atsub.add_parser("clear", help="清除未确认候选（保留原始快照与已确认待办）")
+    at_cl.add_argument("--project", default="")
+    at_cl.add_argument("--confirm", action="store_true")
+    at_cl.add_argument("--format", choices=("text", "json"), default="text")
+    at_cl.set_defaults(func=cmd_autotrack)
+
+
+def cmd_autotrack(args) -> None:
+    import cv_autotrack as AT
+    vault = vault_dir(args)
+    fmt = getattr(args, "format", "text")
+    sub = args.at_cmd
+    try:
+        if sub == "status":
+            res = AT.get_autotrack_settings(vault)
+            if fmt == "json":
+                return _print_json(res)
+            print(f"自动工作追踪模式: {res['mode_label']} ({res['mode']})")
+            print(f"运行状态: {'已暂停' if res['paused'] else '运行中'} · 待处理队列: {res['pending_queue']} · 失败: {res['failed_queue']}")
+            if res["last_run_at"]:
+                print(f"最近整理: {res['last_run_at']} · {res['last_summary']}")
+        elif sub == "mode":
+            res = AT.update_autotrack_settings(vault, mode=args.value)
+            if fmt == "json":
+                return _print_json(res)
+            print(f"已切换自动工作追踪模式为: {res['mode_label']} ({res['mode']})")
+        elif sub == "events":
+            res = AT.list_work_events(vault, project_id=args.project or None, limit=args.limit)
+            if fmt == "json":
+                return _print_json(res)
+            for e in res["events"]:
+                cf = " [冲突]" if e["has_conflict"] else ""
+                print(f"  {e['ts'][:19]} [{e['event_label']}]{cf} {e['summary']} ({e['origin_label']})")
+        elif sub == "backfill":
+            if args.dry_run:
+                res = AT.estimate_backfill(vault, scope=args.scope, project_ref=args.project or None)
+                if fmt == "json":
+                    return _print_json(res)
+                print(f"预计回溯范围 {args.scope}: {res['snapshots']} 份快照（约 {res['estimated_seconds']}s）")
+            else:
+                res = AT.enqueue_backfill(vault, scope=args.scope, project_ref=args.project or None, limit=args.limit)
+                proc = AT.process_queue_batch(vault, max_items=min(args.limit, 25), yield_sec=0.0)
+                out = {**res, "processed": proc}
+                if fmt == "json":
+                    return _print_json(out)
+                print(f"已回溯入队 {res['enqueued']} 份快照，本次处理 {proc['processed']} 份，新增 {proc['events_added']} 条事件")
+        elif sub == "undo":
+            res = AT.undo_autotrack(vault, args.undo_id)
+            if fmt == "json":
+                return _print_json(res)
+            if not res.get("ok"):
+                raise SystemExit(f"撤销未执行: {res.get('error')}")
+            print(f"已撤销操作 #{res['undo_id']} ({res['undone_action']})")
+        elif sub == "clear":
+            if not args.confirm:
+                raise ContinuityError("清除未确认候选需要显式传入 --confirm（不会影响原始快照与已确认待办）")
+            res = AT.clear_derived_data(vault, project_id=args.project or None, keep_confirmed=True)
+            if fmt == "json":
+                return _print_json(res)
+            print(f"已清除未确认候选 {res['events_deleted']} 条（原始聊天与已确认待办未受影响）")
+    except (ContinuityError, ProjectNotFoundError, ValueError, sqlite3.Error) as exc:
+        raise SystemExit(f"错误: {exc}") from exc

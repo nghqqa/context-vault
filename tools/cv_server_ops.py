@@ -197,6 +197,16 @@ def _post_sync(h, ctx: _ServerCtx, body: dict):
         "vault-sync",
         f"新增 {res.get('new', 0)} · 更新 {res.get('updated', 0)} · 共 {res.get('total', 0)} 快照",
     )
+    if res.get("autotrack_enqueued"):
+        import threading
+        def _run_at():
+            try:
+                import cv_autotrack as _at
+                _at.process_queue_batch(ctx.vault, max_items=10, yield_sec=0.01)
+                ctx.cache.clear()
+            except Exception:
+                pass
+        threading.Thread(target=_run_at, name="cv-autotrack-sync", daemon=True).start()
     h._json(res)
 
 

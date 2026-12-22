@@ -1,0 +1,33 @@
+{
+  "checks": {
+    "home_has_autotrack": true,
+    "evidence_modal_center": {
+      "cx": 720,
+      "cy": 449.9921875,
+      "vx": 720,
+      "vy": 450,
+      "dx": 0,
+      "dy": 0.0078125,
+      "w": 740,
+      "h": 520.265625
+    },
+    "evidence_modal_esc_closed": true,
+    "ops_autotrack_visible": true,
+    "mobile_390_no_overflow": true,
+    "mobile_doc_w": 390,
+    "mobile_timeline_no_overflow": true
+  },
+  "screenshots": [
+    "01-continue-home-light.png",
+    "02-auto-discovered-candidates.png",
+    "03-auto-timeline.png",
+    "04-conflict-handling.png",
+    "05-evidence-detail-modal.png",
+    "06-after-user-confirm.png",
+    "07-autotrack-settings.png",
+    "08-continue-home-dark.png",
+    "09-mobile-home-light.png",
+    "10-mobile-timeline-light.png"
+  ],
+  "console_errors": []
+}

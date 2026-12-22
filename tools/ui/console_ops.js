@@ -270,6 +270,7 @@ async function loadOps(probeSem){
     }
     renderOpsAudit(audit);
     if(typeof loadOpsMcpPolicy==="function")loadOpsMcpPolicy();
+    if(typeof loadOpsAutotrack==="function")loadOpsAutotrack();
   }catch(e){
     if(e&&e.stale)return;
     const mb=$("#ops-mcp-box");

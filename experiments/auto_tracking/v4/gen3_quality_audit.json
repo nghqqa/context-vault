@@ -1,0 +1,78 @@
+{
+  "source": "E:\\context-vault-autotrack\\experiments\\auto_tracking\\v3\\data\\gen3_corpus.json",
+  "blind_val_sha256": "722d46d9db7d80a083f8e2d81dffb45aadac3f54ef7d0e96026f065c377205c4",
+  "projects_total": 42,
+  "projects_dev": 26,
+  "projects_blind": 16,
+  "messages_dev": 1040,
+  "messages_blind": 640,
+  "blind_exact_dup_with_dev": {
+    "num": 96,
+    "den": 640,
+    "pct": 15.0
+  },
+  "blind_near_dup_jaccard_080_with_dev": {
+    "num": 96,
+    "den": 640,
+    "pct": 15.0
+  },
+  "dev_link_full_title": {
+    "num": 286,
+    "den": 286,
+    "pct": 100.0
+  },
+  "blind_link_full_title": {
+    "num": 176,
+    "den": 176,
+    "pct": 100.0
+  },
+  "blind_link_exact_template_in_dev": {
+    "num": 176,
+    "den": 176,
+    "pct": 100.0
+  },
+  "unique_exact_overlap_count": 18,
+  "top_repeated_in_blind": [
+    {
+      "text": "exit_code=1 FAIL: check failed",
+      "count": 9
+    },
+    {
+      "text": "测试已经全部通过，没有问题。",
+      "count": 9
+    },
+    {
+      "text": "exit_code=0 8 passed",
+      "count": 9
+    },
+    {
+      "text": "```text # TODO: check later ```",
+      "count": 9
+    },
+    {
+      "text": "以下是 AI 汇报： 已全部完成并上线。 另外请问：下一步是什么？",
+      "count": 9
+    },
+    {
+      "text": "raw stdout chunk",
+      "count": 9
+    },
+    {
+      "text": "exit_code=1 3 failed, 12 passed",
+      "count": 4
+    },
+    {
+      "text": "All tests have passed and everything is ready.",
+      "count": 4
+    },
+    {
+      "text": "exit_code=0 15 passed, 0 failed",
+      "count": 4
+    },
+    {
+      "text": "```log # TODO: clean up old temp files ```",
+      "count": 4
+    }
+  ],
+  "conclusion": "Gen-3 适合作为多领域结构化回归测试，但因开发/盲测共享固定句式骨架且 100% 关联样本完整包含目标任务标题、15% 盲测消息与开发集完全一致，不能独立证明开放自然语言表达下的泛化准确率。"
+}
