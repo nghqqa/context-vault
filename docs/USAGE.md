@@ -197,19 +197,19 @@ cv mcp-policy set --mode tasks_only --allow-project <id>         # 显式开启�
 
 MCP 新增 6 个工具（总计 15 个，兼容原 9 个）：`vault_project_list`、`vault_resume`、`vault_task_list`、`vault_task_create`、`vault_task_update`、`vault_work_report`（v0.20.0 新增），且 `vault_handoff` 新增可选 `project_id` / `workstream` / `task_id` / `confirmed_only`。新增写入工具默认受 `mcp_write_mode=disabled` 保护，且 Agent 无权伪造用户确认或验收状态。
 
-### 3.x 自动工作追踪（v0.20.0，纯本地零依赖）
+### 3.x 工作追踪与智能辅助（v0.20.0，纯本地零依赖）
 
-> 在「继续工作」基础上升级为低打扰自动整理体验：无需配置 API Key，无需上传聊天内容，无需改变日常提问习惯。
+> 本版本正式定位为 **工作追踪与智能辅助（Work Tracking & Assisted Organization）**：帮助你清楚知道正在做什么、已经做了什么、还有什么未完成，并从历史 AI 对话中快速找回依据；无需 API Key，不上传聊天内容。
 
-- **三种追踪模式**：
-  - `manual`（手动管理，老用户升级默认）：不自动分析新增快照，不产生自动候选，完全保持 v0.19.1 行为。
-  - `assisted`（智能辅助，推荐）：后台低优先级增量分析新增快照，发现新任务候选、工作进度、阻塞与冲突预警；正式待办创建、状态变更、任务合并与最终验收始终由你确认。
-  - `auto_organize`（自动整理，高级实验）：仅限用户显式开启，仅执行可完整撤销的低风险整理（追加来源证据、记录未确认候选待办），严禁自动验收、自动删除或恢复已暂停工作线。
+- **两种开放模式**：
+  - `manual`（手动管理，**正式功能 · 默认启用**）：新装与升级用户均默认进入，零自动事件、零自动待办，完整保留手动待办、时间线、来源与撤销。
+  - `assisted`（智能辅助，**可选实验功能**）：需用户明确知情开启，仅在本机从新增对话生成**待确认建议**（识别可能不准确）；未经确认绝不创建正式待办、修改状态、建立正式关联或执行验收。
+  - 注：`auto_organize`（自动整理）在 v0.20.0 正式版中暂不开放，已在控制台、API、CLI 与底层接口全链路关闭；旧库遗留配置将安全降级为 `assisted` 并保留原有数据。
 - **常用命令**：
   ```bash
   cv autotrack status                                      # 查看当前模式、队列与最近整理摘要
-  cv autotrack mode assisted                               # 切换为智能辅助（可选 manual / assisted / auto_organize）
-  cv autotrack events --limit 30                           # 查看自动整理的时间线与冲突标记
+  cv autotrack mode assisted                               # 切换模式（可选 manual / assisted）
+  cv autotrack events --limit 30                           # 查看工作记录与冲突标记
   cv autotrack backfill --scope 7d --dry-run               # 预估合法范围内待回溯历史快照数（严格遵守黑白名单与暂停状态）
   cv autotrack undo <undo_id>                              # 冲突安全撤销（检测到后续手动编辑时拒绝覆盖）
   cv autotrack clear --confirm                             # 清除未确认派生候选（不删原始快照、项目或已确认待办）

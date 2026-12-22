@@ -61,6 +61,8 @@
 
 ## 🚀 快速开始
 
+> **v0.20.0 最终候选（待授权正式发布后切换以下公开下载链接）**：本阶段收官版本定位为 **工作追踪与智能辅助**（`manual` 默认正式启用、`assisted` 可选实验建议、`auto_organize` 暂不开放、15 个 MCP 工具且新增写入默认关闭），详见 [docs/release-notes-v0.20.0.md](docs/release-notes-v0.20.0.md)。
+>
 > **Windows 绿色托盘版（免装 Python，17.80 MiB / 18.67 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.19.1)](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe)（`SHA-256: 769b499fbc6b87a63150f5dc2f2fa5bb20dff14476f2d067206a00365753b6c8`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.19.1)），内置 Web 控制台（`127.0.0.1:8791`）、**免 Python 原生 MCP 服务（`--mcp`，14 工具，新增待办写入默认关闭）**、单实例保护与后台索引整理、定时同步全端会话、每日自动备份与 SHA-256 自更新。
 >
 > **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 647.1 KiB）**：从 Release 下载 [context_vault-0.19.1-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/context_vault-0.19.1-py3-none-any.whl)（`SHA-256: 56d51c2193b3ad7cfe42899227b64e9502f3ea42fac4cd6a351866c6344b2420`），执行 `pip install --no-deps ./context_vault-0.19.1-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/SHA256SUMS.txt)。

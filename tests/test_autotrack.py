@@ -195,7 +195,7 @@ def test_paused_protection_undo_conflict_and_clear_safety(tmp_path):
     proj = PH.create_project(vault, "SafeApp", paths=["E:\\safe"], workstreams=["AML技术线"])
     ws_id = proj["workstreams"][0]["workstream_id"]
     PH.update_workstream(vault, ws_id, status="paused")
-    AT.update_autotrack_settings(vault, mode="auto_organize")
+    AT.update_autotrack_settings(vault, mode="assisted")
 
     s_p = _write_snap(vault, agent="codex", cwd="E:\\safe", session_ref="sp", blocks=[
         {"type": "text", "role": "user", "content": "帮我恢复推进 AML技术线 的训练实验"},
@@ -205,15 +205,18 @@ def test_paused_protection_undo_conflict_and_clear_safety(tmp_path):
     w_now = PH.resolve_project_scope(vault, proj["project_id"], read_only=True)["workstreams"][0]
     assert w_now["status"] == "paused"
 
-    # auto_organize 自动创建待确认任务 -> 手动编辑 -> 撤销必须拒绝覆盖!
+    # assisted 仅产生待确认建议，绝不自动建任务 -> 用户确认加入待办 -> 手动编辑 -> 撤销必须拒绝覆盖!
     s_new = _write_snap(vault, agent="codex", cwd="E:\\safe", session_ref="sn", blocks=[
         {"type": "text", "role": "user", "content": "帮我起草发布校验检查清单"},
     ])
     AT.ingest_snapshot(vault, s_new)
+    assert len(T.list_tasks(vault, project_ref=proj["project_id"])) == 0
+    ev_new = [e for e in AT.list_work_events(vault, project_id=proj["project_id"])["events"] if "检查清单" in e["summary"]][0]
+    rev_add = AT.review_work_event(vault, ev_new["event_id"], "add_task")
     tasks_after = T.list_tasks(vault, project_ref=proj["project_id"])
     assert len(tasks_after) == 1
     auto_t = tasks_after[0]
-    assert auto_t["user_confirmed"] is False
+    assert auto_t["task_id"] == rev_add["task_id"]
 
     # 用户手动修改任务 -> revision 递增
     T.update_task(vault, auto_t["task_id"], title="用户手动修改后的清单", actor="user")
@@ -388,15 +391,23 @@ def test_backfill_scope_whitelist_blacklist_pause_and_no_auto_mutate(tmp_path):
     assert p_skip["skipped_items"] == 1 and p_skip["events_added"] == 0
     assert len(AT.list_work_events(vault, project_id=proj_c["project_id"])["events"]) == 0
 
-    # 5. auto_organize 模式下显式历史回溯不得自动创建正式待办
+    # 5. v0.20.0 正式版禁止启用 auto_organize；模拟旧库遗留 auto_organize 行时须安全降级为 assisted 且不自动创建正式待办
+    with pytest.raises(CDB.PolicyDeniedError):
+        AT.update_autotrack_settings(vault, mode="auto_organize")
     conn = CDB.open_rw(vault)
     try:
         conn.execute("DELETE FROM autotrack_cursors WHERE snapshot_id=?", (s_b,))
         conn.execute("DELETE FROM autotrack_queue WHERE snapshot_id=?", (s_b,))
+        conn.execute(
+            "INSERT OR REPLACE INTO continuity_settings(key, value, updated_at) VALUES('autotrack_mode', 'auto_organize', '2026-12-22T00:00:00Z')"
+        )
         conn.commit()
     finally:
         conn.close()
-    AT.update_autotrack_settings(vault, mode="auto_organize", paused=False, disabled_projects=[])
+    downgraded = AT.get_autotrack_settings(vault)
+    assert downgraded["mode"] == "assisted" and downgraded["legacy_mode_downgraded_from"] == "auto_organize"
+    assert downgraded["auto_organize_enabled"] is False
+    AT.update_autotrack_settings(vault, paused=False, disabled_projects=[])
     AT.enqueue_backfill(vault, scope="all", project_ref=proj_b["project_id"])
     AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)
     assert len(AT.list_work_events(vault, project_id=proj_b["project_id"])["events"]) == 1
@@ -582,3 +593,102 @@ def test_rc2_deliverable_separation_retry_recovery_and_ignore_sticky(tmp_path):
     # 邀请条关闭持久化
     AT.update_autotrack_settings(vault, mode="manual", disabled_projects=[], invite_dismissed=True)
     assert AT.get_autotrack_settings(vault)["invite_dismissed"] is True
+
+
+def test_v0200_final_product_convergence_matrix(tmp_path):
+    """Phase A/C 最终安全矩阵: Manual 默认 0/0, Assisted 零正式任务篡改, auto_organize 全入口封禁且旧库安全降级。"""
+    import cv_server as S
+    import urllib.request, urllib.error, json as _json, threading
+
+    vault = tmp_path / "v_final_gate"
+    proj = PH.create_project(vault, "FinalProj", paths=["E:\\final_p"])
+    pid = proj["project_id"]
+    t0 = T.create_task(vault, pid, "修复登录超时问题", status="in_progress", user_confirmed=True, actor="user")
+    rev0 = t0["revision"]
+
+    # 1. Manual 默认: 0 工作事件、0 自动任务
+    assert AT.get_autotrack_settings(vault)["mode"] == "manual"
+    s1 = _write_snap(vault, agent="codex", cwd="E:\\final_p", session_ref="fs1", blocks=[
+        {"type": "text", "role": "user", "content": "帮我新增导出 PDF 报告功能", "ts": "2026-12-22T10:00:00Z"},
+        {"type": "text", "role": "assistant", "content": "已完成修复登录超时问题，所有测试全部通过。", "ts": "2026-12-22T10:05:00Z"},
+    ])
+    assert AT.enqueue_snapshots(vault, [s1]) == 0
+    assert AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)["events_added"] == 0
+    assert len(AT.list_work_events(vault, project_id=pid)["events"]) == 0
+    assert len(T.list_tasks(vault, project_ref=pid)) == 1
+
+    # 2. Assisted 模式: 只写独立候选，绝不写正式 tasks 表/改状态/改验收/改 revision
+    AT.update_autotrack_settings(vault, mode="assisted")
+    AT.ingest_snapshot(vault, s1)
+    assert len(AT.list_work_events(vault, project_id=pid)["events"]) >= 1
+    assert len(T.list_tasks(vault, project_ref=pid)) == 1
+    t_after = T.get_task(vault, t0["task_id"])
+    assert t_after["status"] == "in_progress"
+    assert t_after["acceptance_status"] == "pending"
+    assert t_after["revision"] == rev0
+
+    # 3. 模拟 DB 被旧版写入 auto_organize -> 读取安全降级且 ingest 纵深防御不创建任务
+    conn = CDB.open_rw(vault)
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO continuity_settings(key, value, updated_at) VALUES('autotrack_mode','auto_organize','2026-12-22T00:00:00Z')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert AT.get_autotrack_settings(vault)["mode"] == "assisted"
+    s2 = _write_snap(vault, agent="codex", cwd="E:\\final_p", session_ref="fs2", blocks=[
+        {"type": "text", "role": "user", "content": "帮我编写发布前检查脚本", "ts": "2026-12-22T10:15:00Z"},
+    ])
+    AT.ingest_snapshot(vault, s2)
+    assert len(T.list_tasks(vault, project_ref=pid)) == 1  # 仍为 1，绝未 auto_create!
+
+    # 4. HTTP API 封禁 auto_organize -> 403 且不破坏原数据; 更新设置时保存 legacy 备份
+    srv, _ = S.build_vault_server(vault, 0, strict_port=True)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        port = srv.server_address[1]
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/autotrack/settings",
+            data=_json.dumps({"mode": "auto_organize"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req, timeout=5)
+        assert exc_info.value.code == 403
+        # 切换为 manual 时保留 legacy backup
+        AT.update_autotrack_settings(vault, mode="manual")
+        conn = CDB.open_ro(vault)
+        try:
+            bak = conn.execute("SELECT value FROM continuity_settings WHERE key='autotrack_legacy_mode_backup'").fetchone()
+            assert bak and bak["value"] == "auto_organize"
+        finally:
+            conn.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=3)
+
+    # 5. CLI 不再接受 auto_organize
+    import argparse, cv_cli_continuity as CLI_C
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd")
+    CLI_C.register_continuity_cli(sub)
+    with pytest.raises(SystemExit):
+        ap.parse_args(["autotrack", "mode", "auto_organize"])
+
+    # 6. 撤销保护: 用户后续手动编辑任务后，撤销旧事件操作绝不覆盖新内容
+    AT.update_autotrack_settings(vault, mode="assisted")
+    evs_f = [e for e in AT.list_work_events(vault, project_id=pid)["events"] if "发布前检查脚本" in e["summary"]]
+    r_add = AT.review_work_event(vault, evs_f[0]["event_id"], "add_task")
+    undo_id = AT.list_undo_log(vault, project_id=pid)[0]["undo_id"]
+    T.update_task(vault, r_add["task_id"], title="手动修改后的新标题")
+    u_res = AT.undo_autotrack(vault, undo_id)
+    assert u_res["ok"] is False
+    assert T.get_task(vault, r_add["task_id"])["title"] == "手动修改后的新标题"
+
+    # 7. MCP 默认禁写未扩大
+    assert MP.get_mcp_policy(vault)["write_mode"] == "disabled"
+

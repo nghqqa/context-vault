@@ -16,11 +16,12 @@ from typing import Any
 EXTRACTOR_VERSION = "rule-v0.2.0"
 
 AUTOMATION_MODES = ("manual", "assisted", "auto_organize")
+PUBLIC_AUTOMATION_MODES = ("manual", "assisted")
 
 MODE_LABELS_ZH = {
     "manual": "手动管理",
-    "assisted": "智能辅助（推荐）",
-    "auto_organize": "自动整理（高级）",
+    "assisted": "智能辅助（实验功能）",
+    "auto_organize": "自动整理（暂未开放）",
 }
 
 EXEC_STATUSES = ("todo", "in_progress", "blocked", "paused", "done", "cancelled")

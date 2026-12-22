@@ -169,9 +169,10 @@ The Web Console opens to **Continue Work** (`1`), keeping Overview / Snapshots /
 
 Six MCP tools are added in v0.19–v0.20 (15 total, preserving all 9 existing tools): `vault_project_list`, `vault_resume`, `vault_task_list`, `vault_task_create`, `vault_task_update`, and `vault_work_report`. `vault_handoff` also accepts `project_id`, `workstream`, `task_id`, and `confirmed_only`. New MCP write/report tools are disabled by default until explicitly enabled via `cv mcp-policy` or Console Settings, and agents can never forge user confirmations, acceptance, or cross-project tool verification.
 
-### Automatic Work Tracking (v0.20.0, Local & Zero-Dependency)
-- **Modes**: `manual` (upgrade default, zero auto-analysis), `assisted` (recommended: incremental local analysis, candidate discovery, timeline & conflict alerts; all formal todo changes require user confirmation), and `auto_organize` (advanced opt-in: reversible low-risk evidence linking and unconfirmed candidate todos only).
-- **Commands**: `cv autotrack status`, `cv autotrack mode <manual|assisted|auto_organize>`, `cv autotrack events`, `cv autotrack backfill --scope <24h|7d|30d|all> --dry-run`, `cv autotrack undo <id>`, `cv autotrack clear --confirm`.
+### Work Tracking & Assisted Organization (v0.20.0, Local & Zero-Dependency)
+- **Positioning**: Helps you know what is in progress, what is done, what remains, and where the evidence came from — without promising unsupervised task management.
+- **Modes**: `manual` (default, formal feature, zero auto-analysis) and `assisted` (optional experimental feature: local incremental pending suggestions only; recognition may be inaccurate and never creates, modifies, links, completes, or accepts formal tasks without confirmation). `auto_organize` is disabled across all entry points in v0.20.0 (legacy saved configs safely downgrade to `assisted` without deleting user data).
+- **Commands**: `cv autotrack status`, `cv autotrack mode <manual|assisted>`, `cv autotrack events`, `cv autotrack backfill --scope <24h|7d|30d|all> --dry-run`, `cv autotrack undo <id>`, `cv autotrack clear --confirm`.
 - **Safety & Scope**: Pre-existing snapshots are marked `skipped_legacy` during `v1→v2` schema migration (no automatic rescan). Backfill strictly honors `manual`, `paused`, `enabled_projects`, and `disabled_projects` across estimate, enqueue, and consume phases, and always runs in `assisted` mode. Clearing derived candidates never deletes raw snapshots, projects, formal todos, or user-confirmed items. Undo checks `revision` / `user_modified_at` and refuses to overwrite subsequent manual edits.
 
 ### Local Multi-Client Token Ledger, Quota ETA & Export

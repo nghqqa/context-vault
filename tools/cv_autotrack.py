@@ -63,6 +63,7 @@ _KEY_BASELINE_AT = "autotrack_baseline_at"
 _KEY_LAST_RUN_AT = "autotrack_last_run_at"
 _KEY_LAST_SUMMARY = "autotrack_last_summary"
 _KEY_INVITE_DISMISSED = "autotrack_invite_dismissed"
+_KEY_LEGACY_MODE_BACKUP = "autotrack_legacy_mode_backup"
 
 _MAX_SEEN_UIDS = 3000
 _MAX_QUEUE_ATTEMPTS = 3
@@ -95,6 +96,8 @@ def get_autotrack_settings(vault: Path) -> dict[str, Any]:
     default = {
         "mode": "manual",
         "mode_label": MODE_LABELS_ZH["manual"],
+        "auto_organize_enabled": False,
+        "legacy_mode_downgraded_from": "",
         "paused": False,
         "enabled_projects": [],
         "disabled_projects": [],
@@ -113,8 +116,15 @@ def get_autotrack_settings(vault: Path) -> dict[str, Any]:
         if not has_continuity_tables(conn):
             return default
         m = _read_settings_map(conn)
-        mode = str(m.get(_KEY_MODE) or "manual").strip().lower()
-        if mode not in AUTOMATION_MODES:
+        raw_mode = str(m.get(_KEY_MODE) or "manual").strip().lower()
+        downgraded_from = ""
+        if raw_mode == "auto_organize":
+            # v0.20.0 正式版安全降级: 保留历史配置备份不删数据，运行时统一降级为只生成建议的 assisted
+            mode = "assisted"
+            downgraded_from = "auto_organize"
+        elif raw_mode in ("manual", "assisted"):
+            mode = raw_mode
+        else:
             mode = "manual"
         paused = str(m.get(_KEY_PAUSED) or "0").strip() in ("1", "true", "yes")
         invite_dismissed = str(m.get(_KEY_INVITE_DISMISSED) or "0").strip() in ("1", "true", "yes")
@@ -136,6 +146,8 @@ def get_autotrack_settings(vault: Path) -> dict[str, Any]:
         return {
             "mode": mode,
             "mode_label": MODE_LABELS_ZH.get(mode, mode),
+            "auto_organize_enabled": False,
+            "legacy_mode_downgraded_from": downgraded_from,
             "paused": paused,
             "enabled_projects": sorted({str(x).strip() for x in en_raw if isinstance(x, str) and x.strip()}) if isinstance(en_raw, list) else [],
             "disabled_projects": sorted({str(x).strip() for x in dis_raw if isinstance(x, str) and x.strip()}) if isinstance(dis_raw, list) else [],
@@ -160,11 +172,16 @@ def update_autotrack_settings(
     disabled_projects: list[str] | None = None,
     invite_dismissed: bool | None = None,
 ) -> dict[str, Any]:
-    """显式更新自动工作追踪设置 (仅用户本地 CLI/Console 调用，不对 MCP 开放)。"""
+    """显式更新自动工作追踪设置 (仅用户本地 CLI/Console 调用，不对 MCP 开放)。
+    v0.20.0 正式版硬性限制: 不允许通过任何入口启用 auto_organize。"""
     cur = get_autotrack_settings(vault)
     new_mode = cur["mode"] if mode is None else str(mode).strip().lower()
-    if new_mode not in AUTOMATION_MODES:
-        raise ContinuityError(f"无效追踪模式: {mode} (可选: {', '.join(AUTOMATION_MODES)})")
+    if new_mode == "auto_organize":
+        raise PolicyDeniedError(
+            "正式版 v0.20.0 暂未开放「自动整理」模式；请使用「手动管理」（默认）或「智能辅助（实验功能）」。"
+        )
+    if new_mode not in ("manual", "assisted"):
+        raise ContinuityError(f"无效追踪模式: {mode} (可选: manual, assisted)")
     new_paused = cur["paused"] if paused is None else bool(paused)
     new_inv_dis = cur["invite_dismissed"] if invite_dismissed is None else bool(invite_dismissed)
     new_en = cur["enabled_projects"] if enabled_projects is None else sorted(
@@ -177,6 +194,14 @@ def update_autotrack_settings(
     conn = open_rw(vault)
     try:
         conn.execute("BEGIN")
+        prev_raw = conn.execute(
+            "SELECT value FROM continuity_settings WHERE key=?", (_KEY_MODE,)
+        ).fetchone()
+        if prev_raw and str(prev_raw["value"]).strip().lower() == "auto_organize":
+            conn.execute(
+                "INSERT OR IGNORE INTO continuity_settings(key, value, updated_at) VALUES(?,?,?)",
+                (_KEY_LEGACY_MODE_BACKUP, "auto_organize", ts),
+            )
         for k, v in (
             (_KEY_MODE, new_mode),
             (_KEY_PAUSED, "1" if new_paused else "0"),
@@ -838,7 +863,8 @@ def ingest_snapshot(vault: Path, snapshot_id: str, *, force_backfill: bool = Fal
         return {"ok": True, "skipped": True, "reason": "manual_mode", "events_added": 0}
     if settings["paused"]:
         return {"ok": True, "skipped": True, "reason": "paused", "events_added": 0}
-    effective_mode = "assisted" if force_backfill else mode
+    # v0.20.0 纵深防御: 正式摄入路径绝不执行 auto_organize，统一强制为只生成待确认建议的 assisted
+    effective_mode = "assisted"
 
     env = load_snapshot(vault, snapshot_id)
     cap = env.get("capture") if isinstance(env.get("capture"), dict) else {}

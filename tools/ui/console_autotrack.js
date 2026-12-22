@@ -3,8 +3,8 @@ let atTimelineEvents=[],atTlFilterAgent="",atTlFilterType="",atTlConflictOnly=fa
 const AT_ORIGIN_LBL={user_direct:"用户直接表达",agent_proposal:"AI 建议（未批准）",agent_report:"AI 汇报（未验证）",tool_structured:"工具执行结果",user_pasted:"引用 / 粘贴",rule_inferred:"规则推断"};
 const AT_VER_LBL={unverified:"等待验证",unknown:"状态未知",evidence_recorded:"已有证据",passed:"验证通过",failed:"验证失败"};
 const AT_PRIMARY_MODES=[
-  {id:"manual",title:"手动管理",desc:"保持原有方式，不自动分析新增对话，也不产生任何自动候选。"},
-  {id:"assisted",title:"智能辅助（推荐）",desc:"后台安静整理新增对话，发现待办、进展与冲突，重要变化留给你确认。"},
+  {id:"manual",title:"手动管理",desc:"默认模式。不自动生成建议或修改待办；保留全部手动任务、时间线、来源与撤销能力。"},
+  {id:"assisted",title:"智能辅助（实验功能）",desc:"可选开启。在本机从新增对话生成待确认建议；识别结果可能不准确，未经确认绝不修改正式待办。"},
 ];
 
 function _atDayLabel(iso){
@@ -33,9 +33,9 @@ function _atRenderHomeSection(d){
   if(!at)return "";
   if(at.mode==="manual"&&!(at.recent_events_count>0)){
     if(at.invite_dismissed)return "";
-    return '<div class="cont-calm-note at-invite" role="region" aria-label="开启自动工作追踪">'+
-      '<div class="at-invite-copy"><b>让 Context Vault 帮你整理工作</b>'+
-      '<span>从新的 AI 对话中发现待办、记录进度，让你下次打开时知道该从哪里继续。所有分析均在本机完成，不会扫描历史记录。</span></div>'+
+    return '<div class="cont-calm-note at-invite" role="region" aria-label="了解智能辅助（实验功能）">'+
+      '<div class="at-invite-copy"><b>可选开启：智能辅助（实验功能）</b>'+
+      '<span>开启后在本机整理新增对话并生成待确认建议。识别结果可能不准确，不会扫描历史记录，也不会自动修改你的正式待办。</span></div>'+
       '<div class="at-invite-acts">'+
         '<button type="button" class="btn xs primary" onclick="atEnableAssistedQuick()">开启智能辅助</button>'+
         '<button type="button" class="btn xs" onclick="openAutotrackSettings()">了解详情</button>'+
@@ -69,7 +69,7 @@ function _atRenderHomeSection(d){
     if(isCf){
       btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'keep_in_progress\')">保留失败状态</button>');
     }else if(isNew){
-      btns.push('<button type="button" class="btn xs primary" onclick="atEditAndAddTask(\''+esc(ev.event_id)+'\',this)">加入待办</button>');
+      btns.push('<button type="button" class="btn xs primary" onclick="atEditAndAddTask(\''+esc(ev.event_id)+'\',this)">添加到待办</button>');
       btns.push('<button type="button" class="btn xs" onclick="openAutotrackEvidence(\''+esc(ev.event_id)+'\',this)">关联已有任务</button>');
     }else if(isDone){
       btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'confirm_done\')">确认完成</button>');
@@ -78,10 +78,10 @@ function _atRenderHomeSection(d){
     }else{
       btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'confirm\')">确认</button>');
     }
-    btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'ignore\')">忽略</button>');
-    btns.push('<button type="button" class="btn xs" onclick="openAutotrackEvidence(\''+esc(ev.event_id)+'\',this)">查看依据</button>');
+    btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'ignore\')">忽略建议</button>');
+    btns.push('<button type="button" class="btn xs" onclick="openAutotrackEvidence(\''+esc(ev.event_id)+'\',this)">查看来源</button>');
     const firstReason=(ev.reasons&&ev.reasons[0])||"";
-    const leadLbl=isCf?'<span class="chip err">证据冲突</span> ':(isNew?'<span class="chip">可能新待办</span> ':'<span class="chip">'+esc(ev.event_label||ev.event_type)+'</span> ');
+    const leadLbl=isCf?'<span class="chip err">证据冲突</span> ':(isNew?'<span class="chip">待确认建议</span> ':'<span class="chip">'+esc(ev.event_label||ev.event_type)+'</span> ');
     return '<div class="at-pend-row'+(isCf?' is-conflict':'')+'" id="at-pend-'+esc(ev.event_id)+'">'+
       '<div class="at-pend-main">'+
         '<div class="at-pend-t">'+leadLbl+'<b>'+esc(ev.summary)+'</b>'+
@@ -106,9 +106,12 @@ function _atRenderHomeSection(d){
 }
 
 async function atEnableAssistedQuick(){
+  const msg="「智能辅助（实验功能）」仅在本机整理开启后的新增对话并生成待确认建议。识别结果可能不准确，不会自动创建、修改、关联或验收正式待办。是否开启？";
+  const ok=typeof askConfirm==="function"?await askConfirm(msg,"开启智能辅助（实验功能）"):true;
+  if(ok===false||(ok&&ok.ok===false))return;
   try{
     await _contPost("/autotrack/settings",{mode:"assisted",paused:false});
-    toast("已开启智能辅助（仅在本机整理开启后的新增对话）");
+    toast("已开启智能辅助（实验功能，仅在本机生成待确认建议）");
     loadContinueHome();
   }catch(e){toast("开启失败："+String(e&&e.message||e),1);}
 }
@@ -269,12 +272,12 @@ async function loadAutotrackTimeline(append){
             '<div class="cont-item-meta">'+
               esc(AT_ORIGIN_LBL[e.origin]||e.origin)+' · '+esc(e.agent||"?")+
               (e.workstream_name?' · '+esc(e.workstream_name):"")+
-              (e.matched_task_title?' · 关联「'+esc(e.matched_task_title)+'」':"")+
+              (e.matched_task_title?' · '+(e.review_status==="confirmed"?'关联':'拟关联')+'「'+esc(e.matched_task_title)+'」':"")+
               ' · '+stChip+
             '</div>'+
           '</div>'+
           '<div class="at-tl-acts">'+
-            '<button type="button" class="btn xs" onclick="openAutotrackEvidence(\''+esc(e.event_id)+'\',this)">查看依据</button>'+
+            '<button type="button" class="btn xs" onclick="openAutotrackEvidence(\''+esc(e.event_id)+'\',this)">查看来源</button>'+
             (e.snapshot_id?'<button type="button" class="btn xs" onclick="_contOpenSource(\''+esc(e.snapshot_id)+'\','+(e.block_idx!=null?+e.block_idx:'null')+')">原文</button>':"")+
           '</div>'+
         '</div>';
@@ -391,10 +394,7 @@ async function loadOpsAutotrack(){
         '<span><b>'+esc(m.title)+'</b><small>'+esc(m.desc)+'</small></span>'+
       '</label>'
     ).join("");
-    const expAutoHtml='<label class="at-mode-opt'+(st.mode==="auto_organize"?' on':'')+'" style="margin-top:8px">'+
-      '<input type="radio" name="at-mode" value="auto_organize"'+(st.mode==="auto_organize"?' checked':'')+' onchange="saveAutotrackMode(this.value)">'+
-      '<span><b>自动整理 <span class="chip warn">实验功能</span></b><small>自动将高把握新任务加入未确认待办并挂接证据；仍可能出现误关联，但绝不自动验收，可随时关闭或撤销。</small></span>'+
-    '</label>';
+    const downgradeHtml=st.legacy_mode_downgraded_from==="auto_organize"?'<div class="cont-calm-note" style="margin-top:8px">此前保存的「自动整理」实验模式在 v0.20.0 正式版中暂未开放，已安全降级为「智能辅助（实验功能）」。你的已有待办、证据与历史记录均完整保留。</div>':"";
 
     const projChecks=projs.length?projs.map(p=>
       '<label class="sk-chk-inline"><input type="checkbox" '+(disSet.has(p.project_id)?'':'checked')+' onchange="toggleAutotrackProject(\''+esc(p.project_id)+'\',this.checked)">'+esc(p.display_name)+'</label>'
@@ -413,20 +413,20 @@ async function loadOpsAutotrack(){
 
     box.innerHTML=
       '<p class="ops-mcp-note">开启后，Context Vault 会在本机整理新增的 AI 对话，帮助你发现待办、记录工作进度，并提醒你哪些事情还没有完成。<b>本地处理 · 不上传对话 · 随时关闭 · 不会替你执行任何操作</b></p>'+
-      '<div class="at-mode-grid" role="radiogroup" aria-label="自动追踪模式">'+modeHtml+'</div>'+
+      '<div class="at-mode-grid" role="radiogroup" aria-label="工作追踪模式">'+modeHtml+'</div>'+
+      downgradeHtml+
       '<div class="ops-row" style="margin-top:10px">'+
         '<div class="ops-row-l"><b>运行状态</b><span class="chip '+(st.paused?'warn':'ok')+'">'+(st.mode==="manual"?"未启用":(st.paused?"已暂停":"运行中"))+'</span>'+
-        (st.last_run_at?'<span class="hint">最近整理 '+esc(frel(st.last_run_at))+(st.last_summary?' · '+esc(st.last_summary):"")+'</span>':'<span class="hint">升级后默认不主动扫描历史会话</span>')+
+        (st.last_run_at?'<span class="hint">最近整理 '+esc(frel(st.last_run_at))+(st.last_summary?' · '+esc(st.last_summary):"")+'</span>':'<span class="hint">升级后默认保持手动管理，不主动扫描历史会话</span>')+
         '</div>'+
         '<div class="ops-bk-acts">'+
           (st.mode!=="manual"?'<button type="button" class="btn sm" onclick="opsToggleAutotrackPause('+(!st.paused)+')">'+(st.paused?"继续追踪":"暂停追踪")+'</button>':"")+
-          '<button type="button" class="btn sm" onclick="opsClearAutotrackDerived()">清除未确认候选</button>'+
+          '<button type="button" class="btn sm" onclick="opsClearAutotrackDerived()">清除待确认建议</button>'+
         '</div>'+
       '</div>'+
-      '<details class="ops-mcp-more" style="margin-top:8px"><summary>项目范围、历史整理、撤销记录与实验模式</summary><div class="ops-mcp-more-body">'+
+      '<details class="ops-mcp-more" style="margin-top:8px"><summary>项目范围、历史整理与撤销记录</summary><div class="ops-mcp-more-body">'+
         '<div class="ev-ho-label" style="margin:6px 0">启用项目（取消勾选即排除）</div>'+
         '<div class="at-proj-checks">'+projChecks+'</div>'+
-        '<div class="ev-ho-label" style="margin:10px 0 6px">实验性模式（高级）</div>'+expAutoHtml+
         '<div class="ev-ho-label" style="margin:10px 0 6px">显式整理历史对话（默认不回扫）</div>'+
         '<div class="ops-form-row">'+
           '<select id="at-bf-scope" aria-label="历史整理范围"><option value="24h">近 24 小时</option><option value="7d" selected>近 7 天</option><option value="30d">近 30 天</option><option value="all">全部历史</option></select>'+
@@ -443,13 +443,18 @@ async function loadOpsAutotrack(){
 }
 async function saveAutotrackMode(mode){
   if(mode==="auto_organize"){
-    const msg="「自动整理」目前仍处于实验阶段：会将明确的新任务加入未确认待办并挂接证据，但仍可能出现少量错误归属（绝不会自动验收）。是否确认开启？";
-    const ok=typeof askConfirm==="function"?await askConfirm(msg,"开启实验功能：自动整理"):true;
+    toast("正式版 v0.20.0 暂未开放「自动整理」模式",1);
+    loadOpsAutotrack();
+    return;
+  }
+  if(mode==="assisted"){
+    const msg="「智能辅助（实验功能）」仅在本机从新增对话生成待确认建议；识别结果可能不准确，不会自动创建、修改、关联或验收正式待办。是否开启？";
+    const ok=typeof askConfirm==="function"?await askConfirm(msg,"开启智能辅助（实验功能）"):true;
     if(ok===false||(ok&&ok.ok===false)){loadOpsAutotrack();return;}
   }
   try{
     await _contPost("/autotrack/settings",{mode:mode});
-    toast("已切换为「"+(mode==="manual"?"手动管理":(mode==="assisted"?"智能辅助":"自动整理（实验功能）"))+"」");
+    toast("已切换为「"+(mode==="manual"?"手动管理":"智能辅助（实验功能）")+"」");
     loadOpsAutotrack();
     if(typeof loadContinueHome==="function"&&curTab==="cont")loadContinueHome();
   }catch(e){toast("保存失败："+String(e&&e.message||e),1);}

@@ -363,8 +363,8 @@ def register_continuity_cli(sub) -> None:
     at_st.add_argument("--format", choices=("text", "json"), default="text")
     at_st.set_defaults(func=cmd_autotrack)
 
-    at_m = atsub.add_parser("mode", help="设置追踪模式 (manual / assisted / auto_organize)")
-    at_m.add_argument("value", choices=("manual", "assisted", "auto_organize"))
+    at_m = atsub.add_parser("mode", help="设置追踪模式 (manual / assisted；正式版暂未开放 auto_organize)")
+    at_m.add_argument("value", choices=("manual", "assisted"))
     at_m.add_argument("--format", choices=("text", "json"), default="text")
     at_m.set_defaults(func=cmd_autotrack)
 
