@@ -306,20 +306,26 @@ class TrayState:
                 srv.shutdown()
             except Exception:
                 pass
+        idx_alive = False
         if self._index_thread is not None:
             self._index_thread.join(timeout=30)
-        if srv is not None:
+            idx_alive = self._index_thread.is_alive()
+            if idx_alive:
+                log("警告：搜索索引线程在 30s 内未退出，跳过关闭连接与自动重启以避免并发写盘。")
+        if srv is not None and not idx_alive:
             try:
                 srv.server_close()
             except Exception:
                 pass
-        idx = self._idx
-        self._idx = None
-        if idx is not None:
-            try:
-                idx._close()
-            except Exception:
-                pass
+        if not idx_alive:
+            idx = self._idx
+            self._idx = None
+            if idx is not None:
+                try:
+                    idx._close()
+                except Exception:
+                    pass
+        return not idx_alive
 
     # ① 热索引服务
     def start_service(self):
@@ -933,9 +939,9 @@ def _run_primary(vault):
         st._on_state_change = None
         st._on_index_tip = None
         popover.destroy()
-        st.stop_all()
+        clean_exit = st.stop_all()
         _ICON = None
-    return restart
+    return bool(restart and clean_exit)
 
 
 # ---------------- 无头自检 ----------------

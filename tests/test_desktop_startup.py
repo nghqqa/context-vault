@@ -302,3 +302,22 @@ def test_tray_popover_renders_long_index_label():
             )
             img, hits, _ = tray_ui.render_popover_card(model, scale=1.25)
             assert img.width > 0 and "open_console" in hits
+
+
+def test_stop_all_timeout_skips_close_and_returns_false(tmp_path, monkeypatch):
+    closed = []
+    class FakeSrv:
+        def shutdown(self): pass
+        def server_close(self): closed.append("srv")
+    class FakeThread:
+        def join(self, timeout=None): pass
+        def is_alive(self): return True
+    class FakeIdx:
+        def _close(self): closed.append("idx")
+    monkeypatch.setattr(tray, "log", lambda msg: None)
+    st = tray.TrayState(tmp_path)
+    st._srv = FakeSrv()
+    st._index_thread = FakeThread()
+    st._idx = FakeIdx()
+    assert st.stop_all() is False
+    assert closed == []
