@@ -150,7 +150,7 @@ def main() -> int:
                 pg.locator("#demo").screenshot(path=str(shots / "desktop-demo-before.png"))
                 # Full page screenshot (scroll once to let lazy images load & decode)
                 pg.evaluate("async () => { for (const img of document.querySelectorAll('img[loading=\"lazy\"]')) { img.loading = 'eager'; } await Promise.all([...document.images].map(async i => { if (!i.complete) await new Promise(r => { i.onload = i.onerror = r; }); if (i.naturalWidth > 0 && i.decode) await i.decode().catch(() => {}); })); }")
-                report["checks"]["console_img_loaded"] = pg.evaluate("() => { const im = document.querySelector('#shot-ev-exp img'); return !!(im && im.complete && im.naturalWidth === 1440); }")
+                report["checks"]["console_img_loaded"] = pg.evaluate("() => { const im = document.querySelector('#shot-home img'); return !!(im && im.complete && im.naturalWidth === 1440); }")
                 pg.locator("#console").scroll_into_view_if_needed()
                 pg.wait_for_timeout(200)
                 pg.locator("#console").screenshot(path=str(shots / "desktop-console-light.png"))
@@ -190,7 +190,7 @@ def main() -> int:
 
             # Lightbox check
             pg.locator("#console").scroll_into_view_if_needed()
-            pg.click("#shot-ev-exp .shot-trigger")
+            pg.click("#shot-home .shot-trigger")
             pg.wait_for_timeout(150)
             report["checks"]["lightbox_opens"] = pg.evaluate("() => document.getElementById('shot-lightbox').open")
             pg.keyboard.press("Escape")
@@ -280,7 +280,7 @@ def main() -> int:
             for k, v in report["checks"].items()
             if isinstance(v, bool)
         )
-        and report["checks"]["changelog_total_count"] == 27
+        and report["checks"]["changelog_total_count"] == 28
         and not report["checks"]["mobile_tap_targets_44px"]["small"]
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))

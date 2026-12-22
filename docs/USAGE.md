@@ -6,8 +6,8 @@
 
 ## 0. 3 分钟快速上手（90% 用户只需要这 3 步）
 
-> **路径 A · Windows 绿色托盘版（免装 Python，17.69 MiB / 18.54 MB 单文件双击即用）**
-> 1. 前往 [GitHub Releases (v0.18.1)](https://github.com/nghqqa/context-vault/releases/tag/v0.18.1) 下载 [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe)（SHA-256：`6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3`；可用同页 [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/SHA256SUMS.txt) 校验：`Get-FileHash .\ContextVault.exe -Algorithm SHA256`）。
+> **路径 A · Windows 绿色托盘版（免装 Python，17.79 MiB / 18.66 MB 单文件双击即用）**
+> 1. 前往 [GitHub Releases (v0.19.0)](https://github.com/nghqqa/context-vault/releases/tag/v0.19.0) 下载 [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.19.0/ContextVault.exe)（SHA-256：`1fdd4f2b4873c5021e37130ce5519299f93a739061b6aaca8ecccfbbb54db291`；可用同页 [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.19.0/SHA256SUMS.txt) 校验：`Get-FileHash .\ContextVault.exe -Algorithm SHA256`）。
 > 2. 双击启动：如首次触发 Windows SmartScreen 未知发布者提示，点击「更多信息 → 仍要运行」即可。托盘图标出现在右下角系统托盘，双击图标打开 Web 控制台 `http://127.0.0.1:8791/`。
 > 3. **免命令行用满全部功能**：首次空库会在「继续工作」提供 **3 步起点**——点击即可同步本机对话、体验隔离的合成示例项目或创建首个项目；并在「设置与运维（`5`）」按需勾选将 `ContextVault.exe --mcp`（14 工具，新增任务写入默认关闭）接入 Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness（全程无需安装 Python）。
 > 4. **数据存放在哪 / 如何卸载**：首次在独立目录运行时自动初始化到 `~/.context-vault/vault`，并在 `~/.context-vault/config.json` 记录正本路径（移动 exe 位置也不丢数据）；右键托盘菜单提供「立即同步」「立即备份」「检查新版本」（Windows 冻结版支持 SHA-256 校验后自动更新重启）「开机自启」。如需彻底卸载：先取消勾选「开机自启」→ 退出托盘 → 删除 exe 及 `~/.context-vault/` 即可。
@@ -17,8 +17,8 @@
 > **说明**：Context Vault 尚未发布到 PyPI，请勿使用 `pip install context-vault`；请从 GitHub Release 下载 `.whl` 文件本地安装，或从源码目录安装。
 
 ```bash
-# 方式 1：本地安装 Wheel（557.6 KiB，SHA-256: 24c8264ab0ed089dc1c8e79b7477272f5e7cb3baeea39064ca2081779a937939）
-pip install --no-deps ./context_vault-0.18.1-py3-none-any.whl
+# 方式 1：本地安装 Wheel（644.9 KiB，SHA-256: 96b49b0e9510e431bf7ef2db83228598f033835664b968c9fdbcf2f5771fd1ad）
+pip install --no-deps ./context_vault-0.19.0-py3-none-any.whl
 
 # 方式 2：从源码安装（注册全局命令 cv / cv-mcp / cv-aml，不装任何外部依赖）
 git clone https://github.com/nghqqa/context-vault
