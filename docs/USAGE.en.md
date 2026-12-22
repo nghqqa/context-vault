@@ -8,8 +8,8 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
 
 ## 1. 3-Minute Quick Start
 
-### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.79 MiB / 18.66 MB)
-1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.19.0/ContextVault.exe) (`SHA-256: 1fdd4f2b4873c5021e37130ce5519299f93a739061b6aaca8ecccfbbb54db291`) from [GitHub Releases (v0.19.0)](https://github.com/nghqqa/context-vault/releases/tag/v0.19.0) and optionally verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.19.0/SHA256SUMS.txt):
+### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.80 MiB / 18.67 MB)
+1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe) (`SHA-256: 769b499fbc6b87a63150f5dc2f2fa5bb20dff14476f2d067206a00365753b6c8`) from [GitHub Releases (v0.19.1)](https://github.com/nghqqa/context-vault/releases/tag/v0.19.1) and optionally verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/SHA256SUMS.txt):
    ```powershell
    Get-FileHash .\ContextVault.exe -Algorithm SHA256
    ```
@@ -21,8 +21,8 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
 > **Note**: Context Vault is **not yet published on PyPI**. Do not run `pip install context-vault`; download the `.whl` from GitHub Releases for local installation, or install from source.
 
 ```bash
-# Option B1: Local Wheel install (644.9 KiB, SHA-256: 96b49b0e9510e431bf7ef2db83228598f033835664b968c9fdbcf2f5771fd1ad)
-pip install --no-deps ./context_vault-0.19.0-py3-none-any.whl
+# Option B1: Local Wheel install (647.1 KiB, SHA-256: 56d51c2193b3ad7cfe42899227b64e9502f3ea42fac4cd6a351866c6344b2420)
+pip install --no-deps ./context_vault-0.19.1-py3-none-any.whl
 
 # Option B2: Install from source
 git clone https://github.com/nghqqa/context-vault && cd context-vault
@@ -139,6 +139,14 @@ cv handoff --id cv_xxxx --budget-tokens 4000   # single-snapshot 5-slot brief (m
 **Important guardrails**: Nothing is ever sent automatically to external AIs; AI execution reports never become user acceptance automatically; new MCP task writes are **disabled by default** until explicitly opted in via **Settings & Ops (`5`)** or `cv mcp-policy`; regex redaction is assistive — review before sharing.
 
 **Upgrade & rollback (v0.18.1 → v0.19.0)**: Run `cv backup --keep 10` before upgrading. Read-only browsing does not modify old databases; the first continuity write adds tables to `vault.db` (`continuity_schema_version = 1`), leaving `snapshots/` immutable and `search_index.db` rebuildable. Older releases (v0.18.1 and earlier) do not understand v0.19.0 continuity tables — restore your pre-upgrade backup rather than running an older version directly against a modified v0.19.0 database.
+
+#### Background Search Indexing & Startup Recovery (v0.19.1)
+
+When you have a large history or upgrade search indexing, Context Vault organizes the search index in the background. You can keep viewing projects, managing tasks, and reading known past conversations while it works. Search resumes automatically once ready.
+
+- **Double-clicking twice**: Only one tray instance runs per Windows user session and Vault. A second launch opens the existing console when ready (or shows a friendly hint while starting) instead of triggering a duplicate rebuild.
+- **If the index reports a failure**: Your raw snapshots, projects, and tasks remain intact. Use **Restart service** from the tray menu, or ensure `search_index.db` is not locked by another process and disk space is available.
+- **If update checks hit GitHub rate limits**: Unauthenticated GitHub API requests are rate-limited per hour. Context Vault displays the local reset time and falls back to checking the official Releases page for manual download (never bypassing SHA-256 verification).
 
 ```bash
 cv resume --project phoenix

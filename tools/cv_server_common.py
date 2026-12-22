@@ -119,10 +119,11 @@ def _make_http_logger(log_path: Path) -> logging.Logger:
 class _ServerCtx:
     """单个服务实例的共享状态、缓存与资源清理上下文 (替代巨型闭包的扁平持参对象)。"""
 
-    def __init__(self, vault: Path, idx: VaultIndex, token: str | None, cv_ledger_mod, ledger_summary_fn):
+    def __init__(self, vault: Path, idx: VaultIndex | None, token: str | None, cv_ledger_mod, ledger_summary_fn):
         self.vault = vault
         self.vault_id = vault_identity(vault)
         self.idx = idx
+        self.index_progress = ("loading", 0, 0)
         self.token = token
         self.cache = _ServerCache()
         self.cv_ledger = cv_ledger_mod
@@ -320,6 +321,13 @@ class _ServerCtx:
         return {**s, **dict(r)} if r and r["usage_events"] else s
 
     def close(self) -> None:
+        idx = self.idx
+        self.idx = None
+        if idx is not None:
+            try:
+                idx._close()
+            except Exception:
+                pass
         if self._aml_router is not None:
             self._aml_router.close_all()
         for h in list(self.http_logger.handlers):

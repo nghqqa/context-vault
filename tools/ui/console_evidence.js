@@ -190,7 +190,7 @@ async function runEvidenceSearch(){
   }catch(e){
     if(e&&e.stale)return;
     if(meta)meta.textContent="";
-    if(list)list.innerHTML=errEmpty("深度检索失败："+String(e&&e.message||e),"runEvidenceSearch()");
+    if(list)list.innerHTML=indexErrHtml(e,"深度检索失败："+String(e&&e.message||e),"runEvidenceSearch()");
   }
 }
 

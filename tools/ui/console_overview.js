@@ -109,9 +109,9 @@ async function loadOv(){
   })();
 
   const pRecent=(async()=>{
-    let rc=null,recentErr="";try{rc=await api("/recent?limit=10&leaves=1")}catch(e){recentErr=(e&&e.message)||"接口异常"}
+    let rc=null,recentErr=null;try{rc=await api("/recent?limit=10&leaves=1")}catch(e){recentErr=e}
     if(my!==ovGen)return;
-    if(recentErr){$("#ov-latest").innerHTML=errEmpty("最近会话加载失败："+recentErr,"loadOv()");return;}
+    if(recentErr){$("#ov-latest").innerHTML=indexErrHtml(recentErr,"最近会话加载失败："+(recentErr.message||"接口异常"),"loadOv()");return;}
     const total=(rc&&rc.total)||0;
     const arr=(rc&&rc.rows)||[];
     $("#ov-latest").innerHTML=(arr.length?table(["来源","会话摘要","位置","入库时间"],
