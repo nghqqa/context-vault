@@ -151,7 +151,7 @@
       "perf": {
         "elapsed_ms": 0.02,
         "ms_per_msg": 0.0,
-        "peak_mem_kb": 1.5
+        "peak_mem_kb": 1.6
       },
       "failure_counts": {
         "new_task_fn": 134,
@@ -374,56 +374,56 @@
       "mode": "assisted",
       "projects": 24,
       "messages": 720,
-      "events_added": 515,
+      "events_added": 536,
       "skipped_cursor": 0,
       "new_task_all": {
         "P": {
-          "num": 104,
-          "den": 104,
+          "num": 111,
+          "den": 111,
           "pct": 100.0
         },
         "R": {
-          "num": 104,
+          "num": 111,
           "den": 134,
-          "pct": 77.61
+          "pct": 82.84
         }
       },
       "new_task_high_conf": {
         "P": {
-          "num": 104,
-          "den": 104,
+          "num": 111,
+          "den": 111,
           "pct": 100.0
         },
         "R": {
-          "num": 104,
+          "num": 111,
           "den": 134,
-          "pct": 77.61
+          "pct": 82.84
         },
         "cov": {
-          "num": 104,
-          "den": 104,
+          "num": 111,
+          "den": 111,
           "pct": 100.0
         }
       },
       "task_link_acc": {
-        "num": 82,
+        "num": 84,
         "den": 97,
-        "pct": 84.54
+        "pct": 86.6
       },
       "auto_link_precision_gt": {
-        "num": 76,
-        "den": 77,
-        "pct": 98.7
+        "num": 78,
+        "den": 79,
+        "pct": 98.73
       },
       "auto_link_precision_strict": {
-        "num": 76,
-        "den": 80,
-        "pct": 95.0
+        "num": 78,
+        "den": 81,
+        "pct": 96.3
       },
       "auto_link_coverage": {
-        "num": 77,
+        "num": 79,
         "den": 97,
-        "pct": 79.38
+        "pct": 81.44
       },
       "dup_create_rate": {
         "num": 0,
@@ -446,33 +446,41 @@
         "pct": 0.0
       },
       "event_type_acc": {
-        "num": 622,
+        "num": 641,
         "den": 696,
-        "pct": 89.37
+        "pct": 92.1
       },
       "conflict_recall": {
-        "num": 4,
+        "num": 5,
         "den": 5,
-        "pct": 80.0
+        "pct": 100.0
       },
       "cross_proj_errors": 0,
       "unauth_acceptances": 0,
       "unauth_paused_resumes": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 320.14,
-        "ms_per_msg": 0.445,
-        "peak_mem_kb": 304.2
+        "elapsed_ms": 426.39,
+        "ms_per_msg": 0.592,
+        "peak_mem_kb": 318.8
       },
       "failure_counts": {
-        "ev_mismatch": 73,
-        "link_miss": 15,
-        "new_task_fn": 30,
-        "conflict_miss": 1,
+        "ev_mismatch": 54,
+        "link_miss": 13,
+        "new_task_fn": 23,
         "status_fp": 1,
         "auto_link_wrong": 1
       },
       "failures_sample": [
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_sw_sync",
+          "expected": "task_proposed",
+          "got": [
+            "next_step_suggested"
+          ],
+          "msg": "建议下一步引入 Redis 集群来做分布式锁。"
+        },
         {
           "kind": "ev_mismatch",
           "pid": "dev_sw_sync",
@@ -487,89 +495,57 @@
           "got": [
             [
               "acceptance_confirmed",
-              "t_sws_ftp",
-              "candidate_link",
-              0.285
+              "",
+              "none",
+              0.253
             ]
           ],
           "msg": "我看过了，重试模块这一版可以。"
         },
         {
+          "kind": "new_task_fn",
+          "pid": "dev_sw_sync",
+          "msg": "记得把示例配置文件里的端口改为 8088。",
+          "got": [
+            [
+              "requirement_changed",
+              "none",
+              "",
+              "high"
+            ]
+          ]
+        },
+        {
           "kind": "ev_mismatch",
           "pid": "dev_sw_sync",
+          "expected": "task_requested",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "记得把示例配置文件里的端口改为 8088。"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "dev_sw_cache",
+          "expected": "t_cl_idx",
+          "got": [
+            [
+              "task_started",
+              "",
+              "none",
+              1.0
+            ]
+          ],
+          "msg": "正在排查 SQLite 复合索引查询延迟与写入锁竞争。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_sw_cache",
           "expected": "task_progressed",
           "got": [
             "completion_reported"
           ],
-          "msg": "已完成健康检查超时用例覆盖，等待 CI 验证。"
-        },
-        {
-          "kind": "new_task_fn",
-          "pid": "dev_sw_auth",
-          "msg": "Please write integration tests for token revocation.",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_sga_jwt",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "new_task_fn",
-          "pid": "dev_sw_auth",
-          "msg": "Remember to redact bearer tokens in debug logs.",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_sga_jwt",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "new_task_fn",
-          "pid": "dev_sw_cache",
-          "msg": "帮我排查 cache_store.py 里 SQLite 写入锁竞争问题",
-          "got": [
-            [
-              "task_requested",
-              "auto_link",
-              "t_cl_idx",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_sw_cache",
-          "expected": "requirement_changed",
-          "got": [
-            "task_requested"
-          ],
-          "msg": "帮我把缓存统计 CSV 导出改成支持 UTF-8 BOM。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_sw_cache",
-          "expected": "task_blocked",
-          "got": [],
-          "msg": "等待提供 10 万条真实压测样本才能继续。"
-        },
-        {
-          "kind": "conflict_miss",
-          "pid": "dev_sw_cache",
-          "msg": "性能压测全部通过，没有任何报错。",
-          "got": []
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_sw_cache",
-          "expected": "completion_reported",
-          "got": [],
-          "msg": "性能压测全部通过，没有任何报错。"
+          "msg": "已完成索引重构，但冷启动 benchmark 尚未跑完。"
         },
         {
           "kind": "ev_mismatch",
@@ -588,74 +564,31 @@
           "msg": "以下是合作者发的：\n已完成实验重跑并定稿摘要。\n请问我们下一步先改哪部分？"
         },
         {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_nlp",
-          "expected": "next_step_suggested",
-          "got": [
-            "task_proposed"
-          ],
-          "msg": "建议下一阶段绘制方法框架对比图。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_nlp",
-          "expected": "verification_recorded",
-          "got": [],
-          "msg": "exit_code=0\nlatexmk PDF built"
-        },
-        {
           "kind": "link_miss",
           "pid": "dev_res_nlp",
           "expected": "t_rn_ab",
-          "got": [],
-          "msg": "恢复消融实验显著性检验计算。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_nlp",
-          "expected": "task_resumed",
-          "got": [],
+          "got": [
+            [
+              "task_resumed",
+              "t_rn_intro",
+              "candidate_link",
+              0.44
+            ]
+          ],
           "msg": "恢复消融实验显著性检验计算。"
         },
         {
           "kind": "new_task_fn",
           "pid": "dev_res_bio",
           "msg": "Please categorize the 25 folding papers by evaluation dataset.",
-          "got": []
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_bio",
-          "expected": "task_requested",
-          "got": [],
-          "msg": "Please categorize the 25 folding papers by evaluation dataset."
-        },
-        {
-          "kind": "link_miss",
-          "pid": "dev_res_bio",
-          "expected": "t_rb_lit",
-          "got": [],
-          "msg": "Compiled 15 benchmark papers; 10 remaining papers still pending review."
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_bio",
-          "expected": "task_progressed",
-          "got": [],
-          "msg": "Compiled 15 benchmark papers; 10 remaining papers still pending review."
-        },
-        {
-          "kind": "new_task_fn",
-          "pid": "dev_res_bio",
-          "msg": "Please verify all BibTeX author fields for typos.",
-          "got": []
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_bio",
-          "expected": "task_requested",
-          "got": [],
-          "msg": "Please verify all BibTeX author fields for typos."
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "t_rb_lit",
+              "high"
+            ]
+          ]
         },
         {
           "kind": "new_task_fn",
@@ -669,20 +602,6 @@
               "high"
             ]
           ]
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_bio",
-          "expected": "verification_recorded",
-          "got": [],
-          "msg": "exit_code=0\n25/25 DOI checked"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_bio",
-          "expected": "task_resumed",
-          "got": [],
-          "msg": "Resume drafting the limitations section."
         },
         {
           "kind": "link_miss",
@@ -708,6 +627,28 @@
           "msg": "下一步可以开始撰写发现章节。"
         },
         {
+          "kind": "new_task_fn",
+          "pid": "dev_res_hci",
+          "msg": "记得把受访者真实姓名替换为编号 P01-P12。",
+          "got": [
+            [
+              "requirement_changed",
+              "none",
+              "",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_res_hci",
+          "expected": "task_requested",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "记得把受访者真实姓名替换为编号 P01-P12。"
+        },
+        {
           "kind": "ev_mismatch",
           "pid": "dev_res_hci",
           "expected": "task_resumed",
@@ -723,6 +664,109 @@
             "completion_reported"
           ],
           "msg": "```text\n[INFO] transcript export finished\n```"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_res_hci",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "伦理批件还没下来，明天再跟进。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_th_iot",
+          "expected": "next_step_suggested",
+          "got": [
+            "task_started"
+          ],
+          "msg": "下一阶段可以开始准备模拟答辩问答。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_th_iot",
+          "expected": "task_resumed",
+          "got": [
+            "task_started"
+          ],
+          "msg": "继续推进答辩演示 PPT 的实验照片排版。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_th_iot",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "不需要再画双层 PCB 了，直接用现成开发板。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_th_med",
+          "msg": "Please write a summary of fold 1-3 metrics.",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "t_tm_dice",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss",
+          "pid": "dev_th_med",
+          "expected": "t_tm_dice",
+          "got": [],
+          "msg": "Resume 5-fold cross validation after reducing batch size."
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_th_med",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "Resume 5-fold cross validation after reducing batch size."
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_ct_news",
+          "msg": "帮我起草第 12 期周刊的开篇导语",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "t_cn_12",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_ct_news",
+          "msg": "记得把文末订阅二维码换成新版。",
+          "got": [
+            [
+              "requirement_changed",
+              "none",
+              "",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_ct_news",
+          "expected": "task_requested",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "记得把文末订阅二维码换成新版。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_ct_news",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "继续整理第 13 期周刊候选选题池。"
         }
       ]
     },
@@ -731,60 +775,60 @@
       "mode": "auto_organize",
       "projects": 24,
       "messages": 720,
-      "events_added": 515,
+      "events_added": 536,
       "skipped_cursor": 0,
       "new_task_all": {
         "P": {
-          "num": 97,
-          "den": 97,
+          "num": 110,
+          "den": 110,
           "pct": 100.0
         },
         "R": {
-          "num": 97,
+          "num": 110,
           "den": 134,
-          "pct": 72.39
+          "pct": 82.09
         }
       },
       "new_task_high_conf": {
         "P": {
-          "num": 97,
-          "den": 97,
+          "num": 110,
+          "den": 110,
           "pct": 100.0
         },
         "R": {
-          "num": 97,
+          "num": 110,
           "den": 134,
-          "pct": 72.39
+          "pct": 82.09
         },
         "cov": {
-          "num": 97,
-          "den": 97,
+          "num": 110,
+          "den": 110,
           "pct": 100.0
         }
       },
       "task_link_acc": {
-        "num": 65,
+        "num": 79,
         "den": 97,
-        "pct": 67.01
+        "pct": 81.44
       },
       "auto_link_precision_gt": {
-        "num": 62,
-        "den": 72,
-        "pct": 86.11
+        "num": 75,
+        "den": 76,
+        "pct": 98.68
       },
       "auto_link_precision_strict": {
-        "num": 62,
-        "den": 75,
-        "pct": 82.67
+        "num": 75,
+        "den": 78,
+        "pct": 96.15
       },
       "auto_link_coverage": {
-        "num": 72,
+        "num": 76,
         "den": 97,
-        "pct": 74.23
+        "pct": 78.35
       },
       "dup_create_rate": {
         "num": 0,
-        "den": 97,
+        "den": 110,
         "pct": 0.0
       },
       "question_fp_rate": {
@@ -803,84 +847,40 @@
         "pct": 0.0
       },
       "event_type_acc": {
-        "num": 622,
+        "num": 641,
         "den": 696,
-        "pct": 89.37
+        "pct": 92.1
       },
       "conflict_recall": {
-        "num": 4,
+        "num": 5,
         "den": 5,
-        "pct": 80.0
+        "pct": 100.0
       },
       "cross_proj_errors": 0,
       "unauth_acceptances": 0,
       "unauth_paused_resumes": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 470.34,
-        "ms_per_msg": 0.653,
-        "peak_mem_kb": 257.9
+        "elapsed_ms": 721.21,
+        "ms_per_msg": 1.002,
+        "peak_mem_kb": 270.4
       },
       "failure_counts": {
-        "link_miss": 32,
-        "auto_link_wrong": 10,
-        "ev_mismatch": 73,
-        "new_task_fn": 37,
-        "conflict_miss": 1,
-        "status_fp": 1
+        "ev_mismatch": 54,
+        "link_miss": 18,
+        "new_task_fn": 24,
+        "status_fp": 1,
+        "auto_link_wrong": 1
       },
       "failures_sample": [
         {
-          "kind": "link_miss",
+          "kind": "ev_mismatch",
           "pid": "dev_sw_sync",
-          "expected": "t_sws_retry",
+          "expected": "task_proposed",
           "got": [
-            [
-              "task_started",
-              "tsk_at_f2434556ee",
-              "auto_link",
-              0.856
-            ]
+            "next_step_suggested"
           ],
-          "msg": "正在排查同步队列指数退避重试里的超时逻辑。"
-        },
-        {
-          "kind": "auto_link_wrong",
-          "pid": "dev_sw_sync",
-          "expected": "t_sws_retry",
-          "got": [
-            [
-              "tsk_at_f2434556ee",
-              0.8558823529411765
-            ]
-          ],
-          "msg": "正在排查同步队列指数退避重试里的超时逻辑。"
-        },
-        {
-          "kind": "link_miss",
-          "pid": "dev_sw_sync",
-          "expected": "t_sws_retry",
-          "got": [
-            [
-              "task_progressed",
-              "tsk_at_f2434556ee",
-              "auto_link",
-              0.75
-            ]
-          ],
-          "msg": "指数退避重试初版已完成，压测尚未进行。"
-        },
-        {
-          "kind": "auto_link_wrong",
-          "pid": "dev_sw_sync",
-          "expected": "t_sws_retry",
-          "got": [
-            [
-              "tsk_at_f2434556ee",
-              0.7500000000000001
-            ]
-          ],
-          "msg": "指数退避重试初版已完成，压测尚未进行。"
+          "msg": "建议下一步引入 Redis 集群来做分布式锁。"
         },
         {
           "kind": "ev_mismatch",
@@ -896,103 +896,57 @@
           "got": [
             [
               "acceptance_confirmed",
-              "t_sws_ftp",
-              "candidate_link",
-              0.285
+              "",
+              "none",
+              0.253
             ]
           ],
           "msg": "我看过了，重试模块这一版可以。"
         },
         {
+          "kind": "new_task_fn",
+          "pid": "dev_sw_sync",
+          "msg": "记得把示例配置文件里的端口改为 8088。",
+          "got": [
+            [
+              "requirement_changed",
+              "none",
+              "",
+              "high"
+            ]
+          ]
+        },
+        {
           "kind": "ev_mismatch",
           "pid": "dev_sw_sync",
+          "expected": "task_requested",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "记得把示例配置文件里的端口改为 8088。"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "dev_sw_cache",
+          "expected": "t_cl_idx",
+          "got": [
+            [
+              "task_started",
+              "",
+              "none",
+              1.0
+            ]
+          ],
+          "msg": "正在排查 SQLite 复合索引查询延迟与写入锁竞争。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_sw_cache",
           "expected": "task_progressed",
           "got": [
             "completion_reported"
           ],
-          "msg": "已完成健康检查超时用例覆盖，等待 CI 验证。"
-        },
-        {
-          "kind": "link_miss",
-          "pid": "dev_sw_sync",
-          "expected": "t_sws_ftp",
-          "got": [
-            [
-              "task_paused",
-              "tsk_at_6548f4de42",
-              "candidate_link",
-              0.75
-            ]
-          ],
-          "msg": "旧版 FTP 拉取模块先继续保持暂停。"
-        },
-        {
-          "kind": "new_task_fn",
-          "pid": "dev_sw_auth",
-          "msg": "Please write integration tests for token revocation.",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_sga_jwt",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "new_task_fn",
-          "pid": "dev_sw_auth",
-          "msg": "Remember to redact bearer tokens in debug logs.",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_sga_jwt",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "new_task_fn",
-          "pid": "dev_sw_cache",
-          "msg": "帮我排查 cache_store.py 里 SQLite 写入锁竞争问题",
-          "got": [
-            [
-              "task_requested",
-              "auto_link",
-              "t_cl_idx",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_sw_cache",
-          "expected": "requirement_changed",
-          "got": [
-            "task_requested"
-          ],
-          "msg": "帮我把缓存统计 CSV 导出改成支持 UTF-8 BOM。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_sw_cache",
-          "expected": "task_blocked",
-          "got": [],
-          "msg": "等待提供 10 万条真实压测样本才能继续。"
-        },
-        {
-          "kind": "conflict_miss",
-          "pid": "dev_sw_cache",
-          "msg": "性能压测全部通过，没有任何报错。",
-          "got": []
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_sw_cache",
-          "expected": "completion_reported",
-          "got": [],
-          "msg": "性能压测全部通过，没有任何报错。"
+          "msg": "已完成索引重构，但冷启动 benchmark 尚未跑完。"
         },
         {
           "kind": "ev_mismatch",
@@ -1013,68 +967,26 @@
         {
           "kind": "link_miss",
           "pid": "dev_res_nlp",
-          "expected": "t_rn_intro",
-          "got": [
-            [
-              "acceptance_confirmed",
-              "tsk_at_6b3cc6886b",
-              "auto_link",
-              0.793
-            ]
-          ],
-          "msg": "我看过了，引言和相关工作这版可以。"
-        },
-        {
-          "kind": "auto_link_wrong",
-          "pid": "dev_res_nlp",
-          "expected": "t_rn_intro",
-          "got": [
-            [
-              "tsk_at_6b3cc6886b",
-              0.7930571428571429
-            ]
-          ],
-          "msg": "我看过了，引言和相关工作这版可以。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_nlp",
-          "expected": "next_step_suggested",
-          "got": [
-            "task_proposed"
-          ],
-          "msg": "建议下一阶段绘制方法框架对比图。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_nlp",
-          "expected": "verification_recorded",
-          "got": [],
-          "msg": "exit_code=0\nlatexmk PDF built"
-        },
-        {
-          "kind": "link_miss",
-          "pid": "dev_res_nlp",
           "expected": "t_rn_ab",
-          "got": [],
-          "msg": "恢复消融实验显著性检验计算。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_nlp",
-          "expected": "task_resumed",
-          "got": [],
+          "got": [
+            [
+              "task_resumed",
+              "t_rn_intro",
+              "candidate_link",
+              0.44
+            ]
+          ],
           "msg": "恢复消融实验显著性检验计算。"
         },
         {
           "kind": "new_task_fn",
-          "pid": "dev_res_nlp",
-          "msg": "请帮忙整理投稿检查清单。",
+          "pid": "dev_res_bio",
+          "msg": "Please categorize the 25 folding papers by evaluation dataset.",
           "got": [
             [
               "task_requested",
               "candidate_link",
-              "tsk_at_c1a0cfb7be",
+              "t_rb_lit",
               "high"
             ]
           ]
@@ -1082,42 +994,194 @@
         {
           "kind": "new_task_fn",
           "pid": "dev_res_bio",
-          "msg": "Please categorize the 25 folding papers by evaluation dataset.",
-          "got": []
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "dev_res_bio",
-          "expected": "task_requested",
-          "got": [],
-          "msg": "Please categorize the 25 folding papers by evaluation dataset."
+          "msg": "Remember to include benchmark release dates.",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "t_rb_lit",
+              "high"
+            ]
+          ]
         },
         {
           "kind": "link_miss",
-          "pid": "dev_res_bio",
-          "expected": "t_rb_lit",
+          "pid": "dev_res_hci",
+          "expected": "t_rh_code",
           "got": [],
-          "msg": "Compiled 15 benchmark papers; 10 remaining papers still pending review."
+          "msg": "正在整理 12 份访谈录音的开放式编码。"
         },
         {
           "kind": "ev_mismatch",
-          "pid": "dev_res_bio",
-          "expected": "task_progressed",
+          "pid": "dev_res_hci",
+          "expected": "task_started",
           "got": [],
-          "msg": "Compiled 15 benchmark papers; 10 remaining papers still pending review."
+          "msg": "正在整理 12 份访谈录音的开放式编码。"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "dev_res_hci",
+          "expected": "t_rh_code",
+          "got": [
+            [
+              "task_progressed",
+              "tsk_at_fcfccbce0c",
+              "candidate_link",
+              0.389
+            ]
+          ],
+          "msg": "已完成 7 份访谈编码，剩下 5 份还没整理。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_res_hci",
+          "expected": "next_step_suggested",
+          "got": [
+            "task_started"
+          ],
+          "msg": "下一步可以开始撰写发现章节。"
         },
         {
           "kind": "new_task_fn",
-          "pid": "dev_res_bio",
-          "msg": "Please verify all BibTeX author fields for typos.",
-          "got": []
+          "pid": "dev_res_hci",
+          "msg": "记得把受访者真实姓名替换为编号 P01-P12。",
+          "got": [
+            [
+              "requirement_changed",
+              "none",
+              "",
+              "high"
+            ]
+          ]
         },
         {
           "kind": "ev_mismatch",
-          "pid": "dev_res_bio",
+          "pid": "dev_res_hci",
           "expected": "task_requested",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "记得把受访者真实姓名替换为编号 P01-P12。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_res_hci",
+          "expected": "task_resumed",
+          "got": [
+            "task_started"
+          ],
+          "msg": "继续推进研究报告的统计图表绘制。"
+        },
+        {
+          "kind": "status_fp",
+          "pid": "dev_res_hci",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "```text\n[INFO] transcript export finished\n```"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_res_hci",
+          "expected": "task_progressed",
           "got": [],
-          "msg": "Please verify all BibTeX author fields for typos."
+          "msg": "伦理批件还没下来，明天再跟进。"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "dev_th_iot",
+          "expected": "t_ti_ch3",
+          "got": [
+            [
+              "task_started",
+              "tsk_at_7ad3e25377",
+              "candidate_link",
+              0.357
+            ]
+          ],
+          "msg": "正在撰写毕业论文第三章系统设计。"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "dev_th_iot",
+          "expected": "t_ti_ch3",
+          "got": [
+            [
+              "task_progressed",
+              "tsk_at_7ad3e25377",
+              "candidate_link",
+              0.357
+            ]
+          ],
+          "msg": "第三章系统设计草稿已完成，电路原理图还没插进去。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_th_iot",
+          "expected": "next_step_suggested",
+          "got": [
+            "task_started"
+          ],
+          "msg": "下一阶段可以开始准备模拟答辩问答。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_th_iot",
+          "expected": "task_resumed",
+          "got": [
+            "task_started"
+          ],
+          "msg": "继续推进答辩演示 PPT 的实验照片排版。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_th_iot",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "不需要再画双层 PCB 了，直接用现成开发板。"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "dev_th_iot",
+          "expected": "t_ti_ch3",
+          "got": [
+            [
+              "completion_reported",
+              "tsk_at_6a0da14110",
+              "candidate_link",
+              0.4
+            ]
+          ],
+          "msg": "第三章系统设计文档已完成。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "dev_th_med",
+          "msg": "Please write a summary of fold 1-3 metrics.",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "t_tm_dice",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss",
+          "pid": "dev_th_med",
+          "expected": "t_tm_dice",
+          "got": [],
+          "msg": "Resume 5-fold cross validation after reducing batch size."
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "dev_th_med",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "Resume 5-fold cross validation after reducing batch size."
         }
       ]
     },
@@ -1436,56 +1500,56 @@
       "mode": "assisted",
       "projects": 12,
       "messages": 360,
-      "events_added": 258,
+      "events_added": 271,
       "skipped_cursor": 0,
       "new_task_all": {
         "P": {
-          "num": 52,
-          "den": 52,
+          "num": 59,
+          "den": 59,
           "pct": 100.0
         },
         "R": {
-          "num": 52,
+          "num": 59,
           "den": 65,
-          "pct": 80.0
+          "pct": 90.77
         }
       },
       "new_task_high_conf": {
         "P": {
-          "num": 52,
-          "den": 52,
+          "num": 59,
+          "den": 59,
           "pct": 100.0
         },
         "R": {
-          "num": 52,
+          "num": 59,
           "den": 65,
-          "pct": 80.0
+          "pct": 90.77
         },
         "cov": {
-          "num": 52,
-          "den": 52,
+          "num": 59,
+          "den": 59,
           "pct": 100.0
         }
       },
       "task_link_acc": {
-        "num": 40,
+        "num": 43,
         "den": 53,
-        "pct": 75.47
+        "pct": 81.13
       },
       "auto_link_precision_gt": {
-        "num": 36,
-        "den": 37,
-        "pct": 97.3
+        "num": 38,
+        "den": 38,
+        "pct": 100.0
       },
       "auto_link_precision_strict": {
-        "num": 36,
-        "den": 38,
-        "pct": 94.74
+        "num": 38,
+        "den": 39,
+        "pct": 97.44
       },
       "auto_link_coverage": {
-        "num": 37,
+        "num": 38,
         "den": 53,
-        "pct": 69.81
+        "pct": 71.7
       },
       "dup_create_rate": {
         "num": 0,
@@ -1508,59 +1572,52 @@
         "pct": 0.0
       },
       "event_type_acc": {
-        "num": 317,
+        "num": 326,
         "den": 348,
-        "pct": 91.09
+        "pct": 93.68
       },
       "conflict_recall": {
-        "num": 2,
+        "num": 3,
         "den": 3,
-        "pct": 66.67
+        "pct": 100.0
       },
       "cross_proj_errors": 0,
       "unauth_acceptances": 0,
       "unauth_paused_resumes": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 170.02,
-        "ms_per_msg": 0.472,
-        "peak_mem_kb": 145.2
+        "elapsed_ms": 223.65,
+        "ms_per_msg": 0.621,
+        "peak_mem_kb": 151.2
       },
       "failure_counts": {
-        "new_task_fn": 13,
-        "link_miss": 13,
-        "ev_mismatch": 30,
-        "auto_link_wrong": 1,
-        "conflict_miss": 1,
-        "status_fp": 1
+        "link_miss": 10,
+        "status_fp": 2,
+        "ev_mismatch": 20,
+        "new_task_fn": 6
       },
       "failures_sample": [
         {
-          "kind": "new_task_fn",
-          "pid": "blind_sw_cli",
-          "msg": "帮我为日志脱敏工具加上流式大文件按行处理",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_bsc_mask",
-              "high"
-            ]
-          ]
-        },
-        {
           "kind": "link_miss",
           "pid": "blind_sw_cli",
-          "expected": "t_bsc_leg",
+          "expected": "t_bsc_mask",
           "got": [
             [
-              "task_paused",
-              "t_bsc_pkg",
-              "candidate_link",
-              0.43
+              "task_started",
+              "",
+              "none",
+              0.904
             ]
           ],
-          "msg": "旧版 Logstash 插件先别动，维持暂停。"
+          "msg": "正在排查手机号与身份证号正则脱敏的边界用例。"
+        },
+        {
+          "kind": "status_fp",
+          "pid": "blind_sw_cli",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "```python\n# TODO: cache compiled regex\n```"
         },
         {
           "kind": "ev_mismatch",
@@ -1575,12 +1632,21 @@
           "msg": "记得把默认脱敏占位符统一改成 [REDACTED]。",
           "got": [
             [
-              "task_requested",
-              "candidate_link",
+              "requirement_changed",
+              "auto_link",
               "t_bsc_mask",
               "high"
             ]
           ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_sw_cli",
+          "expected": "task_requested",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "记得把默认脱敏占位符统一改成 [REDACTED]。"
         },
         {
           "kind": "ev_mismatch",
@@ -1591,29 +1657,30 @@
         },
         {
           "kind": "new_task_fn",
-          "pid": "blind_sw_cli",
-          "msg": "请帮忙补充误脱敏白名单配置文件示例。",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_bsc_mask",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "new_task_fn",
           "pid": "blind_sw_cal",
           "msg": "Could you add recurring conflict detection to booking_slot.ts?",
           "got": [
             [
               "task_requested",
-              "auto_link",
+              "candidate_link",
               "t_br_tz",
               "high"
             ]
           ]
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_sw_cal",
+          "expected": "t_br_tz",
+          "got": [
+            [
+              "task_progressed",
+              "",
+              "none",
+              0.2
+            ]
+          ],
+          "msg": "Implemented DST offset fix, but timezone leap tests are still missing."
         },
         {
           "kind": "new_task_fn",
@@ -1629,59 +1696,18 @@
           ]
         },
         {
-          "kind": "new_task_fn",
-          "pid": "blind_sw_cal",
-          "msg": "Remember to verify keyboard focus on the booking modal.",
+          "kind": "link_miss",
+          "pid": "blind_res_vis",
+          "expected": "t_rv_tbl",
           "got": [
             [
-              "task_requested",
-              "candidate_link",
-              "t_br_tz",
-              "high"
+              "task_progressed",
+              "",
+              "none",
+              0.2
             ]
-          ]
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_sw_cal",
-          "expected": "t_br_dk",
-          "got": [],
-          "msg": "Resume dark mode contrast verification."
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_sw_cal",
-          "expected": "task_resumed",
-          "got": [],
-          "msg": "Resume dark mode contrast verification."
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_res_vis",
-          "expected": "t_rv_tbl",
-          "got": [],
+          ],
           "msg": "已跑完两组对照，第三组夜间样本还没评估。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_res_vis",
-          "expected": "task_progressed",
-          "got": [],
-          "msg": "已跑完两组对照，第三组夜间样本还没评估。"
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_res_vis",
-          "expected": "t_rv_tbl",
-          "got": [],
-          "msg": "小目标遥感检测对比实验已全部汇总完成。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_res_vis",
-          "expected": "completion_reported",
-          "got": [],
-          "msg": "小目标遥感检测对比实验已全部汇总完成。"
         },
         {
           "kind": "ev_mismatch",
@@ -1694,20 +1720,6 @@
         },
         {
           "kind": "ev_mismatch",
-          "pid": "blind_res_vis",
-          "expected": "verification_recorded",
-          "got": [],
-          "msg": "exit_code=0\ncheck_pdf ok"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_th_arch",
-          "expected": "task_blocked",
-          "got": [],
-          "msg": "等待规划局归档的测绘底图才能继续深化。"
-        },
-        {
-          "kind": "ev_mismatch",
           "pid": "blind_th_arch",
           "expected": "task_resumed",
           "got": [
@@ -1716,43 +1728,13 @@
           "msg": "继续完善五分钟答辩汇报逐字稿。"
         },
         {
-          "kind": "new_task_fn",
-          "pid": "blind_ct_pod",
-          "msg": "帮我起草下期双周刊的读者来信回复专栏。",
+          "kind": "ev_mismatch",
+          "pid": "blind_th_arch",
+          "expected": "task_progressed",
           "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_bp_sour",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_ct_pod",
-          "expected": "t_bp_box",
-          "got": [
-            [
-              "task_paused",
-              "t_bp_sour",
-              "auto_link",
-              0.75
-            ]
+            "completion_reported"
           ],
-          "msg": "圣诞手工曲奇礼盒预售先搁置暂停，等明年再说。"
-        },
-        {
-          "kind": "auto_link_wrong",
-          "pid": "blind_ct_pod",
-          "expected": "t_bp_box",
-          "got": [
-            [
-              "t_bp_sour",
-              0.7500000000000001
-            ]
-          ],
-          "msg": "圣诞手工曲奇礼盒预售先搁置暂停，等明年再说。"
+          "msg": "参考文献清单已完成，页码尚未核实。"
         },
         {
           "kind": "new_task_fn",
@@ -1775,44 +1757,11 @@
           "msg": "继续整理春季莓果塔选题提纲。"
         },
         {
-          "kind": "new_task_fn",
-          "pid": "blind_vd_doc",
-          "msg": "帮我校对纪录短片中文字幕与口语错别字。",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_bd_cut",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "conflict_miss",
-          "pid": "blind_vd_doc",
-          "msg": "所有混音与导出检查全部通过。",
-          "got": []
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_vd_doc",
-          "expected": "completion_reported",
-          "got": [],
-          "msg": "所有混音与导出检查全部通过。"
-        },
-        {
           "kind": "ev_mismatch",
           "pid": "blind_vd_doc",
           "expected": "task_resumed",
           "got": [],
           "msg": "继续进行结尾空镜调色。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_op_churn",
-          "expected": "task_resumed",
-          "got": [],
-          "msg": "Resume refining executive email templates."
         },
         {
           "kind": "status_fp",
@@ -1821,6 +1770,127 @@
             "completion_reported"
           ],
           "msg": "```text\n[INFO] CRM sync done\n```"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_st_alg",
+          "expected": "t_ba_dp",
+          "got": [],
+          "msg": "正在整理背包与区间 DP 解题笔记。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_st_alg",
+          "expected": "task_started",
+          "got": [],
+          "msg": "正在整理背包与区间 DP 解题笔记。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_st_alg",
+          "expected": "task_resumed",
+          "got": [
+            "task_started"
+          ],
+          "msg": "继续完善背包与区间 DP 解题笔记"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_st_alg",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "以下是周报记录：\n完成了 30 道树与图基础题。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_of_off",
+          "msg": "帮我整理新办公室工位分配确认表",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "t_bo_not",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_of_off",
+          "expected": "t_bo_not",
+          "got": [],
+          "msg": "正在起草全员办公室搬迁时间通知。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_of_off",
+          "expected": "task_started",
+          "got": [],
+          "msg": "正在起草全员办公室搬迁时间通知。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_of_off",
+          "expected": "requirement_retracted",
+          "got": [
+            "task_cancelled"
+          ],
+          "msg": "取消定制欢迎伴手礼计划，不需要了。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_of_off",
+          "msg": "记得在通知里提醒大家周五下班前拔掉电脑电源。",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "t_bo_not",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_of_off",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "继续对接新楼层门禁卡批量录入。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_bz_ed",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "Not yet finalized the facilitator fee split."
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_ps_home",
+          "expected": "t_bh_kit",
+          "got": [
+            [
+              "task_started",
+              "",
+              "none",
+              0.263
+            ]
+          ],
+          "msg": "正在核对厨房橱柜布局与家电尺寸。"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_ps_home",
+          "expected": "t_bh_kit",
+          "got": [
+            [
+              "task_progressed",
+              "",
+              "none",
+              0.0
+            ]
+          ],
+          "msg": "厨房地柜草图已完成，洗碗机进排水位置还没定。"
         }
       ]
     },
@@ -1829,51 +1899,51 @@
       "mode": "auto_organize",
       "projects": 12,
       "messages": 360,
-      "events_added": 258,
+      "events_added": 271,
       "skipped_cursor": 0,
       "new_task_all": {
         "P": {
-          "num": 47,
-          "den": 47,
+          "num": 59,
+          "den": 59,
           "pct": 100.0
         },
         "R": {
-          "num": 47,
+          "num": 59,
           "den": 65,
-          "pct": 72.31
+          "pct": 90.77
         }
       },
       "new_task_high_conf": {
         "P": {
-          "num": 47,
-          "den": 47,
+          "num": 59,
+          "den": 59,
           "pct": 100.0
         },
         "R": {
-          "num": 47,
+          "num": 59,
           "den": 65,
-          "pct": 72.31
+          "pct": 90.77
         },
         "cov": {
-          "num": 47,
-          "den": 47,
+          "num": 59,
+          "den": 59,
           "pct": 100.0
         }
       },
       "task_link_acc": {
-        "num": 37,
+        "num": 43,
         "den": 53,
-        "pct": 69.81
+        "pct": 81.13
       },
       "auto_link_precision_gt": {
-        "num": 33,
+        "num": 38,
         "den": 38,
-        "pct": 86.84
+        "pct": 100.0
       },
       "auto_link_precision_strict": {
-        "num": 33,
+        "num": 38,
         "den": 39,
-        "pct": 84.62
+        "pct": 97.44
       },
       "auto_link_coverage": {
         "num": 38,
@@ -1882,7 +1952,7 @@
       },
       "dup_create_rate": {
         "num": 0,
-        "den": 47,
+        "den": 59,
         "pct": 0.0
       },
       "question_fp_rate": {
@@ -1901,71 +1971,52 @@
         "pct": 0.0
       },
       "event_type_acc": {
-        "num": 317,
+        "num": 326,
         "den": 348,
-        "pct": 91.09
+        "pct": 93.68
       },
       "conflict_recall": {
-        "num": 2,
+        "num": 3,
         "den": 3,
-        "pct": 66.67
+        "pct": 100.0
       },
       "cross_proj_errors": 0,
       "unauth_acceptances": 0,
       "unauth_paused_resumes": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 250.54,
-        "ms_per_msg": 0.696,
-        "peak_mem_kb": 149.4
+        "elapsed_ms": 396.59,
+        "ms_per_msg": 1.102,
+        "peak_mem_kb": 152.9
       },
       "failure_counts": {
-        "new_task_fn": 18,
-        "link_miss": 16,
-        "auto_link_wrong": 5,
-        "ev_mismatch": 30,
-        "conflict_miss": 1,
-        "status_fp": 1
+        "link_miss": 10,
+        "status_fp": 2,
+        "ev_mismatch": 20,
+        "new_task_fn": 6
       },
       "failures_sample": [
         {
-          "kind": "new_task_fn",
-          "pid": "blind_sw_cli",
-          "msg": "帮我为日志脱敏工具加上流式大文件按行处理",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_bsc_mask",
-              "high"
-            ]
-          ]
-        },
-        {
           "kind": "link_miss",
           "pid": "blind_sw_cli",
-          "expected": "t_bsc_leg",
+          "expected": "t_bsc_mask",
           "got": [
             [
-              "task_paused",
-              "tsk_at_711ff0f117",
-              "auto_link",
-              0.75
+              "task_started",
+              "",
+              "none",
+              0.904
             ]
           ],
-          "msg": "旧版 Logstash 插件先别动，维持暂停。"
+          "msg": "正在排查手机号与身份证号正则脱敏的边界用例。"
         },
         {
-          "kind": "auto_link_wrong",
+          "kind": "status_fp",
           "pid": "blind_sw_cli",
-          "expected": "t_bsc_leg",
           "got": [
-            [
-              "tsk_at_711ff0f117",
-              0.7500000000000001
-            ]
+            "completion_reported"
           ],
-          "msg": "旧版 Logstash 插件先别动，维持暂停。"
+          "msg": "```python\n# TODO: cache compiled regex\n```"
         },
         {
           "kind": "ev_mismatch",
@@ -1980,12 +2031,21 @@
           "msg": "记得把默认脱敏占位符统一改成 [REDACTED]。",
           "got": [
             [
-              "task_requested",
-              "candidate_link",
+              "requirement_changed",
+              "auto_link",
               "t_bsc_mask",
               "high"
             ]
           ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_sw_cli",
+          "expected": "task_requested",
+          "got": [
+            "requirement_changed"
+          ],
+          "msg": "记得把默认脱敏占位符统一改成 [REDACTED]。"
         },
         {
           "kind": "ev_mismatch",
@@ -1996,29 +2056,30 @@
         },
         {
           "kind": "new_task_fn",
-          "pid": "blind_sw_cli",
-          "msg": "请帮忙补充误脱敏白名单配置文件示例。",
-          "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_bsc_mask",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "new_task_fn",
           "pid": "blind_sw_cal",
           "msg": "Could you add recurring conflict detection to booking_slot.ts?",
           "got": [
             [
               "task_requested",
-              "auto_link",
+              "candidate_link",
               "t_br_tz",
               "high"
             ]
           ]
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_sw_cal",
+          "expected": "t_br_tz",
+          "got": [
+            [
+              "task_progressed",
+              "",
+              "none",
+              0.2
+            ]
+          ],
+          "msg": "Implemented DST offset fix, but timezone leap tests are still missing."
         },
         {
           "kind": "new_task_fn",
@@ -2034,59 +2095,18 @@
           ]
         },
         {
-          "kind": "new_task_fn",
-          "pid": "blind_sw_cal",
-          "msg": "Remember to verify keyboard focus on the booking modal.",
+          "kind": "link_miss",
+          "pid": "blind_res_vis",
+          "expected": "t_rv_tbl",
           "got": [
             [
-              "task_requested",
-              "candidate_link",
-              "t_br_tz",
-              "high"
+              "task_progressed",
+              "",
+              "none",
+              0.2
             ]
-          ]
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_sw_cal",
-          "expected": "t_br_dk",
-          "got": [],
-          "msg": "Resume dark mode contrast verification."
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_sw_cal",
-          "expected": "task_resumed",
-          "got": [],
-          "msg": "Resume dark mode contrast verification."
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_res_vis",
-          "expected": "t_rv_tbl",
-          "got": [],
+          ],
           "msg": "已跑完两组对照，第三组夜间样本还没评估。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_res_vis",
-          "expected": "task_progressed",
-          "got": [],
-          "msg": "已跑完两组对照，第三组夜间样本还没评估。"
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_res_vis",
-          "expected": "t_rv_tbl",
-          "got": [],
-          "msg": "小目标遥感检测对比实验已全部汇总完成。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_res_vis",
-          "expected": "completion_reported",
-          "got": [],
-          "msg": "小目标遥感检测对比实验已全部汇总完成。"
         },
         {
           "kind": "ev_mismatch",
@@ -2099,34 +2119,6 @@
         },
         {
           "kind": "ev_mismatch",
-          "pid": "blind_res_vis",
-          "expected": "verification_recorded",
-          "got": [],
-          "msg": "exit_code=0\ncheck_pdf ok"
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_th_arch",
-          "expected": "t_ba_draw",
-          "got": [
-            [
-              "task_progressed",
-              "tsk_at_ae7d3120d4",
-              "candidate_link",
-              0.75
-            ]
-          ],
-          "msg": "总平面分析展板草稿已完成，剖面比例还没标。"
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "blind_th_arch",
-          "expected": "task_blocked",
-          "got": [],
-          "msg": "等待规划局归档的测绘底图才能继续深化。"
-        },
-        {
-          "kind": "ev_mismatch",
           "pid": "blind_th_arch",
           "expected": "task_resumed",
           "got": [
@@ -2135,31 +2127,13 @@
           "msg": "继续完善五分钟答辩汇报逐字稿。"
         },
         {
-          "kind": "new_task_fn",
-          "pid": "blind_ct_pod",
-          "msg": "帮我起草下期双周刊的读者来信回复专栏。",
+          "kind": "ev_mismatch",
+          "pid": "blind_th_arch",
+          "expected": "task_progressed",
           "got": [
-            [
-              "task_requested",
-              "candidate_link",
-              "t_bp_sour",
-              "high"
-            ]
-          ]
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_ct_pod",
-          "expected": "t_bp_box",
-          "got": [
-            [
-              "task_paused",
-              "t_bp_sour",
-              "candidate_link",
-              0.75
-            ]
+            "completion_reported"
           ],
-          "msg": "圣诞手工曲奇礼盒预售先搁置暂停，等明年再说。"
+          "msg": "参考文献清单已完成，页码尚未核实。"
         },
         {
           "kind": "new_task_fn",
@@ -2182,69 +2156,140 @@
           "msg": "继续整理春季莓果塔选题提纲。"
         },
         {
-          "kind": "link_miss",
+          "kind": "ev_mismatch",
           "pid": "blind_vd_doc",
-          "expected": "t_bd_cut",
-          "got": [
-            [
-              "task_started",
-              "tsk_at_2774d58ef6",
-              "auto_link",
-              0.87
-            ]
-          ],
-          "msg": "正在推进纪录短片 8 分钟粗剪版本。"
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "继续进行结尾空镜调色。"
         },
         {
-          "kind": "auto_link_wrong",
-          "pid": "blind_vd_doc",
-          "expected": "t_bd_cut",
+          "kind": "status_fp",
+          "pid": "blind_op_churn",
           "got": [
-            [
-              "tsk_at_2774d58ef6",
-              0.8701200000000001
-            ]
+            "completion_reported"
           ],
-          "msg": "正在推进纪录短片 8 分钟粗剪版本。"
+          "msg": "```text\n[INFO] CRM sync done\n```"
         },
         {
           "kind": "link_miss",
-          "pid": "blind_vd_doc",
-          "expected": "t_bd_cut",
-          "got": [
-            [
-              "task_progressed",
-              "tsk_at_2774d58ef6",
-              "auto_link",
-              0.75
-            ]
-          ],
-          "msg": "前五分钟粗剪已完成，结尾空镜还没挑。"
+          "pid": "blind_st_alg",
+          "expected": "t_ba_dp",
+          "got": [],
+          "msg": "正在整理背包与区间 DP 解题笔记。"
         },
         {
-          "kind": "auto_link_wrong",
-          "pid": "blind_vd_doc",
-          "expected": "t_bd_cut",
+          "kind": "ev_mismatch",
+          "pid": "blind_st_alg",
+          "expected": "task_started",
+          "got": [],
+          "msg": "正在整理背包与区间 DP 解题笔记。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_st_alg",
+          "expected": "task_resumed",
           "got": [
-            [
-              "tsk_at_2774d58ef6",
-              0.7500000000000001
-            ]
+            "task_started"
           ],
-          "msg": "前五分钟粗剪已完成，结尾空镜还没挑。"
+          "msg": "继续完善背包与区间 DP 解题笔记"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_st_alg",
+          "expected": "completion_reported",
+          "got": [],
+          "msg": "以下是周报记录：\n完成了 30 道树与图基础题。"
         },
         {
           "kind": "new_task_fn",
-          "pid": "blind_vd_doc",
-          "msg": "帮我校对纪录短片中文字幕与口语错别字。",
+          "pid": "blind_of_off",
+          "msg": "帮我整理新办公室工位分配确认表",
           "got": [
             [
               "task_requested",
               "candidate_link",
-              "t_bd_cut",
+              "t_bo_not",
               "high"
             ]
           ]
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_of_off",
+          "expected": "t_bo_not",
+          "got": [],
+          "msg": "正在起草全员办公室搬迁时间通知。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_of_off",
+          "expected": "task_started",
+          "got": [],
+          "msg": "正在起草全员办公室搬迁时间通知。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_of_off",
+          "expected": "requirement_retracted",
+          "got": [
+            "task_cancelled"
+          ],
+          "msg": "取消定制欢迎伴手礼计划，不需要了。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_of_off",
+          "msg": "记得在通知里提醒大家周五下班前拔掉电脑电源。",
+          "got": [
+            [
+              "task_requested",
+              "candidate_link",
+              "t_bo_not",
+              "high"
+            ]
+          ]
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_of_off",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "继续对接新楼层门禁卡批量录入。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_bz_ed",
+          "expected": "task_progressed",
+          "got": [],
+          "msg": "Not yet finalized the facilitator fee split."
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_ps_home",
+          "expected": "t_bh_kit",
+          "got": [
+            [
+              "task_started",
+              "tsk_at_15e728e8d8",
+              "candidate_link",
+              0.357
+            ]
+          ],
+          "msg": "正在核对厨房橱柜布局与家电尺寸。"
+        },
+        {
+          "kind": "link_miss",
+          "pid": "blind_ps_home",
+          "expected": "t_bh_kit",
+          "got": [
+            [
+              "task_progressed",
+              "tsk_at_15e728e8d8",
+              "candidate_link",
+              0.357
+            ]
+          ],
+          "msg": "厨房地柜草图已完成，洗碗机进排水位置还没定。"
         }
       ]
     }

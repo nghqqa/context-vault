@@ -65,15 +65,15 @@ _CONCEPT_DEFS: tuple[tuple[str, str], ...] = (
     ("database_sql", r"数据库|表结构|索引|sqlite|sql|schema|postgres|mysql|database|db\b"),
     ("compression_io", r"压缩|解压|流式|缓冲|zstd|gzip|zlib|compress|buffer|stream|codec|writer|reader"),
     ("timer_alarm", r"倒计时|计时器|秒表|闹钟|锁屏|震动|唤醒|timer|countdown|stopwatch|alarm|haptic|lockscreen"),
-    ("desktop_startup", r"启动|托盘|单实例|崩溃|闪退|弹窗|startup|launch|tray|mutex|single[- ]instance|crash"),
+    ("desktop_startup", r"启动|托盘|单实例|崩溃|闪退|弹窗|双击|没反应|无响应|卡顿|打不开|startup|launch|tray|mutex|single[- ]instance|crash|double[- ]?click|unresponsive|freeze"),
     ("backup_sync", r"备份|同步|游标|去重|回填|快照|backup|sync|cursor|snapshot|dedup|restore"),
     ("testing_ci", r"测试|回归|构建|流水线|ci\b|pytest|playwright|build|pipeline|lint|smoke"),
     ("doc_paper", r"论文|章节|大纲|提纲|文献|答辩|手册|文档|报告|paper|thesis|outline|docs?|readme|report|chapter"),
     ("photo_film", r"摄影|胶片|底片|作品集|调色|相机|相册|photo|film|portfolio|darkroom|camera|raw\b"),
-    ("recipe_blog", r"食谱|博客|专栏|周刊|双周刊|排版|配方|发酵|recipe|blog|newsletter|post|column|sourdough"),
+    ("recipe_blog", r"食谱|博客|专栏|周刊|双周刊|排版|配方|发酵|曲奇|礼盒|莓果|blog|newsletter|post|column|recipe|sourdough|cookie|tart"),
     ("release_deploy", r"发布|上线|部署|打包|安装包|release|deploy|publish|wheel|exe\b|pyinstaller|pages"),
     ("import_export", r"导入|导出|字段映射|csv|xlsx|tsv|import|export|mapping|parser"),
-    ("encryption_sec", r"加密|解密|密钥|脱敏|权限|策略|encrypt|cipher|aes|chacha|redact|policy|security|rbac"),
+    ("encryption_sec", r"加密|解密|密钥|脱敏|权限|策略|白名单|掩码|encrypt|cipher|aes|chacha|redact|mask|policy|security|rbac|whitelist"),
     ("theme_dark", r"深色|暗色|浅色|主题|配色|夜间|dark\s*mode|dark\s*theme|light\s*theme|palette|css"),
     ("calendar_sched", r"日历|预约|时段|排期|日程|会议|calendar|schedule|appointment|booking|slot"),
     ("reminder_badge", r"提醒|角标|通知|红点|喝水|打卡|reminder|badge|notification|alert"),
@@ -90,11 +90,45 @@ _CONCEPT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 # 跨领域通用的元概念 (不足以独自触发互斥冲突判定)
 _META_CLUSTERS = frozenset({"testing_ci", "release_deploy", "doc_paper", "backup_sync", "search_retrieval"})
 
-# 子任务特有动作/组件修饰词 (用于避免 "CSV 导入" 与 "CSV 预览弹窗" 被强行合并)
+# 通用共享技术/容器词 (仅共享这些词不能证明两条新任务是同一个任务!)
+_GENERIC_SHARED_TOKENS = frozenset({
+    "sqlite", "sql", "db", "database", "api", "json", "csv", "html", "css", "js", "ts", "py", "python",
+    "rust", "node", "web", "app", "ui", "cli", "doc", "docs", "pdf", "log", "logs", "cache", "server",
+    "client", "token", "tokens", "auth", "jwt", "oauth", "booking", "calendar", "dark", "light", "theme",
+    "mode", "plugin", "module", "tool", "config", "blog", "recipe", "video", "short", "官网", "网站",
+    "数据库", "文件", "日志", "缓存", "工具", "插件", "模块", "接口", "配置", "脱敏", "预约", "双周刊",
+    "短片", "文档", "报告", "论文", "首页", "页面",
+})
+
+# 子任务特有动作/组件修饰词 (避免 "SQLite 迁移" 与 "SQLite 备份" / "首页重构" 与 "视频旁白" / "CSV 导入" 与 "CSV 预览弹窗" 误并)
 _SUBTASK_MODIFIERS = re.compile(
     r"(?:弹窗|对话框|预览|按钮|角标|震动|提示|筛选|排序|导出|图表|动画|移动端|封面|配图|目录|"
-    r"modal|dialog|popup|preview|badge|vibration|tooltip|filter|chart|mobile|cover|thumbnail|toc)",
+    r"备份|迁移|还原|锁|竞争|并发|死锁|白名单|示例|流式|按行|旁白|配音|字幕|校对|来信|专栏|清单|占位符|"
+    r"集成测试|单元测试|端到端|回归测试|对比实验|"
+    r"modal|dialog|popup|preview|badge|vibration|tooltip|filter|chart|mobile|cover|thumbnail|toc|"
+    r"backup|migration|migrate|restore|lock|contention|deadlock|whitelist|allowlist|example|sample|"
+    r"stream|streaming|subtitle|voiceover|checklist|placeholder|redact|revocation|recurring|conflict|focus|"
+    r"integration\s+tests?|unit\s+tests?|end[- ]to[- ]end|e2e)",
     re.IGNORECASE,
+)
+
+# 互斥交付动作组: 同一对象词下不同交付动作 (如 数据库迁移 vs 数据库备份, 索引 vs 锁竞争, 首页重构 vs 视频旁白)
+_DELIVERABLE_FACETS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("migrate", re.compile(r"迁移|表结构|schema\s+migrat|migrat(?:e|ion)", re.IGNORECASE)),
+    ("backup", re.compile(r"备份|还原|backup|restore", re.IGNORECASE)),
+    ("index", re.compile(r"索引|检索|\bindex\b|\bidx\b", re.IGNORECASE)),
+    ("lock", re.compile(r"锁竞争|死锁|并发|写入锁|\block\b|contention|deadlock", re.IGNORECASE)),
+    ("stream", re.compile(r"流式|按行|分块|内存占用|stream(?:ing)?|chunk", re.IGNORECASE)),
+    ("redact", re.compile(r"脱敏|掩码|占位符|redact|mask|placeholder", re.IGNORECASE)),
+    ("whitelist", re.compile(r"白名单|忽略列表|allowlist|whitelist", re.IGNORECASE)),
+    ("test_write", re.compile(r"集成测试|单元测试|端到端测试|用例|e2e\s+test|integration\s+test|unit\s+test", re.IGNORECASE)),
+    ("docs_ex", re.compile(r"示例|手册|清单|说明文档|example|sample|checklist|handbook|guide", re.IGNORECASE)),
+    ("video_narration", re.compile(r"旁白|配音|字幕|voiceover|subtitle|caption|dubbing", re.IGNORECASE)),
+    ("web_layout", re.compile(r"首页重构|首页布局|导航栏|homepage|landing\s+page|navbar", re.IGNORECASE)),
+    ("timezone", re.compile(r"时区|timezone|\btz\b", re.IGNORECASE)),
+    ("recurring", re.compile(r"重复|周期|循环|冲突检测|recurring|double\s+booking", re.IGNORECASE)),
+    ("keyboard_a11y", re.compile(r"键盘|焦点|无障碍|keyboard|focus|a11y|aria", re.IGNORECASE)),
+    ("column_letter", re.compile(r"来信|专栏|回复专栏|选题|newsletter|column|letters", re.IGNORECASE)),
 )
 
 
@@ -258,6 +292,26 @@ def attribute_workstream(
     return "", "暂无唯一工作线归属（保留为项目级）"
 
 
+def _extract_facets(text: str) -> set[str]:
+    s = str(text or "")
+    return {name for name, pat in _DELIVERABLE_FACETS if pat.search(s)}
+
+
+def _has_deliverable_conflict(ev_text: str, t_text: str) -> bool:
+    """判定两者虽共享技术词或领域簇，但属于不同的交付动作/目标对象。"""
+    ef = _extract_facets(ev_text)
+    tf = _extract_facets(t_text)
+    if ef and tf and not (ef & tf):
+        return True
+    if ef - tf and len(tf) > 0:
+        return True
+    return False
+
+
+def _is_unconfirmed_auto_task(t: dict[str, Any]) -> bool:
+    return str(t.get("source_kind") or "") == "autotrack" and not bool(t.get("user_confirmed"))
+
+
 def match_event_to_task(
     event: WorkEvent,
     existing_tasks: list[dict[str, Any]],
@@ -265,7 +319,11 @@ def match_event_to_task(
     last_active_task_by_session: dict[str, str],
     confirmed_task_links: dict[str, str] | None = None,
 ) -> tuple[str, str, float, list[str]]:
-    """在严格限定同一 project_id 的前提下执行分层任务匹配。"""
+    """在严格限定同一 project_id 的前提下执行分层任务匹配。
+
+    可信度等级:
+      用户明确确认任务 > 用户主动创建任务 > 已确认历史关联 > 未确认自动任务(禁止直接 auto_link 污染后续链路)。
+    """
     # 项目硬隔离: 绝不跨项目匹配!
     proj_tasks = [t for t in existing_tasks if t["project_id"] == event.project_id and not t.get("archived")]
     if not proj_tasks:
@@ -276,6 +334,7 @@ def match_event_to_task(
     ev_norm = normalize_title(event.excerpt or event.summary)
     ev_feat = extract_features(ev_raw)
     ev_mods = {m.group(0).casefold() for m in _SUBTASK_MODIFIERS.finditer(ev_raw)}
+    ev_facets = _extract_facets(ev_raw)
     is_cont = "continue_cue" in event.raw_flags
     is_status_evt = event.event_type in (
         "task_started", "task_progressed", "task_blocked", "task_paused",
@@ -292,7 +351,7 @@ def match_event_to_task(
                     return tid, "auto_link", 0.96, ["命中你此前确认过的任务关联偏好"]
 
     sess_active_tid = last_active_task_by_session.get(event.session_ref, "")
-    scored: list[tuple[float, dict[str, Any], list[str], bool]] = []
+    scored: list[tuple[float, dict[str, Any], list[str], bool, bool, bool]] = []
 
     for t in proj_tasks:
         # Layer 1: 精确 task_id / 同一来源快照块
@@ -312,89 +371,138 @@ def match_event_to_task(
         t_norm = normalize_title(t["title"])
         t_feat = extract_features(t_raw)
         t_mods = {m.group(0).casefold() for m in _SUBTASK_MODIFIERS.finditer(t_raw)}
+        t_facets = _extract_facets(t_raw)
+        exact_title_hit = bool(t_norm and ev_norm and (t_norm == ev_norm or (len(t_norm) >= 4 and t_norm in ev_norm)))
+        unconf_auto = _is_unconfirmed_auto_task(t)
 
         # Layer 2: 归一化标题精确包含 / 相等
-        if t_norm and ev_norm and (t_norm == ev_norm or (len(t_norm) >= 4 and t_norm in ev_norm)):
+        if exact_title_hit:
             score += 0.64
             reasons.append("任务标题直接匹配")
 
-        # Layer 3: 中文二元组 + 英文词干(含复合标识符拆分) + 实体(版本号/PR/文件) + 双语概念簇
+        # Layer 3: 区分特定词元/二元组 vs 通用技术词
+        ev_tok_spec = ev_feat["tokens"] - _GENERIC_SHARED_TOKENS
+        t_tok_spec = t_feat["tokens"] - _GENERIC_SHARED_TOKENS
+        ev_bg_spec = ev_feat["bigrams"] - _GENERIC_SHARED_TOKENS
+        t_bg_spec = t_feat["bigrams"] - _GENERIC_SHARED_TOKENS
+
         bg_s = _overlap_score(ev_feat["bigrams"], t_feat["bigrams"])
         tok_s = _overlap_score(ev_feat["tokens"], t_feat["tokens"])
+        spec_bg_inter = ev_bg_spec & t_bg_spec
+        spec_tok_inter = ev_tok_spec & t_tok_spec
         ent_inter = ev_feat["entities"] & t_feat["entities"]
         clu_inter = ev_feat["clusters"] & t_feat["clusters"]
         spec_clu_inter = clu_inter - _META_CLUSTERS
         domain_conflict = _has_domain_conflict(ev_feat["clusters"], t_feat["clusters"])
+        deliverable_conflict = (not exact_title_hit) and _has_deliverable_conflict(ev_raw, t_raw)
+
+        generic_only_overlap = (
+            not exact_title_hit
+            and not ent_inter
+            and len(spec_bg_inter) == 0
+            and len(spec_tok_inter) == 0
+            and not (ev_facets & t_facets)
+        )
 
         if bg_s > 0:
-            score += 0.44 * bg_s
+            w_bg = 0.22 if generic_only_overlap else 0.46
+            score += w_bg * bg_s
             reasons.append("表述关键词重合")
         if tok_s > 0:
-            score += 0.46 * tok_s
+            w_tok = 0.20 if generic_only_overlap else 0.48
+            score += w_tok * tok_s
             reasons.append("技术词元或模块名一致")
         if ent_inter:
-            score += min(0.40, 0.28 * len(ent_inter))
+            score += min(0.42, 0.30 * len(ent_inter))
             reasons.append(f"相同对象（{', '.join(sorted(ent_inter)[:2])}）")
         if spec_clu_inter:
-            score += min(0.36, 0.24 * len(spec_clu_inter))
+            score += min(0.32, (0.14 if generic_only_overlap else 0.24) * len(spec_clu_inter))
             reasons.append("同一工作对象领域")
         elif clu_inter:
-            score += 0.08
+            score += 0.06
+        if ev_facets & t_facets:
+            score += 0.16
+            reasons.append("同一交付目标")
 
         # Layer 4: 工作线一致性
         if event.workstream_id and t.get("workstream_id"):
             if event.workstream_id == t["workstream_id"]:
-                score += 0.14
+                score += 0.12 if not deliverable_conflict else 0.04
                 reasons.append("同一工作线")
             elif not (event.event_type in ("task_paused", "task_resumed") and (bg_s >= 0.35 or spec_clu_inter)):
-                score -= 0.18
+                score -= 0.20
 
-        # Layer 5: 互斥领域锚点硬阻断! 禁止仅因同一会话把"幻灯片"误挂到"酒店"!
+        # Layer 5: 互斥领域锚点 & 交付对象硬阻断
         same_sess = (t["task_id"] == sess_active_tid) or (event.session_ref in (t.get("session_refs") or ()))
-        if domain_conflict and not ent_inter and bg_s < 0.35 and tok_s < 0.35:
+        has_topic_link = bool(ent_inter or len(spec_bg_inter) >= 1 or len(spec_tok_inter) >= 1 or (ev_facets & t_facets) or spec_clu_inter)
+        if (domain_conflict or deliverable_conflict) and not ent_inter and bg_s < 0.40 and tok_s < 0.40:
             score -= 0.28
         elif same_sess:
-            if is_cont or (is_status_evt and len(ev_feat["clusters"] - _META_CLUSTERS) == 0 and not ent_inter):
-                score += 0.56
-                reasons.append("延续当前会话最近活动任务")
+            if event.event_type == "task_paused" and not has_topic_link:
+                # 暂停某件新提到的事，绝不凭同会话惯性挂到另一个不相干任务!
+                score -= 0.10
+            elif is_cont or (is_status_evt and len(ev_feat["clusters"] - _META_CLUSTERS) == 0 and not ent_inter and not ev_facets):
+                if not unconf_auto:
+                    score += 0.56
+                    reasons.append("延续当前会话最近活动任务")
+                else:
+                    score += 0.32
+                    reasons.append("同会话未确认候选参考")
             elif is_status_evt and (spec_clu_inter or bg_s >= 0.20 or tok_s >= 0.20 or ent_inter):
                 score += 0.22
                 reasons.append("同一会话延续")
 
-        # Layer 6: 状态偏好
+        # Layer 6: 状态与可信度偏好 (用户确认 > 用户创建 > 未确认自动任务)
+        if t.get("user_confirmed"):
+            score += 0.04
+        elif unconf_auto:
+            score *= 0.72
+            reasons.append("目标为尚未确认的自动任务")
+
         if t.get("status") in ("in_progress", "todo", "blocked"):
-            score += 0.05
+            score += 0.04
         elif t.get("status") == "paused" and not (
             event.event_type in ("task_paused", "task_resumed") or spec_clu_inter or bg_s >= 0.40
         ):
-            score -= 0.16
+            score -= 0.18
 
-        # Layer 7: 新子任务防误并 (例如已有 "CSV 导入"，新提 "CSV 字段预览弹窗")
-        if event.event_type == "task_requested":
+        # Layer 7: 新任务防误并 (共享通用技术词 / 域名集群但动作或交付对象不同 -> 优先识别为新任务!)
+        if event.event_type == "task_requested" and not exact_title_hit:
             new_mods = ev_mods - t_mods
-            if new_mods and not (t_norm and t_norm in ev_norm):
-                score *= 0.65
-            elif (spec_clu_inter or clu_inter) and (bg_s + tok_s) < 0.35 and not (t_norm and t_norm in ev_norm):
-                score *= 0.72
+            if deliverable_conflict:
+                score *= 0.42
+            elif new_mods:
+                score *= 0.52
+            elif generic_only_overlap:
+                score = min(score, CANDIDATE_LINK_THRESHOLD - 0.06)
+            elif (spec_clu_inter or clu_inter) and (bg_s + tok_s) < 0.42:
+                score *= 0.62
 
-        # 领域冲突且无明确实体重合时，严禁越过自动关联阈值
-        if domain_conflict and not ent_inter and bg_s < 0.40:
+        # 领域冲突或交付对象冲突且无实体/高重合证据时，严禁越过自动关联阈值
+        if (domain_conflict or deliverable_conflict) and not ent_inter and bg_s < 0.45:
             score = min(score, CANDIDATE_LINK_THRESHOLD - 0.05)
 
         if score > 0:
-            scored.append((max(0.0, min(1.0, score)), t, list(dict.fromkeys(reasons)), domain_conflict))
+            scored.append((max(0.0, min(1.0, score)), t, list(dict.fromkeys(reasons)), domain_conflict or deliverable_conflict, unconf_auto, exact_title_hit))
 
     if not scored:
         if event.event_type == "task_requested":
             return "", "new_task_candidate", 0.0, ["未发现高相似已有任务，建议作为新待办候选"]
         return "", "none", 0.0, ["暂未关联到特定任务，保留在工作时间线中"]
 
-    scored.sort(key=lambda x: x[0], reverse=True)
-    best_score, best_task, best_reasons, best_conflict = scored[0]
+    scored.sort(key=lambda x: (x[0], 1 if not x[4] else 0, 1 if x[1].get("user_confirmed") else 0), reverse=True)
+    best_score, best_task, best_reasons, best_conflict, best_unconf_auto, best_exact = scored[0]
     second_score = scored[1][0] if len(scored) > 1 else 0.0
 
-    # 歧义间隔守卫: 两个任务分值接近时不自动关联, 交用户确认
+    # 未确认自动任务禁止自动关联 (除非精确标题/ID/块命中)，防止错误累积污染!
     if best_score >= AUTO_LINK_THRESHOLD and not best_conflict:
+        if best_unconf_auto and not best_exact:
+            return (
+                best_task["task_id"],
+                "candidate_link",
+                best_score,
+                best_reasons + ["目标为未确认自动任务，保留为候选待你确认"],
+            )
         if second_score > 0 and (best_score - second_score) < AMBIGUITY_MARGIN:
             return (
                 best_task["task_id"],

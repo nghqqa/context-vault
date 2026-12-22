@@ -300,7 +300,8 @@ def _get_autotrack_digest(h, ctx: _ServerCtx, q: dict):
 def _get_autotrack_events(h, ctx: _ServerCtx, q: dict):
     import cv_autotrack as AT
     try:
-        lim = _parse_int_arg(q.get("limit", 80) or 80, "limit", lo=1, hi=300)
+        lim = _parse_int_arg(q.get("limit", 80) or 80, "limit", lo=1, hi=500)
+        off = _parse_int_arg(q.get("offset", 0) or 0, "offset", lo=0, hi=50000)
         h._json(AT.list_work_events(
             ctx.vault,
             project_id=str(q.get("project_id") or q.get("project") or "").strip() or None,
@@ -312,6 +313,7 @@ def _get_autotrack_events(h, ctx: _ServerCtx, q: dict):
             since=str(q.get("since") or "").strip() or None,
             aggregate=_bool_q(q.get("aggregate"), default=True),
             limit=lim,
+            offset=off,
         ))
     except Exception as exc:
         _handle_err(h, exc)
@@ -795,6 +797,7 @@ def _post_autotrack_settings(h, ctx: _ServerCtx, body: dict):
                 paused=bool(body["paused"]) if "paused" in body else None,
                 enabled_projects=body.get("enabled_projects") if "enabled_projects" in body else None,
                 disabled_projects=body.get("disabled_projects") if "disabled_projects" in body else None,
+                invite_dismissed=bool(body["invite_dismissed"]) if "invite_dismissed" in body else None,
             )
             ctx.cache.clear()
         h._json(res)
@@ -827,6 +830,8 @@ def _post_autotrack_review(h, ctx: _ServerCtx, body: dict):
                 workstream_id=str(body.get("workstream_id") or ""),
                 title=str(body.get("title") or ""),
                 note=str(body.get("note") or ""),
+                expected_user_modified_at=body.get("expected_user_modified_at") if "expected_user_modified_at" in body else None,
+                expected_task_revision=body.get("expected_task_revision") if "expected_task_revision" in body else None,
             )
             ctx.cache.clear()
         h._json(res)
@@ -866,8 +871,9 @@ def _post_autotrack_clear(h, ctx: _ServerCtx, body: dict):
             return h._json({"error": "清除派生候选需要显式 confirm=true（不会影响原始快照与已确认待办）"}, 400)
         pid = str(body.get("project_id") or "").strip() or None
         keep_conf = bool(body.get("keep_confirmed", True))
+        inc_rej = bool(body.get("include_rejected", False))
         with ctx._write_lock:
-            res = AT.clear_derived_data(ctx.vault, project_id=pid, keep_confirmed=keep_conf)
+            res = AT.clear_derived_data(ctx.vault, project_id=pid, keep_confirmed=keep_conf, include_rejected=inc_rej)
             ctx.cache.clear()
         h._json({"ok": True, **res})
     except Exception as exc:

@@ -36,6 +36,7 @@ from cv_autotrack_schema import (
 from cv_continuity_db import (
     ContinuityError,
     PolicyDeniedError,
+    RevisionConflictError,
     UserConfirmedProtectedError,
     auto_project_id,
     has_continuity_tables,
@@ -61,8 +62,9 @@ _KEY_DISABLED_PROJS = "autotrack_disabled_projects"
 _KEY_BASELINE_AT = "autotrack_baseline_at"
 _KEY_LAST_RUN_AT = "autotrack_last_run_at"
 _KEY_LAST_SUMMARY = "autotrack_last_summary"
+_KEY_INVITE_DISMISSED = "autotrack_invite_dismissed"
 
-_MAX_SEEN_UIDS = 2000
+_MAX_SEEN_UIDS = 3000
 _MAX_QUEUE_ATTEMPTS = 3
 _RETRY_BACKOFF_SEC = (60, 300, 900)
 
@@ -78,7 +80,7 @@ _STATUS_EVENTS = frozenset({
 def _read_settings_map(conn: sqlite3.Connection) -> dict[str, str]:
     keys = (
         _KEY_MODE, _KEY_PAUSED, _KEY_ENABLED_PROJS, _KEY_DISABLED_PROJS,
-        _KEY_BASELINE_AT, _KEY_LAST_RUN_AT, _KEY_LAST_SUMMARY,
+        _KEY_BASELINE_AT, _KEY_LAST_RUN_AT, _KEY_LAST_SUMMARY, _KEY_INVITE_DISMISSED,
     )
     ph = ",".join("?" * len(keys))
     try:
@@ -99,6 +101,7 @@ def get_autotrack_settings(vault: Path) -> dict[str, Any]:
         "baseline_at": "",
         "last_run_at": "",
         "last_summary": "",
+        "invite_dismissed": False,
         "pending_queue": 0,
         "failed_queue": 0,
         "persisted": False,
@@ -114,6 +117,7 @@ def get_autotrack_settings(vault: Path) -> dict[str, Any]:
         if mode not in AUTOMATION_MODES:
             mode = "manual"
         paused = str(m.get(_KEY_PAUSED) or "0").strip() in ("1", "true", "yes")
+        invite_dismissed = str(m.get(_KEY_INVITE_DISMISSED) or "0").strip() in ("1", "true", "yes")
         en_raw = json_loads(m.get(_KEY_ENABLED_PROJS), [])
         dis_raw = json_loads(m.get(_KEY_DISABLED_PROJS), [])
         pending_q = 0
@@ -138,6 +142,7 @@ def get_autotrack_settings(vault: Path) -> dict[str, Any]:
             "baseline_at": str(m.get(_KEY_BASELINE_AT) or ""),
             "last_run_at": str(m.get(_KEY_LAST_RUN_AT) or ""),
             "last_summary": str(m.get(_KEY_LAST_SUMMARY) or ""),
+            "invite_dismissed": invite_dismissed,
             "pending_queue": pending_q,
             "failed_queue": failed_q,
             "persisted": bool(m),
@@ -153,6 +158,7 @@ def update_autotrack_settings(
     paused: bool | None = None,
     enabled_projects: list[str] | None = None,
     disabled_projects: list[str] | None = None,
+    invite_dismissed: bool | None = None,
 ) -> dict[str, Any]:
     """显式更新自动工作追踪设置 (仅用户本地 CLI/Console 调用，不对 MCP 开放)。"""
     cur = get_autotrack_settings(vault)
@@ -160,6 +166,7 @@ def update_autotrack_settings(
     if new_mode not in AUTOMATION_MODES:
         raise ContinuityError(f"无效追踪模式: {mode} (可选: {', '.join(AUTOMATION_MODES)})")
     new_paused = cur["paused"] if paused is None else bool(paused)
+    new_inv_dis = cur["invite_dismissed"] if invite_dismissed is None else bool(invite_dismissed)
     new_en = cur["enabled_projects"] if enabled_projects is None else sorted(
         {str(x).strip() for x in enabled_projects if isinstance(x, str) and str(x).strip()}
     )
@@ -175,6 +182,7 @@ def update_autotrack_settings(
             (_KEY_PAUSED, "1" if new_paused else "0"),
             (_KEY_ENABLED_PROJS, json_dumps(new_en)),
             (_KEY_DISABLED_PROJS, json_dumps(new_dis)),
+            (_KEY_INVITE_DISMISSED, "1" if new_inv_dis else "0"),
         ):
             conn.execute(
                 "INSERT OR REPLACE INTO continuity_settings(key, value, updated_at) VALUES(?,?,?)",
@@ -283,6 +291,7 @@ def _load_project_tasks(conn: sqlite3.Connection, project_id: str) -> list[dict[
             "acceptance_status": str(r["acceptance_status"]),
             "user_confirmed": bool(r["user_confirmed"]),
             "source_agent": str(r["source_agent"] or ""),
+            "source_kind": str(r["source_kind"] or "manual"),
             "source_snapshot": str(r["source_snapshot"] or ""),
             "source_block": r["source_block"],
             "session_refs": sess_by_task.get(str(r["task_id"]), []),
@@ -462,8 +471,8 @@ def ingest_messages_into_db(
     corr_cache: dict[str, tuple[dict[str, str], dict[str, str], set[str]]] = {}
     sess_ws_cache: dict[str, dict[str, str]] = {}
     last_task_cache: dict[str, dict[str, str]] = {}
-    parent_seen_cache: dict[str, set[str]] = {}
-    snap_seen_updates: dict[str, tuple[str, str, int, set[str]]] = {}
+    parent_seen_cache: dict[str, list[str]] = {}
+    snap_seen_updates: dict[str, tuple[str, str, int, list[str], set[str]]] = {}
     ts_now = utc_now_iso()
 
     for msg in messages:
@@ -475,9 +484,11 @@ def ingest_messages_into_db(
             ).fetchone()
             if cur_row and cur_row["status"] == "skipped_legacy" and not allow_legacy_override:
                 stats["skipped_cursor_messages"] += 1
-                snap_seen_updates[sid] = (msg.session_ref, msg.parent_snapshot, -1, set())
+                snap_seen_updates[sid] = (msg.session_ref, msg.parent_snapshot, -1, [], set())
                 continue
-            seen_set: set[str] = set(json_loads(cur_row["seen_uids_json"], [])) if cur_row else set()
+            raw_seen = json_loads(cur_row["seen_uids_json"], []) if cur_row else []
+            seen_list: list[str] = [str(u) for u in raw_seen if u] if isinstance(raw_seen, list) else []
+            seen_set: set[str] = set(seen_list)
             last_blk = int(cur_row["last_block_idx"]) if cur_row else -1
             if msg.parent_snapshot:
                 if msg.parent_snapshot not in parent_seen_cache:
@@ -485,17 +496,22 @@ def ingest_messages_into_db(
                         "SELECT seen_uids_json FROM autotrack_cursors WHERE snapshot_id=?",
                         (msg.parent_snapshot,),
                     ).fetchone()
-                    parent_seen_cache[msg.parent_snapshot] = set(json_loads(prow["seen_uids_json"], [])) if prow else set()
-                seen_set |= parent_seen_cache[msg.parent_snapshot]
-            snap_seen_updates[sid] = (msg.session_ref, msg.parent_snapshot, last_blk, seen_set)
+                    p_raw = json_loads(prow["seen_uids_json"], []) if prow else []
+                    parent_seen_cache[msg.parent_snapshot] = [str(u) for u in p_raw if u] if isinstance(p_raw, list) else []
+                for pu in parent_seen_cache[msg.parent_snapshot]:
+                    if pu not in seen_set:
+                        seen_set.add(pu)
+                        seen_list.append(pu)
+            snap_seen_updates[sid] = (msg.session_ref, msg.parent_snapshot, last_blk, seen_list, seen_set)
 
-        s_ref, p_snap, last_blk, seen_set = snap_seen_updates[sid]
+        s_ref, p_snap, last_blk, seen_list, seen_set = snap_seen_updates[sid]
         m_uid = compute_message_uid(msg)
         if m_uid in seen_set:
             stats["skipped_cursor_messages"] += 1
             continue
         seen_set.add(m_uid)
-        snap_seen_updates[sid] = (s_ref, p_snap, max(last_blk, msg.block_idx), seen_set)
+        seen_list.append(m_uid)
+        snap_seen_updates[sid] = (s_ref, p_snap, max(last_blk, msg.block_idx), seen_list, seen_set)
         stats["processed_messages"] += 1
 
         raw_events, _diag = extract_events_from_message(msg)
@@ -549,7 +565,7 @@ def ingest_messages_into_db(
 
             if tid and not ev.workstream_id:
                 t_obj = next((x for x in tasks if x["task_id"] == tid), None)
-                if t_obj and t_obj.get("workstream_id"):
+                if t_obj and t_obj.get("workstream_id") and (t_obj.get("source_kind") != "autotrack" or t_obj.get("user_confirmed")):
                     ev.workstream_id = t_obj["workstream_id"]
                     ev.workstream_basis = "继承关联任务的工作线"
             if ev.workstream_id and not ev.is_quoted_or_pasted:
@@ -571,18 +587,27 @@ def ingest_messages_into_db(
                         ev.reasons.append("检测到与此前要求主题相关，标记为待替代历史")
                         break
 
-            # 双向冲突检测: AI 文本完成声称 vs 结构化工具失败
+            # 双向冲突检测 (重试感知: 后续工具验证通过不被旧失败永久污染, 同时完整保留冲突演进历史)
             if ev.event_type == "completion_reported" and ev.is_text_claim_only and not ev.is_quoted_or_pasted:
-                recent_fail = conn.execute(
-                    "SELECT event_id FROM work_events"
+                latest_tool = conn.execute(
+                    "SELECT event_id, verification_status FROM work_events"
                     " WHERE project_id=? AND session_ref=? AND origin='tool_structured'"
-                    " AND verification_status='failed' ORDER BY rowid DESC LIMIT 1",
+                    " AND event_type='verification_recorded' AND verification_status IN ('passed','failed')"
+                    " ORDER BY rowid DESC LIMIT 1",
                     (pid, ev.session_ref),
                 ).fetchone()
-                if recent_fail:
+                if latest_tool and latest_tool["verification_status"] == "failed":
                     ev.conflict_flags.append("CONFLICT_UNVERIFIED_COMPLETION")
-                    ev.reasons.append("冲突：AI 汇报完成或通过，但工具实际执行失败")
+                    ev.reasons.append("冲突：AI 汇报完成或通过，但最近一次工具验证仍为失败")
                     stats["conflicts_detected"] += 1
+                elif latest_tool and latest_tool["verification_status"] == "passed":
+                    had_prev_fail = conn.execute(
+                        "SELECT 1 FROM work_events WHERE project_id=? AND session_ref=? AND origin='tool_structured'"
+                        " AND verification_status='failed' LIMIT 1",
+                        (pid, ev.session_ref),
+                    ).fetchone()
+                    if had_prev_fail:
+                        ev.reasons.append("此前同会话曾有工具失败，但后续重试验证已通过（仍需用户最终验收）")
 
             if ev.origin == "tool_structured" and ev.verification_status == "failed":
                 prev_claim = conn.execute(
@@ -602,6 +627,14 @@ def ingest_messages_into_db(
                         (json_dumps(p_flags), str(prev_claim["event_id"])),
                     )
                     stats["conflicts_detected"] += 1
+            elif ev.origin == "tool_structured" and ev.verification_status == "passed":
+                prev_fail = conn.execute(
+                    "SELECT 1 FROM work_events WHERE project_id=? AND session_ref=? AND origin='tool_structured'"
+                    " AND verification_status='failed' LIMIT 1",
+                    (pid, ev.session_ref),
+                ).fetchone()
+                if prev_fail:
+                    ev.reasons.append("后续重试验证已通过（保留此前失败记录作为演进历史，不代表整项已验收）")
 
             # 暂停项目/工作线保护: 绝不自动恢复!
             target_ws_paused = bool(ev.workstream_id and ws_status_map.get(ev.workstream_id) == "paused")
@@ -658,11 +691,11 @@ def ingest_messages_into_db(
                     ev.matched_task_id = new_tid
                     ev.match_action = "auto_created"
 
-    # 持久化游标
-    for sid, (s_ref, p_snap, last_blk, seen_set) in snap_seen_updates.items():
+    # 持久化游标 (按插入顺序保留最新 UIDs, 避免字典序错误淘汰早期块号)
+    for sid, (s_ref, p_snap, last_blk, seen_list, seen_set) in snap_seen_updates.items():
         if not seen_set:
             continue
-        uids_list = sorted(seen_set)[-_MAX_SEEN_UIDS:]
+        uids_list = seen_list[-_MAX_SEEN_UIDS:]
         conn.execute(
             "INSERT OR REPLACE INTO autotrack_cursors("
             "snapshot_id, session_ref, parent_snapshot, last_block_idx, seen_uids_json,"
@@ -1188,6 +1221,11 @@ def submit_work_report(
         raise ContinuityError(f"项目「{proj['display_name']}」已归档，已拒绝写入工作汇报")
     pid = proj["project_id"]
     cv_mcp_policy.assert_mcp_project_allowed(vault, pid)
+    at_settings = get_autotrack_settings(vault)
+    if at_settings.get("paused"):
+        raise PolicyDeniedError("自动工作追踪当前已暂停，已拒绝写入 MCP 工作汇报")
+    if pid in (at_settings.get("disabled_projects") or ()):
+        raise PolicyDeniedError(f"项目「{proj['display_name']}」已在自动追踪中排除，已拒绝写入 MCP 工作汇报")
 
     # 映射 MCP event -> 内部 event_type 与独立 verification_status
     map_ev = {
@@ -1357,178 +1395,228 @@ def review_work_event(
     workstream_id: str = "",
     title: str = "",
     note: str = "",
+    expected_user_modified_at: str | None = None,
+    expected_task_revision: int | None = None,
 ) -> dict[str, Any]:
-    """仅限用户本人操作: 确认入待办 / 关联已有任务 / 拆分 / 改工作线 / 忽略 / 标错 / 验收。"""
+    """仅限用户本人操作 (单 SQLite BEGIN IMMEDIATE 原子事务):
+    严格区分 confirm_done (确认完成) / accept (单独验收) / accept_done (确认完成并验收)。"""
     act = str(action or "").strip().lower()
     ts = utc_now_iso()
     conn = open_rw(vault)
     try:
-        row = conn.execute("SELECT * FROM work_events WHERE event_id=?", (event_id,)).fetchone()
-        if not row:
-            raise ContinuityError(f"未找到自动追踪事件: {event_id}")
-        pid = str(row["project_id"])
-        before_ev = {
-            "review_status": str(row["review_status"]),
-            "acceptance_status": str(row["acceptance_status"]),
-            "matched_task_id": str(row["matched_task_id"]),
-            "match_action": str(row["match_action"]),
-            "workstream_id": str(row["workstream_id"]),
-            "workstream_basis": str(row["workstream_basis"]),
-            "user_modified_at": str(row["user_modified_at"]),
-        }
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute("SELECT * FROM work_events WHERE event_id=?", (event_id,)).fetchone()
+            if not row:
+                raise ContinuityError(f"未找到自动追踪事件: {event_id}")
+            if expected_user_modified_at is not None and str(row["user_modified_at"] or "") != str(expected_user_modified_at):
+                raise RevisionConflictError("该记录已被其他操作更新，请先刷新再重试")
+            pid = str(row["project_id"])
+            before_ev = {
+                "review_status": str(row["review_status"]),
+                "acceptance_status": str(row["acceptance_status"]),
+                "matched_task_id": str(row["matched_task_id"]),
+                "match_action": str(row["match_action"]),
+                "workstream_id": str(row["workstream_id"]),
+                "workstream_basis": str(row["workstream_basis"]),
+                "user_modified_at": str(row["user_modified_at"]),
+            }
 
-        if act in ("confirm", "add_task"):
-            created_tid = ""
-            if (act == "add_task" or row["event_type"] == "task_requested") and not row["matched_task_id"]:
-                clean_title = " ".join(str(title or row["summary"]).strip().split())[:200]
-                t_res = cv_tasks.create_task(
-                    vault, pid, clean_title,
-                    workstream_ref=workstream_id or str(row["workstream_id"] or ""),
-                    description=str(row["excerpt"] or "")[:1000],
-                    source_agent=str(row["agent"] or "autotrack"),
-                    source_snapshot=str(row["snapshot_id"] or ""),
-                    source_block=row["block_idx"] if row["snapshot_id"] else None,
-                    source_kind="autotrack_confirmed",
-                    idempotency_key=f"ev:{event_id}",
-                    user_confirmed=True,
-                    actor="user",
-                )
-                created_tid = str(t_res["task_id"])
-                conn.execute(
-                    "UPDATE work_events SET review_status='confirmed', matched_task_id=?, match_action='confirmed_new', user_modified_at=? WHERE event_id=?",
-                    (created_tid, ts, event_id),
-                )
-                _log_undo(
-                    conn, pid, "review_add_task", "task", created_tid,
-                    {"event_id": event_id, **before_ev},
-                    {"task_id": created_tid, "user_modified_at": ts},
-                    f"确认加入待办「{clean_title[:28]}」", expected_rev=int(t_res["revision"]), ts=ts,
-                )
-            elif row["event_type"] == "requirement_changed" and row["supersedes_event_id"]:
-                conn.execute("UPDATE work_events SET review_status='confirmed', user_modified_at=? WHERE event_id=?", (ts, event_id))
-                conn.execute("UPDATE work_events SET review_status='superseded', user_modified_at=? WHERE event_id=?", (ts, row["supersedes_event_id"]))
-                _log_undo(
-                    conn, pid, "review_confirm", "event", event_id,
-                    {**before_ev, "supersedes_event_id": str(row["supersedes_event_id"])},
-                    {"review_status": "confirmed", "user_modified_at": ts},
-                    f"确认需求变更「{str(row['summary'])[:28]}」", ts=ts,
-                )
-            else:
-                conn.execute("UPDATE work_events SET review_status='confirmed', user_modified_at=? WHERE event_id=?", (ts, event_id))
-                _log_undo(
-                    conn, pid, "review_confirm", "event", event_id, before_ev,
-                    {"review_status": "confirmed", "user_modified_at": ts},
-                    f"确认记录「{str(row['summary'])[:28]}」", ts=ts,
-                )
-            conn.commit()
-            return {"ok": True, "event_id": event_id, "action": act, "task_id": created_tid or str(row["matched_task_id"])}
-
-        if act == "accept_done":
-            mtid = str(row["matched_task_id"] or target_task_id)
-            if mtid:
-                t_row = conn.execute("SELECT project_id, revision FROM tasks WHERE task_id=?", (mtid,)).fetchone()
-                if t_row:
-                    if str(t_row["project_id"]) != pid:
-                        raise ContinuityError("拒绝跨项目验收关联任务")
-                    # 先调用 cv_tasks.update_task (在当前 conn 持有写锁前执行，防止 SQLite 自死锁)
-                    cv_tasks.update_task(
-                        vault, mtid, status="done", acceptance_status="accepted",
-                        user_confirmed=True, note=note or "用户确认完成并验收", actor="user",
+            if act in ("confirm", "add_task"):
+                created_tid = ""
+                if act == "add_task" and row["match_action"] in ("confirmed_new", "auto_created") and row["matched_task_id"]:
+                    conn.rollback()
+                    return {"ok": True, "deduplicated": True, "event_id": event_id, "action": act, "task_id": str(row["matched_task_id"])}
+                should_create = (act == "add_task") or (row["event_type"] == "task_requested" and not row["matched_task_id"])
+                if should_create:
+                    clean_title = " ".join(str(title or row["summary"]).strip().split())[:200]
+                    t_res = cv_tasks._create_task_in_conn(
+                        conn, pid, clean_title,
+                        workstream_ref=workstream_id or str(row["workstream_id"] or ""),
+                        description=str(row["excerpt"] or "")[:1000],
+                        source_agent=str(row["agent"] or "autotrack"),
+                        source_snapshot=str(row["snapshot_id"] or ""),
+                        source_block=row["block_idx"] if row["snapshot_id"] else None,
+                        source_kind="autotrack_confirmed",
+                        idempotency_key=f"ev:{event_id}",
+                        user_confirmed=True,
+                        actor="user",
+                        ts=ts,
                     )
-            conn.execute(
-                "UPDATE work_events SET review_status='confirmed', acceptance_status='accepted', user_modified_at=? WHERE event_id=?",
-                (ts, event_id),
-            )
-            _log_undo(
-                conn, pid, "review_accept", "event", event_id, before_ev,
-                {"review_status": "confirmed", "acceptance_status": "accepted", "user_modified_at": ts},
-                f"确认完成并验收「{str(row['summary'])[:28]}」", ts=ts,
-            )
-            conn.commit()
-            return {"ok": True, "event_id": event_id, "action": act}
+                    created_tid = str(t_res["task_id"])
+                    conn.execute(
+                        "UPDATE work_events SET review_status='confirmed', matched_task_id=?, match_action='confirmed_new', user_modified_at=? WHERE event_id=?",
+                        (created_tid, ts, event_id),
+                    )
+                    _log_undo(
+                        conn, pid, "review_add_task", "task", created_tid,
+                        {"event_id": event_id, **before_ev},
+                        {"task_id": created_tid, "user_modified_at": ts},
+                        f"确认加入待办「{clean_title[:28]}」", expected_rev=int(t_res["revision"]), ts=ts,
+                    )
+                elif row["event_type"] == "requirement_changed" and row["supersedes_event_id"]:
+                    conn.execute("UPDATE work_events SET review_status='confirmed', user_modified_at=? WHERE event_id=?", (ts, event_id))
+                    conn.execute("UPDATE work_events SET review_status='superseded', user_modified_at=? WHERE event_id=?", (ts, row["supersedes_event_id"]))
+                    _log_undo(
+                        conn, pid, "review_confirm", "event", event_id,
+                        {**before_ev, "supersedes_event_id": str(row["supersedes_event_id"])},
+                        {"review_status": "confirmed", "user_modified_at": ts},
+                        f"确认需求变更「{str(row['summary'])[:28]}」", ts=ts,
+                    )
+                else:
+                    if row["review_status"] == "confirmed":
+                        conn.rollback()
+                        return {"ok": True, "deduplicated": True, "event_id": event_id, "action": act, "task_id": str(row["matched_task_id"])}
+                    conn.execute("UPDATE work_events SET review_status='confirmed', user_modified_at=? WHERE event_id=?", (ts, event_id))
+                    _log_undo(
+                        conn, pid, "review_confirm", "event", event_id, before_ev,
+                        {"review_status": "confirmed", "user_modified_at": ts},
+                        f"确认记录「{str(row['summary'])[:28]}」", ts=ts,
+                    )
+                conn.commit()
+                return {"ok": True, "event_id": event_id, "action": act, "task_id": created_tid or str(row["matched_task_id"])}
 
-        if act in ("reject", "ignore", "mark_wrong", "keep_in_progress"):
-            conn.execute("UPDATE work_events SET review_status='rejected', user_modified_at=? WHERE event_id=?", (ts, event_id))
-            if act == "mark_wrong":
-                cue = normalize_title(row["summary"])[:40]
-                if cue:
+            if act in ("confirm_done", "accept", "accept_done"):
+                mtid = str(row["matched_task_id"] or target_task_id)
+                if act == "confirm_done" and row["review_status"] == "confirmed" and (not mtid or (conn.execute("SELECT status FROM tasks WHERE task_id=?", (mtid,)).fetchone() or {"status": "done"})["status"] == "done"):
+                    conn.rollback()
+                    return {"ok": True, "deduplicated": True, "event_id": event_id, "action": act, "task_id": mtid}
+                if act in ("accept", "accept_done") and row["acceptance_status"] == "accepted":
+                    if act == "accept" or not mtid:
+                        conn.rollback()
+                        return {"ok": True, "deduplicated": True, "event_id": event_id, "action": act, "task_id": mtid}
+
+                task_before: dict[str, Any] | None = None
+                task_after_rev: int | None = None
+                if mtid:
+                    t_row = conn.execute("SELECT * FROM tasks WHERE task_id=?", (mtid,)).fetchone()
+                    if t_row:
+                        if str(t_row["project_id"]) != pid:
+                            raise ContinuityError("拒绝跨项目操作关联任务")
+                        task_before = {
+                            "task_id": mtid,
+                            "status": str(t_row["status"]),
+                            "completed_at": str(t_row["completed_at"] or ""),
+                            "acceptance_status": str(t_row["acceptance_status"]),
+                            "user_confirmed": bool(t_row["user_confirmed"]),
+                            "verification_status": str(t_row["verification_status"]),
+                            "revision": int(t_row["revision"]),
+                        }
+                        upd_kw: dict[str, Any] = {"expected_revision": expected_task_revision, "actor": "user", "ts": ts}
+                        if act == "confirm_done":
+                            upd_kw.update(status="done", user_confirmed=True, note=note or "用户确认完成（未包含正式验收）", action="confirm_done")
+                        elif act == "accept":
+                            upd_kw.update(acceptance_status="accepted", user_confirmed=True, note=note or "用户单独验收通过", action="accept")
+                        else:
+                            upd_kw.update(status="done", acceptance_status="accepted", user_confirmed=True, note=note or "用户确认完成并验收", action="accept_done")
+                        t_upd = cv_tasks._update_task_in_conn(conn, mtid, **upd_kw)
+                        task_after_rev = int(t_upd["revision"])
+
+                new_acc = str(row["acceptance_status"]) if act == "confirm_done" else "accepted"
+                conn.execute(
+                    "UPDATE work_events SET review_status='confirmed', acceptance_status=?, user_modified_at=? WHERE event_id=?",
+                    (new_acc, ts, event_id),
+                )
+                undo_act = {"confirm_done": "review_confirm_done", "accept": "review_accept", "accept_done": "review_accept_done"}[act]
+                undo_lbl = {"confirm_done": "确认完成", "accept": "验收通过", "accept_done": "确认完成并验收"}[act]
+                before_payload = dict(before_ev)
+                if task_before is not None:
+                    before_payload["task_before"] = task_before
+                _log_undo(
+                    conn, pid, undo_act, "event", event_id, before_payload,
+                    {"review_status": "confirmed", "acceptance_status": new_acc, "user_modified_at": ts, "task_id": mtid},
+                    f"{undo_lbl}「{str(row['summary'])[:28]}」", expected_rev=task_after_rev, ts=ts,
+                )
+                conn.commit()
+                return {"ok": True, "event_id": event_id, "action": act, "task_id": mtid, "acceptance_status": new_acc}
+
+            if act in ("reject", "ignore", "mark_wrong", "keep_in_progress"):
+                if row["review_status"] == "rejected" and act != "mark_wrong":
+                    conn.rollback()
+                    return {"ok": True, "deduplicated": True, "event_id": event_id, "action": act}
+                conn.execute("UPDATE work_events SET review_status='rejected', user_modified_at=? WHERE event_id=?", (ts, event_id))
+                if act == "mark_wrong":
+                    cue = normalize_title(row["summary"])[:40]
+                    if cue:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO autotrack_corrections("
+                            "corr_id, project_id, scope_kind, scope_key, target_value, note, active, created_at, updated_at)"
+                            " VALUES(?, ?, 'false_positive', ?, 'ignore', ?, 1, ?, ?)",
+                            (new_id("cor"), pid, cue, note or "用户标记为识别错误", ts, ts),
+                        )
+                _log_undo(
+                    conn, pid, "review_reject", "event", event_id, before_ev,
+                    {"review_status": "rejected", "user_modified_at": ts},
+                    f"忽略候选「{str(row['summary'])[:28]}」", ts=ts,
+                )
+                conn.commit()
+                return {"ok": True, "event_id": event_id, "action": act}
+
+            if act == "link_task":
+                tid = str(target_task_id or "").strip()
+                t_row = conn.execute("SELECT task_id, project_id, title FROM tasks WHERE task_id=?", (tid,)).fetchone()
+                if not t_row:
+                    raise ContinuityError(f"未找到目标任务: {tid}")
+                if str(t_row["project_id"]) != pid:
+                    raise ContinuityError("拒绝跨项目关联任务")
+                conn.execute(
+                    "UPDATE work_events SET matched_task_id=?, match_action='user_linked', review_status='confirmed', user_modified_at=? WHERE event_id=?",
+                    (tid, ts, event_id),
+                )
+                cue = normalize_title(row["summary"])[:28]
+                if len(cue) >= 4:
                     conn.execute(
                         "INSERT OR REPLACE INTO autotrack_corrections("
                         "corr_id, project_id, scope_kind, scope_key, target_value, note, active, created_at, updated_at)"
-                        " VALUES(?, ?, 'false_positive', ?, 'ignore', ?, 1, ?, ?)",
-                        (new_id("cor"), pid, cue, note or "用户标记为识别错误", ts, ts),
+                        " VALUES(?, ?, 'task_link', ?, ?, ?, 1, ?, ?)",
+                        (new_id("cor"), pid, cue, tid, f"关联至「{t_row['title'][:28]}」", ts, ts),
                     )
-            _log_undo(
-                conn, pid, "review_reject", "event", event_id, before_ev,
-                {"review_status": "rejected", "user_modified_at": ts},
-                f"忽略候选「{str(row['summary'])[:28]}」", ts=ts,
-            )
-            conn.commit()
-            return {"ok": True, "event_id": event_id, "action": act}
-
-        if act == "link_task":
-            tid = str(target_task_id or "").strip()
-            t_row = conn.execute("SELECT task_id, project_id, title FROM tasks WHERE task_id=?", (tid,)).fetchone()
-            if not t_row:
-                raise ContinuityError(f"未找到目标任务: {tid}")
-            if str(t_row["project_id"]) != pid:
-                raise ContinuityError("拒绝跨项目关联任务")
-            conn.execute(
-                "UPDATE work_events SET matched_task_id=?, match_action='user_linked', review_status='confirmed', user_modified_at=? WHERE event_id=?",
-                (tid, ts, event_id),
-            )
-            # 记住项目内纠偏关联 (仅前 28 字符归一化键，防止过宽扩散)
-            cue = normalize_title(row["summary"])[:28]
-            if len(cue) >= 4:
-                conn.execute(
-                    "INSERT OR REPLACE INTO autotrack_corrections("
-                    "corr_id, project_id, scope_kind, scope_key, target_value, note, active, created_at, updated_at)"
-                    " VALUES(?, ?, 'task_link', ?, ?, ?, 1, ?, ?)",
-                    (new_id("cor"), pid, cue, tid, f"关联至「{t_row['title'][:28]}」", ts, ts),
+                _log_undo(
+                    conn, pid, "link_task", "event", event_id, before_ev,
+                    {"matched_task_id": tid, "user_modified_at": ts},
+                    f"关联至已有任务「{t_row['title'][:28]}」（已记住偏好）", ts=ts,
                 )
-            _log_undo(
-                conn, pid, "link_task", "event", event_id, before_ev,
-                {"matched_task_id": tid, "user_modified_at": ts},
-                f"关联至已有任务「{t_row['title'][:28]}」（已记住偏好）", ts=ts,
-            )
-            conn.commit()
-            return {"ok": True, "event_id": event_id, "matched_task_id": tid}
+                conn.commit()
+                return {"ok": True, "event_id": event_id, "matched_task_id": tid}
 
-        if act == "split_task":
-            conn.execute(
-                "UPDATE work_events SET matched_task_id='', match_action='new_task_candidate', review_status='pending', user_modified_at=? WHERE event_id=?",
-                (ts, event_id),
-            )
-            _log_undo(
-                conn, pid, "split_task", "event", event_id, before_ev,
-                {"matched_task_id": "", "user_modified_at": ts},
-                f"拆分为独立候选「{str(row['summary'])[:28]}」", ts=ts,
-            )
-            conn.commit()
-            return {"ok": True, "event_id": event_id, "action": "split_task"}
-
-        if act == "set_workstream":
-            new_ws = resolve_workstream_id(conn, pid, workstream_id) if workstream_id else ""
-            conn.execute(
-                "UPDATE work_events SET workstream_id=?, workstream_basis='用户手动纠正归属', user_modified_at=? WHERE event_id=?",
-                (new_ws, ts, event_id),
-            )
-            if new_ws and row["session_ref"] and row["session_ref"] != "mcp":
+            if act == "split_task":
                 conn.execute(
-                    "INSERT OR REPLACE INTO autotrack_corrections("
-                    "corr_id, project_id, scope_kind, scope_key, target_value, note, active, created_at, updated_at)"
-                    " VALUES(?, ?, 'sess_ws', ?, ?, ?, 1, ?, ?)",
-                    (new_id("cor"), pid, str(row["session_ref"]), new_ws, "用户纠正工作线归属", ts, ts),
+                    "UPDATE work_events SET matched_task_id='', match_action='new_task_candidate', review_status='pending', user_modified_at=? WHERE event_id=?",
+                    (ts, event_id),
                 )
-            _log_undo(
-                conn, pid, "set_workstream", "event", event_id, before_ev,
-                {"workstream_id": new_ws, "user_modified_at": ts},
-                "纠正工作线归属（已记住偏好）", ts=ts,
-            )
-            conn.commit()
-            return {"ok": True, "event_id": event_id, "workstream_id": new_ws}
+                _log_undo(
+                    conn, pid, "split_task", "event", event_id, before_ev,
+                    {"matched_task_id": "", "user_modified_at": ts},
+                    f"拆分为独立候选「{str(row['summary'])[:28]}」", ts=ts,
+                )
+                conn.commit()
+                return {"ok": True, "event_id": event_id, "action": "split_task"}
 
-        raise ContinuityError(f"不支持的审阅操作: {action}")
+            if act == "set_workstream":
+                new_ws = resolve_workstream_id(conn, pid, workstream_id) if workstream_id else ""
+                conn.execute(
+                    "UPDATE work_events SET workstream_id=?, workstream_basis='用户手动纠正归属', user_modified_at=? WHERE event_id=?",
+                    (new_ws, ts, event_id),
+                )
+                if new_ws and row["session_ref"] and row["session_ref"] != "mcp":
+                    conn.execute(
+                        "INSERT OR REPLACE INTO autotrack_corrections("
+                        "corr_id, project_id, scope_kind, scope_key, target_value, note, active, created_at, updated_at)"
+                        " VALUES(?, ?, 'sess_ws', ?, ?, ?, 1, ?, ?)",
+                        (new_id("cor"), pid, str(row["session_ref"]), new_ws, "用户纠正工作线归属", ts, ts),
+                    )
+                _log_undo(
+                    conn, pid, "set_workstream", "event", event_id, before_ev,
+                    {"workstream_id": new_ws, "user_modified_at": ts},
+                    "纠正工作线归属（已记住偏好）", ts=ts,
+                )
+                conn.commit()
+                return {"ok": True, "event_id": event_id, "workstream_id": new_ws}
+
+            raise ContinuityError(f"不支持的审阅操作: {action}")
+        except Exception:
+            conn.rollback()
+            raise
     finally:
         conn.close()
 
@@ -1629,6 +1717,37 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
                     "ok": False, "conflict": True,
                     "error": "该记录在之后又有新的手动调整，已跳过自动撤销以免覆盖最新状态。",
                 }
+            # 若涉及正式任务状态变更 (review_confirm_done / review_accept / review_accept_done)，同步原子校验并回退任务!
+            t_before = before.get("task_before")
+            if isinstance(t_before, dict) and t_before.get("task_id"):
+                mtid = str(t_before["task_id"])
+                t_cur = conn.execute("SELECT revision FROM tasks WHERE task_id=?", (mtid,)).fetchone()
+                if t_cur:
+                    if exp_rev is not None and int(t_cur["revision"]) != int(exp_rev):
+                        conn.rollback()
+                        return {
+                            "ok": False, "conflict": True,
+                            "error": "关联任务在之后已被你手动修改，已跳过自动撤销以免覆盖最新更改。",
+                        }
+                    ts_undo = utc_now_iso()
+                    next_rev = int(t_cur["revision"]) + 1
+                    conn.execute(
+                        "UPDATE tasks SET status=?, completed_at=?, acceptance_status=?, user_confirmed=?,"
+                        " verification_status=?, revision=?, updated_at=? WHERE task_id=?",
+                        (
+                            t_before.get("status", "todo"),
+                            t_before.get("completed_at", ""),
+                            t_before.get("acceptance_status", "pending"),
+                            1 if t_before.get("user_confirmed") else 0,
+                            t_before.get("verification_status", "unverified"),
+                            next_rev, ts_undo, mtid,
+                        ),
+                    )
+                    cv_tasks._record_task_event(
+                        conn, mtid, str(row["project_id"]), "undo_autotrack",
+                        actor="user", before={"action": act}, after={"status": t_before.get("status"), "acceptance_status": t_before.get("acceptance_status")},
+                        note=f"撤销操作 #{undo_id}", rev_before=int(t_cur["revision"]), rev_after=next_rev,
+                    )
             conn.execute(
                 "UPDATE work_events SET review_status=?, acceptance_status=?, matched_task_id=?,"
                 " match_action=?, workstream_id=?, workstream_basis=?, user_modified_at=? WHERE event_id=?",
@@ -1656,24 +1775,26 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
         conn.close()
 
 
-def clear_derived_data(vault: Path, *, project_id: str | None = None, keep_confirmed: bool = True) -> dict[str, int]:
-    """独立清除自动追踪派生结果；绝不删除原始快照、项目、正式待办或用户已确认记录!"""
+def clear_derived_data(
+    vault: Path, *, project_id: str | None = None, keep_confirmed: bool = True, include_rejected: bool = False,
+) -> dict[str, int]:
+    """独立清除自动追踪派生结果；绝不删除原始快照、项目、正式待办、用户已确认记录或已忽略记录(默认)。"""
     conn = open_rw(vault)
     try:
         conn.execute("BEGIN")
+        if keep_confirmed:
+            ev_cond = "review_status='pending'"
+        elif include_rejected:
+            ev_cond = "acceptance_status!='accepted'"
+        else:
+            ev_cond = "acceptance_status!='accepted' AND review_status!='rejected'"
         if project_id:
-            if keep_confirmed:
-                c1 = conn.execute("DELETE FROM work_events WHERE project_id=? AND review_status='pending'", (project_id,))
-            else:
-                c1 = conn.execute("DELETE FROM work_events WHERE project_id=? AND acceptance_status!='accepted'", (project_id,))
+            c1 = conn.execute(f"DELETE FROM work_events WHERE project_id=? AND {ev_cond}", (project_id,))
             c2 = conn.execute("DELETE FROM autotrack_task_reports WHERE project_id=?", (project_id,))
             c3 = conn.execute("DELETE FROM autotrack_queue WHERE project_id=?", (project_id,))
             conn.commit()
             return {"events_deleted": int(c1.rowcount or 0), "reports_deleted": int(c2.rowcount or 0), "queue_deleted": int(c3.rowcount or 0)}
-        if keep_confirmed:
-            c1 = conn.execute("DELETE FROM work_events WHERE review_status='pending'")
-        else:
-            c1 = conn.execute("DELETE FROM work_events WHERE acceptance_status!='accepted'")
+        c1 = conn.execute(f"DELETE FROM work_events WHERE {ev_cond}")
         c2 = conn.execute("DELETE FROM autotrack_task_reports")
         c3 = conn.execute("DELETE FROM autotrack_queue")
         conn.commit()
@@ -1743,14 +1864,15 @@ def list_work_events(
     since: str | None = None,
     aggregate: bool = True,
     limit: int = 80,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """查询自动追踪事件与时间线 (支持重复汇报聚合)。"""
+    """查询自动追踪事件与时间线 (支持重复汇报聚合与分页)。"""
     conn = open_ro(vault)
     if conn is None:
-        return {"events": [], "total": 0}
+        return {"events": [], "total": 0, "total_matching": 0, "has_more": False}
     try:
         if not has_continuity_tables(conn):
-            return {"events": [], "total": 0}
+            return {"events": [], "total": 0, "total_matching": 0, "has_more": False}
         conds: list[str] = []
         params: list[Any] = []
         if project_id:
@@ -1776,10 +1898,14 @@ def list_work_events(
             conds.append("ts >= ?")
             params.append(since)
         where = f"WHERE {' AND '.join(conds)}" if conds else ""
-        lim = max(1, min(int(limit or 80), 300))
+        lim = max(1, min(int(limit or 80), 500))
+        off = max(0, int(offset or 0))
+        total_matching = int(conn.execute(f"SELECT COUNT(*) FROM work_events {where}", params).fetchone()[0])
+        fetch_lim = (off + lim) * 2 if aggregate else lim
+        fetch_off = 0 if aggregate else off
         rows = conn.execute(
-            f"SELECT * FROM work_events {where} ORDER BY ts DESC, rowid DESC LIMIT ?",
-            [*params, lim * 2 if aggregate else lim],
+            f"SELECT * FROM work_events {where} ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?",
+            [*params, fetch_lim, fetch_off],
         ).fetchall()
         ws_names: dict[str, str] = {}
         task_titles: dict[str, str] = {}
@@ -1799,8 +1925,11 @@ def list_work_events(
                 it["aggregated_count"] = 1
                 grouped[ak] = it
                 ordered.append(it)
-            items = ordered[:lim]
-        return {"events": items, "total": len(items)}
+            has_more = len(ordered) > (off + lim) or (fetch_lim < total_matching)
+            items = ordered[off:off + lim]
+        else:
+            has_more = (off + len(items)) < total_matching
+        return {"events": items, "total": len(items), "total_matching": total_matching, "has_more": has_more}
     finally:
         conn.close()
 
@@ -1812,6 +1941,7 @@ def get_autotrack_digest(vault: Path, project_id: str | None = None, workstream_
         "mode": settings["mode"],
         "mode_label": settings["mode_label"],
         "paused": settings["paused"],
+        "invite_dismissed": settings.get("invite_dismissed", False),
         "last_run_at": settings["last_run_at"],
         "recent_events_count": 0,
         "pending_count": 0,

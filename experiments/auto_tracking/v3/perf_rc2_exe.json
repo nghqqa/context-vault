@@ -1,0 +1,50 @@
+{
+  "rc2_exe": "E:\\context-vault-autotrack\\dist\\v0.20.0-rc2\\ContextVault.exe",
+  "rc1_exe": "E:\\context-vault-autotrack\\dist\\v0.20.0-rc1\\ContextVault.exe",
+  "empty_srv": {
+    "label": "empty",
+    "build_server_ms": 5.8,
+    "http_first_ms": 11.1,
+    "stats_ms": 2.4,
+    "index_ms": 0.0
+  },
+  "v1k_srv": {
+    "label": "1k",
+    "build_server_ms": 3.2,
+    "http_first_ms": 5.7,
+    "stats_ms": 12.7,
+    "index_ms": 0.0
+  },
+  "v6k_size_mb": 305.8,
+  "v6k_srv": {
+    "label": "6k_300mb+",
+    "build_server_ms": 3.6,
+    "http_first_ms": 10.4,
+    "stats_ms": 57.4,
+    "index_ms": 0.0
+  },
+  "v10k_srv": {
+    "label": "10k",
+    "build_server_ms": 3.2,
+    "http_first_ms": 8.2,
+    "stats_ms": 58.5,
+    "index_ms": 0.0
+  },
+  "cursors_100k": {
+    "insert_ms": 506.9,
+    "lookup_us": 23.7,
+    "db_growth_mb": 12.65
+  },
+  "cursor_page_ms": 34.59,
+  "rc2_exe_probe": {
+    "http_ready_ms": null,
+    "stats_ms": null,
+    "exit_before_kill": 0
+  },
+  "rc1_exe_probe": {
+    "http_ready_ms": null,
+    "stats_ms": null,
+    "exit_before_kill": 0
+  },
+  "rc2_manual_events": 0
+}

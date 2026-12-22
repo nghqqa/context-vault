@@ -1,11 +1,10 @@
-/* ================= 自动工作追踪 (v0.20.0 Automatic Work Tracking) ================= */
-let atTimelineEvents=[],atTlFilterAgent="",atTlFilterType="",atTlConflictOnly=false,atTlShowAll=false,atCurEvDetail=null,atLastFocusEl=null,atSettingsData=null,atSelIds=new Set();
+/* ================= 自动工作追踪 (v0.20.0 RC2 精修版) ================= */
+let atTimelineEvents=[],atTlFilterAgent="",atTlFilterType="",atTlConflictOnly=false,atTlShowAll=false,atTlOffset=0,atTlHasMore=false,atTlTotalMatching=0,atCurEvDetail=null,atLastFocusEl=null,atSettingsData=null,atSelIds=new Set(),atHomeShowAll=false,atLastUndoId=null;
 const AT_ORIGIN_LBL={user_direct:"用户直接表达",agent_proposal:"AI 建议（未批准）",agent_report:"AI 汇报（未验证）",tool_structured:"工具执行结果",user_pasted:"引用 / 粘贴",rule_inferred:"规则推断"};
-const AT_VER_LBL={unverified:"待验证",unknown:"状态未知",evidence_recorded:"已有证据",passed:"检查通过",failed:"执行失败"};
-const AT_MODE_CARDS=[
+const AT_VER_LBL={unverified:"等待验证",unknown:"状态未知",evidence_recorded:"已有证据",passed:"验证通过",failed:"验证失败"};
+const AT_PRIMARY_MODES=[
   {id:"manual",title:"手动管理",desc:"保持原有方式，不自动分析新增对话，也不产生任何自动候选。"},
   {id:"assisted",title:"智能辅助（推荐）",desc:"后台安静整理新增对话，发现待办、进展与冲突，重要变化留给你确认。"},
-  {id:"auto_organize",title:"自动整理（高级）",desc:"除上述整理外，会将明确的新任务加入未确认待办并挂接证据，所有变更可撤销。"},
 ];
 
 function _atDayLabel(iso){
@@ -22,42 +21,59 @@ function _atClock(iso){
   const s=String(iso||"");
   return s.length>=16?s.slice(11,16):"";
 }
+function _atOriginShort(ev){
+  const ag=esc(ev.agent||"AI");
+  const when=ev.ts?esc(frel(ev.ts)):"";
+  const src=ev.origin==="tool_structured"?"工具执行":(ev.origin==="user_pasted"?"引用粘贴":(ev.origin==="agent_proposal"?"AI 建议":(ev.origin==="agent_report"?"AI 汇报":"对话")));
+  return ["来自"+(when?" "+when:""),ag,src].filter(Boolean).join(" · ");
+}
 function _atRenderHomeSection(d){
   if(contDemoMode)return "";
   const at=d&&d.autotrack;
   if(!at)return "";
   if(at.mode==="manual"&&!(at.recent_events_count>0)){
-    return '<div class="cont-calm-note at-invite"><span><b>自动工作追踪尚未开启</b> · 开启后会在本机安静整理新增 AI 对话，帮你发现待办、进展与冲突，随时可关闭或撤销。</span>'+
-      '<button type="button" class="btn xs" onclick="openAutotrackSettings()">前往设置</button></div>';
+    if(at.invite_dismissed)return "";
+    return '<div class="cont-calm-note at-invite" role="region" aria-label="开启自动工作追踪">'+
+      '<div class="at-invite-copy"><b>让 Context Vault 帮你整理工作</b>'+
+      '<span>从新的 AI 对话中发现待办、记录进度，让你下次打开时知道该从哪里继续。所有分析均在本机完成，不会扫描历史记录。</span></div>'+
+      '<div class="at-invite-acts">'+
+        '<button type="button" class="btn xs primary" onclick="atEnableAssistedQuick()">开启智能辅助</button>'+
+        '<button type="button" class="btn xs" onclick="openAutotrackSettings()">了解详情</button>'+
+        '<button type="button" class="btn xs" onclick="atDismissInvite()">暂不开启</button>'+
+      '</div></div>';
   }
   const bits=[];
   if(at.recent_events_count>0)bits.push("已整理 <b>"+num(at.recent_events_count)+"</b> 条工作进展");
-  if(at.new_task_candidates>0)bits.push("发现 <b>"+num(at.new_task_candidates)+"</b> 项可能待办");
-  if(at.pending_count>0)bits.push("<b>"+num(at.pending_count)+"</b> 项待确认");
+  if(at.pending_count>0)bits.push("<b>"+num(at.pending_count)+"</b> 件事需要你确认");
   if(at.conflict_count>0)bits.push('<span class="is-err"><b>'+num(at.conflict_count)+'</b> 处证据冲突</span>');
   const pausedTag=at.paused?' <span class="chip warn">已暂停</span>':"";
+  const undoBtn=atLastUndoId?'<button type="button" class="btn xs" onclick="atUndoQuick('+atLastUndoId+')">撤销刚才操作</button>':"";
   const digestBar='<div class="at-digest-bar" role="region" aria-label="自动工作追踪摘要">'+
     '<div class="at-digest-main"><span class="chip">'+esc(at.mode_label||"智能辅助")+'</span>'+pausedTag+
       '<span class="at-digest-txt">'+(bits.length?bits.join(" · "):"暂未发现新增工作进展")+'</span></div>'+
     '<div class="at-digest-acts">'+
-      '<button type="button" class="btn xs" onclick="setContSubTab(\'timeline\')">查看时间线</button>'+
+      undoBtn+
+      '<button type="button" class="btn xs" onclick="setContSubTab(\'timeline\')">查看工作记录</button>'+
       '<button type="button" class="btn xs" onclick="openAutotrackSettings()">追踪设置</button>'+
     '</div></div>';
 
   const items=at.pending_items||[];
   if(!items.length)return digestBar;
-  const rowsHtml=items.slice(0,5).map(ev=>{
+  const shown=atHomeShowAll?items:items.slice(0,5);
+  const rowsHtml=shown.map(ev=>{
     const isCf=!!ev.has_conflict;
     const isNew=ev.event_type==="task_requested"&&!ev.matched_task_id;
     const isDone=ev.event_type==="completion_reported"||ev.event_type==="acceptance_confirmed";
-    const meta=[esc(ev.agent||"?"),ev.ts?esc(frel(ev.ts)):"",esc(AT_ORIGIN_LBL[ev.origin]||ev.origin||"")].filter(Boolean).join(" · ");
+    const meta=_atOriginShort(ev);
     const btns=[];
     if(isCf){
       btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'keep_in_progress\')">保留失败状态</button>');
     }else if(isNew){
-      btns.push('<button type="button" class="btn xs primary" onclick="atReview(\''+esc(ev.event_id)+'\',\'add_task\')">加入待办</button>');
+      btns.push('<button type="button" class="btn xs primary" onclick="atEditAndAddTask(\''+esc(ev.event_id)+'\',this)">加入待办</button>');
+      btns.push('<button type="button" class="btn xs" onclick="openAutotrackEvidence(\''+esc(ev.event_id)+'\',this)">关联已有任务</button>');
     }else if(isDone){
-      btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'accept_done\')">确认完成</button>');
+      btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'confirm_done\')">确认完成</button>');
+      btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'accept_done\')">确认完成并验收</button>');
       btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'keep_in_progress\')">仍在处理</button>');
     }else{
       btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'confirm\')">确认</button>');
@@ -65,11 +81,10 @@ function _atRenderHomeSection(d){
     btns.push('<button type="button" class="btn xs" onclick="atReview(\''+esc(ev.event_id)+'\',\'ignore\')">忽略</button>');
     btns.push('<button type="button" class="btn xs" onclick="openAutotrackEvidence(\''+esc(ev.event_id)+'\',this)">查看依据</button>');
     const firstReason=(ev.reasons&&ev.reasons[0])||"";
-    return '<div class="at-pend-row'+(isCf?' is-conflict':'')+'">'+
+    const leadLbl=isCf?'<span class="chip err">证据冲突</span> ':(isNew?'<span class="chip">可能新待办</span> ':'<span class="chip">'+esc(ev.event_label||ev.event_type)+'</span> ');
+    return '<div class="at-pend-row'+(isCf?' is-conflict':'')+'" id="at-pend-'+esc(ev.event_id)+'">'+
       '<div class="at-pend-main">'+
-        '<div class="at-pend-t">'+
-          (isCf?'<span class="chip err">证据冲突</span> ':'<span class="chip">'+esc(ev.event_label||ev.event_type)+'</span> ')+
-          '<b>'+esc(ev.summary)+'</b>'+
+        '<div class="at-pend-t">'+leadLbl+'<b>'+esc(ev.summary)+'</b>'+
           (ev.workstream_name?' <span class="cont-meta-chip">'+esc(ev.workstream_name)+'</span>':"")+
         '</div>'+
         (firstReason?'<div class="cont-row-sub'+(isCf?' is-err':'')+'">'+esc(firstReason)+'</div>':"")+
@@ -79,14 +94,51 @@ function _atRenderHomeSection(d){
     '</div>';
   }).join("");
 
+  const moreBtn=(at.pending_count>5)?'<button type="button" class="ch-link" onclick="setContSubTab(\'timeline\');setAtTlFilter(\'type\',\'task_requested\')">查看全部 '+num(at.pending_count)+' 项 →</button>':'<button type="button" class="ch-link" onclick="setContSubTab(\'timeline\')">全部工作记录 →</button>';
   return digestBar+
-    '<section class="cont-panel at-pend-panel" aria-label="自动发现与待确认事项">'+
+    '<section class="cont-panel at-pend-panel" aria-label="需要你确认的事情">'+
       '<div class="cont-panel-h">'+
-        '<h3>发现 '+num(at.pending_count)+' 项可能需要跟进的事情</h3>'+
-        '<button type="button" class="ch-link" onclick="setContSubTab(\'timeline\')">全部时间线 →</button>'+
+        '<h3>你可能还需要跟进这 '+num(at.pending_count)+' 件事</h3>'+
+        moreBtn+
       '</div>'+
       rowsHtml+
     '</section>';
+}
+
+async function atEnableAssistedQuick(){
+  try{
+    await _contPost("/autotrack/settings",{mode:"assisted",paused:false});
+    toast("已开启智能辅助（仅在本机整理开启后的新增对话）");
+    loadContinueHome();
+  }catch(e){toast("开启失败："+String(e&&e.message||e),1);}
+}
+async function atDismissInvite(){
+  try{
+    await _contPost("/autotrack/settings",{invite_dismissed:true});
+    loadContinueHome();
+  }catch(e){toast("操作失败："+String(e&&e.message||e),1);}
+}
+async function atEditAndAddTask(eventId,btn){
+  try{
+    const ev=await api("/autotrack/event/evidence?event_id="+encodeURIComponent(eventId));
+    const edited=typeof prompt==="function"?prompt("加入待办前可编辑标题（留空取消）：",ev.summary||""):(ev.summary||"");
+    if(edited===null)return;
+    const title=String(edited||"").trim();
+    if(!title){toast("标题不能为空",1);return;}
+    await atReview(eventId,"add_task",{title:title});
+  }catch(e){toast("操作失败："+String(e&&e.message||e),1);}
+}
+async function atUndoQuick(undoId){
+  try{
+    const r=await _contPost("/autotrack/undo",{undo_id:undoId});
+    if(r&&r.ok){
+      atLastUndoId=null;
+      toast("已撤销刚才的操作");
+      if(contSubTab==="timeline")loadAutotrackTimeline();else loadContinueHome();
+    }else{
+      toast(String(r&&r.error||"撤销未执行"),1);
+    }
+  }catch(e){toast("撤销失败："+String(e&&e.message||e),1);}
 }
 
 function openAutotrackSettings(){
@@ -101,12 +153,25 @@ async function atReview(eventId,action,extra){
   try{
     const body={event_id:eventId,action:action,...(extra||{})};
     const r=await _contPost("/autotrack/review",body);
-    if(action==="add_task")toast("已正式加入共享待办");
-    else if(action==="accept_done")toast("已确认完成并记录验收");
+    if(r&&r.ok){
+      const rowEl=typeof document!=="undefined"&&document.getElementById("at-pend-"+eventId);
+      if(rowEl&&["add_task","confirm","confirm_done","accept","accept_done","ignore","reject","mark_wrong","keep_in_progress","link_task"].includes(action)){
+        rowEl.remove();
+      }
+      try{
+        const ul=await api("/autotrack/undo-log?limit=1");
+        const first=ul&&ul.items&&ul.items[0];
+        if(first&&!first.undone)atLastUndoId=first.undo_id;
+      }catch(_){}
+    }
+    if(action==="add_task")toast("已正式加入共享待办（可点击撤销）");
+    else if(action==="confirm_done")toast("已确认完成（尚未包含正式验收）");
+    else if(action==="accept")toast("已单独标记验收通过");
+    else if(action==="accept_done")toast("已确认完成并验收");
     else if(action==="link_task")toast("已关联至已有任务（已记住偏好）");
     else if(action==="set_workstream")toast("已调整工作线归属（已记住偏好）");
     else if(action==="split_task")toast("已拆分为独立候选");
-    else if(action==="mark_wrong")toast("已标记为识别错误，后续同类将不再提示");
+    else if(action==="mark_wrong")toast("已标记为识别错误，后续同类不再提示");
     else if(action==="ignore"||action==="keep_in_progress")toast("已更新处理状态");
     else toast("已确认");
     if(r&&r.ok){
@@ -118,37 +183,48 @@ async function atReview(eventId,action,extra){
 
 /* ---------- 自动工作时间线子视图 ---------- */
 function setAtTlFilter(kind,val){
+  atTlOffset=0;
   if(kind==="agent")atTlFilterAgent=String(val||"");
   else if(kind==="type")atTlFilterType=String(val||"");
   else if(kind==="conflict")atTlConflictOnly=!!val;
   else if(kind==="all")atTlShowAll=!!val;
   loadAutotrackTimeline();
 }
+function atTlLoadMore(){
+  atTlOffset+=80;
+  loadAutotrackTimeline(true);
+}
 function toggleAtSelect(id,on){
   if(on)atSelIds.add(id);else atSelIds.delete(id);
   const bar=$("#at-bulk-bar");
   if(bar){
     bar.hidden=(atSelIds.size===0);
-    const cnt=$("#at-bulk-cnt");if(cnt)cnt.textContent="已选 "+atSelIds.size+" 项";
+    const cnt=$("#at-bulk-cnt");if(cnt)cnt.textContent="已选 "+atSelIds.size+" 项（批量操作不包含自动验收）";
   }
 }
 async function atBatchReview(action){
   const ids=Array.from(atSelIds);
   if(!ids.length)return;
+  const lbl=action==="confirm"?"确认":"忽略";
+  const ok=typeof askConfirm==="function"?await askConfirm("将"+lbl+"已选中的 "+ids.length+" 条待确认记录（不会自动验收任何任务）。是否继续？","批量"+lbl):{ok:true};
+  if(ok===false||(ok&&ok.ok===false))return;
   try{
     const r=await _contPost("/autotrack/batch-review",{event_ids:ids,action:action});
     atSelIds.clear();
-    toast("已批量处理 "+num(r.updated||0)+" 条记录");
+    toast("已批量"+lbl+" "+num(r.updated||0)+" 条记录");
     loadAutotrackTimeline();
   }catch(e){toast("批量操作失败："+String(e&&e.message||e),1);}
 }
-async function loadAutotrackTimeline(){
+async function loadAutotrackTimeline(append){
   const box=$("#cont-timeline-list");
   if(!box)return;
   if(contDemoMode){box.innerHTML=_contDemoBanner()+'<div class="cont-quiet-empty">示例体验模式暂不包含自动追踪时间线</div>';return;}
   if(!contCurProjId){box.innerHTML='<div class="empty">请先选择或创建一个项目</div>';return;}
-  box.innerHTML='<div class="skel" style="width:60%;height:20px;margin-bottom:10px"></div><div class="skel" style="width:100%;height:110px"></div>';
-  const params=["project_id="+encodeURIComponent(contCurProjId),"limit=120","aggregate=1"];
+  if(!append){
+    atTlOffset=0;
+    box.innerHTML='<div class="skel" style="width:60%;height:20px;margin-bottom:10px"></div><div class="skel" style="width:100%;height:110px"></div>';
+  }
+  const params=["project_id="+encodeURIComponent(contCurProjId),"limit=80","offset="+atTlOffset,"aggregate=1"];
   if(contCurWs)params.push("workstream_id="+encodeURIComponent(contCurWs));
   if(atTlFilterAgent)params.push("agent="+encodeURIComponent(atTlFilterAgent));
   if(atTlFilterType)params.push("event_type="+encodeURIComponent(atTlFilterType));
@@ -156,29 +232,31 @@ async function loadAutotrackTimeline(){
   try{
     const d=await api("/autotrack/events?"+params.join("&"));
     let evs=(d&&d.events)||[];
+    atTlHasMore=!!(d&&d.has_more);
+    atTlTotalMatching=+(d&&d.total_matching||evs.length);
     if(!atTlShowAll)evs=evs.filter(e=>e.review_status!=="rejected");
-    atTimelineEvents=evs;
+    atTimelineEvents=append?atTimelineEvents.concat(evs):evs;
     atSelIds.clear();
     const bulk=$("#at-bulk-bar");if(bulk)bulk.hidden=true;
-    if(!evs.length){
-      box.innerHTML='<div class="cont-quiet-empty">当前筛选条件下暂无自动追踪记录 · <button type="button" class="linklike" onclick="openAutotrackSettings()">查看追踪设置与历史整理 →</button></div>';
+    if(!atTimelineEvents.length){
+      box.innerHTML='<div class="cont-quiet-empty">当前筛选条件下暂无工作记录 · <button type="button" class="linklike" onclick="openAutotrackSettings()">查看追踪设置与历史整理 →</button></div>';
       return;
     }
     const groups={};
-    evs.forEach(e=>{
+    atTimelineEvents.forEach(e=>{
       const day=_atDayLabel(e.ts);
       (groups[day]||(groups[day]=[])).push(e);
     });
     const html=Object.keys(groups).map(day=>{
       const rows=groups[day].map(e=>{
         const cf=!!e.has_conflict;
-        const stChip=e.acceptance_status==="accepted"?'<span class="chip ok">已验收</span>':
+        const stChip=e.acceptance_status==="accepted"?'<span class="chip ok">验收通过</span>':
           (e.review_status==="confirmed"?'<span class="chip ok">已确认</span>':
           (e.review_status==="superseded"?'<span class="chip">已替代</span>':
           (e.review_status==="rejected"?'<span class="chip">已忽略</span>':
-          (e.verification_status==="passed"?'<span class="chip ok">检查通过</span>':
-          (e.verification_status==="failed"?'<span class="chip err">验证失败</span>':'<span class="chip">待核验</span>')))));
-        const aggTag=(e.aggregated_count>1)?' <span class="cont-meta-chip">合并 '+num(e.aggregated_count)+' 条</span>':"";
+          (e.verification_status==="passed"?'<span class="chip ok">验证通过</span>':
+          (e.verification_status==="failed"?'<span class="chip err">验证失败</span>':'<span class="chip">等待验证</span>')))));
+        const aggTag=(e.aggregated_count>1)?' <span class="cont-meta-chip">已合并 '+num(e.aggregated_count)+' 次汇报</span>':"";
         const chk=(e.review_status==="pending"&&!cf)?'<input type="checkbox" class="at-row-chk" aria-label="选择此条记录" onchange="toggleAtSelect(\''+esc(e.event_id)+'\',this.checked)">':'';
         return '<div class="at-tl-row'+(cf?' is-conflict':'')+'">'+
           '<div class="at-tl-time mono">'+esc(_atClock(e.ts)||"—")+'</div>'+
@@ -203,7 +281,8 @@ async function loadAutotrackTimeline(){
       }).join("");
       return '<div class="at-tl-day"><div class="at-tl-day-h">'+esc(day)+'</div>'+rows+'</div>';
     }).join("");
-    box.innerHTML=html;
+    const pager=atTlHasMore?'<div style="text-align:center;margin:10px 0"><button type="button" class="btn sm" onclick="atTlLoadMore()">加载更多（共约 '+num(atTlTotalMatching)+' 条）</button></div>':"";
+    box.innerHTML=html+pager;
   }catch(e){box.innerHTML=errEmpty("加载自动追踪时间线失败："+String(e&&e.message||e),"loadAutotrackTimeline()");}
 }
 
@@ -250,6 +329,7 @@ async function openAutotrackEvidence(eventId,opener){
         '<div class="ev-ho-foot-acts">'+
           (ev.snapshot_id?'<button type="button" class="btn sm" onclick="closeAutotrackEvidence();_contOpenSource(\''+esc(ev.snapshot_id)+'\','+(ev.block_idx!=null?+ev.block_idx:'null')+')">跳转原始会话</button>':"")+
           (ev.matched_task_id?'<button type="button" class="btn sm" onclick="atFixSplit()">拆分独立候选</button>':"")+
+          (ev.acceptance_status!=="accepted"&&ev.review_status!=="rejected"&&ev.event_type!=="task_requested"?'<button type="button" class="btn sm" onclick="atReview(\''+esc(ev.event_id)+'\',\'accept\');closeAutotrackEvidence()">单独验收</button>':"")+
           '<button type="button" class="btn sm" onclick="atFixMarkWrong()">标记识别错误</button>'+
           '<button type="button" class="btn sm primary" onclick="closeAutotrackEvidence()">关闭</button>'+
         '</div>'+
@@ -305,12 +385,16 @@ async function loadOpsAutotrack(){
     const projs=(projRes&&projRes.projects)||[];
     const disSet=new Set(st.disabled_projects||[]);
 
-    const modeHtml=AT_MODE_CARDS.map(m=>
+    const modeHtml=AT_PRIMARY_MODES.map(m=>
       '<label class="at-mode-opt'+(st.mode===m.id?' on':'')+'">'+
         '<input type="radio" name="at-mode" value="'+m.id+'"'+(st.mode===m.id?' checked':'')+' onchange="saveAutotrackMode(this.value)">'+
         '<span><b>'+esc(m.title)+'</b><small>'+esc(m.desc)+'</small></span>'+
       '</label>'
     ).join("");
+    const expAutoHtml='<label class="at-mode-opt'+(st.mode==="auto_organize"?' on':'')+'" style="margin-top:8px">'+
+      '<input type="radio" name="at-mode" value="auto_organize"'+(st.mode==="auto_organize"?' checked':'')+' onchange="saveAutotrackMode(this.value)">'+
+      '<span><b>自动整理 <span class="chip warn">实验功能</span></b><small>自动将高把握新任务加入未确认待办并挂接证据；仍可能出现误关联，但绝不自动验收，可随时关闭或撤销。</small></span>'+
+    '</label>';
 
     const projChecks=projs.length?projs.map(p=>
       '<label class="sk-chk-inline"><input type="checkbox" '+(disSet.has(p.project_id)?'':'checked')+' onchange="toggleAutotrackProject(\''+esc(p.project_id)+'\',this.checked)">'+esc(p.display_name)+'</label>'
@@ -339,9 +423,10 @@ async function loadOpsAutotrack(){
           '<button type="button" class="btn sm" onclick="opsClearAutotrackDerived()">清除未确认候选</button>'+
         '</div>'+
       '</div>'+
-      '<details class="ops-mcp-more" style="margin-top:8px"><summary>项目范围、历史整理与撤销记录</summary><div class="ops-mcp-more-body">'+
+      '<details class="ops-mcp-more" style="margin-top:8px"><summary>项目范围、历史整理、撤销记录与实验模式</summary><div class="ops-mcp-more-body">'+
         '<div class="ev-ho-label" style="margin:6px 0">启用项目（取消勾选即排除）</div>'+
         '<div class="at-proj-checks">'+projChecks+'</div>'+
+        '<div class="ev-ho-label" style="margin:10px 0 6px">实验性模式（高级）</div>'+expAutoHtml+
         '<div class="ev-ho-label" style="margin:10px 0 6px">显式整理历史对话（默认不回扫）</div>'+
         '<div class="ops-form-row">'+
           '<select id="at-bf-scope" aria-label="历史整理范围"><option value="24h">近 24 小时</option><option value="7d" selected>近 7 天</option><option value="30d">近 30 天</option><option value="all">全部历史</option></select>'+
@@ -357,9 +442,14 @@ async function loadOpsAutotrack(){
   }
 }
 async function saveAutotrackMode(mode){
+  if(mode==="auto_organize"){
+    const msg="「自动整理」目前仍处于实验阶段：会将明确的新任务加入未确认待办并挂接证据，但仍可能出现少量错误归属（绝不会自动验收）。是否确认开启？";
+    const ok=typeof askConfirm==="function"?await askConfirm(msg,"开启实验功能：自动整理"):true;
+    if(ok===false||(ok&&ok.ok===false)){loadOpsAutotrack();return;}
+  }
   try{
     await _contPost("/autotrack/settings",{mode:mode});
-    toast("已切换为「"+(mode==="manual"?"手动管理":(mode==="assisted"?"智能辅助":"自动整理"))+"」");
+    toast("已切换为「"+(mode==="manual"?"手动管理":(mode==="assisted"?"智能辅助":"自动整理（实验功能）"))+"」");
     loadOpsAutotrack();
     if(typeof loadContinueHome==="function"&&curTab==="cont")loadContinueHome();
   }catch(e){toast("保存失败："+String(e&&e.message||e),1);}

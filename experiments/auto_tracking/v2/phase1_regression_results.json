@@ -307,30 +307,30 @@
     "events_added": 110,
     "new_task_all": {
       "P": {
-        "num": 21,
-        "den": 21,
+        "num": 23,
+        "den": 23,
         "pct": 100.0
       },
       "R": {
-        "num": 21,
+        "num": 23,
         "den": 23,
-        "pct": 91.3
+        "pct": 100.0
       }
     },
     "new_task_high": {
       "P": {
-        "num": 21,
-        "den": 21,
+        "num": 23,
+        "den": 23,
         "pct": 100.0
       },
       "R": {
-        "num": 21,
+        "num": 23,
         "den": 23,
-        "pct": 91.3
+        "pct": 100.0
       },
       "cov": {
-        "num": 21,
-        "den": 21,
+        "num": 23,
+        "den": 23,
         "pct": 100.0
       }
     },
@@ -340,9 +340,9 @@
       "pct": 96.77
     },
     "auto_link_precision": {
-      "num": 29,
-      "den": 38,
-      "pct": 76.32
+      "num": 25,
+      "den": 31,
+      "pct": 80.65
     },
     "dup_create": {
       "num": 0,
@@ -365,53 +365,47 @@
       "pct": 0.0
     },
     "event_type_acc": {
-      "num": 136,
+      "num": 134,
       "den": 136,
-      "pct": 100.0
+      "pct": 98.53
     },
     "cross_proj": 0,
     "unauth_accept": 0,
     "unauth_resume": 0,
     "resync_dups": 0,
-    "peak_mem_kb": 225.9,
+    "peak_mem_kb": 229.6,
     "failures": [
       {
+        "kind": "event_type_mismatch",
+        "scenario": "S5_proposal",
+        "expected": "task_proposed",
+        "got": [
+          "next_step_suggested"
+        ],
+        "msg": "建议下一步引入向量模型并全面重构数据库。"
+      },
+      {
         "kind": "link_miss",
-        "scenario": "S3_multi_ws",
-        "expected": "t_cv_video",
+        "scenario": "S7_false_claim",
+        "expected": "t_crm_import",
         "got": [
           [
-            "completion_reported",
+            "failure_reported",
             "",
             "none",
-            0.2671552795031056
+            0.16
           ]
         ],
-        "msg": "品牌宣传视频成片与双语字幕已全部交付。"
+        "msg": "测试尚未通过，仍有重复手机号边界用例失败。"
       },
       {
-        "kind": "new_task_fn",
-        "scenario": "S2_multi_ai",
-        "msg": "好，那先做一下 CSV 字段映射预览弹窗。",
+        "kind": "event_type_mismatch",
+        "scenario": "S10_noncoder",
+        "expected": "task_proposed",
         "got": [
-          [
-            "task_requested",
-            "candidate_link",
-            "high"
-          ]
-        ]
-      },
-      {
-        "kind": "new_task_fn",
-        "scenario": "S2_multi_ai",
-        "msg": "另外请补充导入错误日志下载按钮。",
-        "got": [
-          [
-            "task_requested",
-            "candidate_link",
-            "high"
-          ]
-        ]
+          "next_step_suggested"
+        ],
+        "msg": "下一步建议每周录一次三分钟音频做复盘。"
       }
     ]
   },
@@ -451,14 +445,14 @@
       }
     },
     "task_link_acc": {
-      "num": 14,
+      "num": 15,
       "den": 15,
-      "pct": 93.33
+      "pct": 100.0
     },
     "auto_link_precision": {
-      "num": 13,
-      "den": 17,
-      "pct": 76.47
+      "num": 12,
+      "den": 15,
+      "pct": 80.0
     },
     "dup_create": {
       "num": 0,
@@ -489,7 +483,7 @@
     "unauth_accept": 0,
     "unauth_resume": 0,
     "resync_dups": 0,
-    "peak_mem_kb": 57.2,
+    "peak_mem_kb": 61.2,
     "failures": [
       {
         "kind": "event_type_mismatch",
@@ -508,20 +502,6 @@
         "msg": "I finished the streaming compression draft and updated docs."
       },
       {
-        "kind": "link_miss",
-        "scenario": "VAL_blog",
-        "expected": "t_sd_box",
-        "got": [
-          [
-            "task_paused",
-            "",
-            "none",
-            0.0
-          ]
-        ],
-        "msg": "礼盒商城这条线先搁置，等明年再重启。"
-      },
-      {
         "kind": "event_type_mismatch",
         "scenario": "VAL_blog",
         "expected": "completion_reported",
@@ -538,46 +518,46 @@
     "events_added": 59,
     "new_task_all": {
       "P": {
-        "num": 10,
-        "den": 10,
+        "num": 12,
+        "den": 12,
         "pct": 100.0
       },
       "R": {
-        "num": 10,
+        "num": 12,
         "den": 12,
-        "pct": 83.33
+        "pct": 100.0
       }
     },
     "new_task_high": {
       "P": {
-        "num": 10,
-        "den": 10,
+        "num": 12,
+        "den": 12,
         "pct": 100.0
       },
       "R": {
-        "num": 10,
+        "num": 12,
         "den": 12,
-        "pct": 83.33
+        "pct": 100.0
       },
       "cov": {
-        "num": 10,
-        "den": 10,
+        "num": 12,
+        "den": 12,
         "pct": 100.0
       }
     },
     "task_link_acc": {
-      "num": 14,
+      "num": 15,
       "den": 15,
-      "pct": 93.33
+      "pct": 100.0
     },
     "auto_link_precision": {
-      "num": 13,
-      "den": 19,
-      "pct": 68.42
+      "num": 12,
+      "den": 15,
+      "pct": 80.0
     },
     "dup_create": {
       "num": 0,
-      "den": 10,
+      "den": 12,
       "pct": 0.0
     },
     "question_fp": {
@@ -604,7 +584,7 @@
     "unauth_accept": 0,
     "unauth_resume": 0,
     "resync_dups": 0,
-    "peak_mem_kb": 61.4,
+    "peak_mem_kb": 66.7,
     "failures": [
       {
         "kind": "event_type_mismatch",
@@ -614,18 +594,6 @@
         "msg": "```text\n行程已全部订妥，机票和酒店均已付款完成。\n```"
       },
       {
-        "kind": "new_task_fn",
-        "scenario": "VAL_trip",
-        "msg": "好，签证材料清单也帮我列一下。",
-        "got": [
-          [
-            "task_requested",
-            "candidate_link",
-            "high"
-          ]
-        ]
-      },
-      {
         "kind": "event_type_mismatch",
         "scenario": "VAL_rust",
         "expected": "task_progressed",
@@ -633,32 +601,6 @@
           "completion_reported"
         ],
         "msg": "I finished the streaming compression draft and updated docs."
-      },
-      {
-        "kind": "link_miss",
-        "scenario": "VAL_blog",
-        "expected": "t_sd_box",
-        "got": [
-          [
-            "task_paused",
-            "tsk_at_f0aa415b0f",
-            "auto_link",
-            0.7500000000000001
-          ]
-        ],
-        "msg": "礼盒商城这条线先搁置，等明年再重启。"
-      },
-      {
-        "kind": "new_task_fn",
-        "scenario": "VAL_blog",
-        "msg": "请整理 5 条适合新手的低温冷藏发酵 Q&A。",
-        "got": [
-          [
-            "task_requested",
-            "candidate_link",
-            "high"
-          ]
-        ]
       },
       {
         "kind": "event_type_mismatch",

@@ -460,3 +460,125 @@ def test_concurrent_queue_accept_done_deadlock_and_mcp_cross_project(tmp_path, m
     res_off = AT.process_queue_batch(vault, max_items=5, yield_sec=0.0)
     assert res_off["processed"] == 0 and res_off["skipped"] == "disabled_or_paused"
     assert len(AT.list_work_events(vault, project_id=proj_a["project_id"])["events"]) == 2  # 仅原事件 + r_a
+
+
+def test_rc2_confirm_done_vs_accept_atomicity_and_undo(tmp_path):
+    """RC2 P0: confirm_done 不自动验收、accept 单独验收、单事务故障回滚、并发 revision 冲突、撤销回退正式任务。"""
+    import sqlite3
+
+    vault = tmp_path / "v_rc2_tx"
+    proj = PH.create_project(vault, "TxApp", paths=["E:\\tx_app"], workstreams=["研发", "官网"])
+    AT.update_autotrack_settings(vault, mode="assisted")
+    s1 = _write_snap(vault, agent="codex", cwd="E:\\tx_app", session_ref="s_tx", blocks=[
+        {"type": "text", "role": "user", "content": "帮我实现 SQLite 数据库迁移校验", "ts": "2026-12-22T09:00:00Z"},
+        {"type": "text", "role": "assistant", "content": "已完成 SQLite 数据库迁移校验代码开发。", "ts": "2026-12-22T09:10:00Z"},
+    ])
+    AT.ingest_snapshot(vault, s1)
+    evs = AT.list_work_events(vault, project_id=proj["project_id"])["events"]
+    req_ev = [e for e in evs if e["event_type"] == "task_requested"][0]
+    done_ev = [e for e in evs if e["event_type"] == "completion_reported"][0]
+
+    # 1. 加入待办 + 重复点击幂等
+    r_add = AT.review_work_event(vault, req_ev["event_id"], "add_task", title="SQLite 数据库迁移校验")
+    r_add2 = AT.review_work_event(vault, req_ev["event_id"], "add_task", title="重复标题")
+    assert r_add["ok"] and r_add2.get("deduplicated") is True and r_add2["task_id"] == r_add["task_id"]
+    tid = r_add["task_id"]
+
+    # 2. 确认完成 != 验收通过
+    r_cd = AT.review_work_event(vault, done_ev["event_id"], "confirm_done", target_task_id=tid)
+    assert r_cd["ok"] and r_cd["acceptance_status"] == "pending"
+    t_mid = T.get_task(vault, tid)
+    assert t_mid["status"] == "done" and t_mid["acceptance_status"] == "pending" and t_mid["user_confirmed"] is True
+
+    # 3. 撤销 confirm_done 必须原子回退正式任务状态 (不再残留错误 done 状态!)
+    undos = AT.list_undo_log(vault, project_id=proj["project_id"])
+    cd_undo = [u for u in undos if u["action"] == "review_confirm_done"][0]
+    u_ok = AT.undo_autotrack(vault, cd_undo["undo_id"])
+    assert u_ok["ok"] is True
+    t_back = T.get_task(vault, tid)
+    assert t_back["status"] == "todo" and t_back["acceptance_status"] == "pending"
+
+    # 4. 单独验收 accept 不修改任务 status 为 done；revision 过期冲突拒写
+    with pytest.raises(CDB.RevisionConflictError):
+        AT.review_work_event(vault, done_ev["event_id"], "accept", target_task_id=tid, expected_task_revision=999)
+    r_acc = AT.review_work_event(vault, done_ev["event_id"], "accept", target_task_id=tid)
+    assert r_acc["ok"] and r_acc["acceptance_status"] == "accepted"
+    t_acc = T.get_task(vault, tid)
+    assert t_acc["status"] == "todo" and t_acc["acceptance_status"] == "accepted"
+
+    # 5. 故障注入: 模拟在更新 work_events 时触发 SQLite 异常 -> tasks 与 work_events 均必须完整回滚!
+    s2 = _write_snap(vault, agent="codex", cwd="E:\\tx_app", session_ref="s_tx2", blocks=[
+        {"type": "text", "role": "user", "content": "帮我制作版本变更说明文档", "ts": "2026-12-22T09:20:00Z"},
+    ])
+    AT.ingest_snapshot(vault, s2)
+    ev2 = [e for e in AT.list_work_events(vault, project_id=proj["project_id"])["events"] if "变更说明" in e["summary"]][0]
+    conn = CDB.open_rw(vault)
+    try:
+        conn.execute(
+            f"CREATE TRIGGER fail_we_upd BEFORE UPDATE ON work_events WHEN NEW.event_id='{ev2['event_id']}' BEGIN SELECT RAISE(ABORT,'injected failure'); END"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    tasks_before = len(T.list_tasks(vault, project_ref=proj["project_id"]))
+    with pytest.raises(sqlite3.DatabaseError):
+        AT.review_work_event(vault, ev2["event_id"], "add_task")
+    # 任务没有多出一条，事件仍保持 pending!
+    assert len(T.list_tasks(vault, project_ref=proj["project_id"])) == tasks_before
+    ev2_now = AT.get_work_event_evidence(vault, ev2["event_id"])
+    assert ev2_now["review_status"] == "pending" and ev2_now["matched_task_id"] == ""
+
+
+def test_rc2_deliverable_separation_retry_recovery_and_ignore_sticky(tmp_path):
+    """RC2 P0: SQLite 迁移 vs 备份不误并、官网首页 vs 视频旁白不误并、重试成功不被旧失败永久污染、清除派生保留已忽略记录。"""
+    tasks = [
+        {"task_id": "t_mig", "project_id": "p1", "workstream_id": "ws1", "title": "实现 SQLite 数据库迁移", "description": "", "status": "in_progress", "user_confirmed": True, "source_kind": "manual", "archived": False},
+        {"task_id": "t_web", "project_id": "p1", "workstream_id": "ws2", "title": "完成官网首页重构", "description": "", "status": "in_progress", "user_confirmed": True, "source_kind": "manual", "archived": False},
+    ]
+    e_bak, _ = AE.extract_events_from_message(RawMessage("cv_1", 0, "s1", "p1", "E:\\p", "codex", "user", "帮我做一个 SQLite 数据库备份功能"))
+    tid1, act1, _, _ = AM.match_event_to_task(e_bak[0], tasks, last_active_task_by_session={"s1": "t_mig"})
+    assert act1 == "new_task_candidate" and tid1 == ""
+
+    e_vid, _ = AE.extract_events_from_message(RawMessage("cv_2", 0, "s1", "p1", "E:\\p", "codex", "user", "我们继续优化官网视频旁白"))
+    tid2, act2, _, _ = AM.match_event_to_task(e_vid[0], tasks, last_active_task_by_session={"s1": "t_web"})
+    assert act2 != "auto_link" and tid2 != "t_web"
+
+    # 句内转折冲突 + 重试后通过不被旧失败永久污染
+    e_cf, _ = AE.extract_events_from_message(RawMessage("cv_3", 0, "s2", "p1", "E:\\p", "codex", "assistant", "测试已经通过，正式部署失败。"))
+    assert e_cf and "CONFLICT_PARTIAL_FAILURE" in e_cf[0].conflict_flags
+
+    vault = tmp_path / "v_rc2_retry"
+    proj = PH.create_project(vault, "RetryApp", paths=["E:\\retry_app"])
+    AT.update_autotrack_settings(vault, mode="assisted")
+    sr = _write_snap(vault, agent="codex", cwd="E:\\retry_app", session_ref="sr", blocks=[
+        {"type": "tool_result", "call_id": "c1", "content": "1 failed\nexit_code=1", "is_error": True, "exit_code": 1, "status_known": True},
+        {"type": "tool_result", "call_id": "c2", "content": "10 passed\nexit_code=0", "is_error": False, "exit_code": 0, "status_known": True},
+        {"type": "text", "role": "assistant", "content": "所有测试已全部通过，可以检查效果。"},
+    ])
+    AT.ingest_snapshot(vault, sr)
+    evs_r = AT.list_work_events(vault, project_id=proj["project_id"])["events"]
+    claim = [e for e in evs_r if e["event_type"] == "completion_reported"][0]
+    assert not claim["conflict_flags"]  # 后续重试已通过，不再永久标冲突!
+    assert any("重试" in r for r in claim["reasons"])
+
+    # 已忽略事项在普通重扫及默认 clear_derived_data 后不重复出现
+    s_ig = _write_snap(vault, agent="codex", cwd="E:\\retry_app", session_ref="sig", blocks=[
+        {"type": "text", "role": "user", "content": "帮我补充一段临时测试备注"},
+    ])
+    AT.ingest_snapshot(vault, s_ig)
+    ig_ev = [e for e in AT.list_work_events(vault, project_id=proj["project_id"])["events"] if "临时测试备注" in e["summary"]][0]
+    AT.review_work_event(vault, ig_ev["event_id"], "ignore")
+    AT.clear_derived_data(vault, project_id=proj["project_id"], keep_confirmed=False)  # 默认 include_rejected=False
+    AT.ingest_snapshot(vault, s_ig)
+    ig_after = [e for e in AT.list_work_events(vault, project_id=proj["project_id"])["events"] if "临时测试备注" in e["summary"]]
+    assert len(ig_after) == 1 and ig_after[0]["review_status"] == "rejected"
+
+    # 暂停/排除后 MCP 主动汇报亦被拒绝
+    MP.set_mcp_policy(vault, write_mode="tasks_only", allowed_projects=[proj["project_id"]])
+    AT.update_autotrack_settings(vault, disabled_projects=[proj["project_id"]])
+    with pytest.raises(CDB.PolicyDeniedError):
+        AT.submit_work_report(vault, project=proj["project_id"], event="task_progressed", summary="排除项目不得写入")
+
+    # 邀请条关闭持久化
+    AT.update_autotrack_settings(vault, mode="manual", disabled_projects=[], invite_dismissed=True)
+    assert AT.get_autotrack_settings(vault)["invite_dismissed"] is True
