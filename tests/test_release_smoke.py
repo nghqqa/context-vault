@@ -1,4 +1,4 @@
-"""v0.18.0 隔离构建、EXE 隔离自检与版本对齐回归测试。"""
+"""v0.18.1 隔离构建、EXE 隔离自检与版本对齐回归测试。"""
 from __future__ import annotations
 
 import importlib.util
@@ -45,7 +45,7 @@ def test_build_isolated_skips_taskkill_and_uses_custom_paths(tmp_path, monkeypat
 
     with pytest.raises(SystemExit) as ei:
         build.main([
-            "--version", "0.18.0",
+            "--version", "0.18.1",
             "--distpath", str(dist_dir),
             "--workpath", str(work_dir),
             "--specpath", str(spec_dir),
@@ -146,8 +146,9 @@ def test_tray_isolated_run_check_refuses_fallback_on_busy_port(tmp_path, monkeyp
         sock.close()
 
 
-def test_release_version_alignment_0180():
+def test_release_version_alignment_0181():
     rel = _load("_test_release_align", DESKTOP / "release.py")
-    notes = rel.check_version_alignment("0.18.0")
-    assert notes.name == "release-notes-v0.18.0.md"
+    # Stage A: 软件版本、MCP、pyproject 与 release notes 必须对齐 0.18.1；官网下载页在 Release 上传前保持指向线上 v0.18.0。
+    notes = rel.check_version_alignment("0.18.1", check_site=False)
+    assert notes.name == "release-notes-v0.18.1.md"
     assert notes.is_file()

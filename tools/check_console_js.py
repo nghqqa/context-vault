@@ -196,10 +196,13 @@ elif out == "unit":
         'const tick=()=>new Promise(r=>setTimeout(r,10));'
         'await boot();await tick();await tick();'
         'if(_replace===null){console.error("B03: 地址栏 token 未清理");process.exit(1);}'
-        # B04: zcode 用量存在但无 zcode 快照时, loadOv 曾对 const cand 重新赋值崩溃
+        # B04: 宿主机 zcode 全局用量存在但无 zcode 快照时, loadOv 不得崩溃且不得混入当前 Vault KPI 卡片;
+        #       外部参考统计须在 #ov-quota 中以「非当前 Vault 统计」独立标注。
         'const band=_el("#ov-band").innerHTML;'
+        'const qHtml=_el("#ov-quota").innerHTML;'
         'if(band.indexOf("加载失败")>=0){console.error("B04: loadOv 崩溃:",band.slice(0,160));process.exit(2);}'
-        'if(band.indexOf("zcode")<0){console.error("B04: zcode 用量行未进概览带");process.exit(3);}'
+        'if(band.indexOf("仅当前 Vault")<0||band.indexOf("含 zcode 全量")>=0){console.error("B04: 概览 KPI 仍混入宿主机 zcode 全局统计");process.exit(3);}'
+        'if(qHtml.indexOf("非当前 Vault 统计")<0||qHtml.indexOf("glm-5")<0){console.error("B04: 配额区未独立展示外部 zcode 参考统计");process.exit(3);}'
         # B06: 搜索无结果时 || 恒真导致空态永不可达
         '_el("#snap-q").value="数据库备份";'
         'await snapSearch();'
@@ -251,8 +254,8 @@ elif out == "unit":
         'if(qd.indexOf("窗口回落 50%")<0||qd.indexOf("完全冷却")<0||qd.indexOf("峰值比")<0){console.error("Q1c: 消费模式回落 ETA/峰值比未渲染");process.exit(24);}'
         # Q1d: 卡片摘要 = 全账号 5h 总输入 (sumEl 口径修复)
         'if(_el("#ov-quota-sum").textContent.indexOf("5h 已用")<0){console.error("Q1d: 摘要未按 fiveh 总输入口径");process.exit(25);}'
-        # Q1e: 底部 ZCode 历史累计库小字 (model_usage 真相源)
-        'if(qd.indexOf("ZCode 历史累计库")<0){console.error("Q1e: zcode 历史库脚注未渲染");process.exit(26);}'
+        # Q1e: 底部外部全局 ZCode 用量脚注 (与当前 Vault 自有统计严格分离)
+        'if(qd.indexOf("非当前 Vault 统计")<0||qd.indexOf("ZCode")<0){console.error("Q1e: 外部全局 zcode 用量脚注未渲染");process.exit(26);}'
         # Q2: 排行切换 (模型 → 项目), 含估算徽标
         'if(_el("#ov-quota-ranks").innerHTML.indexOf("glm-5")<0||_el("#ov-quota-ranks").innerHTML.indexOf("含估算")<0){console.error("Q2a: 模型排行/估算徽标未渲染");process.exit(18);}'
         'setUsageRank("by_project");'

@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <script>try{document.querySelector('meta[name="color-scheme"]').content=localStorage.getItem('cv-color-scheme')??'light dark'}catch(e){}</script>
-<title>Context Vault — 本地优先的 AI 会话资产库</title>
+<title>Context Vault — AI 可以换，进度不用重来。</title>
 <link rel="canonical" href="https://vault.nghqqa.cn/">
-<meta name="description" content="把 Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等会话与 Skill 导出为供应商中立快照：双向迁移、深度检索、token 账本、双时态记忆、按需 MCP 后端。纯标准库零依赖，数据不出机器。">
+<meta name="description" content="AI 可以换，进度不用重来。找回过去的对话、决定和解决方案，带着项目进度，在受支持的 AI 编程助手之间继续工作。Windows 免装 Python 17.68 MiB，纯标准库零依赖，默认本地运行。">
 <meta name="robots" content="index,follow">
 <meta name="theme-color" content="#f4f4f2" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#18191b" media="(prefers-color-scheme: dark)">
@@ -15,18 +15,18 @@
 <meta property="og:site_name" content="Context Vault">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:url" content="https://vault.nghqqa.cn/">
-<meta property="og:title" content="Context Vault — 本地优先的 AI 会话资产库">
-<meta property="og:description" content="把 Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等会话与 Skill 导出为供应商中立快照：双向迁移、深度检索、token 账本、双时态记忆、按需 MCP 后端。纯标准库零依赖，数据不出机器。">
+<meta property="og:title" content="Context Vault — AI 可以换，进度不用重来。">
+<meta property="og:description" content="找回过去的对话、决定和解决方案，带着项目进度，在受支持的 AI 编程助手之间继续工作。9 工具原生 MCP，免装 Python、无需 API Key，默认本地运行。">
 <meta property="og:image" content="https://vault.nghqqa.cn/og-image.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Context Vault — 本地优先的 AI 会话资产库控制台预览">
+<meta property="og:image:alt" content="Context Vault — 本地优先的 AI 工程记忆与会话资产库控制台预览">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Context Vault — 本地优先的 AI 会话资产库">
-<meta name="twitter:description" content="把 Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等会话与 Skill 导出为供应商中立快照：双向迁移、深度检索、token 账本、双时态记忆、按需 MCP 后端。纯标准库零依赖，数据不出机器。">
+<meta name="twitter:title" content="Context Vault — AI 可以换，进度不用重来。">
+<meta name="twitter:description" content="找回过去的对话、决定和解决方案，带着项目进度，在受支持的 AI 编程助手之间继续工作。9 工具原生 MCP，免装 Python、无需 API Key，默认本地运行。">
 <meta name="twitter:image" content="https://vault.nghqqa.cn/og-image.png">
-<meta name="twitter:image:alt" content="Context Vault — 本地优先的 AI 会话资产库控制台预览">
+<meta name="twitter:image:alt" content="Context Vault — 本地优先的 AI 工程记忆与会话资产库控制台预览">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -34,21 +34,29 @@
   "name": "Context Vault",
   "url": "https://vault.nghqqa.cn/",
   "image": "https://vault.nghqqa.cn/og-image.png",
-  "description": "把 Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等会话与 Skill 导出为供应商中立快照：双向迁移、深度检索、token 账本、双时态记忆、按需 MCP 后端。纯标准库零依赖，数据不出机器。",
+  "description": "AI 可以换，进度不用重来。找回过去的对话、决定和解决方案，带着项目进度，在受支持的 AI 编程助手之间继续工作。纯 Python 标准库零依赖，默认本地运行。",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Windows, Linux, macOS",
   "softwareVersion": "0.18.0",
+  "fileSize": "18.54 MB",
   "programmingLanguage": "Python",
-  "runtimePlatform": "Python 3.9+ (pure stdlib) + SQLite",
+  "runtimePlatform": "Windows standalone EXE (no Python required) or Python 3.9+ pure stdlib (44 modules) + SQLite",
   "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
   "codeRepository": "https://github.com/nghqqa/context-vault",
   "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe",
   "featureList": [
     "本地优先的内容寻址不可变 AI 会话与 Skill 快照资产库",
+    "工程证据深度检索与任务交接包（Web 控制台 / CLI / MCP）",
     "Codex / Claude Code / DeepSeek Harness / ZCode / Antigravity 等多端双向迁移",
     "9 工具双向 MCP 服务（vault_evidence / vault_remember / vault_memorize / vault_handoff / vault_context / vault_search / vault_recent / vault_snapshot / vault_stats）",
-    "纯 Python 标准库 + SQLite 零依赖本地运行",
-    "内置 CodingVault-Bench 检索评测基线与 Token 账本"
+    "Windows 绿色单文件 EXE（17.68 MiB）或纯 Python 标准库 44 模块零依赖本地运行",
+    "内置 CodingVault-Bench 检索评测基线与多端 Token 账本"
   ]
 }
 </script>
@@ -151,7 +159,7 @@ svg{flex:none;display:block}
 .hero h1{font-size:clamp(30px,5.2vw,46px);line-height:1.24;letter-spacing:-.025em;font-weight:700;
   max-width:760px;margin:24px auto 0}
 .hero h1 em{font-style:normal;color:var(--acc-strong)}
-.hero .lede{color:var(--ink-2);font-size:16.5px;max-width:660px;margin:18px auto 0}
+.hero .lede{color:var(--ink-2);font-size:16.5px;max-width:660px;margin:18px auto 0;text-wrap:balance}
 .hero .lede b{color:var(--ink);font-weight:600}
 .cta{display:flex;gap:10px;justify-content:center;align-items:center;flex-wrap:wrap;margin-top:30px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:42px;padding:0 20px;
@@ -299,11 +307,88 @@ h2{font-size:clamp(20px,3vw,25px);font-weight:700;letter-spacing:-.015em;margin-
   border:1px solid var(--line);background:var(--bg-surface);border-radius:999px;padding:4px 12px}
 .pv svg{width:13px;height:13px;color:var(--ink-2)}
 
+/* ============ 场景 / 演示区 / 零门槛说明 ============ */
+.scenarios{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.sc-card{background:var(--bg-surface);border:1px solid var(--line);border-radius:var(--rad-m);
+  padding:20px 20px 22px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.sc-tag{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--acc-strong)}
+.sc-card h3{font-size:16px;font-weight:700;line-height:1.38;color:var(--ink);text-wrap:balance}
+.sc-card p{font-size:13.5px;color:var(--ink-2);line-height:1.68;flex:1}
+.sc-flow{margin-top:4px;padding:7px 10px;background:var(--bg-subtle);border:1px solid var(--line-soft);
+  border-radius:var(--rad-s);font-family:var(--mono);font-size:11.5px;color:var(--ink-2);line-height:1.5;overflow-wrap:anywhere}
+.sc-act{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;margin-top:2px;min-height:32px;
+  font-size:12.5px;font-weight:600;color:var(--link)}
+.sc-act:hover{text-decoration:underline;text-underline-offset:3px}
+.hero-ext-note{margin:10px auto 0;max-width:680px;font-size:12px;color:var(--ink-3);line-height:1.6;text-wrap:balance}
+.demo-links{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
+.demo-links a{color:var(--link);font-family:var(--mono);font-size:11.5px}
+.demo-links a:hover{text-decoration:underline;text-underline-offset:3px}
+.demo-ver-note{margin-top:10px;text-align:center;font-size:12px;color:var(--ink-3);line-height:1.6}
+.dl-sub-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.hero-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);
+  border:1px solid var(--line);border-radius:var(--rad-m);max-width:720px;margin:24px auto 0;overflow:hidden}
+.hf-item{background:var(--bg-surface);padding:10px 12px;text-align:center}
+.hf-item b{display:block;font-size:13px;font-weight:650;color:var(--ink)}
+.hf-item span{display:block;font-size:11.5px;color:var(--ink-3);margin-top:2px}
+.demo-shell{max-width:960px;margin:0 auto;border:1px solid var(--line-strong);border-radius:var(--rad-l);
+  background:var(--bg-surface);box-shadow:var(--shadow-2);overflow:hidden}
+.demo-tabs{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:0 auto 14px}
+.demo-tab{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 13px;
+  border:1px solid var(--line);border-radius:var(--rad-s);background:var(--bg-surface);color:var(--ink-2);
+  font-family:var(--sans);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+.demo-tab:hover{border-color:var(--line-strong);color:var(--ink)}
+.demo-tab[aria-selected="true"]{background:var(--acc-soft);border-color:var(--acc-line);color:var(--acc-strong);font-weight:600}
+.demo-player{position:relative;aspect-ratio:16/9;background:#111317;overflow:hidden}
+.demo-player video,.demo-player img{display:block;width:100%;height:100%;object-fit:cover}
+.demo-still{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+.demo-still img{width:100%;height:100%;object-fit:cover;display:block}
+.demo-still-cap{position:absolute;left:16px;right:16px;bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:8px 13px;border-radius:4px;background:rgba(17,19,23,.86);border:1px solid rgba(255,255,255,.2);
+  color:#f4f4f2;font-size:12.5px;backdrop-filter:blur(6px)}
+.demo-still-cap a{color:#7eb4ff;font-weight:600;white-space:nowrap}
+.demo-still-cap a:hover{text-decoration:underline;text-underline-offset:3px}
+.demo-sub-note{padding:6px 16px;border-top:1px solid var(--line-soft);background:var(--warn-bg);color:var(--warn);font-size:12px}
+.demo-poster-btn{position:absolute;inset:0;width:100%;height:100%;border:0;padding:0;background:transparent;
+  cursor:pointer;display:flex;align-items:center;justify-content:center}
+.demo-poster-btn img{width:100%;height:100%;object-fit:cover;display:block}
+.demo-play-badge{position:absolute;display:inline-flex;align-items:center;gap:10px;padding:12px 24px;
+  border-radius:4px;background:rgba(17,19,23,.88);border:1px solid rgba(255,255,255,.26);
+  color:#ffffff;font-size:15px;font-weight:650;box-shadow:0 12px 28px rgba(0,0,0,.42);backdrop-filter:blur(6px)}
+.demo-poster-btn:hover .demo-play-badge{background:var(--acc);border-color:var(--acc)}
+.demo-fallback{padding:12px 16px;background:var(--bg-subtle);border-top:1px solid var(--line);
+  font-size:12.5px;color:var(--ink-2);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.demo-fallback code{font-family:var(--mono);font-size:11.5px;color:var(--ink);background:var(--bg-surface);
+  border:1px solid var(--line-soft);border-radius:var(--rad-s);padding:1px 5px}
+.demo-meta-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:10px 16px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--ink-3)}
+.dl-sub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 18px}
+.dl-mini{background:var(--bg-surface);border:1px solid var(--line);border-radius:var(--rad-m);padding:13px 15px;min-width:0}
+.dl-mini b{display:block;font-size:13.5px;color:var(--ink);margin-bottom:4px}
+.dl-mini p{font-size:12px;color:var(--ink-2);line-height:1.6}
+.dl-mini code{font-family:var(--mono);font-size:11px;background:var(--bg-subtle);border:1px solid var(--line-soft);
+  border-radius:var(--rad-s);padding:0 4px;overflow-wrap:anywhere}
+.dl-mini a{color:var(--link)}
+.dl-mini a:hover{text-decoration:underline;text-underline-offset:3px}
+.en-link{display:inline-flex;align-items:center;height:30px;padding:0 9px;border:1px solid var(--line);
+  border-radius:var(--rad-s);font-family:var(--mono);font-size:11.5px;font-weight:600;color:var(--ink-2);white-space:nowrap}
+.en-link:hover{border-color:var(--line-strong);color:var(--ink);background:var(--bg-subtle)}
+.diff-note{max-width:760px;margin:16px auto 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.diff-box{background:var(--bg-surface);border:1px solid var(--line);border-radius:var(--rad-m);padding:12px 14px;text-align:left}
+.diff-box.hi{border-color:var(--acc-line);background:var(--acc-soft)}
+.diff-box b{display:block;font-size:13px;color:var(--ink);margin-bottom:3px}
+.diff-box span{font-size:12.5px;color:var(--ink-2);line-height:1.58}
+@media(max-width:920px){.scenarios,.dl-sub-grid.three{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){.dl-sub-grid,.diff-note{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.demo-tab,.shot-tab,.en-link,.gh,.sc-act,.cl-copy-link{min-height:36px}.copy{min-height:30px}}
+@media(max-width:560px){.hero-facts{grid-template-columns:minmax(0,1fr)}.demo-play-badge{font-size:13px;padding:9px 16px}}
+
 /* ============ 页脚与延迟布局渲染优化 ============ */
+#scenarios{content-visibility:auto;contain-intrinsic-size:auto 420px}
+#demo{content-visibility:auto;contain-intrinsic-size:auto 620px}
 #features{content-visibility:auto;contain-intrinsic-size:auto 760px}
 #console{content-visibility:auto;contain-intrinsic-size:auto 780px}
 #metrics{content-visibility:auto;contain-intrinsic-size:auto 420px}
-#quickstart{content-visibility:auto;contain-intrinsic-size:auto 620px}
+#quickstart{content-visibility:auto;contain-intrinsic-size:auto 680px}
 #changelog{content-visibility:auto;contain-intrinsic-size:auto 1200px}
 footer{border-top:1px solid var(--line);margin-top:36px;padding:26px 0 46px}
 .foot-in{display:flex;justify-content:space-between;gap:10px 24px;flex-wrap:wrap;color:var(--ink-3);font-size:13px;line-height:1.9}
@@ -465,13 +550,15 @@ details.cl-item:not([open])::details-content{block-size:0}
     </a>
     <span class="brand-tag">LOCAL-FIRST</span>
     <nav aria-label="页面导航">
+      <a href="#scenarios">场景</a>
+      <a href="#demo">演示</a>
       <a href="#features">能力</a>
       <a href="#console">界面</a>
-      <a href="#metrics">实测</a>
       <a href="#quickstart">快速开始</a>
       <a href="#changelog">更新日志</a>
     </nav>
     <div class="top-acts">
+      <a class="en-link" href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md" title="English User Guide" aria-label="English User Guide">EN</a>
       <div class="theme-sw" role="group" aria-label="界面主题">
         <button type="button" data-theme="light dark" aria-pressed="true">跟随</button>
         <button type="button" data-theme="light" aria-pressed="false">浅色</button>
@@ -490,24 +577,116 @@ details.cl-item:not([open])::details-content{block-size:0}
   <!-- ============ Hero ============ -->
   <section class="hero" aria-label="简介">
     <div class="wrap">
-      <a class="badge" href="#changelog"><span class="dot" aria-hidden="true"></span>v0.18.0 · 工程证据检索与增量索引升级</a>
-      <h1>换模型、换工具，<br>会话上下文<em>不再清零</em></h1>
-      <p class="lede">Context Vault 把 AI 编程会话导出为<b>你自己机器上的中立快照</b>：内容寻址、不可变、带谱系。双向迁移、深度检索、token 账本、双时态记忆、MCP 后端——agent 来来去去，vault 一直在。</p>
+      <a class="badge" href="#changelog"><span class="dot" aria-hidden="true"></span>v0.18.0 · 工程证据检索与 9 工具 MCP 已发布</a>
+      <h1>AI 可以换，<em>进度不用重来</em></h1>
+      <p class="lede">找回过去的对话、决定和解决方案，带着项目进度，在受支持的 <b>AI 编程助手</b>（Claude Code、Codex、DeepSeek Harness、Antigravity、ZCode 等）之间继续工作——默认本地运行。</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
-          下载 Windows 托盘版 (.exe)
+          下载 Windows 版 (.exe · 17.68 MiB)
         </a>
-        <a class="btn" href="#quickstart">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m0 0-5-5m5 5-5 5"/></svg>
-          命令行快速开始
+        <a class="btn" href="#demo">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5L8 5.5Z"/></svg>
+          查看产品演示
         </a>
-        <a class="btn" href="https://github.com/nghqqa/context-vault">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.48 0-.24-.01-.87-.01-1.7-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.48A10.06 10.06 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>
-          GitHub 仓库
-        </a>
+        <a class="btn" href="#quickstart">命令行 / Wheel 安装</a>
       </div>
-      <p class="meta">v0.18.0 · Windows 精简单文件 (17.6 MiB, 免配 Python · 内置原生 MCP) · 或 Python 3.9+ 纯标准库 44 模块零依赖 · MIT 开源免费</p>
+      <div class="hero-facts" aria-label="使用门槛速览">
+        <div class="hf-item"><b>需要 Python 吗？不需要</b><span>Windows 单文件双击即用</span></div>
+        <div class="hf-item"><b>需要 API Key 吗？不需要</b><span>核心零第三方依赖、免费开源</span></div>
+        <div class="hf-item"><b>需要云服务吗？不需要</b><span>仅本机 127.0.0.1 · 源会话只读</span></div>
+      </div>
+      <p class="meta">v0.18.0 · Windows EXE (17.68 MiB / 18.54 MB) · Python 3.9+ 纯标准库 44 模块 · 9 工具原生 MCP · MIT 开源</p>
+      <p class="hero-ext-note">默认纯本地离线运行；仅在你主动开启可选增强（远程配额、上游探测、外部 LLM/Embedding API 或托盘检查 GitHub 更新）时，才会访问对应外部服务。</p>
+    </div>
+  </section>
+
+  <!-- ============ 三个真实场景 ============ -->
+  <section id="scenarios">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="kicker">01 · 解决什么问题</span>
+        <h2>不只是聊天备份，而是可复用的工程经验</h2>
+        <p class="sub">下面三个高频场景，说明为什么你需要一个本地 AI 记忆系统。</p>
+      </div>
+      <div class="scenarios">
+        <article class="sc-card">
+          <span class="sc-tag">场景 A · 跨助手续写</span>
+          <h3>换个 AI 编程助手，接着修之前的任务</h3>
+          <p>在 Claude Code、Codex、Antigravity、DeepSeek Harness 与 ZCode 之间保留项目目录双向迁移会话，也支持导出为 18 种桥接格式或网页版 Projects 文件夹。</p>
+          <div class="sc-flow">Claude Code → Vault 快照 → Codex 续写</div>
+          <a class="sc-act" href="#quickstart">下载软件与查看迁移命令 →</a>
+        </article>
+        <article class="sc-card">
+          <span class="sc-tag">场景 B · 找回已修 Bug</span>
+          <h3>几周前解决过的报错，不再从头排查</h3>
+          <p>用「深度检索」按项目、来源、时间和预算直接召回报错日志、根因分析、修复代码与测试验证，点「查看来源」即可跳回原始消息核对。</p>
+          <div class="sc-flow">报错 + 根因 + 修复 + 验证 → 溯源原块</div>
+          <a class="sc-act" href="#demo">观看完整检索演示 →</a>
+        </article>
+        <article class="sc-card">
+          <span class="sc-tag">场景 C · 多会话交接</span>
+          <h3>把分散在多个会话的经验打包交接</h3>
+          <p>勾选跨会话的多条证据，一键生成带 Token 预算的 Markdown 任务交接包；支持可选正则脱敏，复制或导出 .md 即可粘贴给下一个 AI。</p>
+          <div class="sc-flow">多条已选证据 → 可选脱敏 → Markdown 交接包</div>
+          <a class="sc-act" href="#console" id="sc-go-ho">查看交接包界面实拍 →</a>
+        </article>
+      </div>
+      <div class="diff-note" aria-label="普通搜索与深度检索的区别">
+        <div class="diff-box"><b>普通搜索：找到哪段对话</b><span>按关键词列出匹配的历史会话，适合快速找回某段聊天。</span></div>
+        <div class="diff-box hi"><b>深度检索：找回完整解决方案</b><span>跨会话提取消息级证据（报错、过程、修复、验证与出处），支持直接勾选并打包交接给另一个 AI。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 产品演示 ============ -->
+  <section id="demo">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="kicker">02 · 产品演示与视频槽位</span>
+        <h2>技术功能演示：从搜到证据，到交给下一个 AI</h2>
+        <p class="sub">当前提供基于隔离合成演示数据（Synthetic Demo）的实机录屏预览（不含个人对话或真实密钥），默认静音配字幕。45–60 秒品牌故事片与 15 秒宣传短片已独立排期制作，交付后将在此处直接替换上线。</p>
+      </div>
+      <div class="demo-tabs" role="tablist" aria-label="演示视频切换">
+        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="brandFilm" hidden>品牌主片 · 45–60 秒</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="quickLook" hidden>宣传短片 · 15 秒</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="true" data-demo="demo80">技术功能演示 · 1:22（默认预览）</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="promo30">开发者功能速览 · 0:31</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="tut3m">开发者进阶教程 · 2:55</button>
+      </div>
+      <div class="demo-shell">
+        <div class="demo-player" id="demo-player">
+          <div class="demo-still" id="demo-still" hidden>
+            <img id="demo-still-img" src="demo-evidence-expanded.webp" width="1440" height="900" alt="Context Vault 深度检索展开长报错日志、根因与修复验证界面预览（合成演示数据）" loading="lazy" decoding="async">
+            <div class="demo-still-cap">
+              <span id="demo-still-txt">当前显示实拍界面预览；对应演示视频尚未在当前站点上线，不发起失效媒体请求。</span>
+              <a id="demo-still-link" href="#console">查看分步高清界面 ↓</a>
+            </div>
+          </div>
+          <button type="button" class="demo-poster-btn" id="demo-poster-btn" aria-label="播放产品演示视频" hidden>
+            <img id="demo-poster-img" src="poster-demo-80s.webp" width="1280" height="720" alt="Context Vault 产品演示视频封面：深度检索、溯源高亮、脱敏交接包与 MCP" loading="lazy" decoding="async">
+            <span class="demo-play-badge" id="demo-play-label">▶ 播放技术功能演示（1:22）</span>
+          </button>
+          <video id="demo-video" controls muted playsinline preload="none" crossorigin="anonymous" poster="poster-demo-80s.webp" hidden>
+            <track id="demo-track" kind="subtitles" srclang="zh-CN" label="中文字幕" default>
+          </video>
+        </div>
+        <div class="demo-sub-note" id="demo-sub-note" hidden>外挂字幕加载失败，视频画面与内置说明仍可正常观看。</div>
+        <div class="demo-fallback" id="demo-fallback" hidden>
+          <span id="demo-fallback-msg">演示视频加载失败或当前不可用，已切换为高清实拍截图预览与文字说明。</span>
+          <a class="dl-sub" href="#console">查看分步高清界面 ↓</a>
+        </div>
+        <div class="demo-meta-bar">
+          <span id="demo-desc">会话总览 → 普通搜索对比 → 深度检索与项目过滤 → 展开长日志 → 来源定位高亮 → 脱敏交接包 → CLI / 9 工具 MCP</span>
+          <span class="demo-links" id="demo-links" hidden>
+            <a id="demo-dl-mp4" href="#" download>下载 MP4</a>
+            <a id="demo-dl-vtt" href="#" download>VTT 字幕</a>
+            <a id="demo-dl-srt" href="#" download>SRT 字幕</a>
+          </span>
+          <span id="demo-spec">1920×1080 · H.264 MP4 · 点击后才加载</span>
+        </div>
+      </div>
+      <p class="demo-ver-note">版本说明：核心检索、溯源、交接包与 9 工具 MCP 已随正式版 <strong>v0.18.0</strong> 发布；演示画面中新增的引导对比卡、示例词、来源提示条、交接下一步提示及重排后的 3 步新手向导属于产品分支控制台 UX 优化（计划随 <strong>v0.18.1</strong> 候选版发布）。</p>
     </div>
   </section>
 
@@ -515,40 +694,40 @@ details.cl-item:not([open])::details-content{block-size:0}
   <section id="features">
     <div class="wrap">
       <div class="sec-head">
-        <span class="kicker">01 · 核心能力</span>
+        <span class="kicker">03 · 核心能力</span>
         <h2>六项核心能力，一处闭环</h2>
-        <p class="sub">市面上的迁移工具是一次性搬运工；Context Vault 是资产库——存储、谱系、账本、审计。</p>
+        <p class="sub">市面上的迁移工具是一次性搬运工；Context Vault 是本地资产库——存储、检索、谱系、账本、审计。</p>
       </div>
       <div class="cards">
         <article class="card">
           <div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 4.5h11a1.8 1.8 0 0 1 1.8 1.8v7.4"/><path d="M7.5 7.4h10.7a1.8 1.8 0 0 1 1.8 1.8v7.4" opacity=".6"/><rect x="2.8" y="10.2" width="15" height="10" rx="2"/><path d="M5.8 13.8h5" stroke-linejoin="round"/></svg></div>
           <h3>快照资产库</h3>
-          <p><code>Codex</code> / <code>Claude Code</code> / <code>DeepSeek Harness</code> / <code>ZCode</code> / <code>Antigravity</code> 与 18 种桥接 harness 的会话，导出为供应商中立 context-snapshot 格式：内容寻址、不可变、幂等，自动 lineage 会话树与按天保留裁剪。</p>
+          <p><code>Codex</code> / <code>Claude Code</code> / <code>DeepSeek Harness</code> / <code>ZCode</code> / <code>Antigravity</code> 与 18 种桥接格式，导出为不可变、内容寻址的开放快照，自动记录会话演进谱系（lineage）。</p>
         </article>
         <article class="card">
           <div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/><path d="M8 10.5h5m-2.5-2.5v5"/></svg></div>
-          <h3>深度检索内核</h3>
-          <p>代码感知分词（<code>camelCase</code> / <code>snake_case</code> / 路径 / 错误码 复合+子词双索引）× 块角色加权 BM25 × 有界分化时间衰减（<code>0.65</code>/标识符 <code>0.80</code> + <code>no_decay</code> 开关，<code>Recall@1</code> 达 <strong>0.93</strong>）× Lineage 折叠。SQLite 紧凑倒排让千级快照索引体积降 <strong>87%</strong>，千级快照真机检索 P95 <strong>39ms</strong>。</p>
+          <h3>深度证据检索</h3>
+          <p>代码感知分词 × 加权 BM25 × 截断前项目/Agent/时间过滤（<code>INDEX_VER = 7</code>），同时打通 <b>Web 控制台深度检索</b>、<b>CLI</b>（<code>cv evidence</code>）与 <b>MCP</b>（<code>vault_evidence</code>），直达报错与修复出处。</p>
         </article>
         <article class="card">
           <div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8H19m0 0-3-3m3 3-3 3M19.5 16H5m0 0 3-3m-3 3 3 3"/></svg></div>
-          <h3>整端批量 + 桌面端保留目录与网页版导出</h3>
-          <p>支持 <code>Codex / ChatGPT 桌面端</code>保留项目目录直写（自动备份 4 个 SQLite 库）、<code>Codex ⇄ Claude Code</code>、Antigravity <code>.db</code>、DeepSeek Harness V4 <code>.jsonl.zstd</code> 与 ZCode 的单条及<b>整端全量批量迁移</b>（含有效项目目录过滤、自动去重与单条容错），以及 <b>Skill 技能工作台</b>与<b>按项目分文件夹 Markdown 导出</b>（<code>_INDEX.md</code>，适合 ChatGPT / Claude 网页版 Projects）。</p>
+          <h3>诚实迁移与任务交接</h3>
+          <p>默认 dry-run 并明确报告保留与丢失项。支持桌面端保留项目目录直写、整端批量迁移、Skill 资产库，以及勾选证据生成带预算与可选正则脱敏的 Markdown 交接包。</p>
         </article>
         <article class="card">
           <div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7.5h8M8 11h8M8 14.5h5"/></svg></div>
           <h3>多端账本与配额</h3>
-          <p>免代理只读直采 <code>Claude Code</code> / <code>Codex</code> / <code>DeepSeek Harness</code> / <code>ZCode</code> / <code>Antigravity</code>（含 DeepSeek V4/Flash 费率与本机 IDE 实时额度），提供 5h 滚动窗口与冷却倒计时（ETA）、多维排行与真实缓存命中率。</p>
+          <p>免代理只读直采各工具本地日志，统计 5 小时滚动窗口、冷却倒计时（ETA）、缓存命中率与模型消耗，支持一键导出 CSV / Markdown 报表。</p>
         </article>
         <article class="card">
           <div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h10A1.5 1.5 0 0 1 18.5 5v15.5L12 17l-6.5 3.5V5A1.5 1.5 0 0 1 7 3.5Z"/></svg></div>
-          <h3>双时态记忆、规则编译与双向 MCP</h3>
-          <p>决策与红线自动提取并带 <code>快照#块</code> 出处，旧结论推翻自动 <code>superseded</code>（入侵率 <strong>0.0</strong>）；<code>compile-rules</code> 编译受保护的 <code>AGENTS.md</code> / <code>CLAUDE.md</code>；原生 8 工具 MCP（<code>vault_remember</code> / <code>memorize</code> / <code>handoff</code>）与 AML 多租户适配。</p>
+          <h3>双时态记忆与原生 9 工具 MCP</h3>
+          <p>决策与红线带 <code>快照#块</code> 出处，旧结论推翻自动标记 <code>superseded</code>（入侵率 <strong>0.0</strong>）；支持编译 <code>AGENTS.md</code> / <code>CLAUDE.md</code> 与 <b>原生 9 工具 MCP</b>（含 <code>vault_evidence</code> / <code>vault_handoff</code> / <code>vault_memorize</code>）。</p>
         </article>
         <article class="card">
           <div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9h18M6.5 6.8h.01M9.3 6.8h.01"/></svg></div>
-          <h3>本地控制台与运维工作台</h3>
-          <p><code>cv serve --open</code> 并发 SWR 首屏 &lt;100ms 秒开：<code>Ctrl+K</code> 命令面板、记忆置顶、Markdown 简报一键复制、<strong>设置与运维工作台</strong>（MCP 按需接入与 <code>.bak-cv</code> 安全移除 / Ollama 语义重排 / 全量 zip 备份与 SHA-256 托盘自更新）。</p>
+          <h3>本地控制台与备份运维</h3>
+          <p>双击托盘或运行 <code>cv serve --open</code> 即可打开本地回环控制台：空库 3 步向导、<code>Ctrl+K</code> 全局联想、MCP 按需勾选、可选本地 Ollama 语义层、一致性 ZIP 备份与 SHA-256 校验。</p>
         </article>
       </div>
     </div>
@@ -558,18 +737,35 @@ details.cl-item:not([open])::details-content{block-size:0}
   <section id="console">
     <div class="wrap">
       <div class="sec-head">
-        <span class="kicker">02 · 界面</span>
-        <h2>与控制台同源的瑞士国际主义网格</h2>
-        <p class="sub">支持真机 WebP 控制台实拍与 <code style="font-family:var(--mono);font-size:12px;background:var(--bg-subtle);border:1px solid var(--line-soft);border-radius:2px;padding:0 5px">tools/ui/console.css</code> 同源 Token 示意切换，亮暗三态自适应。</p>
+        <span class="kicker">04 · 真实界面预览</span>
+        <h2>v0.18.0 控制台实拍（深度检索 · 证据 · 交接包）</h2>
+        <p class="sub">新增 v0.18.0 合成演示库实拍截图，与原有概览/运维实拍并列切换，支持亮暗双态。</p>
       </div>
       <figure class="mock-fig">
         <div class="shot-tabs" role="tablist" aria-label="控制台界面视图切换">
-          <button type="button" class="shot-tab" role="tab" aria-selected="true" aria-controls="shot-light" data-shot="light">实拍 · 概览（浅色）</button>
-          <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shot-dark" data-shot="dark">实拍 · 概览（深色）</button>
-          <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shot-ops" data-shot="ops">实拍 · 设置与运维</button>
-          <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shot-wire" data-shot="wire">HTML/CSS 示意</button>
+          <button type="button" class="shot-tab" role="tab" aria-selected="true" aria-controls="shot-ev-exp" data-shot="ev-exp">v0.18.0 · 证据展开</button>
+          <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shot-ho" data-shot="ho">v0.18.0 · 交接包预览</button>
+          <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shot-ev-dark" data-shot="ev-dark">v0.18.0 · 深度检索（深色）</button>
+          <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shot-light" data-shot="light">概览（浅色）</button>
+          <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shot-dark" data-shot="dark">概览（深色）</button>
+          <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shot-ops" data-shot="ops">设置与运维</button>
         </div>
-        <div class="shot-panel" id="shot-light" role="tabpanel" data-shot-panel="light">
+        <div class="shot-panel" id="shot-ev-exp" role="tabpanel" data-shot-panel="ev-exp">
+          <div class="shot-frame">
+            <img src="demo-evidence-expanded.webp" width="1440" height="900" alt="Context Vault v0.18.0 深度检索展开长报错日志、根因与修复验证界面（合成演示数据）" loading="lazy" decoding="async">
+          </div>
+        </div>
+        <div class="shot-panel" id="shot-ho" role="tabpanel" data-shot-panel="ho" hidden>
+          <div class="shot-frame">
+            <img src="demo-handoff-preview.webp" width="1440" height="900" alt="Context Vault v0.18.0 任务交接包预览弹窗：区分已选证据与重新检索，支持正则脱敏与导出 Markdown" loading="lazy" decoding="async">
+          </div>
+        </div>
+        <div class="shot-panel" id="shot-ev-dark" role="tabpanel" data-shot-panel="ev-dark" hidden>
+          <div class="shot-frame">
+            <img src="demo-deep-search-dark.webp" width="1440" height="900" alt="Context Vault v0.18.0 深色主题深度检索界面实拍（合成演示数据）" loading="lazy" decoding="async">
+          </div>
+        </div>
+        <div class="shot-panel" id="shot-light" role="tabpanel" data-shot-panel="light" hidden>
           <div class="shot-frame">
             <img src="console-overview-light.webp" width="1440" height="960" alt="Context Vault 控制台概览页浅色主题真机实拍：KPI 台账、多端分布、记忆摘要" loading="lazy" decoding="async">
           </div>
@@ -630,7 +826,7 @@ details.cl-item:not([open])::details-content{block-size:0}
           </div>
         </div>
         </div>
-        <figcaption>界面展示：前 3 项为 1440px WebP 控制台真机实拍；第 4 项为同源 Token 的 HTML/CSS 示意（台账数字按 2026-12-01 按天裁剪后本机口径，表行数据为示意）。</figcaption>
+        <figcaption>界面展示：深度检索与交接包截图基于隔离合成演示 Vault 拍摄（不含个人对话或真实密钥），其中引导对比卡、来源提示条与交接下一步提示属 v0.18.1 候选 UX 优化；概览/运维截图为 1440px WebP 控制台实拍。</figcaption>
       </figure>
     </div>
   </section>
@@ -639,9 +835,9 @@ details.cl-item:not([open])::details-content{block-size:0}
   <section id="metrics">
     <div class="wrap">
       <div class="sec-head">
-        <span class="kicker">03 · 实测</span>
-        <h2>真机验证记录</h2>
-        <p class="sub">2026-10-27 ~ 12-03 真机实测；与 docs/BENCHMARK.md、benchmarks/results 同源，不挑选、不修饰。</p>
+        <span class="kicker">05 · 实测</span>
+        <h2>可复现的真机验证记录</h2>
+        <p class="sub">与 docs/BENCHMARK.md、docs/release-notes-v0.18.0.md 同源，不夸大、不虚构榜单成绩。</p>
       </div>
       <div class="stats">
         <div class="stat"><span class="v">576</span><span class="k">自动化单测 · 隔离环境全量通过，覆盖证据引擎、MCP/CLI/Web、迁移、Skill 与 AML</span></div>
@@ -651,7 +847,7 @@ details.cl-item:not([open])::details-content{block-size:0}
         <div class="stat"><span class="v">162</span><span class="k">金标评测题 · 五维度 + 抗噪 / 流式消融</span></div>
         <div class="stat"><span class="v">0</span><span class="k">第三方依赖 · 纯 Python 标准库（44 模块）</span></div>
       </div>
-      <p class="note">在 <strong>Codex / ChatGPT Desktop (`0.173.0`)</strong>（保留项目目录直写与侧栏过滤）、<strong>DeepSeek Harness Desktop</strong>（V4 <code>.jsonl.zstd</code> 迁移渲染 / Cordis MCP 工具调用 / <code>/tdd</code> Skill 识别）、<strong>Claude Code <code>2.1.181</code></strong> 与 <strong>Codex CLI <code>0.153.4</code></strong> 完成真机实测；桥接读 / 写各覆盖 18 种 harness 格式。<strong>CodingVault-Bench</strong>：162 题五维度金标消融随仓库开源，<code>python benchmarks/run_bench.py</code> 一键复现，详见 <a href="https://github.com/nghqqa/context-vault/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>。</p>
+      <p class="note">在 <strong>Codex / ChatGPT Desktop (<code>0.173.0</code>)</strong>、<strong>DeepSeek Harness Desktop</strong>、<strong>Claude Code <code>2.1.181</code></strong> 与 <strong>Codex CLI <code>0.153.4</code></strong> 完成真机实测；桥接读 / 写各覆盖 18 种 harness 格式。<strong>CodingVault-Bench</strong>：162 题五维度金标消融随仓库开源，详见 <a href="https://github.com/nghqqa/context-vault/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>。v0.18.0 另附本地合成语料代理评测（非官方 AML / CAMBench 比赛排名，详见 <a href="https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.18.0.md">发布说明</a>）。</p>
     </div>
   </section>
 
@@ -659,21 +855,35 @@ details.cl-item:not([open])::details-content{block-size:0}
   <section id="quickstart">
     <div class="wrap">
       <div class="sec-head">
-        <span class="kicker">04 · 快速开始</span>
-        <h2>双击托盘，或三条命令跑起来</h2>
-        <p class="sub">全部功能免费使用，无订阅、无账号；核心功能不需要任何 API key。完整场景与快捷键指南见 <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md" style="color:var(--link);text-decoration:underline">用户手册</a>。</p>
+        <span class="kicker">06 · 快速开始</span>
+        <h2>双击托盘，或用 Wheel / 源码三条命令跑起来</h2>
+        <p class="sub">完全免费，无订阅、无账号、核心无需 API key。完整文档：<a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md" style="color:var(--link);text-decoration:underline">中文手册</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md" style="color:var(--link);text-decoration:underline">English Guide</a>。</p>
       </div>
       <div class="dl-card">
         <div class="dl-info">
-          <div class="dl-head">Windows 绿色托盘版（免装 Python，双击即用）<span class="dl-tag">v0.18.0 · 17.6 MiB</span></div>
-          <p class="dl-desc">精简单文件可执行程序，默认监听 <code>127.0.0.1:8791</code>（若端口被占用或落在 Windows 保留段，自动顺延 <code>18791</code> / <code>28791</code> 并经 <code>vault/serve.json</code> 供 MCP 自动发现）；内置热索引（有界衰减/<code>no_decay</code>、账本 CSV/MD 导出与纯本地运维日志）、<strong>Codex / ChatGPT 桌面端保留项目目录迁移 &amp; 网页版按项目目录导出</strong>、<strong>原生免 Python 双向 MCP 服务（8 工具）</strong>、规则编译器、整端批量迁移、Skill 资产库与审计、zip 备份校验及 <strong>SHA-256 托盘自动更新</strong>。</p>
+          <div class="dl-head">Windows 绿色托盘版（免装 Python，双击即用）<span class="dl-tag">v0.18.0 · 17.68 MiB (18.54 MB)</span></div>
+          <p class="dl-desc">精简单文件可执行程序（<code>18,543,921</code> 字节），默认监听 <code>127.0.0.1:8791</code>（占用时自动顺延 <code>18791</code> / <code>28791</code>）。内置热索引、深度检索与交接包、<strong>原生免 Python 双向 MCP 服务（9 工具，含 <code>vault_evidence</code>）</strong>、跨端迁移、Skill 资产库、zip 备份校验及 <strong>SHA-256 托盘自动更新</strong>。</p>
         </div>
         <div class="dl-acts">
           <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
             下载 ContextVault.exe
           </a>
-          <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.18.0">Release 说明 &amp; SHA256</a>
+          <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.18.0">Release 说明 &amp; SHA256SUMS.txt</a>
+        </div>
+      </div>
+      <div class="dl-sub-grid three">
+        <div class="dl-mini">
+          <b>Python Wheel 本地安装（尚未发布到 PyPI）</b>
+          <p>体积 <code>554.6 KiB</code>（<code>567,929</code> 字节），零第三方依赖。请从 <a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/context_vault-0.18.0-py3-none-any.whl">GitHub Release 下载 .whl</a> 后本地执行：<br><code>pip install --no-deps ./context_vault-0.18.0-py3-none-any.whl</code></p>
+        </div>
+        <div class="dl-mini">
+          <b>SHA-256 官方校验值</b>
+          <p>EXE：<code>b71bddcdc33360eb49f9e408743d4c7615ab44951a63365c5f9218f7b0287bc3</code><br>WHL：<code>54ef69e7332793f78af9e66803a53e91a5d9cc6478a7aa6267d930697aa35c32</code><br>校验清单：<a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/SHA256SUMS.txt">SHA256SUMS.txt</a></p>
+        </div>
+        <div class="dl-mini">
+          <b>旧版升级、自动更新与数据存储</b>
+          <p>数据固定存放在 <code>~/.context-vault/vault/</code>（移动 exe 不丢数据）。旧版托盘用户可右键「检查更新」经 SHA-256 校验后自动替换重启，或直接下载新版覆盖；派生索引 <code>INDEX_VER</code> 自动重建，原快照不变。源码用户 <code>git pull</code> 重启即可。</p>
         </div>
       </div>
       <p class="term-label" style="margin-top:0">命令行安装（Windows / Linux / macOS，纯 Python 3.9+ 标准库 44 模块零依赖）</p>
@@ -705,7 +915,7 @@ details.cl-item:not([open])::details-content{block-size:0}
   <section id="changelog" aria-labelledby="changelog-heading">
     <div class="wrap">
       <div class="sec-head">
-        <span class="kicker">05 · 更新日志</span>
+        <span class="kicker">07 · 更新日志</span>
         <h2 id="changelog-heading">版本演进记录</h2>
         <p class="sub">全部改动严格同步仓库发布说明，从检索内核重写到跨端整端迁移与免 Python 托盘的完整轨迹。</p>
         <div class="cl-head-links">
@@ -1468,8 +1678,254 @@ function activateShot(key){
 function syncShotToTheme(theme){
   if(userPickedShot||!shotTabs.length)return;
   var dark=(theme==="dark")||(theme==="light dark"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);
-  activateShot(dark?"dark":"light");
+  activateShot(dark?"ev-dark":"ev-exp");
 }
+/* 产品演示与品牌视频槽位配置：
+ * - 每部视频独立通过 enabled（是否展示角色）与 hosted（远端资源是否已上传并校验）控制。
+ * - 未托管的视频不显示播放按钮、不发起 MP4/VTT/SRT 请求，自动以高清截图与文字说明替代。
+ * - 未来品牌创意线交付后，只需填写 remoteMp4/remoteVtt/remoteSrt/poster 并将 enabled=true、hosted=true。
+ */
+var IS_LOCAL_PREVIEW=(location.protocol==="file:"||location.hostname==="127.0.0.1"||location.hostname==="localhost");
+var PUBLIC_MEDIA_BASE="https://vault.nghqqa.cn/media/";
+var DEMOS=window.__CV_DEMOS_OVERRIDE||{
+  brandFilm:{
+    enabled:false,
+    hosted:false,
+    role:"brand-film",
+    localMp4:"",
+    localVtt:"",
+    localSrt:"",
+    remoteMp4:"",
+    remoteVtt:"",
+    remoteSrt:"",
+    poster:"poster-demo-80s.webp",
+    fallbackImg:"demo-evidence-expanded.webp",
+    fallbackShot:"ev-exp",
+    duration:"45–60 秒",
+    label:"▶ 播放品牌主片",
+    desc:"品牌主片：AI 可以换，进度不用重来。（独立创意线制作中）",
+    spec:"1920×1080 · H.264 MP4 · 点击后才加载"
+  },
+  quickLook:{
+    enabled:false,
+    hosted:false,
+    role:"quick-look",
+    localMp4:"",
+    localVtt:"",
+    localSrt:"",
+    remoteMp4:"",
+    remoteVtt:"",
+    remoteSrt:"",
+    poster:"poster-promo-30s.webp",
+    fallbackImg:"demo-deep-search-dark.webp",
+    fallbackShot:"ev-dark",
+    duration:"15 秒",
+    label:"▶ 播放 15 秒宣传短片",
+    desc:"宣传短片：15 秒速览 Context Vault 核心价值。（独立创意线制作中）",
+    spec:"1920×1080 · H.264 MP4 · 点击后才加载"
+  },
+  demo80:{
+    enabled:true,
+    hosted:false,
+    role:"product-demo",
+    localMp4:"media/context-vault-demo-80s.mp4",
+    localVtt:"media/context-vault-demo-80s.vtt",
+    localSrt:"media/context-vault-demo-80s.srt",
+    remoteMp4:"",
+    remoteVtt:"",
+    remoteSrt:"",
+    poster:"poster-demo-80s.webp",
+    fallbackImg:"demo-evidence-expanded.webp",
+    fallbackShot:"ev-exp",
+    duration:"1:22（82 秒）",
+    label:"▶ 播放技术功能演示（1:22）",
+    desc:"技术功能演示：会话总览 → 普通搜索对比 → 深度检索与项目过滤 → 展开长日志 → 来源定位高亮 → 脱敏交接包 → CLI / 9 工具 MCP",
+    spec:"1920×1080 · H.264 MP4 · 6.37 MB · 点击后才加载"
+  },
+  promo30:{
+    enabled:true,
+    hosted:false,
+    role:"developer-quick-overview",
+    localMp4:"media/context-vault-promo-30s.mp4",
+    localVtt:"media/context-vault-promo-30s.vtt",
+    localSrt:"media/context-vault-promo-30s.srt",
+    remoteMp4:"",
+    remoteVtt:"",
+    remoteSrt:"",
+    poster:"poster-promo-30s.webp",
+    fallbackImg:"demo-handoff-preview.webp",
+    fallbackShot:"ho",
+    duration:"0:31（31.4 秒）",
+    label:"▶ 播放开发者功能速览（0:31）",
+    desc:"开发者功能速览：痛点引入 → 多端会话汇总 → 深度检索 → 展开工程证据 → 任务交接包",
+    spec:"1920×1080 · H.264 MP4 · 2.27 MB · 点击后才加载"
+  },
+  tut3m:{
+    enabled:true,
+    hosted:false,
+    role:"developer-tutorial",
+    localMp4:"media/context-vault-tutorial-3m.mp4",
+    localVtt:"media/context-vault-tutorial-3m.vtt",
+    localSrt:"media/context-vault-tutorial-3m.srt",
+    remoteMp4:"",
+    remoteVtt:"",
+    remoteSrt:"",
+    poster:"poster-tutorial-3m.webp",
+    fallbackImg:"demo-deep-search-dark.webp",
+    fallbackShot:"ev-dark",
+    duration:"2:55（175.5 秒）",
+    label:"▶ 播放开发者进阶教程（2:55）",
+    desc:"开发者进阶教程：下载与 SHA-256 校验 → 首次启动 → 同步 → 普通搜索 vs 深度检索 → 交接包 → 9 工具 MCP 与本地备份",
+    spec:"1920×1080 · H.264 MP4 · 9.91 MB · 点击后才加载"
+  }
+};
+var DEMO_ORDER=["brandFilm","quickLook","demo80","promo30","tut3m"];
+var demoTabsWrap=document.querySelector(".demo-tabs");
+var demoTabs=Array.prototype.slice.call(document.querySelectorAll(".demo-tab"));
+var demoVideo=document.getElementById("demo-video");
+var demoTrack=document.getElementById("demo-track");
+var demoSubNote=document.getElementById("demo-sub-note");
+var demoStill=document.getElementById("demo-still");
+var demoStillImg=document.getElementById("demo-still-img");
+var demoStillTxt=document.getElementById("demo-still-txt");
+var demoStillLink=document.getElementById("demo-still-link");
+var demoPosterBtn=document.getElementById("demo-poster-btn");
+var demoPosterImg=document.getElementById("demo-poster-img");
+var demoPlayLbl=document.getElementById("demo-play-label");
+var demoFallback=document.getElementById("demo-fallback");
+var demoDesc=document.getElementById("demo-desc");
+var demoSpec=document.getElementById("demo-spec");
+var demoLinks=document.getElementById("demo-links");
+var demoDlMp4=document.getElementById("demo-dl-mp4");
+var demoDlVtt=document.getElementById("demo-dl-vtt");
+var demoDlSrt=document.getElementById("demo-dl-srt");
+function resolveMediaUrls(d){
+  if(!d||!d.enabled){return {mp4:"",vtt:"",srt:""};}
+  if(IS_LOCAL_PREVIEW&&d.localMp4){
+    return {mp4:d.localMp4,vtt:d.localVtt||"",srt:d.localSrt||""};
+  }
+  if(d.hosted&&d.remoteMp4){
+    var joinUrl=function(u){return /^https?:\/\//.test(u)?u:(PUBLIC_MEDIA_BASE+u);};
+    return {mp4:joinUrl(d.remoteMp4),vtt:d.remoteVtt?joinUrl(d.remoteVtt):"",srt:d.remoteSrt?joinUrl(d.remoteSrt):""};
+  }
+  return {mp4:"",vtt:"",srt:""};
+}
+function pickDefaultDemo(){
+  for(var i=0;i<DEMO_ORDER.length;i++){
+    var k=DEMO_ORDER[i],d=DEMOS[k];
+    if(d&&d.enabled&&resolveMediaUrls(d).mp4)return k;
+  }
+  for(var j=0;j<DEMO_ORDER.length;j++){
+    var k2=DEMO_ORDER[j],d2=DEMOS[k2];
+    if(d2&&d2.enabled)return k2;
+  }
+  return "demo80";
+}
+var activeDemo=pickDefaultDemo();
+function syncDemoTabs(){
+  var visCount=0;
+  demoTabs.forEach(function(t){
+    var k=t.dataset.demo||"",d=DEMOS[k];
+    var playable=!!(d&&d.enabled&&resolveMediaUrls(d).mp4);
+    var show=!!(d&&d.enabled&&(playable||!anyPlayableDemo()));
+    t.hidden=!show;
+    if(show)visCount++;
+  });
+  if(demoTabsWrap)demoTabsWrap.hidden=(visCount<=1);
+}
+function anyPlayableDemo(){
+  return DEMO_ORDER.some(function(k){var d=DEMOS[k];return !!(d&&d.enabled&&resolveMediaUrls(d).mp4);});
+}
+function showStillPreview(d,msg){
+  if(demoVideo){demoVideo.pause();demoVideo.removeAttribute("src");demoVideo.load();demoVideo.hidden=true;}
+  if(demoTrack){demoTrack.removeAttribute("src");}
+  if(demoSubNote)demoSubNote.hidden=true;
+  if(demoPosterBtn)demoPosterBtn.hidden=true;
+  if(demoStillImg){demoStillImg.src=(d&&(d.fallbackImg||d.poster))||"demo-evidence-expanded.webp";}
+  if(demoStillTxt){demoStillTxt.textContent=msg||"当前演示视频尚未在当前站点上线，以下为高清实拍界面预览。";}
+  if(demoStillLink&&d&&d.fallbackShot){
+    demoStillLink.onclick=function(){userPickedShot=true;activateShot(d.fallbackShot);};
+  }
+  if(demoStill)demoStill.hidden=false;
+  updateDemoLinks({mp4:""},false);
+}
+function updateDemoLinks(urls,show){
+  if(!demoLinks)return;
+  if(show&&urls.mp4){
+    if(demoDlMp4){demoDlMp4.href=urls.mp4;demoDlMp4.hidden=false;}
+    if(demoDlVtt){demoDlVtt.href=urls.vtt||"#";demoDlVtt.hidden=!urls.vtt;}
+    if(demoDlSrt){demoDlSrt.href=urls.srt||"#";demoDlSrt.hidden=!urls.srt;}
+    demoLinks.hidden=false;
+  }else{
+    demoLinks.hidden=true;
+  }
+}
+function showDemoPoster(key){
+  var d=DEMOS[key]||DEMOS[pickDefaultDemo()]||DEMOS.demo80;
+  var urls=resolveMediaUrls(d);
+  activeDemo=key;
+  syncDemoTabs();
+  demoTabs.forEach(function(t){t.setAttribute("aria-selected",String(t.dataset.demo===key))});
+  if(demoFallback)demoFallback.hidden=true;
+  if(demoSubNote)demoSubNote.hidden=true;
+  if(demoDesc)demoDesc.textContent=d.desc;
+  if(!urls.mp4){
+    if(demoSpec)demoSpec.textContent="高清实拍截图预览 · 对应视频暂未上线（零无效请求）";
+    showStillPreview(d,"当前演示视频尚未在当前站点托管上线，已直接显示实拍界面预览（不发起视频请求）。");
+    return;
+  }
+  if(demoStill)demoStill.hidden=true;
+  if(demoVideo){demoVideo.pause();demoVideo.removeAttribute("src");demoVideo.load();demoVideo.hidden=true;demoVideo.poster=d.poster;}
+  if(demoTrack){demoTrack.removeAttribute("src");}
+  if(demoPosterImg){demoPosterImg.src=d.poster;}
+  if(demoPlayLbl){demoPlayLbl.textContent=d.label;}
+  if(demoPosterBtn){demoPosterBtn.hidden=false;}
+  if(demoSpec){demoSpec.textContent=d.spec;}
+  updateDemoLinks(urls,true);
+}
+function playActiveDemo(){
+  var d=DEMOS[activeDemo]||DEMOS.demo80;
+  var urls=resolveMediaUrls(d);
+  if(!demoVideo)return;
+  if(!urls.mp4){
+    showStillPreview(d,"当前演示视频尚未在当前站点托管上线，已直接显示实拍界面预览。");
+    return;
+  }
+  if(demoFallback)demoFallback.hidden=true;
+  if(demoSubNote)demoSubNote.hidden=true;
+  if(demoStill)demoStill.hidden=true;
+  if(demoPosterBtn)demoPosterBtn.hidden=true;
+  demoVideo.hidden=false;
+  demoVideo.poster=d.poster;
+  if(demoTrack){
+    if(urls.vtt){demoTrack.src=urls.vtt;}
+    else{demoTrack.removeAttribute("src");}
+  }
+  demoVideo.src=urls.mp4;
+  updateDemoLinks(urls,true);
+  var p=demoVideo.play();
+  if(p&&typeof p.catch==="function"){p.catch(function(){/* user can click controls */});}
+}
+if(demoTrack){
+  demoTrack.addEventListener("error",function(){
+    if(demoSubNote)demoSubNote.hidden=false;
+    if(demoDlVtt)demoDlVtt.hidden=true;
+  });
+}
+if(demoVideo){
+  demoVideo.addEventListener("error",function(){
+    var d=DEMOS[activeDemo]||DEMOS.demo80;
+    showStillPreview(d,"演示视频加载失败或当前不可用，已切换为高清实拍截图预览。");
+    if(demoFallback)demoFallback.hidden=false;
+  });
+}
+if(demoPosterBtn){demoPosterBtn.addEventListener("click",playActiveDemo);}
+demoTabs.forEach(function(t){
+  t.addEventListener("click",function(){showDemoPoster(t.dataset.demo||"demo80")});
+});
+var scGoHo=document.getElementById("sc-go-ho");
+if(scGoHo){scGoHo.addEventListener("click",function(){userPickedShot=true;activateShot("ho");});}
+showDemoPoster(activeDemo);
 shotTabs.forEach(function(t){
   t.addEventListener("click",function(){
     userPickedShot=true;

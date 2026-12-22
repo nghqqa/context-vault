@@ -8,17 +8,23 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
 
 ## 1. 3-Minute Quick Start
 
-### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.6 MiB)
-1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe) from [GitHub Releases (v0.18.0)](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0) and optionally verify via `SHA256SUMS.txt`:
+### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.68 MiB / 18.54 MB)
+1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe) (`SHA-256: b71bddcdc33360eb49f9e408743d4c7615ab44951a63365c5f9218f7b0287bc3`) from [GitHub Releases (v0.18.0)](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0) and optionally verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/SHA256SUMS.txt):
    ```powershell
-   certutil -hashfile ContextVault.exe SHA256
+   Get-FileHash .\ContextVault.exe -Algorithm SHA256
    ```
 2. Double-click `ContextVault.exe` (if Windows SmartScreen shows an unknown-publisher dialog on first run, click **More info → Run anyway**). The tray icon appears in the system tray and starts the local Web Console at `http://127.0.0.1:8791/`. If `8791` is taken or sits in a reserved port range, the service falls back to `18791` / `28791` (then any free port) — the tray menu always opens the address actually in use.
-3. **Zero-CLI Onboarding**: On an empty vault, the Overview displays a 3-step guide to sync all local sessions, sync the multi-client token ledger, and select which MCP clients to connect (Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness) via **Settings & Ops (`4`)** — the `.exe` itself runs as a native `--mcp` stdio server without Python!
+3. **Zero-CLI Onboarding**: On an empty vault, the Overview displays a 3-step guide to sync all local sessions, sync the multi-client token ledger, and select which MCP clients to connect (Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness) via **Settings & Ops (`4`)** — the `.exe` itself runs as a native `--mcp` stdio server (9 tools) without Python!
 4. **Data location & uninstall**: Standalone runs store data in `~/.context-vault/vault` (recorded in `~/.context-vault/config.json` so moving the `.exe` never loses your vault). To uninstall, disable autostart in the tray menu, exit, and delete the `.exe` and `~/.context-vault/`.
 
-### Option B — Cross-Platform CLI (Windows / Linux / macOS, Python 3.9+, Zero Dependencies)
+### Option B — Python Wheel (Local Install) or Source CLI (Windows / Linux / macOS, Python 3.9+, Zero Dependencies)
+> **Note**: Context Vault is **not yet published on PyPI**. Do not run `pip install context-vault`; download the `.whl` from GitHub Releases for local installation, or install from source.
+
 ```bash
+# Option B1: Local Wheel install (554.6 KiB, SHA-256: 54ef69e7332793f78af9e66803a53e91a5d9cc6478a7aa6267d930697aa35c32)
+pip install --no-deps ./context_vault-0.18.0-py3-none-any.whl
+
+# Option B2: Install from source
 git clone https://github.com/nghqqa/context-vault && cd context-vault
 pip install -e .        # registers global `cv`, `cv-mcp`, `cv-aml` (0 third-party deps)
 cv setup --mcp                       # init -> sync sessions -> ledger -> memory -> install MCP (skips residuals)
@@ -43,6 +49,11 @@ cv serve --open                      # start resident hot-index server & open We
 ---
 
 ## 3. Core Playbooks
+
+### Normal Search vs. Deep Search (Snapshots Tab)
+The Web Console UI is currently in Chinese; here is the English map for the essential workflow:
+- **普通搜索 (Normal Search)**: Fast full-text lookup across sessions — tells you *which conversation* mentioned a keyword.
+- **深度检索 (Deep Search)**: Message-level engineering evidence search — filters by project / agent / time / token budget (`1K–8K`), returns role-separated cards (user / tool error / assistant root cause & fix), lets you expand folded logs, click **查看来源 (View Source)** to jump to highlighted original blocks, and click **生成任务交接包 (Build Task Handoff)** to copy or export a Markdown brief (with optional regex redaction).
 
 ### Sync & Redacted Export
 ```bash

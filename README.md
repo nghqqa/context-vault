@@ -7,17 +7,30 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-> **A local-first asset vault for AI coding sessions** — snapshots you own, migration that's honest, a ledger you can audit, memory that cites its sources.
+> **Switch AI. Keep your progress.** Recover past conversations, decisions, and fixes, and carry project context across supported AI coding assistants — local-first, zero third-party dependencies.
 
-Your AI coding sessions are your most valuable work asset — yet they're locked inside each agent's private format. Switch models, switch relays, switch tools, and the context resets to zero. Context Vault turns it into a **neutral asset on your own machine**. Agents come and go; the vault stays.
+Your AI coding sessions are your most valuable engineering asset — yet they're locked inside each agent's private format. Switch models, switch relays, switch tools, and you end up re-explaining the whole project and re-debugging the same issues. Context Vault turns history into a **reusable local asset on your own machine**. Agents come and go; the vault stays.
 
+| Scenario | What Context Vault does |
+|---|---|
+| **A. Switch AI coding tools** | Continue previous tasks across Claude Code, Codex, Antigravity, DeepSeek Harness, ZCode, and 18 bridged formats |
+| **B. Find a bug you solved weeks ago** | Use **Deep Search** (`cv evidence` / Web Console / MCP `vault_evidence`) to recover the error log, root cause, fix, and source snapshot |
+| **C. Hand off across multiple sessions** | Select evidence items and generate a budgeted Markdown handoff brief with optional regex redaction |
+
+- **Zero setup friction**: Ready-to-run Windows `.exe` (`17.68 MiB`, no Python needed) or pure Python 3.9+ stdlib (`44` modules, zero third-party deps).
+- **100% local & free**: No API keys, no cloud account, no telemetry. MIT licensed.
 - 79.7% of developers use two or more AI coding tools every week (Stack Overflow 2026) — context scattered across vendors.
 - Every migration tool on the market is a one-shot **porter**. None of them is an **asset vault** (persistent store, content addressing, lineage, ledger, audit trail).
-- Lock-in is not going to fix itself: vendors benefit from it.
 
-## 🖥️ Console Preview
+## 🖥️ Product Demo & Console Preview
 
 > Loopback-only `http://127.0.0.1:8791/` · Swiss International Style · Light / Dark / System · **Parallel SWR first-load (< 100ms)**
+
+- **Product screen recordings & tutorials** (isolated synthetic vault, local H.264 MP4 deliverables — not committed to Git; Brand Film 45–60s and Quick Look 15s are being produced on a separate creative track):
+  - `context-vault-promo-30s.mp4` — Developer quick overview (switch AI → deep search → evidence → handoff)
+  - `context-vault-demo-80s.mp4` — Technical feature demo (end-to-end search, source jump, redacted handoff, CLI & 9-tool MCP)
+  - `context-vault-tutorial-3m.mp4` — Developer walkthrough tutorial (install → first launch → sync → deep search → handoff → MCP)
+  - See [Product Demo & Website Preview](https://vault.nghqqa.cn/#demo) for screenshots and walkthrough notes, or run `python scripts/build_demo_videos.py` locally to regenerate all videos, posters, and `.srt` subtitles from synthetic data.
 
 <p>
   <img src="docs/assets/console-overview-dark.png" alt="Context Vault Overview and Quota Capsules (Dark Theme)" width="100%" />
@@ -47,7 +60,9 @@ Your AI coding sessions are your most valuable work asset — yet they're locked
 
 ## 🚀 Quick Start
 
-> **Windows ready-to-run tray app (no Python required, 17.6 MiB single binary)**: Download [ContextVault.exe (v0.18.0)](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe) ([Release notes & SHA256](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0)) and double-click to launch the resident Web Console (`127.0.0.1:8791`), **built-in zero-Python MCP server (`--mcp`)**, periodic sync, daily backups, and SHA-256 self-update checks.
+> **Windows ready-to-run tray app (no Python required, 17.68 MiB / 18.54 MB single binary)**: Download [ContextVault.exe (v0.18.0)](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe) (`SHA-256: b71bddcdc33360eb49f9e408743d4c7615ab44951a63365c5f9218f7b0287bc3`) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0). Double-click to launch the resident Web Console (`127.0.0.1:8791`), **built-in zero-Python MCP server (`--mcp`, 9 tools)**, periodic sync, daily backups, and SHA-256 self-update checks.
+>
+> **Python Wheel (not yet published to PyPI — local install only, 554.6 KiB)**: Download [context_vault-0.18.0-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/context_vault-0.18.0-py3-none-any.whl) (`SHA-256: 54ef69e7332793f78af9e66803a53e91a5d9cc6478a7aa6267d930697aa35c32`) and install locally with `pip install --no-deps ./context_vault-0.18.0-py3-none-any.whl`. Verify either download with `Get-FileHash <file> -Algorithm SHA256` against [SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/SHA256SUMS.txt).
 
 ## What's New in v0.18.0 — Find the fix, not just the conversation
 
@@ -120,13 +135,14 @@ Honesty first — this is the whole table, not a highlight reel:
 | Sub-agent transcripts · images | ❌ not yet | |
 | env / hooks / MCP config / permissions | ❌ stays with source | cannot and should not be moved |
 
-## 🧠 Memory backend — API at a glance
+## 🧠 Memory backend — API at a glance (9 MCP tools)
 
 | MCP tool | Purpose |
 |---|---|
+| `vault_evidence(query[, project, agent, since, limit, budget_tokens, include_memories, include_history, redact])` | message-level engineering evidence (error logs, root cause, fix, verification, and source snapshot blocks) |
 | `vault_remember(query[, kind, project, since, include_history])` | long-term memory with `#id` and snapshot/time provenance (superseded-chain aware) |
 | `vault_memorize(content[, kind, project, pinned, supersedes])` | persist a new decision, constraint, pitfall, or preference directly to `memory_items` (snapshots stay immutable) |
-| `vault_handoff([id, project, budget_tokens, include_memories])` | budgeted five-slot cross-tool handoff brief with active project memories |
+| `vault_handoff([id, query, project, agent, since, limit, budget_tokens, include_memories, redact])` | budgeted cross-tool handoff brief (`id` for single-snapshot 5-slot brief, or `query` for task-scoped handoff; mutually exclusive) |
 | `vault_context(query[, project, agent, since, no_decay, budget_tokens])` | relevant excerpts from history for the task at hand |
 | `vault_search(query[, project, agent, since, no_decay, budget_tokens])` | full-text search over all snapshots (hot index & cold scan equivalent) |
 | `vault_recent(limit)` | recent snapshots |
@@ -152,7 +168,7 @@ Two rules that don't bend: **snapshots are immutable** (any derived data lives i
 - 195 MB Codex rollout → 12 MB snapshot in **1.5 s**; 39 compaction boundaries, 224M tokens of usage, 838 tool-call pairs intact.
 - **Bidirectional migration, both directions real-machine verified**: Codex→Claude resumes and continues accurately in Claude 2.1.181; Claude→Codex restores **373,160 tokens of full context** in Codex 0.153.4; Antigravity→**Codex / ChatGPT Desktop (`0.173.0`)** preserves project directories cleanly across `state_5.sqlite` + `thread_history_1.sqlite` + `.codex-global-state.sqlite`.
 - Reverse-engineered and dodged both generations of Codex storage (`ordinal` integer schema + SQLite thread-store + Electron dual-ID `.codex-global-state.sqlite` project mappings).
-- Test suite: **576 passed** (v0.18.0 release verification in isolated env; includes universal evidence service, pre-truncation scoping, `vault_evidence`, `cv evidence`, `cv handoff --query`, Web Deep Search & export, AML evidence/protocol/incremental index, isolation guards, cache fingerprints, isolated build & `--check`, Codex / ChatGPT Desktop sandbox round-trip & idempotency, Skill asset library & audit, and everything below) — legacy notes: Codex / ChatGPT Desktop sandbox round-trip & idempotency (`cv_codex.py`), automatic Antigravity subagent filtering (`conversation_summaries.db`), generic origin title skipping, `--valid-projects-only` and grouped-by-project Markdown exports (`_INDEX.md`), bounded/differentiated time decay (`DEFAULT_DECAY_FLOOR` / `no_decay`), long-path project scoping (`<=512` chars + basename fallback), hot/cold three-way equivalence with `project`/`agent`/`since` scoped filtering (and evolution-chain leaf `since`), bidirectional MCP (`vault_memorize` with `supersedes`, `vault_handoff`, 401/legacy-404 cold fallback), project rules compiler (`cv memory compile-rules` sentinel safety, `.bak-cv` backups & HTTP path guards), ledger CSV/Markdown export, backup CRC/SQLite verification & traversal guards, audit SQL filtering, Windows SHA-256 tray self-updater, SWR non-blocking caching, DeepSeek Harness V4/Zstd/Cordis round-trip, full-harness batch session migration (`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`), selective MCP install/uninstall with residual isolation, cross-agent skill workbench (`inspect` diff, safe `remove`, verified `rollback`, `connected_only` enforcement & self-invalidating caches), HTTP security headers / IPv6 guard / pre-body auth rejection, `/stats` & DB migration caching, 413 payload guards, and gzip compression — the resident index and the file-scan fallback must return identical results. Real-machine verified in **Codex / ChatGPT Desktop**, **DeepSeek Harness Desktop** (live MCP tool invocation, migrated Antigravity V4 `.jsonl.zstd` session rendering, and `/tdd` Skill recognition), **Claude Code 2.1.181**, and **Codex CLI 0.153.4**. CI runs JS syntax/runtime/unit checks (`S1-S8`, `MB1-MB5`, `MR1a-MR1d`, `B07`, `Q7`, `O4-O5`), a real-browser visibility + layout probe (5 viewports 380–2560px × 8 routes, 40/40 OK, zero overflow), stdlib-only 43-module verification, and package smoke tests across Linux, Windows, and macOS.
+- Test suite: **576 passed** (v0.18.0 release verification in isolated env; includes universal evidence service, pre-truncation scoping, `vault_evidence`, `cv evidence`, `cv handoff --query`, Web Deep Search & export, AML evidence/protocol/incremental index, isolation guards, cache fingerprints, isolated build & `--check`, Codex / ChatGPT Desktop sandbox round-trip & idempotency, Skill asset library & audit, and everything below) — legacy notes: Codex / ChatGPT Desktop sandbox round-trip & idempotency (`cv_codex.py`), automatic Antigravity subagent filtering (`conversation_summaries.db`), generic origin title skipping, `--valid-projects-only` and grouped-by-project Markdown exports (`_INDEX.md`), bounded/differentiated time decay (`DEFAULT_DECAY_FLOOR` / `no_decay`), long-path project scoping (`<=512` chars + basename fallback), hot/cold three-way equivalence with `project`/`agent`/`since` scoped filtering (and evolution-chain leaf `since`), bidirectional MCP (`vault_memorize` with `supersedes`, `vault_handoff`, 401/legacy-404 cold fallback), project rules compiler (`cv memory compile-rules` sentinel safety, `.bak-cv` backups & HTTP path guards), ledger CSV/Markdown export, backup CRC/SQLite verification & traversal guards, audit SQL filtering, Windows SHA-256 tray self-updater, SWR non-blocking caching, DeepSeek Harness V4/Zstd/Cordis round-trip, full-harness batch session migration (`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`), selective MCP install/uninstall with residual isolation, cross-agent skill workbench (`inspect` diff, safe `remove`, verified `rollback`, `connected_only` enforcement & self-invalidating caches), HTTP security headers / IPv6 guard / pre-body auth rejection, `/stats` & DB migration caching, 413 payload guards, and gzip compression — the resident index and the file-scan fallback must return identical results. Real-machine verified in **Codex / ChatGPT Desktop**, **DeepSeek Harness Desktop** (live MCP tool invocation, migrated Antigravity V4 `.jsonl.zstd` session rendering, and `/tdd` Skill recognition), **Claude Code 2.1.181**, and **Codex CLI 0.153.4**. CI runs JS syntax/runtime/unit checks (`S1-S8`, `MB1-MB5`, `MR1a-MR1d`, `B07`, `Q7`, `O4-O5`), a real-browser visibility + layout probe (5 viewports 380–2560px × 8 routes, 40/40 OK, zero overflow), stdlib-only 44-module verification, and package smoke tests across Linux, Windows, and macOS.
 
 ## Design principles
 

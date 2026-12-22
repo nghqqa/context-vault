@@ -114,6 +114,7 @@ async function snapSearch(keepPage){
   try{
     const nd=snapNoDecay?"&no_decay=1":"";
     const d=await snapsSeq(()=>api("/search?q="+encodeURIComponent(q)+"&limit=50"+nd));
+    if(_inEvMode()||snapTreeMode||snapMemMode)return;
     renderSnapTable(d.hits||[],{search:q,hits:d.total!=null?d.total:(d.hits?d.hits.length:0)});
   }catch(e){
     if(e&&e.stale)return;
@@ -478,6 +479,7 @@ async function renderSnaps(){
   try{
     const d=await snapsSeq(()=>api("/recent?limit="+LIM+"&offset="+(snapPage*LIM)+"&order="+(snapAsc?"asc":"desc")+
       "&leaves="+(snapLeaves?1:0)+(snapAgent?"&agent="+encodeURIComponent(snapAgent):"")));
+    if(_inEvMode()||snapTreeMode||snapMemMode)return;
     const rows=d.rows||[],total=d.total||0;
     renderSnapTable(rows,{recent:true,total,rows:rows.length,versionsTotal:d.versions_total});
   }catch(e){

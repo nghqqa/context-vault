@@ -121,8 +121,8 @@
           title="跨会话长期记忆库：检索决策、偏好与压缩摘要，回溯原快照出处"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 2.5h8a1 1 0 0 1 1 1v10l-5-2.8-5 2.8v-10a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>记忆库</span></button>
       </div>
       <div class="seg" id="snap-search-mode" role="group" aria-label="检索模式">
-        <button type="button" class="btn on" id="snap-mode-normal" aria-pressed="true" onclick="setSnapSearchMode('normal')">普通搜索</button>
-        <button type="button" class="btn" id="snap-mode-deep" aria-pressed="false" onclick="setSnapSearchMode('deep')">深度检索</button>
+        <button type="button" class="btn on" id="snap-mode-normal" aria-pressed="true" title="普通搜索：快速定位包含关键词的会话列表" onclick="setSnapSearchMode('normal')">普通搜索</button>
+        <button type="button" class="btn" id="snap-mode-deep" aria-pressed="false" title="深度检索：跨会话召回报错日志、根因、修复方案与原始来源片段" onclick="setSnapSearchMode('deep')">深度检索</button>
       </div>
       <div class="ctl-search">
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -670,8 +670,11 @@
     <div id="ev-ho-meta" class="ev-ho-meta"></div>
     <pre class="ev-ho-pre" id="ev-ho-pre">选择生成方式后点击「生成预览」。</pre>
     <div class="ev-ho-foot">
-      <button type="button" class="btn sm" id="ev-ho-copy-btn" onclick="copyEvidenceHandoff()" disabled>复制交接包</button>
-      <button type="button" class="btn sm primary" id="ev-ho-dl-btn" onclick="downloadEvidenceHandoff()" disabled>导出 .md 文件</button>
+      <span class="ev-ho-next" id="ev-ho-next">复制或导出 .md 后，直接粘贴到 Claude Code / Codex / Cursor 等新会话即可接着处理。</span>
+      <div class="ev-ho-foot-acts">
+        <button type="button" class="btn sm" id="ev-ho-copy-btn" onclick="copyEvidenceHandoff()" disabled>复制交接包</button>
+        <button type="button" class="btn sm primary" id="ev-ho-dl-btn" onclick="downloadEvidenceHandoff()" disabled>导出 .md 文件</button>
+      </div>
     </div>
   </div>
 </dialog>
