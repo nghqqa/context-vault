@@ -30,6 +30,7 @@ EXPECTED_MCP_TOOLS = frozenset({
     "vault_task_list",
     "vault_task_create",
     "vault_task_update",
+    "vault_work_report",
 })
 
 
@@ -56,7 +57,7 @@ def test_mcp_rpc_dispatch(tmp_path, monkeypatch):
 
     tools = mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                               vault)["result"]["tools"]
-    assert len(tools) == 14 and {t["name"] for t in tools} == EXPECTED_MCP_TOOLS
+    assert len(tools) == 15 and {t["name"] for t in tools} == EXPECTED_MCP_TOOLS
 
     call = lambda name, **kw: mcp_server.handle(
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
@@ -490,7 +491,7 @@ def test_mcp_tool_contract_matches_release_py():
     spec.loader.exec_module(rel_mod)
 
     names_list = [t["name"] for t in mcp_server.TOOLS]
-    assert len(names_list) == len(set(names_list)) == 14, f"重复或数量异常: {names_list}"
+    assert len(names_list) == len(set(names_list)) == 15, f"重复或数量异常: {names_list}"
     assert set(names_list) == EXPECTED_MCP_TOOLS
     assert rel_mod.EXPECTED_MCP_TOOLS == EXPECTED_MCP_TOOLS
 

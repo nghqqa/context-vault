@@ -55,7 +55,7 @@ function _contDemoBanner(){
     '<button type="button" class="btn sm" onclick="exitContDemoMode()">退出示例</button></div>';
 }
 function setContSubTab(tab){
-  const valid=["home","tasks","progress","hub"];
+  const valid=["home","tasks","progress","timeline","hub"];
   contSubTab=valid.includes(tab)?tab:"home";
   valid.forEach(k=>{
     const btn=$("#cont-sub-"+k);
@@ -69,6 +69,7 @@ function setContSubTab(tab){
   if(contSubTab==="home")loadContinueHome();
   else if(contSubTab==="tasks")loadContTasks();
   else if(contSubTab==="progress")loadContProgress();
+  else if(contSubTab==="timeline"){if(typeof loadAutotrackTimeline==="function")loadAutotrackTimeline();}
   else if(contSubTab==="hub")loadContHub();
 }
 function _contSyncProjSelect(){
@@ -108,6 +109,7 @@ async function loadContinueBoot(keepProject){
   if(contSubTab==="home")await loadContinueHome();
   else if(contSubTab==="tasks")await loadContTasks();
   else if(contSubTab==="progress")await loadContProgress();
+  else if(contSubTab==="timeline"){if(typeof loadAutotrackTimeline==="function")await loadAutotrackTimeline();}
   else if(contSubTab==="hub")await loadContHub();
 }
 function onContProjectChange(pid){
@@ -117,6 +119,7 @@ function onContProjectChange(pid){
   if(contSubTab==="home")loadContinueHome();
   else if(contSubTab==="tasks")loadContTasks();
   else if(contSubTab==="progress")loadContProgress();
+  else if(contSubTab==="timeline"){if(typeof loadAutotrackTimeline==="function")loadAutotrackTimeline();}
   else if(contSubTab==="hub")loadContHub(contCurProjId);
 }
 function onContWsChange(wsId){
@@ -124,6 +127,7 @@ function onContWsChange(wsId){
   if(contSubTab==="home")loadContinueHome();
   else if(contSubTab==="tasks")loadContTasks();
   else if(contSubTab==="progress")loadContProgress();
+  else if(contSubTab==="timeline"){if(typeof loadAutotrackTimeline==="function")loadAutotrackTimeline();}
 }
 function _contRenderWsBar(proj,activeWs){
   const el=$("#cont-ws-bar");
@@ -235,11 +239,13 @@ function _contRenderHomeFromState(d){
   const nexts=d.next_steps||[];
   const nextHtml=nexts.length?nexts.map(x=>'<div class="cont-side-row"><div class="cont-side-txt">'+esc(x.content)+'<div class="cont-item-meta">'+_contSrcBtn(x.source_snapshot,x.source_block,false)+'</div></div></div>').join(""):'<div class="cont-quiet-empty">尚无明确下一步</div>';
 
+  const atSection=(typeof _atRenderHomeSection==="function")?_atRenderHomeSection(d):"";
   box.innerHTML=
     _contDemoBanner()+
     summaryHtml+
     pausedNote+
     warns+
+    atSection+
     '<div class="cont-grid">'+
       '<div class="cont-main-col">'+
         '<section class="cont-panel"><div class="cont-panel-h"><h3>当前进度</h3><button type="button" class="ch-link" onclick="setContSubTab(\'tasks\')">管理待办 →</button></div>'+progHtml+doneHtml+pausedTaskHtml+'</section>'+

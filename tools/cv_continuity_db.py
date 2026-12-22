@@ -23,7 +23,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from cv_core import db as core_db, now_iso
 
-CONTINUITY_SCHEMA_VERSION = 1
+CONTINUITY_SCHEMA_VERSION = 2
 MIN_READER_VERSION = 1
 
 
@@ -268,6 +268,126 @@ CREATE TABLE IF NOT EXISTS continuity_settings(
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS work_events(
+  event_id TEXT PRIMARY KEY,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  message_uid TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  workstream_id TEXT NOT NULL DEFAULT '',
+  workstream_basis TEXT NOT NULL DEFAULT '',
+  session_ref TEXT NOT NULL,
+  snapshot_id TEXT NOT NULL,
+  block_idx INTEGER NOT NULL,
+  clause_idx INTEGER NOT NULL DEFAULT 0,
+  agent TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  excerpt TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  confidence_band TEXT NOT NULL,
+  reasons_json TEXT NOT NULL DEFAULT '[]',
+  is_quoted_or_pasted INTEGER NOT NULL DEFAULT 0,
+  is_text_claim_only INTEGER NOT NULL DEFAULT 0,
+  is_mcp_report INTEGER NOT NULL DEFAULT 0,
+  suggested_exec_status TEXT,
+  verification_status TEXT NOT NULL DEFAULT 'unverified',
+  review_status TEXT NOT NULL DEFAULT 'pending',
+  acceptance_status TEXT NOT NULL DEFAULT 'pending',
+  matched_task_id TEXT NOT NULL DEFAULT '',
+  match_action TEXT NOT NULL DEFAULT 'none',
+  match_score REAL NOT NULL DEFAULT 0,
+  match_reasons_json TEXT NOT NULL DEFAULT '[]',
+  conflict_flags_json TEXT NOT NULL DEFAULT '[]',
+  supersedes_event_id TEXT NOT NULL DEFAULT '',
+  aggregation_key TEXT NOT NULL DEFAULT '',
+  evidence_refs_json TEXT NOT NULL DEFAULT '[]',
+  next_step TEXT NOT NULL DEFAULT '',
+  extractor_version TEXT NOT NULL,
+  raw_flags_json TEXT NOT NULL DEFAULT '[]',
+  user_modified_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_we_proj_ts ON work_events(project_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_we_proj_review ON work_events(project_id, review_status, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_we_task ON work_events(matched_task_id);
+CREATE INDEX IF NOT EXISTS idx_we_agg ON work_events(project_id, aggregation_key);
+
+CREATE TABLE IF NOT EXISTS autotrack_cursors(
+  snapshot_id TEXT PRIMARY KEY,
+  session_ref TEXT NOT NULL DEFAULT '',
+  parent_snapshot TEXT NOT NULL DEFAULT '',
+  last_block_idx INTEGER NOT NULL DEFAULT -1,
+  seen_uids_json TEXT NOT NULL DEFAULT '[]',
+  extractor_version TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'done',
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT '',
+  processed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_at_cur_status ON autotrack_cursors(status);
+
+CREATE TABLE IF NOT EXISTS autotrack_queue(
+  snapshot_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT 'sync',
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 3,
+  next_retry_at TEXT NOT NULL DEFAULT '',
+  last_error TEXT NOT NULL DEFAULT '',
+  enqueued_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_at_q_status ON autotrack_queue(status, next_retry_at, enqueued_at);
+
+CREATE TABLE IF NOT EXISTS autotrack_corrections(
+  corr_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  scope_kind TEXT NOT NULL,
+  scope_key TEXT NOT NULL,
+  target_value TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_at_corr_uniq
+  ON autotrack_corrections(project_id, scope_kind, scope_key) WHERE active = 1;
+CREATE INDEX IF NOT EXISTS idx_at_corr_proj ON autotrack_corrections(project_id, active);
+
+CREATE TABLE IF NOT EXISTS autotrack_undo_log(
+  undo_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_kind TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  before_json TEXT NOT NULL DEFAULT '{}',
+  after_json TEXT NOT NULL DEFAULT '{}',
+  expected_rev INTEGER,
+  label TEXT NOT NULL DEFAULT '',
+  undone INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_at_undo_proj ON autotrack_undo_log(project_id, undo_id DESC);
+
+CREATE TABLE IF NOT EXISTS autotrack_task_reports(
+  report_id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  verification_status TEXT NOT NULL DEFAULT 'unverified',
+  conflict_flags_json TEXT NOT NULL DEFAULT '[]',
+  ts TEXT NOT NULL,
+  UNIQUE(task_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_at_rep_task ON autotrack_task_reports(task_id, ts DESC);
 """
 
 _CORE_CONTINUITY_TABLES = frozenset({
@@ -283,6 +403,12 @@ _CORE_CONTINUITY_TABLES = frozenset({
     "progress_events",
     "task_requirement_links",
     "continuity_settings",
+    "work_events",
+    "autotrack_cursors",
+    "autotrack_queue",
+    "autotrack_corrections",
+    "autotrack_undo_log",
+    "autotrack_task_reports",
 })
 
 
@@ -416,6 +542,29 @@ def ensure_continuity_schema(conn: sqlite3.Connection) -> int:
             "INSERT OR REPLACE INTO cv_schema_meta(key, value) VALUES(?, ?)",
             ("continuity_updated_at", ts),
         )
+        # 升级零惊喜: 记录自动追踪基线时间, 并将迁移前既有快照标记为 skipped_legacy,
+        # 绝不在升级时自动全量回扫历史对话 (用户可随后显式选择回溯范围)。
+        conn.execute(
+            "INSERT OR IGNORE INTO continuity_settings(key, value, updated_at) VALUES(?, ?, ?)",
+            ("autotrack_mode", "manual", ts),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO continuity_settings(key, value, updated_at) VALUES(?, ?, ?)",
+            ("autotrack_baseline_at", ts, ts),
+        )
+        all_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if cur_ver < 2 and "snapshots" in all_tables:
+            snap_cols = {r[1] for r in conn.execute("PRAGMA table_info(snapshots)")}
+            sref_expr = "COALESCE(session_ref, '')" if "session_ref" in snap_cols else "''"
+            psnap_expr = "COALESCE(parent_snapshot, '')" if "parent_snapshot" in snap_cols else "''"
+            conn.execute(
+                f"INSERT OR IGNORE INTO autotrack_cursors("
+                f"snapshot_id, session_ref, parent_snapshot, last_block_idx, seen_uids_json,"
+                f" extractor_version, status, retry_count, last_error, processed_at)"
+                f" SELECT id, {sref_expr}, {psnap_expr}, -1, '[]', 'legacy-skip', 'skipped_legacy', 0, '', ?"
+                f" FROM snapshots",
+                (ts,),
+            )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -572,6 +721,10 @@ def continuity_counts(conn: sqlite3.Connection) -> dict:
         ("workstreams", "project_workstreams"),
         ("tasks", "tasks"),
         ("progress_items", "progress_items"),
+        ("work_events", "work_events"),
+        ("autotrack_cursors", "autotrack_cursors"),
+        ("autotrack_corrections", "autotrack_corrections"),
+        ("autotrack_undo_log", "autotrack_undo_log"),
     ):
         if tbl in tables:
             out[key] = int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])

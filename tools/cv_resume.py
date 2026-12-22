@@ -401,12 +401,18 @@ def build_resume_state(
         last_turn=last_turn,
         has_info=has_info,
     )
+    try:
+        import cv_autotrack as _at
+        autotrack_digest = _at.get_autotrack_digest(vault, project_id=pid, workstream_id=ws_id or None)
+    except Exception:
+        autotrack_digest = {"mode": "manual", "paused": False, "recent_events_count": 0, "pending_count": 0, "conflict_count": 0, "pending_items": [], "conflicts": [], "recent_changes": []}
     return {
         "empty_vault": False,
         "project": proj,
         "workstream": selected_ws,
         "last_activity_at": (last_turn["created_at"] if last_turn else "") or proj["last_activity_at"],
         "resume_summary": resume_summary,
+        "autotrack": autotrack_digest,
         "last_turn": last_turn,
         "recent_sessions": hydrated_sessions,
         "counts": counts,

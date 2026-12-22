@@ -79,7 +79,7 @@ def scan_sources(extra_roots: list | None = None) -> list:
     return files
 
 
-def sync_one(conn, vault: Path, path: Path, migrations=None, debounce=False) -> str:
+def sync_one(conn, vault: Path, path: Path, migrations=None, debounce=False, *, out_ids: list[str] | None = None) -> str:
     """单文件入库: 新增/更新(带 lineage)/跳过。返回状态。
     debounce: 托盘周期同步传 True — 活跃会话限频出版本 (见 _debounced); 手动 cv sync 立即捕获。"""
     c = _cv()
@@ -127,6 +127,8 @@ def sync_one(conn, vault: Path, path: Path, migrations=None, debounce=False) -> 
         c.register_snapshot(conn, envelope, sid, out)
     conn.execute("INSERT OR REPLACE INTO sync_sources(path,mtime,size,snapshot_id,synced_at)"
                  " VALUES(?,?,?,?,?)", (key, st.st_mtime, st.st_size, sid, c.now_iso()))
+    if out_ids is not None:
+        out_ids.append(sid)
     return "update" if row else "new"
 
 
@@ -242,7 +244,7 @@ def backfill_zcode_usage(conn, force: bool = False) -> int:
     return n
 
 
-def _sync_zcode_db(conn, vault: Path, debounce=False) -> tuple:
+def _sync_zcode_db(conn, vault: Path, debounce=False, *, out_ids: list[str] | None = None) -> tuple:
     """zcode 主库增量同步: session.time_updated 水位, 键 zcode:<session_id>。"""
     c = _cv()
     zdb_p = Path(c.ZCODE_DB)
@@ -284,11 +286,13 @@ def _sync_zcode_db(conn, vault: Path, debounce=False) -> tuple:
                      " VALUES(?,?,?,?,?)", (key, mtime, 0, sid, c.now_iso()))
         n_upd += 1 if prev else 0
         n_new += 0 if prev else 1
+        if out_ids is not None:
+            out_ids.append(sid)
     db_conn.close()
     return (n_new, n_upd, 0)
 
 
-def _sync_antigravity_dbs(conn, vault: Path, debounce=False) -> tuple:
+def _sync_antigravity_dbs(conn, vault: Path, debounce=False, *, out_ids: list[str] | None = None) -> tuple:
     """Antigravity 本地会话回灌: ~/.gemini/antigravity/conversations/*.db → 快照。
     优先走零依赖原生 SQLite+Protobuf 直读 (支持 WAL 实时检测、精准 cwd、不因空/二进制工具输出失败);
     老格式原生读空时再兜底试 smigrate。自导入会话 (migrations.jsonl dest 命中) 跳过防回环。"""
@@ -369,6 +373,8 @@ def _sync_antigravity_dbs(conn, vault: Path, debounce=False) -> tuple:
                      " VALUES(?,?,?,?,?)", (key, eff_mtime, eff_size, sid, c.now_iso()))
         n_upd += 1 if prev and prev["snapshot_id"] else 0
         n_new += 0 if (prev and prev["snapshot_id"]) else 1
+        if out_ids is not None:
+            out_ids.append(sid)
     return (n_new, n_upd, 0)
 
 
@@ -404,9 +410,10 @@ def sync_vault(vault: Path, root: Path | None = None, debounce: bool = False, qu
         migrations = load_migrations(vault)
         files = scan_sources(root)
         n_new = n_upd = n_skip = n_empty = 0
+        changed_ids: list[str] = []
         for f in sorted(files):
             try:
-                r = sync_one(conn, vault, f, migrations, debounce)
+                r = sync_one(conn, vault, f, migrations, debounce, out_ids=changed_ids)
             except (SystemExit, Exception) as e:
                 msg = f"跳过 {f.name}: {str(e)[:80]}"
                 warnings.append(msg)
@@ -423,7 +430,7 @@ def sync_vault(vault: Path, root: Path | None = None, debounce: bool = False, qu
             else:
                 n_skip += 1
         try:
-            z_new, z_upd, _ = _sync_zcode_db(conn, vault, debounce)
+            z_new, z_upd, _ = _sync_zcode_db(conn, vault, debounce, out_ids=changed_ids)
             n_new += z_new
             n_upd += z_upd
         except Exception as e:
@@ -432,7 +439,7 @@ def sync_vault(vault: Path, root: Path | None = None, debounce: bool = False, qu
             if not quiet:
                 print(f"  ! {msg}")
         try:
-            a_new, a_upd, _ = _sync_antigravity_dbs(conn, vault, debounce)
+            a_new, a_upd, _ = _sync_antigravity_dbs(conn, vault, debounce, out_ids=changed_ids)
             n_new += a_new
             n_upd += a_upd
         except Exception as e:
@@ -444,6 +451,14 @@ def sync_vault(vault: Path, root: Path | None = None, debounce: bool = False, qu
         total = conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
     finally:
         conn.close()
+    # 自动工作追踪仅在用户显式开启 assisted/auto_organize 时低代价入队，manual 模式零副作用
+    autotrack_enqueued = 0
+    if changed_ids:
+        try:
+            import cv_autotrack
+            autotrack_enqueued = cv_autotrack.enqueue_snapshots(vault, changed_ids, reason="sync")
+        except Exception:
+            autotrack_enqueued = 0
     return {
         "new": n_new,
         "updated": n_upd,
@@ -454,6 +469,8 @@ def sync_vault(vault: Path, root: Path | None = None, debounce: bool = False, qu
         "lineage_backfill": n_lin,
         "zcode_usage_backfill": n_zu,
         "warnings": warnings,
+        "changed_ids": list(dict.fromkeys(changed_ids)),
+        "autotrack_enqueued": autotrack_enqueued,
     }
 
 

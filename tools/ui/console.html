@@ -89,6 +89,7 @@
         <button type="button" role="tab" id="cont-sub-home" class="on" aria-selected="true" aria-controls="cont-pane-home" onclick="setContSubTab('home')">继续工作</button>
         <button type="button" role="tab" id="cont-sub-tasks" aria-selected="false" aria-controls="cont-pane-tasks" onclick="setContSubTab('tasks')">共享待办</button>
         <button type="button" role="tab" id="cont-sub-progress" aria-selected="false" aria-controls="cont-pane-progress" onclick="setContSubTab('progress')">需求与执行</button>
+        <button type="button" role="tab" id="cont-sub-timeline" aria-selected="false" aria-controls="cont-pane-timeline" onclick="setContSubTab('timeline')">自动时间线</button>
         <button type="button" role="tab" id="cont-sub-hub" aria-selected="false" aria-controls="cont-pane-hub" onclick="setContSubTab('hub')">项目与工作线</button>
       </div>
       <div class="agent-pills" id="cont-ws-bar" role="group" aria-label="切换工作线" hidden></div>
@@ -156,6 +157,39 @@
         <label class="sk-chk-inline"><input type="checkbox" onchange="toggleContProgHist(this.checked)">包含已替代与已驳回</label>
       </div>
       <div id="cont-prog-list"></div>
+    </div>
+    <div id="cont-pane-timeline" role="tabpanel" aria-labelledby="cont-sub-timeline" hidden>
+      <div class="cont-prog-toolbar">
+        <div class="at-tl-filters">
+          <select id="at-tl-agent" aria-label="按来源 AI 筛选" onchange="setAtTlFilter('agent',this.value)">
+            <option value="">全部来源</option>
+            <option value="codex">Codex</option>
+            <option value="claude-code">Claude Code</option>
+            <option value="zcode">ZCode</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="dsh">DeepSeek Harness</option>
+          </select>
+          <select id="at-tl-type" aria-label="按事件类型筛选" onchange="setAtTlFilter('type',this.value)">
+            <option value="">全部事件</option>
+            <option value="task_requested">发现新任务</option>
+            <option value="task_progressed,task_started">工作进展</option>
+            <option value="completion_reported">汇报完成</option>
+            <option value="verification_recorded">验证结果</option>
+            <option value="task_blocked,failure_reported">阻塞与失败</option>
+            <option value="requirement_changed,requirement_retracted">需求变更</option>
+            <option value="task_paused,task_cancelled">暂停与取消</option>
+          </select>
+          <label class="sk-chk-inline"><input type="checkbox" onchange="setAtTlFilter('conflict',this.checked)">仅看冲突</label>
+          <label class="sk-chk-inline"><input type="checkbox" onchange="setAtTlFilter('all',this.checked)">含已忽略</label>
+        </div>
+        <button type="button" class="btn xs" onclick="loadAutotrackTimeline()">刷新</button>
+      </div>
+      <div class="at-bulk-bar" id="at-bulk-bar" hidden>
+        <span id="at-bulk-cnt">已选 0 项</span>
+        <button type="button" class="btn xs" onclick="atBatchReview('confirm')">批量确认</button>
+        <button type="button" class="btn xs" onclick="atBatchReview('ignore')">批量忽略</button>
+      </div>
+      <div id="cont-timeline-list"></div>
     </div>
     <div id="cont-pane-hub" role="tabpanel" aria-labelledby="cont-sub-hub" hidden>
       <div class="cont-panel">
@@ -643,6 +677,13 @@
         </div>
         <div class="card-b" id="ops-policy-box"><div class="skel" style="width:60%"></div></div>
       </div>
+      <div class="card ops-audit-card" id="ops-autotrack-card">
+        <div class="card-h">
+          <span class="ch-l">自动工作追踪</span>
+          <button class="btn sm" onclick="loadOpsAutotrack()">刷新</button>
+        </div>
+        <div class="card-b" id="ops-autotrack-box"><div class="skel" style="width:70%"></div></div>
+      </div>
       <div class="card ops-audit-card">
         <div class="card-h">
           <span class="ch-l">本地运维日志</span>
@@ -838,6 +879,20 @@
       </div>
     </div>
   </div>
+</dialog>
+<dialog class="ev-ho-dlg" id="at-ev-dlg" aria-labelledby="at-ev-title" closedby="any">
+  <div class="dw-head">
+    <div style="min-width:0">
+      <h2 id="at-ev-title">为什么识别为这项工作？</h2>
+      <p class="dw-sub">查看原始来源与关联依据，或纠正归属（仅在当前项目内记住你的偏好）</p>
+    </div>
+    <div class="dw-head-acts">
+      <button type="button" class="dw-close" aria-label="关闭依据详情" onclick="closeAutotrackEvidence()">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3.5 3.5l9 9m0-9-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="ev-ho-body" id="at-ev-body"></div>
 </dialog>
 <script>
 /*__CONSOLE_JS__*/

@@ -452,6 +452,18 @@ class TrayState:
                             self._idx.request_rebuild(0)
                         if self._srv is not None and hasattr(self._srv, "clear_cache"):
                             self._srv.clear_cache()
+                    # 自动工作追踪低优先级增量消费 (manual 或 paused 状态零开销旁路, 失败隔离不阻断同步)
+                    try:
+                        import cv_autotrack as _at
+                        if n_round == 1:
+                            _at.recover_stale_running(self.vault)
+                        at_res = _at.process_queue_batch(self.vault, max_items=5, yield_sec=0.02)
+                        if at_res.get("processed"):
+                            log(f"autotrack: 处理 {at_res['processed']} · 新增事件 {at_res['events_added']} · 失败 {at_res['failed']}")
+                            if self._srv is not None and hasattr(self._srv, "clear_cache"):
+                                self._srv.clear_cache()
+                    except Exception as e:
+                        log(f"autotrack error: {e}")
                     if n_round % MEMORY_EVERY == 0:  # 记忆提取解耦: 不拖慢高频 sync
                         with self._op_lock:
                             mres = cv.extract_memories_incremental(self.vault)

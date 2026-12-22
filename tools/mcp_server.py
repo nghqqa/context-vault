@@ -38,7 +38,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.19.1"
+SERVER_VERSION = "0.20.0"
 PROTO = "2025-06-18"
 SEARCH_CONTEXT_CHARS = 400  # vault_context 每个命中块返回的摘录长度
 MAX_TEXT_LEN = 2000
@@ -884,6 +884,21 @@ TOOLS = [
          "source_snapshot": {"type": "string"},
          "source_block": {"type": "integer"}},
          "required": ["task_id"]}},
+    {"name": "vault_work_report", "description": "主动提交结构化工作事件汇报 (默认受本地权限策略禁用，需用户显式开启 tasks_only；支持按项目授权与幂等键；无真实工具输出证据时记为未验证汇报；禁止伪造用户验收或重启已暂停工作线)",
+     "inputSchema": {"type": "object", "properties": {
+         "project": {"type": "string", "description": "项目 ID、已确认别名、唯一项目名或完整目录"},
+         "workstream": {"type": "string", "description": "可选工作线名称或 ID"},
+         "task": {"type": "string", "description": "可选任务 ID (tsk_ 开头) 或任务标题"},
+         "event": {"type": "string", "enum": ["task_started", "task_progressed", "partial_completion", "completion_reported", "task_blocked", "task_paused", "decision_made", "failure_reported", "next_step_suggested", "verification_passed", "verification_failed"],
+                   "description": "工作事件类型（严禁伪造用户验收）"},
+         "summary": {"type": "string", "description": "简明工作进展摘要"},
+         "evidence": {"type": "array", "items": {"type": "object", "properties": {
+             "snapshot_id": {"type": "string"},
+             "block": {"type": "integer"}}}, "description": "可选证据引用列表（仅真实 tool_result 块可构成结构化验证）"},
+         "next_step": {"type": "string", "description": "可选下一步建议"},
+         "source_agent": {"type": "string", "default": "mcp"},
+         "idempotency_key": {"type": "string", "description": "可选幂等键，重试不会重复写入"}},
+         "required": ["project", "event", "summary"]}},
 ]
 
 
@@ -1200,6 +1215,28 @@ def t_task_update(vault: Path, args_dict: dict) -> str:
     return f"已更新共享待办 {t['task_id']} → [{t['status_label']}] (rev={t['revision']})"
 
 
+def t_work_report(vault: Path, args_dict: dict) -> str:
+    sys.path.insert(0, str(Path(__file__).parent))
+    import cv_autotrack as AT
+    res = AT.submit_work_report(
+        vault,
+        project=str(args_dict.get("project") or ""),
+        workstream=str(args_dict.get("workstream") or ""),
+        task=str(args_dict.get("task") or ""),
+        event=str(args_dict.get("event") or ""),
+        summary=str(args_dict.get("summary") or ""),
+        evidence=args_dict.get("evidence") if isinstance(args_dict.get("evidence"), list) else None,
+        next_step=str(args_dict.get("next_step") or ""),
+        source_agent=str(args_dict.get("source_agent") or "mcp"),
+        idempotency_key=str(args_dict.get("idempotency_key") or ""),
+    )
+    dup = "（幂等复用）" if res.get("deduplicated") else ""
+    return (
+        f"已记录工作汇报 {res['event_id']}{dup} "
+        f"[项目:{res['project_id']} · 验证:{res.get('verification_status', 'unverified')} · 验收:pending]"
+    )
+
+
 def dispatch(name: str, args_dict: dict, vault: Path) -> str:
     # 优先走常驻服务热索引 (cv serve); 失活自动回退本地文件扫描 — 常驻只是加速, 不是依赖
     global _VAULT
@@ -1208,7 +1245,7 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
         _parse_budget_tokens(args_dict.get("budget_tokens"))
     if name == "vault_handoff":
         _check_handoff_args(args_dict)
-    local_only = name in ("vault_project_list", "vault_resume", "vault_task_list", "vault_task_create", "vault_task_update") or (
+    local_only = name in ("vault_project_list", "vault_resume", "vault_task_list", "vault_task_create", "vault_task_update", "vault_work_report") or (
         name == "vault_handoff" and bool(str(args_dict.get("project_id") or "").strip())
     )
     svc = None if (local_only or _svc_skip()) else _via_service(name, args_dict)  # 负缓存期内直接冷路径 (修复3)
@@ -1316,6 +1353,8 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
         return t_task_create(vault, args_dict)
     if name == "vault_task_update":
         return t_task_update(vault, args_dict)
+    if name == "vault_work_report":
+        return t_work_report(vault, args_dict)
     raise ValueError(f"未知工具: {name}")
 
 

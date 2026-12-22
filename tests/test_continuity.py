@@ -326,9 +326,9 @@ def test_mcp_new_tools_default_readonly_and_scope(tmp_path, monkeypatch):
     pb = PH.create_project(vault, "Beta", paths=["E:/beta"])
     monkeypatch.setattr(mcp_server, "SVC_BASE", "http://127.0.0.1:1")
 
-    # 列出 14 个工具
+    # 列出 15 个工具 (含 v0.20.0 默认禁用的 vault_work_report)
     tools = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, vault)["result"]["tools"]
-    assert len(tools) == 14
+    assert len(tools) == 15
 
     def call(name, **kw):
         return mcp_server.handle(

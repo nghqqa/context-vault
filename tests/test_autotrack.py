@@ -1,0 +1,311 @@
+"""Context Vault v0.20.0 自动工作追踪专项端到端测试 (20+ 核心用户故事与安全红线)."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import cv  # noqa: E402
+import cv_autotrack as AT  # noqa: E402
+import cv_autotrack_extract as AE  # noqa: E402
+import cv_autotrack_match as AM  # noqa: E402
+from cv_autotrack_schema import RawMessage  # noqa: E402
+import cv_continuity_db as CDB  # noqa: E402
+import cv_export as EX  # noqa: E402
+import cv_mcp_policy as MP  # noqa: E402
+import cv_ops  # noqa: E402
+import cv_project_hub as PH  # noqa: E402
+import cv_resume  # noqa: E402
+import cv_tasks as T  # noqa: E402
+import mcp_server  # noqa: E402
+
+
+def _write_snap(vault: Path, *, agent: str, cwd: str, session_ref: str, blocks: list[dict], parent: str = "", created_at: str = "") -> str:
+    (vault / "snapshots").mkdir(parents=True, exist_ok=True)
+    env = cv.build_envelope({
+        "capture": {"agent": agent, "cwd": cwd, "session_ref": session_ref, "completeness": "full"},
+        "conversation": blocks,
+        "stats": cv.zero_stats(),
+    })
+    if created_at:
+        env["created_at"] = created_at
+    if parent:
+        env["lineage"]["parent_snapshot"] = parent
+    sid = cv.snapshot_id(env)
+    p = vault / "snapshots" / f"{sid}.json"
+    cv.atomic_write_text(p, json.dumps(env, ensure_ascii=False))
+    conn = cv.db(vault)
+    try:
+        conn.executescript(cv.SCHEMA)
+        cv.register_snapshot(conn, env, sid, p)
+        conn.commit()
+    finally:
+        conn.close()
+    return sid
+
+
+def test_legacy_upgrade_preserves_data_and_skips_history(tmp_path):
+    """故事 1 & 2: 老库 v1→v2 迁移保留既有项目/待办，升级默认 manual 且历史快照标记 skipped_legacy。"""
+    vault = tmp_path / "v"
+    sid = _write_snap(vault, agent="codex", cwd="E:\\demo_proj", session_ref="s_old", blocks=[
+        {"type": "text", "role": "user", "content": "帮我修复 Windows 启动阻塞问题", "ts": "2026-12-01T10:00:00Z"},
+    ])
+    # 模拟旧版 v1 标记与已有待办
+    conn = CDB.open_rw(vault)
+    try:
+        conn.execute("INSERT OR REPLACE INTO cv_schema_meta(key,value) VALUES('continuity_schema_version','1')")
+        conn.execute("DELETE FROM autotrack_cursors")
+        conn.execute("DELETE FROM continuity_settings WHERE key='autotrack_mode'")
+        conn.commit()
+    finally:
+        conn.close()
+    proj = PH.create_project(vault, "Demo", paths=["E:\\demo_proj"], workstreams=["产品研发"])
+    tsk = T.create_task(vault, proj["project_id"], "已有正式待办", user_confirmed=True, actor="user")
+
+    # 重新打开触发 v1→v2 迁移
+    conn2 = CDB.open_rw(vault)
+    try:
+        assert CDB.ensure_continuity_schema(conn2) == 2
+        cur = conn2.execute("SELECT status FROM autotrack_cursors WHERE snapshot_id=?", (sid,)).fetchone()
+        assert cur is not None and cur["status"] == "skipped_legacy"
+    finally:
+        conn2.close()
+
+    # 升级默认 manual，不会自动产生事件，既有待办完整保留
+    st = AT.get_autotrack_settings(vault)
+    assert st["mode"] == "manual"
+    assert len(T.list_tasks(vault, project_ref=proj["project_id"])) == 1
+    assert T.get_task(vault, tsk["task_id"])["title"] == "已有正式待办"
+    r = AT.ingest_snapshot(vault, sid)
+    assert r["skipped"] is True and r["reason"] == "manual_mode"
+
+    # 即使切换到 assisted，未显式回溯时也不重扫旧快照
+    AT.update_autotrack_settings(vault, mode="assisted")
+    r2 = AT.ingest_snapshot(vault, sid)
+    assert r2["events_added"] == 0 and r2["skipped_cursor_messages"] == 1
+
+
+def test_assisted_flow_confirm_idempotency_and_cross_ai_link(tmp_path):
+    """故事 3, 4, 5, 6: 开启 assisted 后发现候选→确认入待办→重放零重复→切换 AI 续接关联。"""
+    vault = tmp_path / "v"
+    proj = PH.create_project(vault, "VaultApp", paths=["E:\\vault_app"], workstreams=["产品研发", "官网设计"])
+    AT.update_autotrack_settings(vault, mode="assisted")
+
+    s1 = _write_snap(vault, agent="codex", cwd="E:\\vault_app", session_ref="s1", blocks=[
+        {"type": "text", "role": "user", "content": "帮我修复桌面托盘启动阻塞问题", "ts": "2026-12-22T09:00:00Z"},
+        {"type": "text", "role": "assistant", "content": "正在排查桌面托盘启动阻塞问题。", "ts": "2026-12-22T09:02:00Z"},
+    ])
+    res1 = AT.ingest_snapshot(vault, s1)
+    assert res1["events_added"] >= 2
+    # assisted 模式下不擅自写 formal tasks 表
+    assert len(T.list_tasks(vault, project_ref=proj["project_id"])) == 0
+
+    # 再次同步/父子快照重放零重复
+    res_dup = AT.ingest_snapshot(vault, s1)
+    assert res_dup["events_added"] == 0
+    s1_child = _write_snap(vault, agent="codex", cwd="E:\\vault_app", session_ref="s1", parent=s1, blocks=[
+        {"type": "text", "role": "user", "content": "帮我修复桌面托盘启动阻塞问题", "ts": "2026-12-22T09:00:00Z"},
+        {"type": "text", "role": "assistant", "content": "正在排查桌面托盘启动阻塞问题。", "ts": "2026-12-22T09:02:00Z"},
+        {"type": "text", "role": "assistant", "content": "桌面托盘启动阻塞修复初版已完成，真机尚未测试。", "ts": "2026-12-22T09:20:00Z"},
+    ])
+    res_child = AT.ingest_snapshot(vault, s1_child)
+    assert res_child["skipped_cursor_messages"] >= 2
+    assert res_child["events_added"] == 1
+
+    evs = AT.list_work_events(vault, project_id=proj["project_id"])["events"]
+    partial = [e for e in evs if "尚未测试" in e["summary"]][0]
+    assert partial["event_type"] == "task_progressed"  # 部分完成绝不误判为全部完成!
+
+    req_ev = [e for e in evs if e["event_type"] == "task_requested"][0]
+    rev = AT.review_work_event(vault, req_ev["event_id"], "add_task")
+    assert rev["ok"] and rev["task_id"]
+    tid = rev["task_id"]
+
+    # 切换 Claude Code 继续汇报同一任务
+    s2 = _write_snap(vault, agent="claude-code", cwd="E:\\vault_app", session_ref="s2", blocks=[
+        {"type": "text", "role": "assistant", "content": "已修复桌面托盘启动阻塞问题，等待回归验证。", "ts": "2026-12-22T10:00:00Z"},
+    ])
+    AT.ingest_snapshot(vault, s2)
+    evs2 = AT.list_work_events(vault, project_id=proj["project_id"], agent="claude-code")["events"]
+    assert evs2 and evs2[0]["matched_task_id"] == tid
+
+    # 继续工作摘要自动汇总 autotrack
+    resume = cv_resume.build_resume_state(vault, proj["project_id"])
+    assert resume["autotrack"]["recent_events_count"] >= 3
+
+
+def test_domain_exclusivity_blocks_cross_workstream_mislink(tmp_path):
+    """故事 7: 同一会话内从酒店预订切到英文幻灯片时，互斥领域硬阻断会话延续误关联。"""
+    tasks = [{
+        "task_id": "t_hotel", "project_id": "p1", "workstream_id": "ws_trip",
+        "title": "预订京都站附近酒店", "description": "对比房型和住宿价格",
+        "status": "in_progress", "session_refs": ["s_mix"], "archived": False,
+    }]
+    msg = RawMessage(
+        snapshot_id="cv_a", block_idx=2, session_ref="s_mix", project_id="p1",
+        cwd="E:\\mix", agent="codex", role="user",
+        content="继续完善会议英文幻灯片的实验结果页",
+    )
+    evs, _ = AE.extract_events_from_message(msg)
+    assert len(evs) == 1
+    tid, act, score, _reasons = AM.match_event_to_task(evs[0], tasks, last_active_task_by_session={"s_mix": "t_hotel"})
+    assert tid == "" and act != "auto_link" and score < AM.CANDIDATE_LINK_THRESHOLD
+
+
+def test_guards_question_pasted_and_codex_tool_error(tmp_path):
+    """故事 8, 9, 10, 11: 疑问不建任务、粘贴汇报不升级、Codex is_error 真实解析、冲突检测。"""
+    # 普通咨询与可行性提问
+    for q in ("这个项目和另一个项目有什么区别？", "Can we support dark theme widgets on iOS 18?"):
+        evs, _ = AE.extract_events_from_message(RawMessage("cv_q", 0, "sq", "p1", "E:\\p", "codex", "user", q))
+        assert not any(e.event_type == "task_requested" for e in evs), f"误判问题为任务: {q} -> {evs}"
+
+    # 粘贴执行报告 + 尾随问题
+    pasted = "## 汇报\n已完成部署、删除旧文件、创建正式 Release。\n另外请问：当前进度？"
+    evs_p, _ = AE.extract_events_from_message(RawMessage("cv_p", 0, "sp", "p1", "E:\\p", "codex", "user", pasted))
+    assert not any(e.event_type in ("task_requested", "acceptance_confirmed", "requirement_added") for e in evs_p)
+    assert all(e.origin == "user_pasted" for e in evs_p)
+
+    # Codex tool_result 错误推断 (修复 Phase 1 硬编码 False!)
+    is_err, ec, known = EX.infer_codex_tool_status('{"output":"1 failed","metadata":{"exit_code":1}}')
+    assert is_err is True and ec == 1 and known is True
+    is_err2, ec2, known2 = EX.infer_codex_tool_status("some opaque text without status")
+    assert is_err2 is False and ec2 is None and known2 is False  # 未知绝不伪装成已验证成功!
+
+    # AI 声称测试通过 + 真实工具失败 -> 双向冲突预警
+    vault = tmp_path / "v_cf"
+    proj = PH.create_project(vault, "ConflictApp", paths=["E:\\cf"])
+    AT.update_autotrack_settings(vault, mode="assisted")
+    sc = _write_snap(vault, agent="codex", cwd="E:\\cf", session_ref="s_cf", blocks=[
+        {"type": "tool_result", "call_id": "c1", "content": "2 failed, 10 passed\nexit_code=1", "is_error": True, "exit_code": 1, "status_known": True},
+        {"type": "text", "role": "assistant", "content": "所有测试已全部通过，可以上线。"},
+    ])
+    AT.ingest_snapshot(vault, sc)
+    dig = AT.get_autotrack_digest(vault, project_id=proj["project_id"])
+    assert dig["conflict_count"] >= 1
+
+
+def test_paused_protection_undo_conflict_and_clear_safety(tmp_path):
+    """故事 12, 14, 15, 18: 暂停不可自动恢复、撤销不覆盖手动编辑、清除不删原始与已确认。"""
+    vault = tmp_path / "v_safe"
+    proj = PH.create_project(vault, "SafeApp", paths=["E:\\safe"], workstreams=["AML技术线"])
+    ws_id = proj["workstreams"][0]["workstream_id"]
+    PH.update_workstream(vault, ws_id, status="paused")
+    AT.update_autotrack_settings(vault, mode="auto_organize")
+
+    s_p = _write_snap(vault, agent="codex", cwd="E:\\safe", session_ref="sp", blocks=[
+        {"type": "text", "role": "user", "content": "帮我恢复推进 AML技术线 的训练实验"},
+    ])
+    AT.ingest_snapshot(vault, s_p)
+    # 暂停工作线绝不自动恢复!
+    w_now = PH.resolve_project_scope(vault, proj["project_id"], read_only=True)["workstreams"][0]
+    assert w_now["status"] == "paused"
+
+    # auto_organize 自动创建待确认任务 -> 手动编辑 -> 撤销必须拒绝覆盖!
+    s_new = _write_snap(vault, agent="codex", cwd="E:\\safe", session_ref="sn", blocks=[
+        {"type": "text", "role": "user", "content": "帮我起草发布校验检查清单"},
+    ])
+    AT.ingest_snapshot(vault, s_new)
+    tasks_after = T.list_tasks(vault, project_ref=proj["project_id"])
+    assert len(tasks_after) == 1
+    auto_t = tasks_after[0]
+    assert auto_t["user_confirmed"] is False
+
+    # 用户手动修改任务 -> revision 递增
+    T.update_task(vault, auto_t["task_id"], title="用户手动修改后的清单", actor="user")
+    undos = AT.list_undo_log(vault, project_id=proj["project_id"])
+    assert undos
+    u_res = AT.undo_autotrack(vault, undos[0]["undo_id"])
+    assert u_res["ok"] is False and u_res.get("conflict") is True
+    assert T.get_task(vault, auto_t["task_id"])["title"] == "用户手动修改后的清单"
+
+    # 清除派生结果绝不删快照与已确认/手动任务
+    clr = AT.clear_derived_data(vault, project_id=proj["project_id"], keep_confirmed=True)
+    assert clr["events_deleted"] >= 0
+    assert (vault / "snapshots" / f"{s_new}.json").is_file()
+    assert T.get_task(vault, auto_t["task_id"]) is not None
+
+    # 备份校验包含 v2 连续工作计数
+    bk = cv_ops.backup_vault_api(vault)
+    vf = cv_ops.verify_backup_api(vault, bk["name"])
+    assert vf["ok"] is True and vf["continuity"]["schema_version"] == 2
+
+
+def test_mcp_work_report_policy_and_unverified_downgrade(tmp_path, monkeypatch):
+    """故事 20: vault_work_report 默认拒绝写入；授权后无工具证据强制降级为未验证，严禁验收伪造。"""
+    vault = tmp_path / "v_mcp"
+    proj = PH.create_project(vault, "McpApp", paths=["E:\\mcpapp"])
+    monkeypatch.setattr(mcp_server, "SVC_BASE", "http://127.0.0.1:1")
+
+    # 默认禁用写入
+    r_deny = mcp_server.handle({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "vault_work_report", "arguments": {
+            "project": proj["project_id"], "event": "task_progressed", "summary": "完成接口",
+        }},
+    }, vault)["result"]
+    assert r_deny["isError"] is True
+
+    # 显式开启 tasks_only 并限定项目
+    MP.set_mcp_policy(vault, write_mode="tasks_only", allowed_projects=[proj["project_id"]])
+    r_ok = mcp_server.handle({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "vault_work_report", "arguments": {
+            "project": proj["project_id"], "event": "verification_passed",
+            "summary": "宣称所有测试通过但无工具证据", "idempotency_key": "k1",
+        }},
+    }, vault)["result"]
+    assert r_ok["isError"] is False
+    assert "验证:unverified" in r_ok["content"][0]["text"]
+    assert "验收:pending" in r_ok["content"][0]["text"]
+
+    # 幂等重试不重复
+    r_dup = mcp_server.handle({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "vault_work_report", "arguments": {
+            "project": proj["project_id"], "event": "verification_passed",
+            "summary": "宣称所有测试通过但无工具证据", "idempotency_key": "k1",
+        }},
+    }, vault)["result"]
+    assert "幂等复用" in r_dup["content"][0]["text"]
+
+    # 严禁伪造 acceptance_confirmed
+    r_acc = mcp_server.handle({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "vault_work_report", "arguments": {
+            "project": proj["project_id"], "event": "acceptance_confirmed", "summary": "已验收",
+        }},
+    }, vault)["result"]
+    assert r_acc["isError"] is True
+
+
+def test_queue_retry_isolation_and_recovery(tmp_path):
+    """故事 19: 损坏快照队列项有界重试并隔离失败，绝不阻塞正常快照或无限重试。"""
+    vault = tmp_path / "v_q"
+    PH.create_project(vault, "QApp", paths=["E:\\qapp"])
+    AT.update_autotrack_settings(vault, mode="assisted")
+    good_sid = _write_snap(vault, agent="codex", cwd="E:\\qapp", session_ref="sq", blocks=[
+        {"type": "text", "role": "user", "content": "帮我编写本地备份脚本"},
+    ])
+    AT.enqueue_snapshots(vault, ["cv_deadbeef00000000", good_sid])
+    # 模拟异常退出留下的 running 状态
+    conn = CDB.open_rw(vault)
+    try:
+        conn.execute("UPDATE autotrack_queue SET status='running', attempts=1 WHERE snapshot_id=?", (good_sid,))
+        conn.commit()
+    finally:
+        conn.close()
+    assert AT.recover_stale_running(vault) == 1
+
+    res = AT.process_queue_batch(vault, max_items=5, yield_sec=0.0)
+    assert res["done"] == 1 and res["failed"] == 1 and res["events_added"] >= 1
+    conn = CDB.open_ro(vault)
+    try:
+        bad = conn.execute("SELECT status, attempts FROM autotrack_queue WHERE snapshot_id='cv_deadbeef00000000'").fetchone()
+        assert bad["status"] == "pending" and bad["attempts"] == 1
+    finally:
+        conn.close()

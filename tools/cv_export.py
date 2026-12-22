@@ -95,6 +95,51 @@ def detect_format(first: dict, path: Path) -> str:
     raise SystemExit(f"无法识别源格式: {path} (首行 type={t!r})")
 
 
+_CODEX_EXIT_RE = re.compile(
+    r"(?:exit[_\s-]?code|returncode|exit status|process exited with code)\s*[:=]?\s*(-?\d+)",
+    re.IGNORECASE,
+)
+
+
+def infer_codex_tool_status(raw_out, payload: dict | None = None) -> tuple[bool, int | None, bool]:
+    """从 Codex 工具输出与 payload 推断 (is_error, exit_code, status_known)。
+    无法确定时返回 status_known=False（绝不把缺失信息默认伪装成验证成功）。"""
+    p = payload if isinstance(payload, dict) else {}
+    if isinstance(p.get("is_error"), bool):
+        ec = p.get("exit_code")
+        return bool(p["is_error"]), (int(ec) if isinstance(ec, int) and not isinstance(ec, bool) else None), True
+    if isinstance(p.get("exit_code"), int) and not isinstance(p.get("exit_code"), bool):
+        ec = int(p["exit_code"])
+        return (ec != 0), ec, True
+    if isinstance(raw_out, str) and raw_out.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(raw_out)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            meta = parsed.get("metadata") if isinstance(parsed.get("metadata"), dict) else {}
+            if isinstance(parsed.get("is_error"), bool):
+                ec = meta.get("exit_code", parsed.get("exit_code"))
+                ec_i = int(ec) if isinstance(ec, int) and not isinstance(ec, bool) else None
+                return bool(parsed["is_error"]), ec_i, True
+            ec = meta.get("exit_code", parsed.get("exit_code"))
+            if isinstance(ec, int) and not isinstance(ec, bool):
+                return (ec != 0), int(ec), True
+    txt = str(raw_out or "")
+    m = _CODEX_EXIT_RE.search(txt)
+    if m:
+        try:
+            ec = int(m.group(1))
+            return (ec != 0), ec, True
+        except ValueError:
+            pass
+    if re.search(r"(?:Traceback \(most recent call last\)|\b[1-9]\d*\s+failed\b|\berror\[E\d+\]|\bcommand failed\b)", txt, re.IGNORECASE):
+        return True, None, True
+    if re.search(r"(?:\b\d+\s+passed\b|\b0\s+failed\b|\bbuild succeeded\b)", txt, re.IGNORECASE):
+        return False, None, True
+    return False, None, False
+
+
 def export_codex(path: Path, drop_developer: bool) -> dict:
     blocks, stats, dropped = [], zero_stats(), 0
     capture = {
@@ -146,12 +191,23 @@ def export_codex(path: Path, drop_developer: bool) -> dict:
             elif pt in ("function_call_output", "custom_tool_call_output"):
                 out = payload.get("output")
                 if isinstance(out, list):
-                    out = "\n---\n".join(c.get("text", "") for c in out if isinstance(c, dict))
-                content, _ = clip(str(out or ""))
-                blocks.append({
+                    out_txt = "\n---\n".join(c.get("text", "") for c in out if isinstance(c, dict))
+                elif isinstance(out, dict):
+                    out_txt = json.dumps(out, ensure_ascii=False)
+                else:
+                    out_txt = str(out or "")
+                is_err, exit_code, status_known = infer_codex_tool_status(
+                    out if isinstance(out, dict) else out_txt, payload
+                )
+                content, _ = clip(out_txt)
+                blk = {
                     "type": "tool_result", "call_id": payload.get("call_id"),
-                    "content": content, "is_error": False, "ts": ts,
-                })
+                    "content": content, "is_error": is_err,
+                    "status_known": status_known, "ts": ts,
+                }
+                if exit_code is not None:
+                    blk["exit_code"] = exit_code
+                blocks.append(blk)
             elif pt == "agent_message":
                 text = "\n".join(c.get("text", "") for c in payload.get("content", []))
                 blocks.append({

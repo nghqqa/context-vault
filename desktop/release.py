@@ -40,6 +40,7 @@ EXPECTED_MCP_TOOLS = frozenset({
     "vault_task_list",
     "vault_task_create",
     "vault_task_update",
+    "vault_work_report",
 })
 
 
