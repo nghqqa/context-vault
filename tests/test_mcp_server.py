@@ -25,6 +25,11 @@ EXPECTED_MCP_TOOLS = frozenset({
     "vault_handoff",
     "vault_stats",
     "vault_evidence",
+    "vault_project_list",
+    "vault_resume",
+    "vault_task_list",
+    "vault_task_create",
+    "vault_task_update",
 })
 
 
@@ -51,7 +56,7 @@ def test_mcp_rpc_dispatch(tmp_path, monkeypatch):
 
     tools = mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                               vault)["result"]["tools"]
-    assert len(tools) == 9 and {t["name"] for t in tools} == EXPECTED_MCP_TOOLS
+    assert len(tools) == 14 and {t["name"] for t in tools} == EXPECTED_MCP_TOOLS
 
     call = lambda name, **kw: mcp_server.handle(
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call",

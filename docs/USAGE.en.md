@@ -123,14 +123,28 @@ cv handoff --id cv_xxxx --budget-tokens 4000   # single-snapshot 5-slot brief (m
 ```
 `--output` refuses to overwrite existing files silently unless `--force` is passed.
 
-### Resume work across projects
+### Continue Work: Project Hub, Shared Tasks & Handoff (v0.19.0)
 
 ```bash
 cv resume --project phoenix
-cv resume --project /work/phoenix --project /work/phoenix-design --limit 2 --format json
+cv resume --project phoenix --workstream core --format json
+cv project list
+cv project create --name "Baiyu Studio" --path E:/baiyu --workstream core
+cv project link --project <id> --path E:/baiyu-site --workstream web
+cv project unlink --project <id> --path E:/baiyu-site       # preserves raw snapshots
+cv task list --project <id>
+cv task add --project <id> --title "Build booking calendar" --priority high
+cv task update --id <task_id> --status blocked --blocked-reason "waiting on API"
+cv task done --id <task_id>
+cv task reopen --id <task_id>
+cv handoff --project-id <id> --confirmed-only --format markdown
+cv mcp-policy show                                          # default: disabled (read-only)
+cv mcp-policy set --mode tasks_only --allow-project <id>    # opt-in scoped task writes
 ```
 
-Use a unique folder name or a full path. Repeat `--project` to review separate projects without linking them. Each shows the latest 1–10 top-level sessions (default 1) by snapshot creation time. The last user input and the last AI reply after it are separate, with a snapshot ID and zero-based block numbers. An unanswered turn stays unanswered. These are historical excerpts, not verification, approval or instructions. Common secrets are masked before the 480-character cap; review before sharing. For more context use `cv handoff --id <snapshot-id> --redact`.
+The Web Console opens to **Continue Work** (`1`), keeping Overview / Snapshots / Migrate / Ops on shortcuts `2–5`. All project identities, workstreams, tasks, requirement/report/verification/acceptance records, and audit events live in `vault.db` (separate from rebuildable `search_index.db` and included in `cv backup`). Immutable `snapshots/` files are never modified.
+
+Five MCP tools are added (14 total, preserving all 9 existing tools): `vault_project_list`, `vault_resume`, `vault_task_list`, `vault_task_create`, and `vault_task_update`. `vault_handoff` also accepts `project_id`, `workstream`, `task_id`, and `confirmed_only`. New MCP write tools are disabled by default until explicitly enabled via `cv mcp-policy` or Console Settings, and agents can never forge user confirmations or acceptance.
 
 ### Local Multi-Client Token Ledger, Quota ETA & Export
 ```bash

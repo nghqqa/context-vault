@@ -140,16 +140,29 @@ cv show cv_xxxxxxxx                                    # 打印单条快照详�
 
 ---
 
-### 继续工作：回看各项目最近一轮对话
+### 继续工作：项目进度中心、共享待办与工作交接 (v0.19.0)
 
 ```bash
-cv resume --project phoenix
-cv resume --project /work/phoenix --project /work/phoenix-design --limit 2 --format json
+cv resume --project phoenix                                      # 查看项目最近进度、任务与末次对话
+cv resume --project phoenix --workstream 产品研发 --format json  # 按工作线过滤
+cv project list                                                  # 列出受管项目与自动识别目录
+cv project create --name "白隅摄影" --path E:/baiyu --workstream 产品研发
+cv project link --project <id> --path E:/baiyu-site --workstream 官网发布
+cv project unlink --project <id> --path E:/baiyu-site            # 仅解除关联，不删原始快照
+cv task list --project <id>                                      # 查看共享待办
+cv task add --project <id> --title "实现预约日历" --priority high
+cv task update --id <task_id> --status blocked --blocked-reason "待确认接口"
+cv task done --id <task_id>
+cv task reopen --id <task_id>
+cv handoff --project-id <id> --confirmed-only --format markdown  # 生成项目级可信交接包（默认脱敏）
+cv mcp-policy show                                               # 查看本地 MCP 写入策略（默认 disabled）
+cv mcp-policy set --mode tasks_only --allow-project <id>         # 显式开启待办写入并限制项目
 ```
 
-按快照创建时间，每个项目默认列出最近 1 个顶层会话（可选 1–10 个），分开显示末次用户输入、其后的最后一条 AI 回复和来源快照 / 块号（从 0 开始）。没有新回复时不会借用上一轮的回答。内容是历史摘录，不代表验收、授权或当前真实状态。默认对常见密钥做规则脱敏，每条最多 480 字符；分享前仍需检查。
+控制台默认打开「继续工作」首页（快捷键 `1`，原「概览 / 快照资产 / 迁移 / 设置与运维」顺移为 `2–5`）。
+持久化项目、工作线、待办与需求追踪表存储在 `vault.db` 中，与可重建的 `search_index.db` 严格分离，并随 `cv backup` 一并备份校验；原始 `snapshots/` 永远只读。
 
-项目名必须唯一；有重名时用 `cv list --top` 核对后传完整目录。可重复指定多个项目，结果分别列出，不建立永久关联。需要更多上下文时，使用 `cv handoff --id <快照ID> --redact`。
+MCP 新增 5 个工具（总计 14 个，兼容原 9 个）：`vault_project_list`、`vault_resume`、`vault_task_list`、`vault_task_create`、`vault_task_update`，且 `vault_handoff` 新增可选 `project_id` / `workstream` / `task_id` / `confirmed_only`。新增写入工具默认受 `mcp_write_mode=disabled` 保护，且 Agent 无权伪造用户确认或验收状态。
 
 ## 4. 跨工具迁移与交接简报
 
