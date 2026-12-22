@@ -224,7 +224,18 @@ def main() -> int:
                 page.evaluate("closeCmdk()")
 
                 page.evaluate("openDrawer()")
-                page.wait_for_timeout(260)
+                page.evaluate("""async () => {
+                    const el = document.querySelector('#drawer');
+                    if (!el) return;
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    const anims = typeof el.getAnimations === 'function' ? el.getAnimations() : [];
+                    await Promise.all(anims.map(a => a.finished.catch(() => {})));
+                    await new Promise(r => requestAnimationFrame(r));
+                }""")
+                page.wait_for_function(
+                    "() => { const el = document.querySelector('#drawer'); return el && el.open && Math.abs(el.getBoundingClientRect().right - window.innerWidth) <= 2; }",
+                    timeout=3000,
+                )
                 dr_m = _measure_dlg(page, "#drawer")
                 if not dr_m.get("open") or abs(dr_m["right"] - dr_m["vw"]) > 2:
                     errors.append(f"drawer-right-dock: expected right edge == vw, got {dr_m}")
