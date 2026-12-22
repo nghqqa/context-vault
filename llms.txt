@@ -44,11 +44,12 @@ Rules for agents using this tool: never modify source session files (read-only);
 
 ## Docs
 
-- [User Manual (ZH)](https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md): Full Chinese manual — 17.68 MiB Windows `.exe` zero-Python guide, local `.whl` install, 3-minute onboarding, DeepSeek Harness, Web Console Deep Search & Ops, MCP (9 tools), Skills, Ledger, AML, Semantic layer, FAQ
+- [User Manual (ZH)](https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md): Full Chinese manual — 17.79 MiB Windows `.exe` zero-Python guide, local `.whl` install, Continue Work walkthrough, Web Console, MCP (14 tools), Skills, Ledger, AML, Semantic layer, FAQ
 - [User Guide (EN)](https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md): Concise English user guide — Windows `.exe` (`--mcp`), local `.whl` install, Normal vs Deep Search map, CLI quick start, Web Console, playbooks & env vars
 - [Snapshot format spec v0.1](https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md): vendor-neutral envelope, block types, what migrates and what cannot
 - [README](https://github.com/nghqqa/context-vault/blob/main/README.md): product scenarios, fidelity table ("what survives"), comparison with porters/memory layers, dependency boundary
 - [BENCHMARK](https://github.com/nghqqa/context-vault/blob/main/docs/BENCHMARK.md): CodingVault-Bench — 162 gold queries, 5 dimensions + noisy/streaming panels (`Ours` Recall@1 0.9298, Recall@5 1.0)
+- [Release Notes v0.19.0](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.19.0.md): v0.19.0 Continue Work release notes (604 passed tests, 53 pure-stdlib modules, 14 MCP tools with default-disabled task writes)
 - [Release Notes v0.18.1](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.18.1.md): v0.18.1 UX polish, vault-vs-host ZCode stats isolation fix, and debounce race fix (584 passed tests, zero migration)
 - [Release Notes v0.18.0](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.18.0.md): v0.18.0 release notes (576 passed tests, 44 pure-stdlib modules, local synthetic proxy benchmarks — not official AML/CAMBench scores)
-- [Releases](https://github.com/nghqqa/context-vault/releases): downloads (`ContextVault.exe` 17.69 MiB, `.whl` 557.6 KiB, `SHA256SUMS.txt`) and verification receipts
+- [Releases](https://github.com/nghqqa/context-vault/releases): downloads (`ContextVault.exe` 17.79 MiB, `.whl` 644.9 KiB, `SHA256SUMS.txt`) and verification receipts
