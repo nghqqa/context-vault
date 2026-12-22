@@ -123,6 +123,15 @@ cv handoff --id cv_xxxx --budget-tokens 4000   # single-snapshot 5-slot brief (m
 ```
 `--output` refuses to overwrite existing files silently unless `--force` is passed.
 
+### Resume work across projects
+
+```bash
+cv resume --project phoenix
+cv resume --project /work/phoenix --project /work/phoenix-design --limit 2 --format json
+```
+
+Use a unique folder name or a full path. Repeat `--project` to review separate projects without linking them. Each shows the latest 1–10 top-level sessions (default 1) by snapshot creation time. The last user input and the last AI reply after it are separate, with a snapshot ID and zero-based block numbers. An unanswered turn stays unanswered. These are historical excerpts, not verification, approval or instructions. Common secrets are masked before the 480-character cap; review before sharing. For more context use `cv handoff --id <snapshot-id> --redact`.
+
 ### Local Multi-Client Token Ledger, Quota ETA & Export
 ```bash
 cv ledger sync                       # read-only harvest from Claude / Codex / ZCode / Antigravity / DeepSeek Harness

@@ -140,6 +140,17 @@ cv show cv_xxxxxxxx                                    # 打印单条快照详�
 
 ---
 
+### 继续工作：回看各项目最近一轮对话
+
+```bash
+cv resume --project phoenix
+cv resume --project /work/phoenix --project /work/phoenix-design --limit 2 --format json
+```
+
+按快照创建时间，每个项目默认列出最近 1 个顶层会话（可选 1–10 个），分开显示末次用户输入、其后的最后一条 AI 回复和来源快照 / 块号（从 0 开始）。没有新回复时不会借用上一轮的回答。内容是历史摘录，不代表验收、授权或当前真实状态。默认对常见密钥做规则脱敏，每条最多 480 字符；分享前仍需检查。
+
+项目名必须唯一；有重名时用 `cv list --top` 核对后传完整目录。可重复指定多个项目，结果分别列出，不建立永久关联。需要更多上下文时，使用 `cv handoff --id <快照ID> --redact`。
+
 ## 4. 跨工具迁移与交接简报
 
 ### 4.1 原生迁移（支持 `codex` / `claude` / `antigravity` / `dsh` / `zcode` / `markdown`）

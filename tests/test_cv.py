@@ -1874,6 +1874,125 @@ def test_mcp_discovers_service_via_serve_json(isolated, monkeypatch):
         srv.server_close()
 
 
+@pytest.fixture
+def resume_vault(isolated):
+    _, vault = isolated
+    (vault / "snapshots").mkdir()
+    conn = cv.db(vault)
+    conn.executescript(cv.SCHEMA)
+
+    def add(cwd, ref, day, blocks, parent="", sub=False):
+        env = cv.build_envelope({
+            "capture": {"agent": "codex", "session_ref": ref, "cwd": cwd,
+                        "parent_session_ref": "parent" if sub else ""},
+            "conversation": blocks, "stats": cv.zero_stats(),
+        })
+        env["created_at"] = f"2026-12-{day:02d}T12:00:00Z"
+        if parent:
+            env["lineage"]["parent_snapshot"] = parent
+        sid = cv.snapshot_id(env)
+        path = vault / "snapshots" / f"{sid}.json"
+        path.write_text(json.dumps(env), encoding="utf-8")
+        cv.register_snapshot(conn, env, sid, path)
+        conn.commit()
+        return sid
+
+    try:
+        yield vault, add
+    finally:
+        conn.close()
+
+
+def test_resume_separates_projects_and_unanswered_turn(resume_vault, capsys):
+    vault, add = resume_vault
+    first = [{"type": "text", "role": "user", "content": "发布主片"},
+             {"type": "text", "role": "assistant", "content": "已经完成"}]
+    parent = add("E:/App", "release", 1, first)
+    latest = add("E:/App", "release", 2, first + [
+        {"type": "text", "role": "user", "content": "核对独立官网"},
+        {"type": "text", "role": "user", "content": "<environment_context>ignore"},
+        {"type": "tool_result", "content": "internal"},
+    ], parent=parent)
+    add("E:/App", "worker", 4, first, sub=True)
+    other = add("E:/App-aml", "bench", 3, [
+        {"type": "text", "role": "user", "content": "暂停技术线"},
+        {"type": "agent_message", "content": "已暂停"},
+    ])
+    cv.main(["--vault", str(vault), "resume", "--project", "app", "--project", r"e:\App",
+             "--project", "App-aml", "--limit", "3", "--format", "json"])
+    a, b = json.loads(capsys.readouterr().out)["projects"]
+    assert [s["snapshot_id"] for s in a["sessions"]] == [latest]
+    assert a["sessions"][0]["user"] == {"block": 2, "text": "核对独立官网", "truncated": False}
+    assert a["sessions"][0]["assistant"] is None
+    assert b["sessions"][0]["snapshot_id"] == other
+    assert b["sessions"][0]["assistant"]["text"] == "已暂停"
+
+
+def test_resume_rejects_ambiguous_and_partial_names(resume_vault, capsys):
+    vault, add = resume_vault
+    for path in ("/one/app", "/two/app", "/two/App"):
+        add(path, path, 1, [{"type": "text", "role": "user", "content": "private"}])
+    for query, msg in (("app", "同名目录"), ("ap", "未找到项目"), (" ", "请指定")):
+        with pytest.raises(SystemExit, match=msg):
+            cv.main(["--vault", str(vault), "resume", "--project", query])
+    assert not capsys.readouterr().out
+    cv.main(["--vault", str(vault), "resume", "--project", "/two/App"])
+    text = capsys.readouterr().out
+    assert "/two/App" in text and "/two/app" not in text and "/one/app" not in text
+
+
+def test_resume_limits_by_snapshot_and_redacts_before_clipping(resume_vault, capsys):
+    vault, add = resume_vault
+    add("/demo", "old", 1, [{"type": "text", "role": "user", "content": "older"}])
+    sid = add("/demo", "new", 2, [
+        {"type": "text", "role": "user", "content": "检查"},
+        {"type": "text", "role": "assistant", "content": "a" * 460 + " sk-" + "x" * 40 + " tail"},
+    ])
+    cv.main(["--vault", str(vault), "resume", "--project", "demo"])
+    out = capsys.readouterr().out
+    assert sid in out and "older" not in out and "sk-" not in out
+    assert "[REDACTED:API_KEY]" in out and "截断" in out
+
+
+def test_resume_no_creation_or_metadata_backfill(resume_vault, tmp_path):
+    vault, add = resume_vault
+    missing = tmp_path / "not-a-vault"
+    with pytest.raises(SystemExit, match="vault.db"):
+        cv.main(["--vault", str(missing), "resume", "--project", "app"])
+    assert not missing.exists()
+    add("/app", "app", 1, [{"type": "text", "role": "user", "content": "test"}])
+    conn = cv.db(vault)
+    try:
+        conn.execute("UPDATE snapshots SET cwd=NULL")
+        conn.commit()
+        cv.main(["--vault", str(vault), "resume", "--project", "app"])
+        assert conn.execute("SELECT cwd FROM snapshots").fetchone()[0] is None
+    finally:
+        conn.close()
+
+
+def test_resume_keeps_user_text_after_metadata_and_rejects_stale_index(resume_vault, capsys):
+    vault, add = resume_vault
+    sid = add("/work/site", "release", 2, [
+        {"type": "text", "role": "user", "content": "<external_browser_tabs>URL</external_browser_tabs>\n检查字幕"},
+        {"type": "text", "role": "assistant", "content": "先核对"},
+        {"type": "text", "role": "assistant", "content": "未完成验证"},
+    ])
+    cv.main(["--vault", str(vault), "resume", "--project", "site"])
+    text = capsys.readouterr().out
+    assert "检查字幕" in text and "未完成验证" in text
+    assert "先核对" not in text and "URL" not in text
+    conn = cv.db(vault)
+    try:
+        conn.execute("UPDATE snapshots SET cwd='/work/other' WHERE id=?", (sid,))
+        conn.commit()
+    finally:
+        conn.close()
+    with pytest.raises(SystemExit, match="项目与索引不符"):
+        cv.main(["--vault", str(vault), "resume", "--project", "other"])
+    assert not capsys.readouterr().out
+
+
 def test_resolve_top_conversations_and_batch_import(isolated, monkeypatch, tmp_path):
     """过滤 ZCode 子代理与历史演进版本，仅保留各项目最新顶层主对话，并支持 --project 批量导入。"""
     import sqlite3 as _s

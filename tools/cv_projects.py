@@ -167,10 +167,17 @@ def resolve_top_conversations(
     include_subagents: bool = False,
     limit: int = 0,
     include_archived: bool = False,
+    *,
+    read_only: bool = False,
 ) -> list[dict]:
     """解析 vault 中每个会话最新的顶层主对话（叶子去重 + 过滤 ZCode / Antigravity 子代理与归档会话）。"""
     c = _cv()
-    conn = c.db(vault)
+    if read_only:
+        uri = (vault / "vault.db").resolve().as_uri()
+        conn = sqlite3.connect(uri + "?mode=ro", uri=True, timeout=10)
+        conn.row_factory = sqlite3.Row
+    else:
+        conn = c.db(vault)
     try:
         try:
             parents = {r[0] for r in conn.execute(
@@ -188,6 +195,8 @@ def resolve_top_conversations(
                 params.extend(agents)
             rows = conn.execute(q, params).fetchall()
         except sqlite3.OperationalError:
+            if read_only:
+                raise
             return []
     finally:
         conn.close()
@@ -220,7 +229,15 @@ def resolve_top_conversations(
             continue
         if ag == "antigravity" and sref in hidden_agv_refs:
             continue
-        p = Path(r["path"]) if r["path"] else (vault / "snapshots" / f"{sid}.json")
+        if read_only:
+            # 与 load_snapshot 一致：恢复的库可能还记录着另一台机器的旧绝对路径。
+            if not sid or "/" in sid or "\\" in sid or ".." in sid or ":" in sid:
+                continue
+            p = vault / "snapshots" / f"{sid}.json"
+            if not p.is_file() or p.is_symlink():
+                continue
+        else:
+            p = Path(r["path"]) if r["path"] else (vault / "snapshots" / f"{sid}.json")
         if not p.exists():
             alt = vault / "snapshots" / f"{sid}.json"
             if not alt.exists():
@@ -257,7 +274,7 @@ def resolve_top_conversations(
             "created_at": r["created_at"] or "",
         })
 
-    if backfill_rows:
+    if backfill_rows and not read_only:
         try:
             wconn = c.db(vault)
             try:
@@ -275,6 +292,98 @@ def resolve_top_conversations(
     if limit and limit > 0:
         items = items[:limit]
     return items
+
+
+def _resume_turn(blocks: list) -> tuple[dict | None, dict | None]:
+    """末次用户输入与其后的最后回复。不能拿上一轮回复填充新请求。"""
+    from cv_export import redact_secrets
+
+    reply = None
+    for idx in range(len(blocks) - 1, -1, -1):
+        b = blocks[idx]
+        if not isinstance(b, dict) or b.get("type") not in ("text", "agent_message"):
+            continue
+        role = "assistant" if b["type"] == "agent_message" else b.get("role")
+        if role not in ("user", "assistant") or (role == "assistant" and reply):
+            continue
+        text = b.get("content")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        text = text.strip()
+        if role == "user":
+            # 部分客户端将环境块和实际请求合在同一条消息中。
+            for tag in ("external_browser_tabs", "environment_context"):
+                if text.startswith(f"<{tag}>"):
+                    text = text.partition(f"</{tag}>")[2].strip()
+            if not text or text.startswith(("<permissions instructions>", "# AGENTS.md instructions")):
+                continue
+        text = " ".join(redact_secrets(text)[0].split())
+        excerpt = {"block": idx, "text": text[:480], "truncated": len(text) > 480}
+        if role == "user":
+            return excerpt, reply
+        reply = excerpt
+    return None, reply
+
+
+def resume_projects(vault: Path, projects: list[str], *, limit: int = 1) -> list[dict]:
+    """按项目分别回看最近的顶层会话，按快照时间排序，不推断任务完成或验收。"""
+    from cv_core import SnapshotNotFound
+    from cv_export import load_snapshot
+
+    if not projects or not all(p.strip().rstrip("/\\") for p in projects):
+        raise ValueError("请指定项目名或完整目录")
+    if not 1 <= limit <= 10:
+        raise ValueError("--limit 必须在 1..10 之间")
+    if not (vault / "vault.db").is_file():
+        raise ValueError("未找到 vault.db，请检查 --vault 路径或先同步会话")
+
+    def windows_path(path: str) -> bool:
+        return path[1:2] == ":" or path.startswith("//")
+
+    def key(path: str) -> str:
+        norm = path.replace("\\", "/").rstrip("/")
+        # Windows 盘符及 UNC 路径不区分大小写；保留 POSIX 目录的大小写差异。
+        return norm.casefold() if windows_path(norm) else norm
+
+    grouped = {}
+    for item in resolve_top_conversations(vault, read_only=True):
+        if not _is_ungrouped_cwd(item["cwd"]):
+            grouped.setdefault(key(item["cwd"]), []).append(item)
+
+    selected = {}
+    for project in projects:
+        query = key(project.strip())
+        matches = []
+        for path in grouped:
+            candidate = path if "/" in query else path.rsplit("/", 1)[-1]
+            if candidate == (query.casefold() if windows_path(path) else query):
+                matches.append(path)
+        if not matches:
+            raise ValueError(f"未找到项目「{project}」的主对话，请用 cv list --top 核对目录")
+        if len(matches) > 1:
+            paths = "、".join(grouped[k][0]["cwd"] for k in matches)
+            raise ValueError(f"项目「{project}」有同名目录，请指定完整路径：{paths}")
+        selected[matches[0]] = grouped[matches[0]]
+
+    result = []
+    for path, rows in selected.items():
+        sessions = []
+        for item in rows[:limit]:
+            sid = item["id"]
+            try:
+                env = load_snapshot(vault, sid)
+            except (OSError, ValueError, SnapshotNotFound) as exc:
+                raise ValueError(f"无法读取快照 {sid}，请核对快照文件") from exc
+            if not isinstance(env, dict) or not isinstance(env.get("conversation"), list):
+                raise ValueError(f"快照 {sid} 格式异常")
+            capture = env.get("capture")
+            if not isinstance(capture, dict) or key(str(capture.get("cwd") or "")) != path:
+                raise ValueError(f"快照 {sid} 项目与索引不符，请核对来源")
+            user, reply = _resume_turn(env["conversation"])
+            sessions.append({"snapshot_id": sid, "agent": item["agent"], "created_at": item["created_at"],
+                             "user": user, "assistant": reply})
+        result.append({"cwd": rows[0]["cwd"], "sessions": sessions})
+    return result
 
 
 def _prefer_exact_project(items: list[dict], project: str) -> list[dict]:

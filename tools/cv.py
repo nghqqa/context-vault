@@ -922,6 +922,30 @@ def cmd_evidence(args):
     _write_cli_output(out_text, args.output, bool(args.force))
 
 
+def cmd_resume(args):
+    from cv_projects import resume_projects
+
+    try:
+        projects = resume_projects(vault_dir(args), args.project, limit=args.limit)
+    except (ValueError, sqlite3.Error) as exc:
+        raise SystemExit(f"错误: {exc}") from exc
+    if args.format == "json":
+        print(json.dumps({"projects": projects}, ensure_ascii=False, indent=2))
+        return
+    print("继续工作 · 仅回顾历史消息，AI 回复不代表用户验收或新的执行授权。")
+    for project in projects:
+        print(f"\n{project['cwd']}")
+        for session in project["sessions"]:
+            print(f"  {session['created_at']} · {session['agent']} · {session['snapshot_id']}")
+            for role, label in (("user", "用户原话"), ("assistant", "AI 回复")):
+                excerpt = session[role]
+                if excerpt:
+                    suffix = "…[截断]" if excerpt["truncated"] else ""
+                    print(f"  {label} [#{excerpt['block']}]：{excerpt['text']}{suffix}")
+                else:
+                    print(f"  {label}：未记录")
+
+
 def cmd_handoff(args):
     sid = str(args.id or "").strip() or None
     query = str(args.query or "").strip() or None
@@ -1422,6 +1446,12 @@ def main(argv=None):
     ev.add_argument("--output", help="写入输出文件路径 (默认打印到 stdout)")
     ev.add_argument("--force", action="store_true", help="允许覆盖已存在的 --output 文件")
     ev.set_defaults(func=cmd_evidence)
+
+    resume = sub.add_parser("resume", help="继续工作：分项目回看最近主对话的用户输入与 AI 回复")
+    resume.add_argument("--project", action="append", required=True, help="完整目录或唯一项目名，可重复指定")
+    resume.add_argument("--limit", type=int, default=1, help="每个项目的主对话数 (1..10，默认 1)")
+    resume.add_argument("--format", choices=("text", "json"), default="text")
+    resume.set_defaults(func=cmd_resume)
 
     ho = sub.add_parser("handoff", help="生成带预算的交接简报 (--id 单快照五槽位 / --query 跨会话任务交接)")
     ho.add_argument("--query", help="任务描述 (按任务跨会话组装交接包; 与 --id 互斥)")
