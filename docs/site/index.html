@@ -37,7 +37,7 @@
   "description": "AI 可以换，进度不用重来。找回过去的对话、决定和解决方案，带着项目进度，在受支持的 AI 编程助手之间继续工作。纯 Python 标准库零依赖，默认本地运行。",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Windows, Linux, macOS",
-  "softwareVersion": "0.18.0",
+  "softwareVersion": "0.18.1",
   "fileSize": "18.54 MB",
   "programmingLanguage": "Python",
   "runtimePlatform": "Windows standalone EXE (no Python required) or Python 3.9+ pure stdlib (44 modules) + SQLite",
@@ -49,7 +49,7 @@
     "priceCurrency": "USD"
   },
   "codeRepository": "https://github.com/nghqqa/context-vault",
-  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe",
+  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe",
   "featureList": [
     "本地优先的内容寻址不可变 AI 会话与 Skill 快照资产库",
     "工程证据深度检索与任务交接包（Web 控制台 / CLI / MCP）",
@@ -577,13 +577,13 @@ details.cl-item:not([open])::details-content{block-size:0}
   <!-- ============ Hero ============ -->
   <section class="hero" aria-label="简介">
     <div class="wrap">
-      <a class="badge" href="#changelog"><span class="dot" aria-hidden="true"></span>v0.18.0 · 工程证据检索与 9 工具 MCP 已发布</a>
+      <a class="badge" href="#changelog"><span class="dot" aria-hidden="true"></span>v0.18.1 · 深度检索引导优化与统计隔离修复</a>
       <h1>AI 可以换，<em>进度不用重来</em></h1>
       <p class="lede">找回过去的对话、决定和解决方案，带着项目进度，在受支持的 <b>AI 编程助手</b>（Claude Code、Codex、DeepSeek Harness、Antigravity、ZCode 等）之间继续工作——默认本地运行。</p>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe">
+        <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
-          下载 Windows 版 (.exe · 17.68 MiB)
+          下载 Windows 版 (.exe · 17.69 MiB)
         </a>
         <a class="btn" href="#demo">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5L8 5.5Z"/></svg>
@@ -596,7 +596,7 @@ details.cl-item:not([open])::details-content{block-size:0}
         <div class="hf-item"><b>需要 API Key 吗？不需要</b><span>核心零第三方依赖、免费开源</span></div>
         <div class="hf-item"><b>需要云服务吗？不需要</b><span>仅本机 127.0.0.1 · 源会话只读</span></div>
       </div>
-      <p class="meta">v0.18.0 · Windows EXE (17.68 MiB / 18.54 MB) · Python 3.9+ 纯标准库 44 模块 · 9 工具原生 MCP · MIT 开源</p>
+      <p class="meta">v0.18.1 · Windows EXE (17.69 MiB / 18.54 MB) · Python 3.9+ 纯标准库 44 模块 · 9 工具原生 MCP · MIT 开源</p>
       <p class="hero-ext-note">默认纯本地离线运行；仅在你主动开启可选增强（远程配额、上游探测、外部 LLM/Embedding API 或托盘检查 GitHub 更新）时，才会访问对应外部服务。</p>
     </div>
   </section>
@@ -840,7 +840,7 @@ details.cl-item:not([open])::details-content{block-size:0}
         <p class="sub">与 docs/BENCHMARK.md、docs/release-notes-v0.18.0.md 同源，不夸大、不虚构榜单成绩。</p>
       </div>
       <div class="stats">
-        <div class="stat"><span class="v">576</span><span class="k">自动化单测 · 隔离环境全量通过，覆盖证据引擎、MCP/CLI/Web、迁移、Skill 与 AML</span></div>
+        <div class="stat"><span class="v">584</span><span class="k">自动化单测 · 隔离环境全量通过，覆盖证据引擎、统计隔离、媒体矩阵、MCP/CLI/Web 与 AML</span></div>
         <div class="stat"><span class="v">-87<small>%</small></span><span class="k">千级快照索引体积（778.5 → 100.9 MiB）</span></div>
         <div class="stat"><span class="v">0.93</span><span class="k">Ours Recall@1（162 题基准 · Recall@5 1.0 · P95 1.0ms）</span></div>
         <div class="stat"><span class="v">0.0</span><span class="k">过期记忆入侵率（双时态冲突覆盖）</span></div>
@@ -861,25 +861,25 @@ details.cl-item:not([open])::details-content{block-size:0}
       </div>
       <div class="dl-card">
         <div class="dl-info">
-          <div class="dl-head">Windows 绿色托盘版（免装 Python，双击即用）<span class="dl-tag">v0.18.0 · 17.68 MiB (18.54 MB)</span></div>
-          <p class="dl-desc">精简单文件可执行程序（<code>18,543,921</code> 字节），默认监听 <code>127.0.0.1:8791</code>（占用时自动顺延 <code>18791</code> / <code>28791</code>）。内置热索引、深度检索与交接包、<strong>原生免 Python 双向 MCP 服务（9 工具，含 <code>vault_evidence</code>）</strong>、跨端迁移、Skill 资产库、zip 备份校验及 <strong>SHA-256 托盘自动更新</strong>。</p>
+          <div class="dl-head">Windows 绿色托盘版（免装 Python，双击即用）<span class="dl-tag">v0.18.1 · 17.69 MiB (18.54 MB)</span></div>
+          <p class="dl-desc">精简单文件可执行程序（<code>18,544,864</code> 字节），默认监听 <code>127.0.0.1:8791</code>（占用时自动顺延 <code>18791</code> / <code>28791</code>）。内置热索引、深度检索与交接包、<strong>原生免 Python 双向 MCP 服务（9 工具，含 <code>vault_evidence</code>）</strong>、跨端迁移、Skill 资产库、zip 备份校验及 <strong>SHA-256 托盘自动更新</strong>。</p>
         </div>
         <div class="dl-acts">
-          <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe">
+          <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
             下载 ContextVault.exe
           </a>
-          <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.18.0">Release 说明 &amp; SHA256SUMS.txt</a>
+          <a class="dl-sub" href="https://github.com/nghqqa/context-vault/releases/tag/v0.18.1">Release 说明 &amp; SHA256SUMS.txt</a>
         </div>
       </div>
       <div class="dl-sub-grid three">
         <div class="dl-mini">
           <b>Python Wheel 本地安装（尚未发布到 PyPI）</b>
-          <p>体积 <code>554.6 KiB</code>（<code>567,929</code> 字节），零第三方依赖。请从 <a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/context_vault-0.18.0-py3-none-any.whl">GitHub Release 下载 .whl</a> 后本地执行：<br><code>pip install --no-deps ./context_vault-0.18.0-py3-none-any.whl</code></p>
+          <p>体积 <code>557.6 KiB</code>（<code>570,975</code> 字节），零第三方依赖。请从 <a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.1/context_vault-0.18.1-py3-none-any.whl">GitHub Release 下载 .whl</a> 后本地执行：<br><code>pip install --no-deps ./context_vault-0.18.1-py3-none-any.whl</code></p>
         </div>
         <div class="dl-mini">
           <b>SHA-256 官方校验值</b>
-          <p>EXE：<code>b71bddcdc33360eb49f9e408743d4c7615ab44951a63365c5f9218f7b0287bc3</code><br>WHL：<code>54ef69e7332793f78af9e66803a53e91a5d9cc6478a7aa6267d930697aa35c32</code><br>校验清单：<a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/SHA256SUMS.txt">SHA256SUMS.txt</a></p>
+          <p>EXE：<code>6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3</code><br>WHL：<code>24c8264ab0ed089dc1c8e79b7477272f5e7cb3baeea39064ca2081779a937939</code><br>校验清单：<a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.1/SHA256SUMS.txt">SHA256SUMS.txt</a></p>
         </div>
         <div class="dl-mini">
           <b>旧版升级、自动更新与数据存储</b>
@@ -942,15 +942,36 @@ details.cl-item:not([open])::details-content{block-size:0}
           <button type="button" id="cl-toggle-all" class="cl-act" commandfor="cl-list" command="--toggle-all" aria-expanded="false">
             <span class="expand">全部展开</span><span class="collapse">全部收起</span>
           </button>
-          <span id="cl-count" class="cl-count" aria-live="polite">显示 25 / 25 个版本</span>
+          <span id="cl-count" class="cl-count" aria-live="polite">显示 26 / 26 个版本</span>
         </div>
       </div>
 
       <div id="cl-list" class="cl-list">
 
-        <details class="cl-item" id="v0.18.0" data-cats="retrieval ledger" open>
+        <details class="cl-item" id="v0.18.1" data-cats="ui retrieval ledger" open>
           <summary>
-            <span class="cl-ver latest">v0.18.0 <b>最新</b></span>
+            <span class="cl-ver latest">v0.18.1 <b>最新</b></span>
+            <span class="cl-title">深度检索引导与交接体验优化、空库/隔离 Vault 统计范围修复及模式快切防抖修复</span>
+            <span class="cl-tags"><span class="cl-tag">界面与托盘</span><span class="cl-tag">检索与记忆</span><span class="cl-tag">账本与 MCP</span></span>
+            <time datetime="2026-12-22">2026-12-22</time>
+          </summary>
+          <div class="cl-body">
+            <ul class="cl-pts">
+              <li><span class="cl-kind k-opt">优化</span><span><b>深度检索与交接体验</b>：新增「普通搜索 vs 深度检索」对比说明、3 个示例查询、无结果一键切回普通搜索、来源抽屉高亮定位提示条、交接弹窗下一步引导及重排后的空库 3 步新手向导。</span></li>
+              <li><span class="cl-kind k-fix">修复</span><span><b>统计范围与隔离修复</b>：概览 KPI 更名为「当前 Vault 输入」并严格仅计当前 Vault 快照用量；<code>/ledger</code> 明确返回 <code>zcode_usage_scope</code> 且独立/自定义 Vault 默认不访问宿主机 <code>~/.zcode/cli/db/db.sqlite</code>，零数据库/索引迁移。</span></li>
+              <li><span class="cl-kind k-fix">修复</span><span><b>模式切换防抖竞态</b>：清空普通搜索框后快速切换至「深度检索」时，取消未触发的 <code>snapInputTimer</code> 并守卫过期响应，避免被普通列表覆盖。</span></li>
+            </ul>
+            <div class="cl-links">
+              <a href="https://github.com/nghqqa/context-vault/releases/tag/v0.18.1">GitHub Release</a>
+              <a href="https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.18.1.md">完整发布说明</a>
+              <a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe">下载 .exe</a>
+            </div>
+          </div>
+        </details>
+
+        <details class="cl-item" id="v0.18.0" data-cats="retrieval ledger">
+          <summary>
+            <span class="cl-ver">v0.18.0</span>
             <span class="cl-title">工程证据检索全面产品化（找回解决方案）、增量索引尾块持久化与 AML 隔离契约升级</span>
             <span class="cl-tags"><span class="cl-tag">检索与记忆</span><span class="cl-tag">账本与 MCP</span></span>
             <time datetime="2026-12-21">2026-12-21</time>
@@ -1656,8 +1677,8 @@ details.cl-item:not([open])::details-content{block-size:0}
 
 <footer>
   <div class="wrap foot-in">
-    <div>Context Vault v0.18.0 · 完全免费 · 代码 MIT · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a></div>
-    <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe">下载 Windows 托盘版</a> · <a href="#changelog">更新日志</a> · <a href="https://github.com/nghqqa/context-vault/releases.atom">Atom 订阅</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文手册</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md">English Guide</a> · <a href="https://github.com/nghqqa/context-vault">GitHub</a> · <a href="https://github.com/nghqqa/context-vault/releases">Releases</a> · <a href="https://raw.githubusercontent.com/nghqqa/context-vault/main/llms.txt">llms.txt</a></div>
+    <div>Context Vault v0.18.1 · 完全免费 · 代码 MIT · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a></div>
+    <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe">下载 Windows 托盘版</a> · <a href="#changelog">更新日志</a> · <a href="https://github.com/nghqqa/context-vault/releases.atom">Atom 订阅</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文手册</a> · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md">English Guide</a> · <a href="https://github.com/nghqqa/context-vault">GitHub</a> · <a href="https://github.com/nghqqa/context-vault/releases">Releases</a> · <a href="https://raw.githubusercontent.com/nghqqa/context-vault/main/llms.txt">llms.txt</a></div>
   </div>
 </footer>
 
