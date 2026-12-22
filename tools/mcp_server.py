@@ -33,7 +33,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.18.1"
+SERVER_VERSION = "0.19.0"
 PROTO = "2025-06-18"
 SEARCH_CONTEXT_CHARS = 400  # vault_context 每个命中块返回的摘录长度
 MAX_TEXT_LEN = 2000
@@ -812,19 +812,65 @@ TOOLS = [
          "include_history": {"type": "boolean", "default": False, "description": "是否包含历史版本或已推翻项"},
          "redact": {"type": "boolean", "default": False, "description": "是否自动脱敏常见 API Key/Token/私钥"}},
          "required": ["query"]}},
-    {"name": "vault_handoff", "description": "将当前任务上下文交接给其他会话或 Agent (传 id 按快照五槽位交接，传 query 按任务跨会话组装交接包；两者互斥)",
+    {"name": "vault_handoff", "description": "将当前任务上下文交接给其他会话或 Agent (传 id 按快照五槽位交接，传 query 按任务跨会话组装交接包，id 与 query 互斥；传 project_id 生成项目级可信交接包)",
      "inputSchema": {"type": "object", "properties": {
          "id": {"type": "string", "description": "可选快照 id (cv_ 开头; 与 query 互斥; 省略时自动选项目最新主对话)"},
          "query": {"type": "string", "description": "可选任务描述 (按任务跨会话组装交接包; 与 id 互斥)"},
          "project": {"type": "string", "description": "可选项目名或路径 (用于定位会话或过滤证据与项目记忆)"},
+         "project_id": {"type": "string", "description": "可选稳定项目 ID (启用项目级可信工作交接包)"},
+         "workstream": {"type": "string", "description": "可选工作线名称或 ID (仅 project_id 模式生效)"},
+         "task_id": {"type": "string", "description": "可选指定单个任务 ID (仅 project_id 模式生效)"},
+         "confirmed_only": {"type": "boolean", "default": False, "description": "true = 仅含用户已确认记录 (仅 project_id 模式生效)"},
          "agent": {"type": "string", "description": "可选来源客户端过滤 (仅 query 模式生效)"},
          "since": {"type": "string", "description": "可选起始时间下界 (如 2026-11-01 / 7d / 24h; 仅 query 模式生效)"},
          "limit": {"type": "integer", "default": 8, "description": "可选证据上限 (默认 8; 仅 query 模式生效)"},
          "budget_tokens": {"type": "integer", "default": 4000, "description": "简报 token 预算 (200..32000, 默认 4000)"},
          "include_memories": {"type": "boolean", "default": True, "description": "是否在末尾附带当前项目活跃记忆"},
-         "redact": {"type": "boolean", "default": False, "description": "是否自动脱敏常见 API Key/Token/私钥 (仅 query 模式生效)"}}}},
+         "redact": {"type": "boolean", "default": False, "description": "是否自动脱敏常见 API Key/Token/私钥 (query/project_id 模式生效)"}}}},
     {"name": "vault_stats", "description": "token 账本汇总 (本地多端直采: 5h/24h 窗口/缓存命中率/快照数)",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "vault_project_list", "description": "列出本地受管项目与自动识别的项目及工作线 (只读，受本地 MCP 允许项目范围限制)",
+     "inputSchema": {"type": "object", "properties": {
+         "include_archived": {"type": "boolean", "default": False},
+         "limit": {"type": "integer", "default": 20, "description": "返回项目数上限 (1..50)"}}}},
+    {"name": "vault_resume", "description": "读取指定项目（及可选工作线）的最近进度、用户要求、待办、阻塞与上次对话来源 (只读，不将历史汇报当作验收或新授权)",
+     "inputSchema": {"type": "object", "properties": {
+         "project": {"type": "string", "description": "项目 ID、已确认别名、唯一项目名或完整目录"},
+         "workstream": {"type": "string", "description": "可选工作线名称或 ID"},
+         "budget_tokens": {"type": "integer", "default": 2500, "description": "可选 token 预算上限"}},
+         "required": ["project"]}},
+    {"name": "vault_task_list", "description": "按项目、工作线和状态查询跨 AI 共享待办 (只读)",
+     "inputSchema": {"type": "object", "properties": {
+         "project": {"type": "string", "description": "项目 ID、已确认别名、唯一项目名或完整目录"},
+         "workstream": {"type": "string", "description": "可选工作线名称或 ID"},
+         "status": {"type": "string", "description": "可选状态过滤 (todo/in_progress/blocked/paused/done/cancelled，逗号可多选)"},
+         "limit": {"type": "integer", "default": 20, "description": "返回任务上限 (1..100)"},
+         "budget_tokens": {"type": "integer", "default": 2000}}}},
+    {"name": "vault_task_create", "description": "在指定项目下创建共享待办 (默认受本地权限策略禁用，需用户显式开启 tasks_only；支持幂等键；不能伪造用户确认或验收)",
+     "inputSchema": {"type": "object", "properties": {
+         "project": {"type": "string", "description": "项目 ID、已确认别名、唯一项目名或完整目录"},
+         "title": {"type": "string", "description": "任务标题"},
+         "workstream": {"type": "string", "description": "可选工作线名称或 ID"},
+         "description": {"type": "string", "description": "可选详细说明"},
+         "priority": {"type": "string", "enum": ["low", "normal", "high", "critical"], "default": "normal"},
+         "source_agent": {"type": "string", "default": "mcp"},
+         "source_snapshot": {"type": "string", "description": "可选来源快照 ID"},
+         "source_block": {"type": "integer", "description": "可选来源消息块号 (0 起)"},
+         "idempotency_key": {"type": "string", "description": "可选幂等键，重试不会重复创建"}},
+         "required": ["project", "title"]}},
+    {"name": "vault_task_update", "description": "更新指定共享待办状态与进展 (默认受本地权限策略禁用；支持 expected_revision 乐观锁；禁止覆盖用户已确认任务或伪造验收)",
+     "inputSchema": {"type": "object", "properties": {
+         "task_id": {"type": "string", "description": "任务 ID (tsk_ 开头)"},
+         "expected_revision": {"type": "integer", "description": "可选乐观锁版本号"},
+         "status": {"type": "string", "enum": ["todo", "in_progress", "blocked", "paused", "done", "cancelled"]},
+         "title": {"type": "string"},
+         "description": {"type": "string"},
+         "blocked_reason": {"type": "string"},
+         "note": {"type": "string", "description": "本次变更说明"},
+         "source_agent": {"type": "string", "default": "mcp"},
+         "source_snapshot": {"type": "string"},
+         "source_block": {"type": "integer"}},
+         "required": ["task_id"]}},
 ]
 
 
@@ -945,8 +991,29 @@ def t_handoff(args_vault: Path, sid: str | None = None, project: str | None = No
               budget_tokens: int = 4000, include_memories: bool = True,
               *, query: str | None = None, agent: str | None = None,
               since: str | None = None, limit: int = 8,
-              redact: bool = False) -> str:
+              redact: bool = False, project_id: str | None = None,
+              workstream: str | None = None, task_id: str | None = None,
+              confirmed_only: bool = False) -> str:
     sys.path.insert(0, str(Path(__file__).parent))
+    if project_id:
+        import cv_handoff_project as HP
+        import cv_mcp_policy as MP
+        import cv_project_hub as PH
+        proj = PH.resolve_project_scope(args_vault, project_id, read_only=True)
+        MP.assert_mcp_project_allowed(args_vault, proj["project_id"])
+        res = HP.build_project_handoff(
+            args_vault,
+            proj["project_id"],
+            workstream_ref=workstream,
+            task_id=task_id,
+            confirmed_only=confirmed_only,
+            include_unverified=not confirmed_only,
+            include_memories=include_memories,
+            budget_tokens=budget_tokens,
+            redact=bool(redact),
+            fmt="markdown",
+        )
+        return str(res.get("brief") or "")
     if query:
         from cv_evidence_service import build_task_handoff_api
         res = build_task_handoff_api(
@@ -976,6 +1043,144 @@ def t_handoff(args_vault: Path, sid: str | None = None, project: str | None = No
     return _format_handoff_text(res, via_hot=False)
 
 
+def t_project_list(vault: Path, *, include_archived: bool = False, limit: int = 20) -> str:
+    sys.path.insert(0, str(Path(__file__).parent))
+    import cv_mcp_policy as MP
+    import cv_project_hub as PH
+    pol = MP.get_mcp_policy(vault)
+    allowed = pol["allowed_projects"] or None
+    lim = max(1, min(_parse_int_strict(limit, "limit"), 50))
+    items = PH.list_projects(vault, include_archived=include_archived, allowed_project_ids=allowed, read_only=True)[:lim]
+    if not items:
+        return "当前没有可见项目。"
+    lines = [f"可见项目 ({len(items)} 个):"]
+    for p in items:
+        tag = "[自动识别] " if p["is_auto"] else ""
+        ws = [w["name"] for w in p["workstreams"] if not w["archived"]]
+        ws_s = f" | 工作线: {', '.join(ws)}" if ws else ""
+        lines.append(f"  - {tag}{p['display_name']} (project_id={p['project_id']}) · 会话 {p['session_count']}{ws_s}")
+    return "\n".join(lines)
+
+
+def t_resume(vault: Path, project: str, *, workstream: str | None = None, budget_tokens: int | None = 2500) -> str:
+    sys.path.insert(0, str(Path(__file__).parent))
+    import cv_mcp_policy as MP
+    import cv_project_hub as PH
+    import cv_resume as R
+    pol = MP.get_mcp_policy(vault)
+    allowed = pol["allowed_projects"] or None
+    proj = PH.resolve_project_scope(vault, project, read_only=True)
+    MP.assert_mcp_project_allowed(vault, proj["project_id"])
+    st = R.build_resume_state(vault, proj["project_id"], workstream_ref=workstream, session_limit=1, allowed_project_ids=allowed)
+    ws_s = f" / 工作线: {st['workstream']['name']}" if st.get("workstream") else ""
+    hdr = f"继续工作 — {st['project']['display_name']} ({st['project']['project_id']}){ws_s}"
+    items = []
+    lt = st.get("last_turn")
+    if lt:
+        u = f"#{lt['user']['block']} {lt['user']['text']}" if lt.get("user") else "未记录"
+        a = f"#{lt['assistant']['block']} {lt['assistant']['text']}" if lt.get("assistant") else "尚无回复"
+        items.append(f"上次对话 [来源: {lt['snapshot_id']} · {lt['agent']} · {lt['created_at']}]:\n  用户要求: {u}\n  AI 回复: {a}")
+    else:
+        items.append("上次对话: 暂未记录")
+    for label, rows in (
+        ("正在进行", st["in_progress"]),
+        ("等待处理", st["todo_items"]),
+        ("已暂停", st["paused_items"]),
+        ("最近完成", st["recent_done"]),
+    ):
+        if rows:
+            lines = [f"{label}:"]
+            for t in rows[:6]:
+                lines.append(f"  - {t['task_id']} (rev={t['revision']}) {t['title']} [验证:{t['verification_status']} 验收:{t['acceptance_status']}]")
+            items.append("\n".join(lines))
+    if st["blockers"]:
+        items.append("当前阻塞:\n" + "\n".join(f"  - {b['text']}" for b in st["blockers"][:5]))
+    if st["requirements"]:
+        items.append("已确认要求:\n" + "\n".join(f"  - {r['content']} [来源:{r['source_snapshot'] or '手动'}]" for r in st["requirements"][:5]))
+    if st["decisions"]:
+        items.append("重要决定:\n" + "\n".join(f"  - {d['content']}" for d in st["decisions"][:5]))
+    return _trim_by_budget(hdr, items, "说明：历史摘录与 AI 汇报不代表新的执行授权或用户验收。", budget_tokens)
+
+
+def t_task_list(vault: Path, *, project: str | None = None, workstream: str | None = None,
+                status: str | None = None, limit: int = 20, budget_tokens: int | None = 2000) -> str:
+    sys.path.insert(0, str(Path(__file__).parent))
+    import cv_mcp_policy as MP
+    import cv_project_hub as PH
+    import cv_tasks as T
+    pol = MP.get_mcp_policy(vault)
+    allowed = pol["allowed_projects"] or None
+    pref = None
+    if project:
+        proj = PH.resolve_project_scope(vault, project, read_only=True)
+        MP.assert_mcp_project_allowed(vault, proj["project_id"])
+        pref = proj["project_id"]
+    lim = max(1, min(_parse_int_strict(limit, "limit"), 100))
+    rows = T.list_tasks(vault, project_ref=pref, workstream_ref=workstream, status=status, allowed_project_ids=allowed, limit=lim)
+    if not rows:
+        return "当前条件下没有待办任务。"
+    items = [
+        f"  - [{t['status_label']}] {t['task_id']} (rev={t['revision']} · proj={t['project_id']}) {t['title']}"
+        + (f" | 阻塞: {t['blocked_reason']}" if t.get("blocked_reason") else "")
+        + (f" | 来源: {t['source_snapshot']}" if t.get("source_snapshot") else "")
+        for t in rows
+    ]
+    return _trim_by_budget(f"共享待办 ({len(rows)} 条):", items, "", budget_tokens)
+
+
+def t_task_create(vault: Path, args_dict: dict) -> str:
+    sys.path.insert(0, str(Path(__file__).parent))
+    import cv_mcp_policy as MP
+    import cv_project_hub as PH
+    import cv_tasks as T
+    MP.assert_mcp_task_write_allowed(vault)
+    proj = PH.resolve_project_scope(vault, str(args_dict.get("project") or ""), read_only=True)
+    MP.assert_mcp_project_allowed(vault, proj["project_id"])
+    t = T.create_task(
+        vault,
+        proj["project_id"],
+        str(args_dict.get("title") or ""),
+        workstream_ref=str(args_dict.get("workstream") or ""),
+        description=str(args_dict.get("description") or ""),
+        priority=str(args_dict.get("priority") or "normal"),
+        source_agent=str(args_dict.get("source_agent") or "mcp"),
+        source_snapshot=str(args_dict.get("source_snapshot") or ""),
+        source_block=args_dict.get("source_block"),
+        source_kind="mcp",
+        idempotency_key=str(args_dict.get("idempotency_key") or ""),
+        actor="agent",
+    )
+    dup = "（幂等复用）" if t.get("deduplicated") else ""
+    return f"已创建共享待办 {t['task_id']} (rev={t['revision']}){dup}: {t['title']} [项目:{t['project_id']}]"
+
+
+def t_task_update(vault: Path, args_dict: dict) -> str:
+    sys.path.insert(0, str(Path(__file__).parent))
+    import cv_mcp_policy as MP
+    import cv_tasks as T
+    MP.assert_mcp_task_write_allowed(vault)
+    tid = str(args_dict.get("task_id") or "").strip()
+    existing = T.get_task(vault, tid, read_only=True)
+    if not existing:
+        raise ValueError(f"未找到任务: {tid}")
+    MP.assert_mcp_project_allowed(vault, existing["project_id"])
+    t = T.update_task(
+        vault,
+        tid,
+        expected_revision=args_dict.get("expected_revision"),
+        status=args_dict.get("status"),
+        title=args_dict.get("title"),
+        description=args_dict.get("description"),
+        blocked_reason=args_dict.get("blocked_reason"),
+        note=str(args_dict.get("note") or ""),
+        source_agent=str(args_dict.get("source_agent") or "mcp"),
+        source_snapshot=str(args_dict.get("source_snapshot") or ""),
+        source_block=args_dict.get("source_block"),
+        actor="agent",
+    )
+    return f"已更新共享待办 {t['task_id']} → [{t['status_label']}] (rev={t['revision']})"
+
+
 def dispatch(name: str, args_dict: dict, vault: Path) -> str:
     # 优先走常驻服务热索引 (cv serve); 失活自动回退本地文件扫描 — 常驻只是加速, 不是依赖
     global _VAULT
@@ -984,7 +1189,10 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
         _parse_budget_tokens(args_dict.get("budget_tokens"))
     if name == "vault_handoff":
         _check_handoff_args(args_dict)
-    svc = None if _svc_skip() else _via_service(name, args_dict)  # 负缓存期内直接冷路径 (修复3)
+    local_only = name in ("vault_project_list", "vault_resume", "vault_task_list", "vault_task_create", "vault_task_update") or (
+        name == "vault_handoff" and bool(str(args_dict.get("project_id") or "").strip())
+    )
+    svc = None if (local_only or _svc_skip()) else _via_service(name, args_dict)  # 负缓存期内直接冷路径 (修复3)
     if svc is not None:
         return svc
     if name == "vault_search":
@@ -1055,10 +1263,40 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
             agent=args_dict.get("agent") or None,
             since=args_dict.get("since") or None,
             limit=lim,
-            redact=bool(args_dict.get("redact", False)),
+            redact=(True if args_dict.get("redact") is None else bool(args_dict.get("redact"))) if args_dict.get("project_id") else bool(args_dict.get("redact", False)),
+            project_id=args_dict.get("project_id") or None,
+            workstream=args_dict.get("workstream") or None,
+            task_id=args_dict.get("task_id") or None,
+            confirmed_only=bool(args_dict.get("confirmed_only", False)),
         )
     if name == "vault_stats":
         return t_stats(vault)
+    if name == "vault_project_list":
+        return t_project_list(
+            vault,
+            include_archived=bool(args_dict.get("include_archived", False)),
+            limit=args_dict.get("limit", 20),
+        )
+    if name == "vault_resume":
+        return t_resume(
+            vault,
+            str(args_dict.get("project") or ""),
+            workstream=args_dict.get("workstream") or None,
+            budget_tokens=args_dict.get("budget_tokens", 2500),
+        )
+    if name == "vault_task_list":
+        return t_task_list(
+            vault,
+            project=args_dict.get("project") or None,
+            workstream=args_dict.get("workstream") or None,
+            status=args_dict.get("status") or None,
+            limit=args_dict.get("limit", 20),
+            budget_tokens=args_dict.get("budget_tokens", 2000),
+        )
+    if name == "vault_task_create":
+        return t_task_create(vault, args_dict)
+    if name == "vault_task_update":
+        return t_task_update(vault, args_dict)
     raise ValueError(f"未知工具: {name}")
 
 

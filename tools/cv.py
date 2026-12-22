@@ -88,7 +88,7 @@ from cv_index import (  # noqa: F401 — re-exported as public engine API
 
 FORMAT_VERSION = "0.1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # noconsole 进程 spawn 控制台程序不弹窗   # context-snapshot 格式版本
-VERSION = "0.18.1"
+VERSION = "0.19.0"
 TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
 HOME = Path.home()
 HEADROOM_DIR = HOME / ".headroom"
@@ -923,10 +923,53 @@ def cmd_evidence(args):
 
 
 def cmd_resume(args):
+    workstream = str(getattr(args, "workstream", "") or "").strip() or None
+    vault = vault_dir(args)
+    if workstream or len(args.project) == 1:
+        try:
+            import cv_resume as _cvr
+            st = _cvr.build_resume_state(vault, args.project[0], workstream_ref=workstream, session_limit=args.limit)
+        except Exception as exc:
+            if workstream:
+                raise SystemExit(f"错误: {exc}") from exc
+            st = None
+        if st is not None and st.get("project") and (
+            workstream
+            or not st["project"].get("is_auto")
+            or st.get("in_progress")
+            or st.get("todo_items")
+            or st.get("blockers")
+            or st.get("requirements")
+            or st.get("decisions")
+        ):
+            if args.format == "json":
+                print(json.dumps(st, ensure_ascii=False, indent=2))
+                return
+            p = st["project"]
+            ws_s = f" / 工作线：{st['workstream']['name']}" if st.get("workstream") else ""
+            print(f"欢迎回来 · {p['display_name']}{ws_s}")
+            print("继续工作 · AI 回复与历史汇报不代表用户验收或新的执行授权。")
+            lt = st.get("last_turn")
+            if lt:
+                print(f"\n上次对话 · {lt['created_at']} · {lt['agent']} · {lt['snapshot_id']}")
+                u = lt.get("user")
+                a = lt.get("assistant")
+                print(f"  用户原话：{('#' + str(u['block']) + ' ' + u['text']) if u else '未记录'}")
+                print(f"  AI 回复：{('#' + str(a['block']) + ' ' + a['text']) if a else '尚无回复'}")
+            for lbl, arr in (("正在进行", st["in_progress"]), ("等待处理", st["todo_items"]), ("已暂停", st["paused_items"]), ("最近完成", st["recent_done"])):
+                if arr:
+                    print(f"\n{lbl} ({len(arr)}):")
+                    for t in arr[:6]:
+                        print(f"  - [{t['task_id']}] {t['title']}")
+            if st["blockers"]:
+                print(f"\n当前阻塞 ({len(st['blockers'])}):")
+                for b in st["blockers"][:6]:
+                    print(f"  - {b['text']}")
+            return
     from cv_projects import resume_projects
 
     try:
-        projects = resume_projects(vault_dir(args), args.project, limit=args.limit)
+        projects = resume_projects(vault, args.project, limit=args.limit)
     except (ValueError, sqlite3.Error) as exc:
         raise SystemExit(f"错误: {exc}") from exc
     if args.format == "json":
@@ -947,6 +990,10 @@ def cmd_resume(args):
 
 
 def cmd_handoff(args):
+    proj_id = str(getattr(args, "project_id", "") or "").strip() or None
+    if proj_id:
+        from cv_cli_continuity import cmd_project_handoff_from_cli
+        return cmd_project_handoff_from_cli(args)
     sid = str(args.id or "").strip() or None
     query = str(args.query or "").strip() or None
     if sid and query:
@@ -1447,13 +1494,18 @@ def main(argv=None):
     ev.add_argument("--force", action="store_true", help="允许覆盖已存在的 --output 文件")
     ev.set_defaults(func=cmd_evidence)
 
-    resume = sub.add_parser("resume", help="继续工作：分项目回看最近主对话的用户输入与 AI 回复")
-    resume.add_argument("--project", action="append", required=True, help="完整目录或唯一项目名，可重复指定")
+    resume = sub.add_parser("resume", help="继续工作：分项目回看最近主对话、任务与阻塞")
+    resume.add_argument("--project", action="append", required=True, help="项目 ID、别名、完整目录或唯一项目名，可重复指定")
+    resume.add_argument("--workstream", default="", help="可选工作线名称或 ID")
     resume.add_argument("--limit", type=int, default=1, help="每个项目的主对话数 (1..10，默认 1)")
     resume.add_argument("--format", choices=("text", "json"), default="text")
     resume.set_defaults(func=cmd_resume)
 
-    ho = sub.add_parser("handoff", help="生成带预算的交接简报 (--id 单快照五槽位 / --query 跨会话任务交接)")
+    ho = sub.add_parser("handoff", help="生成带预算的交接简报 (--id 单快照 / --query 跨会话任务 / --project-id 项目工作交接)")
+    ho.add_argument("--project-id", help="稳定项目 ID 或项目引用 (生成项目级可信工作交接包)")
+    ho.add_argument("--workstream", default=None, help="可选工作线名称或 ID (仅 --project-id 模式)")
+    ho.add_argument("--task-id", default=None, help="可选单任务 ID (仅 --project-id 模式)")
+    ho.add_argument("--confirmed-only", action="store_true", help="仅包含已确认内容 (仅 --project-id 模式)")
     ho.add_argument("--query", help="任务描述 (按任务跨会话组装交接包; 与 --id 互斥)")
     ho.add_argument("--id", help="快照 id (cv_ 开头, 按单快照五槽位交接; 与 --query 互斥)")
     ho.add_argument("--project", help="按项目名或路径过滤")
@@ -1467,6 +1519,9 @@ def main(argv=None):
     ho.add_argument("--output", help="写入输出文件路径 (默认打印到 stdout)")
     ho.add_argument("--force", action="store_true", help="允许覆盖已存在的 --output 文件")
     ho.set_defaults(func=cmd_handoff)
+
+    from cv_cli_continuity import register_continuity_cli
+    register_continuity_cli(sub)
 
 
     args = ap.parse_args(argv)
