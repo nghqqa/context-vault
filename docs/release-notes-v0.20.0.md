@@ -1,6 +1,6 @@
 # Context Vault v0.20.0 — 工作追踪与智能辅助（Work Tracking & Assisted Organization）
 
-> 发布状态：最终候选草案（停在本地授权节点，尚未合并 `main`、未推送远端、未打 Tag、未发布 Release）
+> 发布版本：Context Vault v0.20.0（本阶段最后一个功能版本，发布后进入稳定维护期）
 
 ## 产品定位
 
