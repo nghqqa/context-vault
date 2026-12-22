@@ -20,6 +20,9 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
+import time
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -155,20 +158,73 @@ def simulate_sync(vault: Path) -> None:
     print(f"Simulated live sync: snapshot={s_live} added={res['events_added']}")
 
 
+def _start_index_lifecycle(srv, state: dict) -> threading.Thread:
+    """复用正式产品异步索引生命周期: 后台调用 srv.load_index + 完成后 warm_async."""
+    stop_ev: threading.Event = state["stop"]
+
+    def _run() -> None:
+        started = time.monotonic()
+
+        def _progress(phase: str, done: int, total: int) -> None:
+            if stop_ev.is_set():
+                raise InterruptedError("demo server stopping")
+            state["index_progress"] = (phase, done, total)
+
+        try:
+            idx = srv.load_index(_progress)
+        except InterruptedError:
+            return
+        except Exception as exc:
+            state["index_progress"] = ("failed", 0, 0)
+            state["index_error"] = str(exc)
+            print(f"索引加载失败: {exc}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+            return
+        if stop_ev.is_set():
+            try:
+                idx._close()
+            except Exception:
+                pass
+            return
+        state["idx"] = idx
+        n_snaps = len(idx.meta)
+        state["index_progress"] = ("ready", n_snaps, n_snaps)
+        print(
+            f"搜索索引就绪: {n_snaps} 快照 / {getattr(idx, 'term_count', 0)} 词项 ({time.monotonic() - started:.2f}s)",
+            flush=True,
+        )
+        if not stop_ev.is_set() and hasattr(srv, "warm_async"):
+            srv.warm_async()
+
+    th = threading.Thread(target=_run, name="demo-index-init", daemon=True)
+    th.start()
+    return th
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=18895)
     ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
     ap.add_argument("--reset", action="store_true")
     ap.add_argument("--simulate-sync", action="store_true")
+    ap.add_argument("--sync-index", action="store_true", help="Wait for index build before serving")
     args = ap.parse_args()
+
+    if args.port == 8791:
+        print("拒绝占用生产端口 8791，请使用独立体验端口（默认 18895）", file=sys.stderr)
+        raise SystemExit(2)
 
     if args.reset or not (args.vault / "vault.db").is_file():
         seed_vault(args.vault)
     if args.simulate_sync:
         simulate_sync(args.vault)
         return
-    srv, _idx = cv.build_vault_server(args.vault, port=args.port, defer_index=True)
+    srv, idx0 = cv.build_vault_server(args.vault, port=args.port, defer_index=not args.sync_index)
+    state: dict = {"stop": threading.Event(), "idx": idx0, "index_progress": ("ready" if idx0 else "loading", 0, 0)}
+    idx_thread: threading.Thread | None = None
+    if not args.sync_index:
+        idx_thread = _start_index_lifecycle(srv, state)
+    elif hasattr(srv, "warm_async"):
+        srv.warm_async()
     host, port = srv.server_address[:2]
     print(f"RC2 isolated demo ready at http://{host}:{port}/ (vault={args.vault})", flush=True)
     try:
@@ -176,7 +232,27 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        srv.server_close()
+        state["stop"].set()
+        try:
+            srv.shutdown()
+        except Exception:
+            pass
+        idx_alive = False
+        if idx_thread is not None:
+            idx_thread.join(timeout=30)
+            idx_alive = idx_thread.is_alive()
+        if not idx_alive:
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+            idx = state.get("idx")
+            state["idx"] = None
+            if idx is not None:
+                try:
+                    idx._close()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

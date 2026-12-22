@@ -259,8 +259,9 @@ def _make_handler(ctx: _ServerCtx):
     return H
 
 
-def build_vault_server(vault: Path, port: int, token: str | None = None, *, defer_index=False):
-    """先绑定端口。默认同步返回索引；托盘在图标可见后调用 srv.load_index。"""
+def build_vault_server(vault: Path, port: int, token: str | None = None, *, defer_index=False, strict_port: bool = False):
+    """先绑定端口。默认同步返回索引；托盘在图标可见后调用 srv.load_index。
+    strict_port=True 时仅绑定指定端口，不探测/回退其他端口（用于隔离测试）。"""
     sys.path.insert(0, str(Path(__file__).parent))
     from mcp_server import ledger_summary
     import cv_ledger
@@ -270,15 +271,19 @@ def build_vault_server(vault: Path, port: int, token: str | None = None, *, defe
 
     fallback = getattr(_cv(), "SERVE_FALLBACK_PORTS", SERVE_FALLBACK_PORTS)
     srv, last_err = None, None
-    for cand in ([port] if port == 0 else [port, *fallback, 0]):
+    cands = [port] if (port == 0 or strict_port) else [port, *fallback, 0]
+    for cand in cands:
         try:
             srv = LocalThreadingHTTPServer(("127.0.0.1", cand), handler)
             break
         except OSError as e:
-            if cand and _cv_service_alive(cand, vault):
+            if not strict_port and cand and _cv_service_alive(cand, vault):
                 ctx.close()
                 raise
             last_err = e
+            if strict_port:
+                ctx.close()
+                raise
     if srv is None:
         ctx.close()
         raise last_err

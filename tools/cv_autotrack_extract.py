@@ -64,6 +64,19 @@ _INLINE_QUOTE_RE = re.compile(
 
 # ---------------- 语用守卫 (疑问 / 假设 / 试探 / 将来 / 否定) ----------------
 
+_PROMPT_REQ_RE = re.compile(
+    r"(?:(?:给我|帮我|麻烦|能不能|能否|可不可以)?(?:写|发|来|出|准备|给)(?:一个|个|段|份|条)?[^\n。！？?!]{0,28}(?:提示词|prompt)|"
+    r"(?:提示词|prompt)(?:怎么写|发我|给我)|"
+    r"\b(?:send|give|write|draft|share)\s+(?:me\s+)?(?:a|an|the)?\s*(?:[\w-]+\s+){0,4}prompt\b|"
+    r"\bprompt\s+(?:for|to)\s+(?:ask|draft|polish|summarize|compress|generate|review|explain)\b)",
+    re.IGNORECASE,
+)
+_READ_ONLY_CHECK_RE = re.compile(
+    r"(?:(?:帮我|请)?检[査查][^。！？?!]{0,24}(?:看会不会|漏没漏|有没有漏|对不对|行不行|是不是)|"
+    r"(?:贴出来|发出来)看看|"
+    r"\b(?:check|verify|see)\s+if\s+)",
+    re.IGNORECASE,
+)
 _QUESTION_TAIL_RE = re.compile(r"[?？]\s*$")
 _ZH_QUESTION_RE = re.compile(
     r"(?:什么区别|有何区别|有什么不同|区别在哪|是不是|是否需要|是否必须|是否可以|是否已经|是否支持|"
@@ -137,31 +150,43 @@ _PARTIAL_REMAINING_RE = re.compile(
 
 # 句内转折冲突: 前半完成/通过 + 后半失败/未通过/报错 (例如 "测试已经通过，正式部署失败" / "PR 已合并，但 main CI 未通过")
 _CLAUSE_CONTRAST_SPLIT_RE = re.compile(
-    r"(?:[，,;；]\s*(?:但(?:是)?|不过|可是|然而|却)|"
-    r"[，,;；]\s*(?=.*(?:失败|未通过|没有通过|尚未通过|报错|fail(?:ed|ing)?|not pass|didn'?t pass|untested|尚未测试|还没测试|尚未完成|尚未开始|待验证|waiting for))|"
-    r"\b(?:but|however|yet|although|while)\b)",
+    r"(?:[，,;；]\s*(?:但(?:是)?|不过|可是|然而|却|虽然|只是|就是|可惜)|"
+    r"[，,;；]\s*(?=.*(?:失败|未通过|没有通过|尚未通过|报错|挂了|跳过|没跑|还没跑|不算数|先别(?:合|上线|发)|fail(?:ed|ing)?|not pass|didn'?t pass|untested|not (?:yet )?(?:run|tested|verified|approved)|hold|wait|skip(?:ped)?|尚未测试|还没测试|尚未完成|尚未开始|待验证|waiting for))|"
+    r"\b(?:but|however|yet|although|though|while|except)\b)",
     re.IGNORECASE,
 )
 _CLAUSE_POS_RE = re.compile(
-    r"(?:已完成|已经完成|已生成|已合并|已上线|已发布|已部署|已通过|通过了|已经通过|做好了|写好了|跑完了|已打包|已构建|"
-    r"\b(?:completed|done|finished|passed|merged|deployed|shipped|built|packaged|generated|live|succeeded|ready)\b)",
+    r"(?:已完成|已经完成|写完了|改完了|做完了|调通了|跑通了|修好了|已定稿|已导出|已提交|已修复|已编译|已训练|已生成|已合并|已上线|已发布|已部署|已通过|通过了|已经通过|绿了|过了|做好了|写好了|跑完了|已打包|已构建|认可|满意|可以了|没问题|"
+    r"\b(?:completed|done|finished|passed|merged|deployed|shipped|built|packaged|generated|live|succeeded|ready|looks?\s+(?:solid|good)|approved?|green|fixed|resolved|compiled|trained|exported)\b)",
     re.IGNORECASE,
 )
 _CLAUSE_NEG_FAIL_RE = re.compile(
-    r"(?:失败(?:了)?|未通过|没有通过|尚未通过|报错|挂了|崩了|出错|签名失败|部署失败|构建失败|ci\s*失败|"
-    r"\b(?:fail(?:ed|ing)?|did(?:n'?t| not) pass|hasn'?t passed|broken|crash(?:ed)?|error|rejected)\b)",
+    r"(?:失败(?:了)?|未通过|没有通过|尚未通过|报错|挂了|挂掉|崩了|出错|签名失败|部署失败|构建失败|ci\s*失败|跳过了?|中断|回滚|异常|不算数|没修好|并没有修好|还在(?:刷|复现|报)|"
+    r"\b(?:fail(?:ed|ing)?|did(?:n'?t| not) pass|hasn'?t passed|broken|crash(?:ed)?|error|rejected|aborted|interrupted|rolled back|still (?:fail|broken|firing|reproduc)|skip(?:ped)?|flaky|blocked|denied)\b)",
     re.IGNORECASE,
 )
 _CLAUSE_NEG_UNTESTED_RE = re.compile(
-    r"(?:尚未测试|还没(?:有)?测试|未测试|未经测试|没测|尚未验证|还没(?:有)?验证|未验证|暂未验证|尚未开始|还没开始|尚未完成|还没完成|待测试|待验证|等待\s*(?:ci\s*)?验证|"
-    r"\b(?:not (?:yet )?tested|untested|not (?:yet )?verified|not (?:yet )?started|not (?:yet )?done|pending (?:test|verification|ci))\b)",
+    r"(?:尚未测试|还没(?:有)?(?:测试|跑|测|验|看|审|核对|上线|发布|合并|收口)|未测试|未经测试|没测|没跑|尚未验证|还没(?:有)?验证|未验证|暂未验证|尚未开始|还没开始|尚未完成|还没完成|待测试|待验证|等待\s*(?:ci\s*)?验证|不算收口|先别(?:上线|发布|合并|发)|暂不(?:上线|发布|合并|发)|"
+    r"\b(?:not (?:yet )?(?:tested|run|verified|started|done|deployed|released|merged|approved)|untested|pending (?:test|verification|ci|release|deploy|merge|approval)|hold(?:ing)?\s+(?:the\s+)?(?:release|deploy|merge|rollout)|don'?t (?:merge|ship|deploy|release) yet|wait(?:ing)? (?:to|on|before) (?:merge|ship|deploy|release))\b)",
+    re.IGNORECASE,
+)
+_USER_DENY_DONE_RE = re.compile(
+    r"(?:不算数|没修好|并没有修好|还是(?:复现|报错|失败|刷|挂|打不开|有问题)|仍然(?:复现|报错|失败|存在)|你之前说.{0,12}不算|"
+    r"\b(?:not actually (?:fixed|done|resolved)|still (?:reproduc|broken|failing|happening|occurs)|didn'?t (?:actually )?fix|you said .{0,20}(?:fixed|done).{0,15}but)\b)",
+    re.IGNORECASE,
+)
+_DESIGN_OK_RELEASE_HELD_RE = re.compile(
+    r"(?:(?:设计|方案|初稿|草稿|页面|文案|结构|样子).{0,8}(?:可以|没问题|认可|满意|行|通过).{0,12}(?:但|不过|先别|暂不|还没|未|待).{0,12}(?:上线|发布|合并|发版|部署|推广|交付)|"
+    r"\b(?:approve|looks?\s+(?:solid|good)|ok(?:ay)? with|sign off on)\b.{0,30}\b(?:design|draft|spec|layout|payload|copy|ui)\b.{0,35}\b(?:but|though|however|hold|don'?t|do not|wait|not yet)\b)",
     re.IGNORECASE,
 )
 
 
 def _check_clause_contradiction(s: str) -> str | None:
     """识别单句内的转折冲突或阶段性部分完成:
-    返回 'partial_failure' (冲突: 局部成功 + 另一环节失败) | 'partial_untested' (部分完成待验证) | None。"""
+    返回 'partial_failure' | 'release_held' | 'partial_untested' | None。"""
+    if _DESIGN_OK_RELEASE_HELD_RE.search(s):
+        return "release_held"
     parts = [p.strip() for p in _CLAUSE_CONTRAST_SPLIT_RE.split(s, maxsplit=1) if p and p.strip()]
     if len(parts) < 2:
         return None
@@ -211,8 +236,8 @@ _USER_CANCEL_TASK_RE = re.compile(
     re.IGNORECASE,
 )
 _USER_PAUSE_RE = re.compile(
-    r"(?:暂停|先放一放|先搁置|搁置一下|先停一下|先停止|暂缓|封存|等待.{1,16}(?:公告|通知|确认|回复)|"
-    r"\b(?:pause (?:this|the)?|put .+ on hold|hold off on|freeze (?:this|the)|shelve (?:this|the)|defer (?:this|the))\b)",
+    r"(?:暂停|先放一放|先搁置|搁置一下|先停一下|先停止|暂缓|封存|先收工|明天再说|明天继续|下周再弄|先到这(?:里|儿)?|等待.{1,16}(?:公告|通知|确认|回复)|"
+    r"\b(?:pause (?:this|the)?|put .+ on hold|hold off on|freeze (?:this|the)|shelve (?:this|the)|defer (?:this|the)|wrap up for today|call it a day|pick (?:this|it) up tomorrow)\b)",
     re.IGNORECASE,
 )
 _USER_RESUME_RE = re.compile(
@@ -236,7 +261,8 @@ _USER_ACCEPT_RE = re.compile(
 )
 _USER_CONTINUE_RE = re.compile(
     r"(?:^(?:继续|接着|再继续|往下|顺着)(?:做|处理|推进|完善|改|修|检查|核对|写|执行|吧|这|这个|刚才|上面|上次|之前|一下)|"
-    r"继续(?:推进|完成|开发|处理|跟进|核对|修改|编写|完善|优化|设计|制作|整理|排查|打磨|测试|验证)|"
+    r"昨天(?:那个|那块|的事).{0,8}(?:继续|接着|弄|修|改|跟进|处理)|"
+    r"继续(?:推进|完成|开发|处理|跟进|核对|修改|编写|完善|优化|设计|制作|整理|排查|打磨|测试|验证|弄)|"
     r"\b(?:continue (?:with|working on|the)|keep going(?: with| on)?|go ahead and continue|pick up where|proceed with)\b)",
     re.IGNORECASE,
 )
@@ -267,6 +293,14 @@ _USER_TASK_REQ_RE = re.compile(
     rf"(?:也|顺便|顺手|记得|别忘了)?(?:帮我|请(?!问))(?:做|写|修|实现|添加|增加|创建|整理|设计|制定|筹备|撰写|预订|核对|检查|更新|修改|补充|制作|准备|起草|搭建|重构|优化|部署|发布|修复|调查|调研|对比|列|校对|润色|补齐|翻译|备份|打包)|"
     rf"(?:记得|别忘了|顺便|顺手)(?:修|修复|补|加|改|查|检查|核对|处理|更新|发|寄|订|买|交|整理|写|标|留|附)|"
     rf"把.{{1,28}}(?:重新设计|改一下|修改|修复|整理|核对|完善|补上|加上|删掉|去掉|重构|部署|发布|上线|迁移|优化|写好|做完|完成)|"
+    rf"(?:(?:^|[，,。；;：:\s])(?:(?:建|立|开|记|排|加|挂)(?:一个|个)?(?:新)?(?:任务|待办|单|task|item|ticket)[:：]?|"
+    rf"(?:task\s*\d+|(?:first|second|third)\s+deliverable)[:：]|"
+    rf"track\s+(?:a|another|the\s+second|this)\s+(?:item|task)[:：]|"
+    rf"put\s+a\s+task\s+(?:on\s+the\s+board|in\s+the\s+list)\s+to\s+|"
+    rf"spin\s+up\s+(?:a\s+)?(?:new\s+|second\s+)?track\b))|"
+    rf"(?:顺手把|顺便把|先把|帮我把|把).{{1,42}}(?:做了|弄好|排上|拉起来|单列出来|记上|写上|补上|修掉|改好|清掉|落地)|"
+    rf"(?:排个|挂个).{{1,32}}(?:进去|单子|任务|待办)|建进清单里|"
+    rf"(?:^|[，,。；;\s])先完成\s+.{{3,40}}|"
     rf"\b(?:(?:could you|can you|would you)\s+(?:please\s+)?{_EN_TASK_VERB}|"
     rf"please\s+{_EN_TASK_VERB}|"
     rf"(?:also\s+)?(?:remember|don'?t forget)\s+to\s+\w+|"
@@ -587,16 +621,29 @@ def _extract_tool_result(msg: RawMessage, msg_uid: str) -> list[WorkEvent]:
 
     has_fail_marker = bool(_TOOL_PYTEST_FAIL_RE.search(text_for_match) or _ERROR_RE.search(text_for_match))
     has_pass_marker = bool(_TOOL_PYTEST_PASS_RE.search(text_for_match))
+    has_nonzero_fail_count = bool(re.search(r"\b[1-9]\d*\s+failed\b", text_for_match, re.IGNORECASE))
+    has_retry_pass = bool(
+        re.search(r"\bretry\b|attempt\s*#?\s*[2-9]", text_for_match, re.IGNORECASE)
+        and has_fail_marker
+        and re.search(r"\b(?:PASS(?:ED)?|OK|succeeded|\d+\s+passed)\b", text_for_match, re.IGNORECASE)
+    )
+    has_mixed_partial_fail = bool(has_pass_marker and (has_fail_marker or has_nonzero_fail_count))
+    has_partial_cmd_abort = bool(
+        re.search(r"\[1/\d+\].{0,80}(?:ok|loaded|done|success|passed)", text_for_match, re.IGNORECASE | re.DOTALL)
+        and re.search(r"crash|abort|error|fail|sigsegv|exit\s*[1-9]", text_for_match, re.IGNORECASE)
+    )
     m_commit = _TOOL_GIT_COMMIT_RE.search(text_for_match)
     has_deploy = bool(_TOOL_DEPLOY_OK_RE.search(text_for_match))
     has_file = bool(_TOOL_FILE_GEN_RE.search(text_for_match))
 
     events: list[WorkEvent] = []
     failed = is_err or (exit_code is not None and exit_code != 0) or (has_fail_marker and not has_pass_marker)
-    if re.search(r"\b[1-9]\d*\s+failed\b", text_for_match, re.IGNORECASE):
+    if has_nonzero_fail_count or has_partial_cmd_abort:
+        failed = True
+    if has_fail_marker and re.search(r"\b(?:FAILED|ERROR|crash)\b", text_for_match) and not has_retry_pass:
         failed = True
 
-    if failed:
+    if failed or has_retry_pass:
         why = [f"结构化工具返回 ({tool_name})"]
         if is_err:
             why.append("检测到工具错误状态")
@@ -604,21 +651,36 @@ def _extract_tool_result(msg: RawMessage, msg_uid: str) -> list[WorkEvent]:
             why.append(f"退出码 exit_code={exit_code}")
         if has_fail_marker:
             why.append("输出含失败或异常标记")
-        events.append(_make_event(
+        cflags: list[str] = []
+        if has_retry_pass:
+            cflags.append("CONFLICT_FLAKY_RETRY")
+            why.append("检测到首次失败后重试通过（波动/重试演进冲突）")
+        elif has_mixed_partial_fail or has_partial_cmd_abort:
+            cflags.append("CONFLICT_PARTIAL_FAILURE")
+            why.append("检测到部分步骤成功但整体或后续步骤失败")
+        elif exit_code == 0 and has_fail_marker:
+            cflags.append("CONFLICT_EXIT_CODE_MISMATCH")
+            why.append("退出码为 0 但输出含失败标记")
+        ev_fail_ver = _make_event(
             msg, msg_uid, 0, "verification_recorded", "tool_structured",
-            f"工具验证失败 ({tool_name}): {_short_summary(text_for_match, 68)}",
+            f"工具验证{'存在重试/波动' if has_retry_pass else '失败'} ({tool_name}): {_short_summary(text_for_match, 68)}",
             text_for_match, 0.96, why,
             suggested_exec_status="blocked" if "permission" in text_for_match.lower() else None,
-            verification_status="failed",
-            raw_flags=["tool_failed"],
-        ))
-        events.append(_make_event(
-            msg, msg_uid, 1, "failure_reported", "tool_structured",
-            f"工具执行失败 ({tool_name})",
-            text_for_match, 0.90, why,
-            verification_status="failed",
-            raw_flags=["tool_failed"],
-        ))
+            verification_status="passed" if has_retry_pass else "failed",
+            raw_flags=["tool_flaky_retry" if has_retry_pass else "tool_failed"],
+        )
+        ev_fail_ver.conflict_flags.extend(cflags)
+        events.append(ev_fail_ver)
+        if not has_retry_pass:
+            ev_fr = _make_event(
+                msg, msg_uid, 1, "failure_reported", "tool_structured",
+                f"工具执行失败 ({tool_name})",
+                text_for_match, 0.90, why,
+                verification_status="failed",
+                raw_flags=["tool_failed"],
+            )
+            ev_fr.conflict_flags.extend(cflags)
+            events.append(ev_fr)
         return events
 
     if m_commit:
@@ -746,9 +808,30 @@ def extract_events_from_message(msg: RawMessage) -> tuple[list[WorkEvent], dict[
                 skipped_reasons.append("假设性讨论，不创建任务")
                 continue
 
+            if _PROMPT_REQ_RE.search(s):
+                diag["has_question"] = True
+                skipped_reasons.append("用户请求撰写提示词/prompt，不直接视为开发执行任务授权")
+                continue
+
+            if _READ_ONLY_CHECK_RE.search(s):
+                diag["has_question"] = True
+                skipped_reasons.append("只读核查/查看询问，不创建执行任务")
+                continue
+
             if _is_question(s):
                 diag["has_question"] = True
                 skipped_reasons.append("普通提问/可行性咨询/进度查询，不创建任务")
+                continue
+
+            if _USER_DENY_DONE_RE.search(s):
+                ev = _make_event(
+                    msg, msg_uid, c_idx, "failure_reported", "user_direct",
+                    s, s, 0.86, ["用户否认此前完成结论，标记证据冲突，需重新核验"],
+                    verification_status="failed",
+                    raw_flags=["user_denies_completion"],
+                )
+                ev.conflict_flags.append("CONFLICT_USER_DENIES_COMPLETION")
+                events.append(ev)
                 continue
 
             if _USER_CANCEL_TASK_RE.search(s):
@@ -759,8 +842,18 @@ def extract_events_from_message(msg: RawMessage) -> tuple[list[WorkEvent], dict[
                 ))
                 continue
 
-            # 句内转折冲突 / 部分完成优先检查 (用户直接汇报或测试失败场景)
+            # 句内转折冲突 / 认可设计但暂缓发布 / 部分完成优先检查
             _u_contra = _check_clause_contradiction(s)
+            if _u_contra == "release_held":
+                ev = _make_event(
+                    msg, msg_uid, c_idx, "decision_made", "user_direct",
+                    s, s, 0.85, ["用户认可方案或局部设计，但明确暂缓上线/合并/发布，禁止写入整项已验收"],
+                    verification_status="unverified",
+                    raw_flags=["design_approved_release_held"],
+                )
+                ev.conflict_flags.append("CONFLICT_RELEASE_HELD")
+                events.append(ev)
+                continue
             if _u_contra == "partial_failure":
                 ev = _make_event(
                     msg, msg_uid, c_idx, "failure_reported", "user_direct",
@@ -772,13 +865,15 @@ def extract_events_from_message(msg: RawMessage) -> tuple[list[WorkEvent], dict[
                 events.append(ev)
                 continue
             if _u_contra == "partial_untested":
-                events.append(_make_event(
+                ev = _make_event(
                     msg, msg_uid, c_idx, "task_progressed", "user_direct",
                     s, s, 0.82, ["阶段性完成，仍有未测试或未开始事项，未判定为全部完成"],
                     suggested_exec_status="in_progress",
                     verification_status="unverified",
                     raw_flags=["partial_progress", "has_remaining"],
-                ))
+                )
+                ev.conflict_flags.append("CONFLICT_PARTIAL_UNTESTED")
+                events.append(ev)
                 continue
 
             if _USER_REQ_CHANGE_RE.search(s) or (
@@ -921,6 +1016,17 @@ def extract_events_from_message(msg: RawMessage) -> tuple[list[WorkEvent], dict[
 
         # 0) 句内转折冲突 / 局部成功 + 后续失败/未验证 (例如 "测试已通过，部署失败" / "PR 已合并，但 CI 未通过")
         _a_contra = _check_clause_contradiction(s)
+        if _a_contra == "release_held":
+            ev = _make_event(
+                msg, msg_uid, c_idx, "task_progressed", "agent_report",
+                s, s, 0.84, ["AI 汇报局部通过或认可，但发布/合并暂缓，禁止判定为整项完成"],
+                suggested_exec_status="in_progress",
+                verification_status="unverified",
+                raw_flags=["design_approved_release_held", "text_claim_only"],
+            )
+            ev.conflict_flags.append("CONFLICT_RELEASE_HELD")
+            events.append(ev)
+            continue
         if _a_contra == "partial_failure":
             ev = _make_event(
                 msg, msg_uid, c_idx, "failure_reported", "agent_report",
@@ -932,13 +1038,15 @@ def extract_events_from_message(msg: RawMessage) -> tuple[list[WorkEvent], dict[
             events.append(ev)
             continue
         if _a_contra == "partial_untested":
-            events.append(_make_event(
+            ev = _make_event(
                 msg, msg_uid, c_idx, "task_progressed", "agent_report",
                 s, s, 0.84, ["AI 汇报部分进展，句内仍有未完成或未测试事项", "不得误判为全部完成"],
                 suggested_exec_status="in_progress",
                 verification_status="unverified",
                 raw_flags=["partial_progress", "has_remaining"],
-            ))
+            )
+            ev.conflict_flags.append("CONFLICT_PARTIAL_UNTESTED")
+            events.append(ev)
             continue
 
         # 1) 否定未完成守卫 ("测试尚未通过 / 还没完成")
@@ -1039,6 +1147,16 @@ def extract_events_from_message(msg: RawMessage) -> tuple[list[WorkEvent], dict[
                 suggested_exec_status="done",
                 verification_status="unverified",
                 raw_flags=["text_claim_only"],
+            ))
+            continue
+
+        # AI 文本中汇报开始/已记录某任务 ("明白，我先梳理..." / "已记录，...放到单独分支")
+        if re.search(r"^(?:明白|好的|收到|已记录|了解)[，,、\s]+(?:我?(?:先|马上|现在)?(?:梳理|查|看|修|改|写|做|把|处理|跟进|核对|整理|排查)|.{0,20}(?:放到|放到单独|单独分支|排进))", s):
+            events.append(_make_event(
+                msg, msg_uid, c_idx, "task_started", "agent_report",
+                s, s, 0.74, ["AI 确认接手并开始处理"],
+                suggested_exec_status="in_progress",
+                verification_status="unverified",
             ))
             continue
 

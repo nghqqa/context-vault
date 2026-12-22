@@ -32,6 +32,8 @@ _ICON = None  # run_tray 注册后, toast 走 pystray 气泡 (零 subprocess, �
 
 
 def toast(title: str, msg: str):
+    if _is_isolated_mode():
+        return
     if _ICON is not None:
         try:
             _ICON.notify(msg, title)  # 托盘气泡: 不 spawn powershell
@@ -43,6 +45,42 @@ SYNC_INTERVAL = 120    # 自动入库周期 (秒): 会话资产近实时入库
 MEMORY_EVERY = 5      # 记忆提取每 N 轮 sync 跑一次 (较贵的全量重扫, ~10 分钟)
 SERVICE_PORT = 8791
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_ISOLATED_CFG: dict | None = None  # 仅在显式 --isolated-test 模式下激活，绝不影响默认行为
+
+
+def _is_isolated_mode() -> bool:
+    return _ISOLATED_CFG is not None
+
+
+def _iso_record(event: str, value=None) -> None:
+    cfg = _ISOLATED_CFG
+    if not cfg:
+        return
+    t0 = cfg["t0"]
+    ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    cfg["marks"][event] = ms if value is None else value
+    tel_path = cfg.get("telemetry")
+    if tel_path:
+        try:
+            Path(tel_path).parent.mkdir(parents=True, exist_ok=True)
+            cv.atomic_write_text(
+                Path(tel_path),
+                json.dumps(
+                    {
+                        "pid": os.getpid(),
+                        "frozen": bool(getattr(sys, "frozen", False)),
+                        "isolated": True,
+                        "vault": str(cfg["vault"]),
+                        "port": SERVICE_PORT,
+                        "marks": cfg["marks"],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+            )
+        except Exception:
+            pass
 
 
 # ---------------- 定位 vault 与日志 ----------------
@@ -126,6 +164,8 @@ def _discover_mcp_vaults():
 
 
 def resolve_vault() -> Path:
+    if _ISOLATED_CFG is not None:
+        return Path(_ISOLATED_CFG["vault"])
     env = (os.environ.get("CV_VAULT") or "").strip()
     if env:
         d = Path(env).expanduser()
@@ -333,8 +373,11 @@ class TrayState:
         if self.service_on:
             return
         try:
-            srv, _ = cv.build_vault_server(self.vault, SERVICE_PORT, defer_index=True)
-            if sys.platform == "win32":
+            iso = _is_isolated_mode()
+            srv, _ = cv.build_vault_server(
+                self.vault, SERVICE_PORT, defer_index=True, strict_port=iso,
+            )
+            if sys.platform == "win32" and not iso:
                 srv.manage_autostart = manage_autostart
             self._srv = srv
         except OSError as e:
@@ -350,6 +393,7 @@ class TrayState:
         t.start()
         self.service_on = True
         self._threads.append(t)
+        _iso_record("http_bound_ms")
         log(f"控制台已启动: 127.0.0.1:{SERVICE_PORT}，准备加载搜索索引")
 
     def start_index(self):
@@ -405,12 +449,14 @@ class TrayState:
             self._idx = idx
             self.n_snapshots = len(idx.meta)
             self.index_progress = ("ready", self.n_snapshots, self.n_snapshots)
+            _iso_record("index_ready_ms")
+            _iso_record("index_snapshots", self.n_snapshots)
             log(f"搜索索引就绪：{self.n_snapshots} 快照，耗时 {time.monotonic()-started:.1f}s")
             self.notify_ui()
             _push_tip(f"Context Vault v{str(getattr(cv, 'VERSION', '')).lstrip('vV')} · 搜索索引已就绪")
             if announced:
                 toast(APP_NAME, "搜索索引已就绪")
-            if not self.stop.is_set():
+            if not self.stop.is_set() and not _is_isolated_mode():
                 srv.warm_async()
 
         self._index_thread = threading.Thread(target=run, name="vault-index-init", daemon=True)
@@ -532,6 +578,8 @@ def _startup_entry():
 
 def manage_autostart(enabled=None):
     """托盘和本地控制台共用。只管理当前安装的登录启动项。"""
+    if _is_isolated_mode():
+        raise OSError("隔离测试模式禁止读写开机自启项")
     import winreg
     with _startup_lock:
         value = _startup_entry()
@@ -551,6 +599,8 @@ def manage_autostart(enabled=None):
 
 
 def autostart_on() -> bool:
+    if _is_isolated_mode():
+        return False
     try:
         return manage_autostart()
     except OSError:
@@ -643,7 +693,8 @@ def _open_existing_console(vault: Path) -> bool:
     except Exception:
         return False
     try:
-        webbrowser.open(url)
+        if not (_ISOLATED_CFG and _ISOLATED_CFG.get("no_browser")):
+            webbrowser.open(url)
     except Exception:
         pass
     state = health.get("index_state")
@@ -657,8 +708,12 @@ def _open_existing_console(vault: Path) -> bool:
 def run_tray():
     vault = resolve_vault()
     with _tray_instance(vault) as first:
+        _iso_record("mutex_ms")
+        _iso_record("single_instance_primary", bool(first))
         if not first:
-            if not _open_existing_console(vault):
+            opened = _open_existing_console(vault)
+            _iso_record("secondary_opened_existing", bool(opened))
+            if not opened:
                 toast(APP_NAME, "正在启动或准备中，请稍候从任务栏托盘打开控制台。")
             return
         log("启动托盘：已取得单实例锁")
@@ -943,8 +998,39 @@ def _run_primary(vault):
     log("托盘启动")
     def setup(active_icon):
         active_icon.visible = True
+        _iso_record("tray_visible_ms")
         st.start_index()
-        st.start_sync()
+        if _ISOLATED_CFG is None:
+            st.start_sync()
+        else:
+            def _iso_autotrack_init():
+                try:
+                    import cv_autotrack as _at
+                    _at.recover_stale_running(vault)
+                    at_cfg = _at.get_autotrack_settings(vault)
+                    res = _at.process_queue_batch(vault, max_items=5, yield_sec=0.0)
+                    _iso_record("autotrack_mode", at_cfg.get("mode"))
+                    _iso_record("autotrack_processed", res.get("processed", 0))
+                    _iso_record("autotrack_events_added", res.get("events_added", 0))
+                    _iso_record("autotrack_init_ms")
+                except Exception as exc:
+                    _iso_record("autotrack_error", str(exc)[:200])
+                if not _ISOLATED_CFG.get("no_sync"):
+                    st.start_sync()
+            threading.Thread(target=_iso_autotrack_init, name="iso-autotrack-init", daemon=True).start()
+            exit_ms = int(_ISOLATED_CFG.get("exit_after_ms") or 0)
+            if exit_ms > 0:
+                def _auto_exit():
+                    deadline = time.monotonic() + max(5.0, exit_ms / 1000.0 + 30.0)
+                    while st.index_progress[0] not in ("ready", "failed") and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    time.sleep(exit_ms / 1000.0)
+                    _iso_record("auto_exit_ms")
+                    try:
+                        active_icon.stop()
+                    except Exception:
+                        pass
+                threading.Thread(target=_auto_exit, name="iso-auto-exit", daemon=True).start()
 
     try:
         icon.run(setup=setup)
@@ -1045,12 +1131,62 @@ def run_check(vault_override: Path | str | None = None, port_override: int | Non
     return 0 if ok else 1
 
 
+def _parse_isolated_args(argv: list[str]) -> dict:
+    """解析 --isolated-test 参数并执行强隔离边界校验 (禁止生产 Vault/端口 8791)。"""
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="ContextVault --isolated-test", add_help=False)
+    ap.add_argument("--isolated-test", action="store_true")
+    ap.add_argument("--vault", required=True)
+    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--no-sync", action="store_true")
+    ap.add_argument("--telemetry", default=None)
+    ap.add_argument("--exit-after-ms", type=int, default=0)
+    ns, unknown = ap.parse_known_args(argv)
+    if unknown:
+        raise ValueError(f"--isolated-test 存在未识别参数: {' '.join(unknown)}")
+    if not (1 <= ns.port <= 65535) or ns.port == 8791:
+        raise ValueError(f"隔离测试禁止占用生产端口 8791，--port 必须为 1..65535 且 != 8791，得到 {ns.port}")
+    vp = Path(ns.vault).expanduser().resolve()
+    prod_home_vault = (Path.home() / ".context-vault" / "vault").resolve()
+    if vp == prod_home_vault or str(vp).lower().startswith(str(prod_home_vault).lower() + os.sep):
+        raise ValueError(f"隔离测试禁止指向用户生产 Vault: {vp}")
+    vp_low = str(vp).lower().replace("/", "\\")
+    if vp_low.rstrip("\\").endswith("\\context-vault\\vault"):
+        raise ValueError(f"隔离测试禁止指向生产仓库 Vault: {vp}")
+    vp.mkdir(parents=True, exist_ok=True)
+    return {
+        "vault": vp,
+        "port": int(ns.port),
+        "no_browser": bool(ns.no_browser),
+        "no_sync": bool(ns.no_sync),
+        "telemetry": str(Path(ns.telemetry).expanduser().resolve()) if ns.telemetry else None,
+        "exit_after_ms": max(0, int(ns.exit_after_ms or 0)),
+        "t0": time.perf_counter(),
+        "marks": {},
+    }
+
+
 if __name__ == "__main__":
     if "--mcp" in sys.argv:
         # 冻结单文件 exe 原生充当 MCP stdio 服务器 (免装 Python 也能一键接入 Claude/Codex/Cursor)
         import mcp_server
         sys.argv = [sys.argv[0]] + [a for a in sys.argv[1:] if a != "--mcp"]
         sys.exit(mcp_server.main())
+    if "--isolated-test" in sys.argv:
+        for stream in (sys.stdout, sys.stderr):
+            if stream and hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        try:
+            _ISOLATED_CFG = _parse_isolated_args(sys.argv[1:])
+            SERVICE_PORT = _ISOLATED_CFG["port"]
+            _iso_record("entry_ms")
+        except ValueError as e:
+            print(f"✗ 隔离参数错误: {e}", file=sys.stderr)
+            sys.exit(2)
+        run_tray()
+        sys.exit(0)
     if "--check" in sys.argv:
         # noconsole exe 的 stdout 是 GBK 管道, ✓ 等字符会 UnicodeEncodeError
         for stream in (sys.stdout, sys.stderr):

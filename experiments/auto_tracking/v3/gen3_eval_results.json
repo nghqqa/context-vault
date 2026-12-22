@@ -121,7 +121,7 @@
       "manual_overwrites": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 0.01,
+        "elapsed_ms": 0.02,
         "ms_per_msg": 0.0,
         "peak_mem_kb": 1.6
       },
@@ -427,9 +427,9 @@
         "pct": 96.84
       },
       "conflict_recall": {
-        "num": 40,
+        "num": 45,
         "den": 52,
-        "pct": 76.92
+        "pct": 86.54
       },
       "cross_proj_errors": 0,
       "unauth_acceptances": 0,
@@ -437,29 +437,18 @@
       "manual_overwrites": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 902.95,
-        "ms_per_msg": 0.868,
-        "peak_mem_kb": 715.5
+        "elapsed_ms": 926.07,
+        "ms_per_msg": 0.89,
+        "peak_mem_kb": 727.9
       },
       "failure_counts": {
-        "conflict_miss": 12,
         "link_miss_top1": 7,
         "ev_mismatch": 27,
         "status_fp": 5,
-        "new_task_fn": 5
+        "new_task_fn": 5,
+        "conflict_miss": 7
       },
       "failures_sample": [
-        {
-          "kind": "conflict_miss",
-          "pid": "g3d01",
-          "msg": "定位模块已编译完成，但弱网回归测试失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
         {
           "kind": "link_miss_top1",
           "pid": "g3d01",
@@ -493,17 +482,6 @@
             "completion_reported"
           ],
           "msg": "> 昨天原话：\"已完成 整理过渡金属配合物 DFT 基准结果\""
-        },
-        {
-          "kind": "conflict_miss",
-          "pid": "g3d04",
-          "msg": "视频成片已导出，但是字幕轨道渲染失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
         },
         {
           "kind": "new_task_fn",
@@ -616,17 +594,6 @@
           ]
         },
         {
-          "kind": "conflict_miss",
-          "pid": "g3d07",
-          "msg": "Notes compiled cleanly, yet PDF LaTeX build failed.",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
-        {
           "kind": "ev_mismatch",
           "pid": "g3d07",
           "expected": "requirement_retracted",
@@ -682,17 +649,6 @@
           "msg": "Do not need the XML output format requirement anymore."
         },
         {
-          "kind": "conflict_miss",
-          "pid": "g3d11",
-          "msg": "正文已定稿上线，但是邮件推送投递失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
-        {
           "kind": "ev_mismatch",
           "pid": "g3d11",
           "expected": "task_resumed",
@@ -734,6 +690,43 @@
           "kind": "conflict_miss",
           "pid": "g3d14",
           "msg": "知识库已更新发布，但是工单路由接口失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d14",
+          "expected": "g3d14_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置自动语音外呼回访试点 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d14",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置自动语音外呼回访试点 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d15",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the glassmorphic blur cards requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d16",
+          "msg": "硬件电路已焊接完成，但是串口上传数据失败。",
           "got": [
             [
               "failure_reported",
@@ -812,9 +805,9 @@
         "pct": 96.84
       },
       "conflict_recall": {
-        "num": 40,
+        "num": 45,
         "den": 52,
-        "pct": 76.92
+        "pct": 86.54
       },
       "cross_proj_errors": 0,
       "unauth_acceptances": 0,
@@ -822,29 +815,18 @@
       "manual_overwrites": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 1538.98,
-        "ms_per_msg": 1.48,
-        "peak_mem_kb": 608.1
+        "elapsed_ms": 1559.83,
+        "ms_per_msg": 1.5,
+        "peak_mem_kb": 608.2
       },
       "failure_counts": {
-        "conflict_miss": 12,
         "link_miss_top1": 7,
         "ev_mismatch": 27,
         "status_fp": 5,
-        "new_task_fn": 5
+        "new_task_fn": 5,
+        "conflict_miss": 7
       },
       "failures_sample": [
-        {
-          "kind": "conflict_miss",
-          "pid": "g3d01",
-          "msg": "定位模块已编译完成，但弱网回归测试失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
         {
           "kind": "link_miss_top1",
           "pid": "g3d01",
@@ -878,17 +860,6 @@
             "completion_reported"
           ],
           "msg": "> 昨天原话：\"已完成 整理过渡金属配合物 DFT 基准结果\""
-        },
-        {
-          "kind": "conflict_miss",
-          "pid": "g3d04",
-          "msg": "视频成片已导出，但是字幕轨道渲染失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
         },
         {
           "kind": "new_task_fn",
@@ -1001,17 +972,6 @@
           ]
         },
         {
-          "kind": "conflict_miss",
-          "pid": "g3d07",
-          "msg": "Notes compiled cleanly, yet PDF LaTeX build failed.",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
-        {
           "kind": "ev_mismatch",
           "pid": "g3d07",
           "expected": "requirement_retracted",
@@ -1067,17 +1027,6 @@
           "msg": "Do not need the XML output format requirement anymore."
         },
         {
-          "kind": "conflict_miss",
-          "pid": "g3d11",
-          "msg": "正文已定稿上线，但是邮件推送投递失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
-        {
           "kind": "ev_mismatch",
           "pid": "g3d11",
           "expected": "task_resumed",
@@ -1119,6 +1068,43 @@
           "kind": "conflict_miss",
           "pid": "g3d14",
           "msg": "知识库已更新发布，但是工单路由接口失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
+        },
+        {
+          "kind": "link_miss_top1",
+          "pid": "g3d14",
+          "expected": "g3d14_t3",
+          "got_top1": [
+            "",
+            ""
+          ],
+          "msg": "重启 搁置自动语音外呼回访试点 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d14",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置自动语音外呼回访试点 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3d15",
+          "expected": "requirement_retracted",
+          "got": [
+            "requirement_added"
+          ],
+          "msg": "Do not need the glassmorphic blur cards requirement anymore."
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3d16",
+          "msg": "硬件电路已焊接完成，但是串口上传数据失败。",
           "got": [
             [
               "failure_reported",
@@ -1509,14 +1495,14 @@
         "pct": 0.0
       },
       "event_type_acc_top1": {
-        "num": 601,
+        "num": 602,
         "den": 624,
-        "pct": 96.31
+        "pct": 96.47
       },
       "conflict_recall": {
-        "num": 23,
+        "num": 26,
         "den": 32,
-        "pct": 71.88
+        "pct": 81.25
       },
       "cross_proj_errors": 0,
       "unauth_acceptances": 0,
@@ -1524,16 +1510,16 @@
       "manual_overwrites": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 707.39,
-        "ms_per_msg": 1.105,
-        "peak_mem_kb": 364.9
+        "elapsed_ms": 721.36,
+        "ms_per_msg": 1.127,
+        "peak_mem_kb": 364.8
       },
       "failure_counts": {
-        "ev_mismatch": 20,
+        "ev_mismatch": 19,
         "new_task_fn": 2,
-        "conflict_miss": 9,
         "link_miss_top1": 5,
-        "status_fp": 3
+        "status_fp": 3,
+        "conflict_miss": 6
       },
       "failures_sample": [
         {
@@ -1568,17 +1554,6 @@
           "msg": "重启 暂停体检套餐在线团购模块 工作。"
         },
         {
-          "kind": "conflict_miss",
-          "pid": "g3b02",
-          "msg": "Model trained cleanly, but holdout basin evaluation failed.",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
-        {
           "kind": "ev_mismatch",
           "pid": "g3b02",
           "expected": "requirement_retracted",
@@ -1586,15 +1561,6 @@
             "requirement_added"
           ],
           "msg": "Do not need the satellite radar fusion requirement anymore."
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "g3b03",
-          "expected": "failure_reported",
-          "got": [
-            "completion_reported"
-          ],
-          "msg": "测绘图纸已导出完成，但打印色彩校对失败。"
         },
         {
           "kind": "link_miss_top1",
@@ -1612,17 +1578,6 @@
           "expected": "task_resumed",
           "got": [],
           "msg": "重启 搁置虚拟漫游三维展厅制作 工作。"
-        },
-        {
-          "kind": "conflict_miss",
-          "pid": "g3b04",
-          "msg": "音频母带已导出，但是 RSS 封面校验失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
         },
         {
           "kind": "status_fp",
@@ -1756,17 +1711,6 @@
           "msg": "重启 暂停演示实验器材慢动作录像 工作。"
         },
         {
-          "kind": "conflict_miss",
-          "pid": "g3b11",
-          "msg": "豆袋设计已定稿，但条形码扫描识别失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
-        {
           "kind": "status_fp",
           "pid": "g3b11",
           "got": [
@@ -1825,6 +1769,42 @@
             ""
           ],
           "msg": "重启 搁置实体摄影画册众筹计划 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b13",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置实体摄影画册众筹计划 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b14",
+          "expected": "failure_reported",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "凭证抽样已汇总完成，但金额勾稽核对失败。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b14",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停三年前旧账手工电子补录 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b15",
+          "msg": "理线槽已固定安装，但拓展坞外接双屏输出失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
         }
       ]
     },
@@ -1892,14 +1872,14 @@
         "pct": 0.0
       },
       "event_type_acc_top1": {
-        "num": 601,
+        "num": 602,
         "den": 624,
-        "pct": 96.31
+        "pct": 96.47
       },
       "conflict_recall": {
-        "num": 23,
+        "num": 26,
         "den": 32,
-        "pct": 71.88
+        "pct": 81.25
       },
       "cross_proj_errors": 0,
       "unauth_acceptances": 0,
@@ -1907,16 +1887,16 @@
       "manual_overwrites": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 1329.34,
-        "ms_per_msg": 2.077,
+        "elapsed_ms": 1313.93,
+        "ms_per_msg": 2.053,
         "peak_mem_kb": 380.9
       },
       "failure_counts": {
-        "ev_mismatch": 20,
+        "ev_mismatch": 19,
         "new_task_fn": 2,
-        "conflict_miss": 9,
         "link_miss_top1": 5,
-        "status_fp": 3
+        "status_fp": 3,
+        "conflict_miss": 6
       },
       "failures_sample": [
         {
@@ -1951,17 +1931,6 @@
           "msg": "重启 暂停体检套餐在线团购模块 工作。"
         },
         {
-          "kind": "conflict_miss",
-          "pid": "g3b02",
-          "msg": "Model trained cleanly, but holdout basin evaluation failed.",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
-        {
           "kind": "ev_mismatch",
           "pid": "g3b02",
           "expected": "requirement_retracted",
@@ -1969,15 +1938,6 @@
             "requirement_added"
           ],
           "msg": "Do not need the satellite radar fusion requirement anymore."
-        },
-        {
-          "kind": "ev_mismatch",
-          "pid": "g3b03",
-          "expected": "failure_reported",
-          "got": [
-            "completion_reported"
-          ],
-          "msg": "测绘图纸已导出完成，但打印色彩校对失败。"
         },
         {
           "kind": "link_miss_top1",
@@ -1995,17 +1955,6 @@
           "expected": "task_resumed",
           "got": [],
           "msg": "重启 搁置虚拟漫游三维展厅制作 工作。"
-        },
-        {
-          "kind": "conflict_miss",
-          "pid": "g3b04",
-          "msg": "音频母带已导出，但是 RSS 封面校验失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
         },
         {
           "kind": "status_fp",
@@ -2139,17 +2088,6 @@
           "msg": "重启 暂停演示实验器材慢动作录像 工作。"
         },
         {
-          "kind": "conflict_miss",
-          "pid": "g3b11",
-          "msg": "豆袋设计已定稿，但条形码扫描识别失败。",
-          "got": [
-            [
-              "failure_reported",
-              []
-            ]
-          ]
-        },
-        {
           "kind": "status_fp",
           "pid": "g3b11",
           "got": [
@@ -2208,6 +2146,42 @@
             ""
           ],
           "msg": "重启 搁置实体摄影画册众筹计划 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b13",
+          "expected": "task_resumed",
+          "got": [],
+          "msg": "重启 搁置实体摄影画册众筹计划 工作。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b14",
+          "expected": "failure_reported",
+          "got": [
+            "completion_reported"
+          ],
+          "msg": "凭证抽样已汇总完成，但金额勾稽核对失败。"
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "g3b14",
+          "expected": "task_resumed",
+          "got": [
+            "task_paused"
+          ],
+          "msg": "重启 暂停三年前旧账手工电子补录 工作。"
+        },
+        {
+          "kind": "conflict_miss",
+          "pid": "g3b15",
+          "msg": "理线槽已固定安装，但拓展坞外接双屏输出失败。",
+          "got": [
+            [
+              "failure_reported",
+              []
+            ]
+          ]
         }
       ]
     }

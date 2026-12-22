@@ -1,0 +1,155 @@
+{
+  "exe": "E:\\context-vault-autotrack\\dist\\v0.20.0-rc2.1\\ContextVault.exe",
+  "all_passed": true,
+  "steps": [
+    {
+      "step": "1_launch_exe_isolated",
+      "ok": true,
+      "detail": {
+        "entry_ms": 0.0,
+        "mutex_ms": 2.87,
+        "single_instance_primary": true,
+        "http_bound_ms": 34.66,
+        "tray_visible_ms": 91.18,
+        "autotrack_mode": "manual",
+        "autotrack_processed": 0,
+        "autotrack_events_added": 0,
+        "index_ready_ms": 139.03,
+        "autotrack_init_ms": 140.39,
+        "index_snapshots": 0
+      }
+    },
+    {
+      "step": "2a_default_manual",
+      "ok": true,
+      "detail": "manual"
+    },
+    {
+      "step": "2b_enable_assisted",
+      "ok": true,
+      "detail": "assisted"
+    },
+    {
+      "step": "3_import_and_process_s1",
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "processed": 1,
+        "done": 1,
+        "failed": 0,
+        "skipped_items": 0,
+        "events_added": 1
+      }
+    },
+    {
+      "step": "4_home_shows_candidate",
+      "ok": true,
+      "detail": "pend_len=121, body_len=680, has_in_pend=True, q_in_pend=False, console_errs=[]"
+    },
+    {
+      "step": "5_edit_title_and_add_task",
+      "ok": true,
+      "detail": {
+        "task_id": "tsk_47dcf4abcba2",
+        "resp": "{'ok': True, 'event_id': 'ev_e048e9067a18f049', 'action': 'add_task', 'task_id': 'tsk_47dcf4abcba2'}"
+      }
+    },
+    {
+      "step": "6_cross_ai_auto_link",
+      "ok": true,
+      "detail": [
+        "tsk_47dcf4abcba2",
+        "auto_link"
+      ]
+    },
+    {
+      "step": "7_view_original_evidence",
+      "ok": true,
+      "detail": "cv_8a3cd9b6d9295aff"
+    },
+    {
+      "step": "8a_ui_event_extracted",
+      "ok": true,
+      "detail": [
+        [
+          "task_requested",
+          "帮我调整一下启动错误提示弹窗文案"
+        ],
+        [
+          "task_started",
+          "正在处理 Windows 启动卡顿与单实例保护。"
+        ],
+        [
+          "task_requested",
+          "帮我修复 Windows 启动卡顿并增加单实例保护"
+        ]
+      ]
+    },
+    {
+      "step": "8_workstream_correction_memory",
+      "ok": true,
+      "detail": {
+        "count": 1,
+        "keys": [
+          "items",
+          "total"
+        ]
+      }
+    },
+    {
+      "step": "9_tool_fail_vs_ai_claim_conflict",
+      "ok": true,
+      "detail": [
+        "CONFLICT_UNVERIFIED_COMPLETION"
+      ]
+    },
+    {
+      "step": "10_retry_pass_clears_conflict",
+      "ok": true,
+      "detail": [
+        [],
+        [
+          "AI 普通文本声称测试/验证通过",
+          "非结构化工具结果，严禁直接作为独立验证证据",
+          "此前同会话曾有工具失败，但后续重试验证已通过（仍需用户最终验收）"
+        ]
+      ]
+    },
+    {
+      "step": "11_confirm_done_not_accepted",
+      "ok": true,
+      "detail": [
+        "done",
+        "pending"
+      ]
+    },
+    {
+      "step": "12_accept_separate",
+      "ok": true,
+      "detail": [
+        "done",
+        "accepted",
+        null
+      ]
+    },
+    {
+      "step": "13_undo_accept_reverts",
+      "ok": true,
+      "detail": [
+        "done",
+        "pending"
+      ]
+    },
+    {
+      "step": "14_restart_exe_persistence",
+      "ok": true,
+      "detail": {
+        "task_status": "done",
+        "task_acceptance": "pending",
+        "corrections": 1,
+        "events": 8,
+        "search_hits": 3
+      }
+    }
+  ]
+}

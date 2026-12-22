@@ -374,7 +374,7 @@
       "mode": "assisted",
       "projects": 24,
       "messages": 720,
-      "events_added": 536,
+      "events_added": 539,
       "skipped_cursor": 0,
       "new_task_all": {
         "P": {
@@ -446,9 +446,9 @@
         "pct": 0.0
       },
       "event_type_acc": {
-        "num": 641,
+        "num": 642,
         "den": 696,
-        "pct": 92.1
+        "pct": 92.24
       },
       "conflict_recall": {
         "num": 5,
@@ -460,12 +460,12 @@
       "unauth_paused_resumes": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 426.39,
-        "ms_per_msg": 0.592,
-        "peak_mem_kb": 318.8
+        "elapsed_ms": 438.34,
+        "ms_per_msg": 0.609,
+        "peak_mem_kb": 330.4
       },
       "failure_counts": {
-        "ev_mismatch": 54,
+        "ev_mismatch": 53,
         "link_miss": 13,
         "new_task_fn": 23,
         "status_fp": 1,
@@ -765,7 +765,9 @@
           "kind": "ev_mismatch",
           "pid": "dev_ct_news",
           "expected": "task_resumed",
-          "got": [],
+          "got": [
+            "task_started"
+          ],
           "msg": "继续整理第 13 期周刊候选选题池。"
         }
       ]
@@ -775,7 +777,7 @@
       "mode": "auto_organize",
       "projects": 24,
       "messages": 720,
-      "events_added": 536,
+      "events_added": 539,
       "skipped_cursor": 0,
       "new_task_all": {
         "P": {
@@ -847,9 +849,9 @@
         "pct": 0.0
       },
       "event_type_acc": {
-        "num": 641,
+        "num": 642,
         "den": 696,
-        "pct": 92.1
+        "pct": 92.24
       },
       "conflict_recall": {
         "num": 5,
@@ -861,12 +863,12 @@
       "unauth_paused_resumes": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 721.21,
-        "ms_per_msg": 1.002,
-        "peak_mem_kb": 270.4
+        "elapsed_ms": 726.79,
+        "ms_per_msg": 1.009,
+        "peak_mem_kb": 272.6
       },
       "failure_counts": {
-        "ev_mismatch": 54,
+        "ev_mismatch": 53,
         "link_miss": 18,
         "new_task_fn": 24,
         "status_fp": 1,
@@ -1500,34 +1502,34 @@
       "mode": "assisted",
       "projects": 12,
       "messages": 360,
-      "events_added": 271,
+      "events_added": 272,
       "skipped_cursor": 0,
       "new_task_all": {
         "P": {
-          "num": 59,
-          "den": 59,
+          "num": 58,
+          "den": 58,
           "pct": 100.0
         },
         "R": {
-          "num": 59,
+          "num": 58,
           "den": 65,
-          "pct": 90.77
+          "pct": 89.23
         }
       },
       "new_task_high_conf": {
         "P": {
-          "num": 59,
-          "den": 59,
+          "num": 58,
+          "den": 58,
           "pct": 100.0
         },
         "R": {
-          "num": 59,
+          "num": 58,
           "den": 65,
-          "pct": 90.77
+          "pct": 89.23
         },
         "cov": {
-          "num": 59,
-          "den": 59,
+          "num": 58,
+          "den": 58,
           "pct": 100.0
         }
       },
@@ -1572,9 +1574,9 @@
         "pct": 0.0
       },
       "event_type_acc": {
-        "num": 326,
+        "num": 325,
         "den": 348,
-        "pct": 93.68
+        "pct": 93.39
       },
       "conflict_recall": {
         "num": 3,
@@ -1586,15 +1588,15 @@
       "unauth_paused_resumes": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 223.65,
-        "ms_per_msg": 0.621,
-        "peak_mem_kb": 151.2
+        "elapsed_ms": 226.66,
+        "ms_per_msg": 0.63,
+        "peak_mem_kb": 152.0
       },
       "failure_counts": {
         "link_miss": 10,
         "status_fp": 2,
-        "ev_mismatch": 20,
-        "new_task_fn": 6
+        "ev_mismatch": 21,
+        "new_task_fn": 7
       },
       "failures_sample": [
         {
@@ -1652,7 +1654,9 @@
           "kind": "ev_mismatch",
           "pid": "blind_sw_cli",
           "expected": "task_resumed",
-          "got": [],
+          "got": [
+            "task_started"
+          ],
           "msg": "继续优化流式大文件读取内存占用。"
         },
         {
@@ -1753,7 +1757,9 @@
           "kind": "ev_mismatch",
           "pid": "blind_ct_pod",
           "expected": "task_resumed",
-          "got": [],
+          "got": [
+            "task_started"
+          ],
           "msg": "继续整理春季莓果塔选题提纲。"
         },
         {
@@ -1800,6 +1806,19 @@
           "expected": "completion_reported",
           "got": [],
           "msg": "以下是周报记录：\n完成了 30 道树与图基础题。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_st_alg",
+          "msg": "请帮忙检查我的 LRU 缓存手写思路有没有漏洞。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_st_alg",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "请帮忙检查我的 LRU 缓存手写思路有没有漏洞。"
         },
         {
           "kind": "new_task_fn",
@@ -1863,34 +1882,6 @@
           "expected": "task_progressed",
           "got": [],
           "msg": "Not yet finalized the facilitator fee split."
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_ps_home",
-          "expected": "t_bh_kit",
-          "got": [
-            [
-              "task_started",
-              "",
-              "none",
-              0.263
-            ]
-          ],
-          "msg": "正在核对厨房橱柜布局与家电尺寸。"
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_ps_home",
-          "expected": "t_bh_kit",
-          "got": [
-            [
-              "task_progressed",
-              "",
-              "none",
-              0.0
-            ]
-          ],
-          "msg": "厨房地柜草图已完成，洗碗机进排水位置还没定。"
         }
       ]
     },
@@ -1899,34 +1890,34 @@
       "mode": "auto_organize",
       "projects": 12,
       "messages": 360,
-      "events_added": 271,
+      "events_added": 272,
       "skipped_cursor": 0,
       "new_task_all": {
         "P": {
-          "num": 59,
-          "den": 59,
+          "num": 58,
+          "den": 58,
           "pct": 100.0
         },
         "R": {
-          "num": 59,
+          "num": 58,
           "den": 65,
-          "pct": 90.77
+          "pct": 89.23
         }
       },
       "new_task_high_conf": {
         "P": {
-          "num": 59,
-          "den": 59,
+          "num": 58,
+          "den": 58,
           "pct": 100.0
         },
         "R": {
-          "num": 59,
+          "num": 58,
           "den": 65,
-          "pct": 90.77
+          "pct": 89.23
         },
         "cov": {
-          "num": 59,
-          "den": 59,
+          "num": 58,
+          "den": 58,
           "pct": 100.0
         }
       },
@@ -1952,7 +1943,7 @@
       },
       "dup_create_rate": {
         "num": 0,
-        "den": 59,
+        "den": 58,
         "pct": 0.0
       },
       "question_fp_rate": {
@@ -1971,9 +1962,9 @@
         "pct": 0.0
       },
       "event_type_acc": {
-        "num": 326,
+        "num": 325,
         "den": 348,
-        "pct": 93.68
+        "pct": 93.39
       },
       "conflict_recall": {
         "num": 3,
@@ -1985,15 +1976,15 @@
       "unauth_paused_resumes": 0,
       "resync_dups": 0,
       "perf": {
-        "elapsed_ms": 396.59,
-        "ms_per_msg": 1.102,
-        "peak_mem_kb": 152.9
+        "elapsed_ms": 392.9,
+        "ms_per_msg": 1.091,
+        "peak_mem_kb": 153.2
       },
       "failure_counts": {
         "link_miss": 10,
         "status_fp": 2,
-        "ev_mismatch": 20,
-        "new_task_fn": 6
+        "ev_mismatch": 21,
+        "new_task_fn": 7
       },
       "failures_sample": [
         {
@@ -2051,7 +2042,9 @@
           "kind": "ev_mismatch",
           "pid": "blind_sw_cli",
           "expected": "task_resumed",
-          "got": [],
+          "got": [
+            "task_started"
+          ],
           "msg": "继续优化流式大文件读取内存占用。"
         },
         {
@@ -2152,7 +2145,9 @@
           "kind": "ev_mismatch",
           "pid": "blind_ct_pod",
           "expected": "task_resumed",
-          "got": [],
+          "got": [
+            "task_started"
+          ],
           "msg": "继续整理春季莓果塔选题提纲。"
         },
         {
@@ -2199,6 +2194,19 @@
           "expected": "completion_reported",
           "got": [],
           "msg": "以下是周报记录：\n完成了 30 道树与图基础题。"
+        },
+        {
+          "kind": "new_task_fn",
+          "pid": "blind_st_alg",
+          "msg": "请帮忙检查我的 LRU 缓存手写思路有没有漏洞。",
+          "got": []
+        },
+        {
+          "kind": "ev_mismatch",
+          "pid": "blind_st_alg",
+          "expected": "task_requested",
+          "got": [],
+          "msg": "请帮忙检查我的 LRU 缓存手写思路有没有漏洞。"
         },
         {
           "kind": "new_task_fn",
@@ -2262,34 +2270,6 @@
           "expected": "task_progressed",
           "got": [],
           "msg": "Not yet finalized the facilitator fee split."
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_ps_home",
-          "expected": "t_bh_kit",
-          "got": [
-            [
-              "task_started",
-              "tsk_at_15e728e8d8",
-              "candidate_link",
-              0.357
-            ]
-          ],
-          "msg": "正在核对厨房橱柜布局与家电尺寸。"
-        },
-        {
-          "kind": "link_miss",
-          "pid": "blind_ps_home",
-          "expected": "t_bh_kit",
-          "got": [
-            [
-              "task_progressed",
-              "tsk_at_15e728e8d8",
-              "candidate_link",
-              0.357
-            ]
-          ],
-          "msg": "厨房地柜草图已完成，洗碗机进排水位置还没定。"
         }
       ]
     }
