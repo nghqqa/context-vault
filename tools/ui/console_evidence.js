@@ -97,6 +97,7 @@ function _evTriggerDownload(content,filename){
 }
 
 function setSnapSearchMode(mode){
+  if(typeof snapInputTimer!=="undefined"&&snapInputTimer){clearTimeout(snapInputTimer);snapInputTimer=null;}
   const deep=(mode==="deep");
   evMode=deep;
   if(deep){snapTreeMode=false;snapMemMode=false;snapMode="evidence";}
