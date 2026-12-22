@@ -410,3 +410,123 @@ def test_cli_http_backup_restore_and_index_rebuild(tmp_path, capsys):
     PRG.extract_progress_candidates(restored, proj["project_id"], rebuild_auto=True)
     assert len(TSK.list_tasks(restored, project_ref=proj["project_id"])) == 1
     assert PH.resolve_project_scope(restored, proj["project_id"])["display_name"] == "CLI项目"
+
+
+def test_rc2_precision_handoff_rejects_cross_project_and_empty_stays_empty(tmp_path):
+    """P0-4: 精确模式空选择绝不退化为全量；跨项目/跨工作线/无效 ID 直接拒绝。"""
+    vault, sids = _make_vault_with_snaps(tmp_path, [
+        {"cwd": "E:/proj-a", "blocks": [{"type": "text", "role": "user", "content": "Alpha 证据内容"}]},
+        {"cwd": "E:/proj-b", "blocks": [{"type": "text", "role": "user", "content": "Beta 私密内容"}]},
+    ])
+    pa = PH.create_project(vault, "ProjectA", description="Alpha 秘密目标", paths=["E:/proj-a"], workstreams=["研发", "官网"])
+    pb = PH.create_project(vault, "ProjectB", description="Beta 秘密目标", paths=["E:/proj-b"])
+    ta_dev = TSK.create_task(vault, pa["project_id"], "A研发任务", workstream_ref="研发", actor="user")
+    ta_web = TSK.create_task(vault, pa["project_id"], "A官网任务", workstream_ref="官网", actor="user")
+    tb = TSK.create_task(vault, pb["project_id"], "B私密任务", actor="user")
+    ia = PRG.add_progress_item(vault, pa["project_id"], "requirement", "A要求", workstream_ref="研发", actor="user")
+    ib = PRG.add_progress_item(vault, pb["project_id"], "requirement", "B私密要求", actor="user")
+
+    # 空选择绝不退化为全量，也不带出项目目标或最近会话
+    ho_empty = HP.build_project_handoff(
+        vault, pa["project_id"], scope_mode="custom",
+        include_goal=False, selected_task_ids=[], selected_item_ids=[], selected_evidence=[],
+    )
+    assert ho_empty["counts"]["total_items"] == 0
+    assert "Alpha 秘密目标" not in ho_empty["brief"]
+    assert "A研发任务" not in ho_empty["brief"]
+    assert "Alpha 证据内容" not in ho_empty["brief"]
+
+    # 跨项目任务/记录/证据快照必须拒绝
+    with pytest.raises(CDB.ContinuityError, match="跨项目"):
+        HP.build_project_handoff(vault, pa["project_id"], selected_task_ids=[tb["task_id"]])
+    with pytest.raises(CDB.ContinuityError, match="跨项目"):
+        HP.build_project_handoff(vault, pa["project_id"], selected_item_ids=[ib["item_id"]])
+    with pytest.raises(CDB.ContinuityError, match="跨项目"):
+        HP.build_project_handoff(vault, pa["project_id"], selected_evidence=[{"snapshot_id": sids[1], "block": 0}])
+
+    # 跨工作线任务必须拒绝
+    with pytest.raises(CDB.ContinuityError, match="不属于当前工作线"):
+        HP.build_project_handoff(vault, pa["project_id"], workstream_ref="研发", selected_task_ids=[ta_web["task_id"]])
+
+    # 不存在 ID 必须报错
+    with pytest.raises(CDB.ContinuityError, match="不存在"):
+        HP.build_project_handoff(vault, pa["project_id"], selected_task_ids=["tsk_nonexistent"])
+
+    # 精确勾选 1 任务 + 1 要求 + 1 证据，不包含其余内容
+    ho_ok = HP.build_project_handoff(
+        vault, pa["project_id"], scope_mode="custom", include_goal=False,
+        selected_task_ids=[ta_dev["task_id"]],
+        selected_item_ids=[ia["item_id"]],
+        selected_evidence=[{"snapshot_id": sids[0], "block": 0}],
+    )
+    assert "A研发任务" in ho_ok["brief"] and "A要求" in ho_ok["brief"] and "Alpha 证据内容" in ho_ok["brief"]
+    assert "A官网任务" not in ho_ok["brief"] and "Beta 私密内容" not in ho_ok["brief"]
+
+
+def test_rc2_resume_summary_demo_isolation_and_archived_mcp_policy(tmp_path, monkeypatch):
+    """验证规则摘要不编造进度、示例载荷不触碰真实 Vault、归档项目拒绝 MCP 写入。"""
+    vault, sids = _make_vault_with_snaps(tmp_path, [
+        {"cwd": "E:/baiyu", "blocks": [{"type": "text", "role": "user", "content": "取消注册仅留手机号"}]},
+    ])
+    p = PH.create_project(vault, "白隅", paths=["E:/baiyu"], workstreams=["研发", "研究"])
+    PH.update_workstream(vault, p["workstreams"][1]["workstream_id"], status="paused")
+    t = TSK.create_task(vault, p["project_id"], "预约日历", status="in_progress", user_confirmed=True, actor="user")
+    st = RES.build_resume_state(vault, p["project_id"])
+    assert "预约日历" in st["resume_summary"]
+    assert "%" not in st["resume_summary"]
+    assert "研究 已暂停" in st["resume_summary"]
+
+    # 用户确认任务禁止 Agent 修改 description/priority/workstream
+    with pytest.raises(CDB.UserConfirmedProtectedError):
+        TSK.update_task(vault, t["task_id"], description="偷偷修改", actor="agent")
+    with pytest.raises(CDB.UserConfirmedProtectedError):
+        TSK.update_task(vault, t["task_id"], priority="low", actor="agent")
+
+    # 示例数据完全只读且不污染项目表
+    before_count = len(PH.list_projects(vault, read_only=True))
+    demo = RES.build_demo_payload()
+    assert demo["is_demo"] is True and demo["project"]["project_id"] == "demo_baiyu"
+    assert len(PH.list_projects(vault, read_only=True)) == before_count
+
+    # 归档项目禁止 MCP 写入
+    monkeypatch.setattr(mcp_server, "SVC_BASE", "http://127.0.0.1:1")
+    MP.set_mcp_policy(vault, write_mode="tasks_only", allowed_projects=[p["project_id"]])
+    PH.archive_project(vault, p["project_id"], archived=True, reason="封存")
+    r_cr = mcp_server.handle({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "vault_task_create", "arguments": {"project": p["project_id"], "title": "不应创建"}},
+    }, vault)["result"]
+    assert r_cr["isError"] is True and "归档" in r_cr["content"][0]["text"]
+    r_up = mcp_server.handle({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "vault_task_update", "arguments": {"task_id": t["task_id"], "status": "todo"}},
+    }, vault)["result"]
+    assert r_up["isError"] is True and "归档" in r_up["content"][0]["text"]
+
+
+def test_rc2_legacy_v0181_upgrade_snapshot_hash_unchanged(tmp_path):
+    """验证从 v0.18.1 无连续表旧 Vault 升级前后，不可变原始快照字节哈希 100% 不变。"""
+    import hashlib
+
+    vault, sids = _make_vault_with_snaps(tmp_path, [
+        {"cwd": "E:/legacy-app", "blocks": [{"type": "text", "role": "user", "content": "旧版会话内容"}]},
+    ])
+    snap_p = vault / "snapshots" / f"{sids[0]}.json"
+    sha_before = hashlib.sha256(snap_p.read_bytes()).hexdigest()
+
+    # 重复只读启动不建表不改快照
+    assert len(PH.list_projects(vault, read_only=True)) == 1
+    assert len(PH.list_projects(vault, read_only=True)) == 1
+    ro = CDB.open_ro(vault)
+    assert not CDB.has_continuity_tables(ro)
+    ro.close()
+
+    # 首次升级建表 + 重复升级幂等
+    p = PH.create_project(vault, "LegacyApp", paths=["E:/legacy-app"])
+    TSK.create_task(vault, p["project_id"], "跟进升级验证", actor="user")
+    rw = CDB.open_rw(vault)
+    assert CDB.ensure_continuity_schema(rw) == CDB.CONTINUITY_SCHEMA_VERSION
+    rw.close()
+
+    assert hashlib.sha256(snap_p.read_bytes()).hexdigest() == sha_before
+

@@ -111,7 +111,9 @@ elif out == "unit":
         'if(u.indexOf("/progress")===0)return {total:1,items:[{item_id:"prg_r1",kind:"requirement",content:"预约无需注册",review_status:"confirmed",verification_status:"unverified",acceptance_status:"pending",origin:"user",source_snapshot:"cv_abc123def45678",source_block:0,is_quoted_or_pasted:false}]};'
         'if(u.indexOf("/projects/hub/detail")===0)return {project:{project_id:"proj_cw1",display_name:"白隅摄影",description:"",status:"active",archived:false,is_auto:false,sources:[{path:"E:\\\\baiyu",session_count:1}],workstreams:[{workstream_id:"ws_1",name:"前端",status:"active",archived:false}],aliases:[]},history:[],worktree_suggestions:[]};'
         'if(u.indexOf("/projects/hub")===0)return {total:1,projects:[{project_id:"proj_cw1",display_name:"白隅摄影",status:"active",archived:false,is_auto:false,session_count:1,workstream_count:1}],worktree_suggestions:[]};'
-        'if(u.indexOf("/handoff/project")===0)return {mode:"project",project_id:"proj_cw1",project_name:"白隅摄影",brief:"# 项目工作交接 — 白隅摄影\\n- 实现预约日历",tokens_est:80,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,filename:"context-vault-handoff-proj_cw1.md"};'
+        'if(u.indexOf("/continue/demo")===0)return {is_demo:true,empty_vault:false,project:{project_id:"demo_baiyu",display_name:"白隅摄影工作室（示例）",sources:[{path:"示例目录"}],workstreams:[{workstream_id:"demo_ws_book",name:"预约功能",status:"active",archived:false}]},resume_summary:"正在推进「实现免注册预约日历」。",counts:{sessions:3,workstreams:3,todo:1,in_progress:1,blocked:1,paused:0,done:1,cancelled:0,pending_review:1},in_progress:[],todo_items:[],blockers:[],paused_items:[],paused_workstreams:[],recent_done:[],decisions:[],requirements:[],next_steps:[],pending_confirmations:[],tasks:[],progress_items:[],continuity_warnings:[],handoff_brief:"# 示例交接包"};'
+        'if(u.indexOf("/handoff/project/options")===0)return {project_id:"proj_cw1",project_name:"白隅摄影",workstreams:[{workstream_id:"ws_1",name:"前端",status:"active",archived:false}],tasks:[{task_id:"tsk_1",title:"实现预约日历",status:"todo",status_label:"待处理",workstream_name:"前端"}],progress_items:[{item_id:"prg_r1",kind:"requirement",kind_label:"用户要求",content:"预约无需注册",review_status:"confirmed"}],evidence_blocks:[]};'
+        'if(u.indexOf("/handoff/project")===0){const _hd=window._hoDelayMs||0;const _hr=window._hoCustomRes;window._hoCustomRes=null;if(_hd)await new Promise(r=>setTimeout(r,_hd));if(_hr)return _hr;return {mode:"project",scope_mode:"recommended",project_id:"proj_cw1",project_name:"白隅摄影",brief:"# 项目工作交接 — 白隅摄影\\n- SECRET_MARKER_999\\n- 实现预约日历",sections:{open_tasks:[{title:"SECRET_MARKER_999"}]},tokens_est:80,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:2},filename:"context-vault-handoff-proj_cw1.md"};}'
         'if(u.indexOf("/ops/mcp-policy")===0)return {write_mode:"disabled",allowed_projects:[]};'
         'if(u.indexOf("/evidence/search")===0){'
         '_lastEvSearchBody=opts&&opts.body?JSON.parse(opts.body):null;'
@@ -376,8 +378,25 @@ elif out == "unit":
         'if(_el("#cont-prog-list").innerHTML.indexOf("预约无需注册")<0){console.error("CW3: 需求与执行列表未渲染");process.exit(86);}'
         'setContSubTab("hub");await tick();await tick();'
         'if(_el("#cont-hub-detail").innerHTML.indexOf("白隅摄影")<0){console.error("CW4: 项目中心详情未渲染");process.exit(87);}'
-        'await generateContHandoff();'
+        'contHandoffOpen=true;await generateContHandoff();'
         'if(_el("#cho-text").value.indexOf("项目工作交接")<0){console.error("CW5: 项目交接包未生成预览");process.exit(88);}'
+        # CW6: 编辑后 JSON 导出严禁带入已删除的敏感标记; CW7: 清空后不得回退旧文本
+        '_el("#cho-text").value="# 项目工作交接 — 白隅摄影\\n- 实现预约日历";onContHandoffEdit();'
+        'const _expObj=buildContHandoffExportObject();'
+        'if(!_expObj||_expObj.edited!==true||JSON.stringify(_expObj).indexOf("SECRET_MARKER_999")>=0||_expObj.sections!==undefined){console.error("CW6: 编辑后 JSON 导出泄漏了已删除原内容:",JSON.stringify(_expObj));process.exit(89);}'
+        '_el("#cho-text").value="";onContHandoffEdit();'
+        'if(!_el("#cho-copy-btn").disabled||!_el("#cho-dl-btn").disabled||!_el("#cho-dl-json-btn").disabled||buildContHandoffExportObject()!==null){console.error("CW7: 清空预览后按钮未禁用或仍返回旧对象");process.exit(90);}'
+        # CW8: 异步乱序 + 关闭弹窗保护
+        'openContHandoff();window._hoDelayMs=50;window._hoCustomRes={mode:"project",project_id:"proj_OLD",project_name:"OLD",brief:"STALE_HO_OLD",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"old.md"};const _hoP=generateContHandoff();'
+        'await new Promise(r=>setTimeout(r,10));window._hoDelayMs=0;window._hoCustomRes={mode:"project",project_id:"proj_NEW",project_name:"NEW",brief:"FRESH_HO_NEW",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"new.md"};await generateContHandoff();await _hoP;'
+        'if(_el("#cho-text").value!=="FRESH_HO_NEW"){console.error("CW8a: 异步乱序交接响应覆盖了新项目:",_el("#cho-text").value);process.exit(91);}'
+        'closeContHandoff();window._hoDelayMs=25;window._hoCustomRes={mode:"project",project_id:"proj_LATE",project_name:"LATE",brief:"LATE_AFTER_CLOSE",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"late.md"};_el("#cho-text").value="";const _hoLate=generateContHandoff();closeContHandoff();await _hoLate;'
+        'if(_el("#cho-text").value.indexOf("LATE_AFTER_CLOSE")>=0){console.error("CW8b: 关闭弹窗后的过期响应重新填充了预览");process.exit(92);}'
+        # CW9: 示例体验模式隔离渲染与退出
+        'await enterContDemoMode();'
+        'if(!contDemoMode||_el("#cont-home-body").innerHTML.indexOf("示例体验模式")<0){console.error("CW9a: 示例模式未正常渲染");process.exit(93);}'
+        'exitContDemoMode();await tick();'
+        'if(contDemoMode){console.error("CW9b: 未能退出示例模式");process.exit(94);}'
         'setContSubTab("home");'
         'if(_el("#ov-agents").innerHTML.indexOf("codex")<0){console.error("O3: 概览多端资产分布未渲染");process.exit(40);}'
         # B07: 不衰减检索开关
@@ -436,7 +455,7 @@ elif out == "unit":
         '_el("#snap-q").value="NEW";await runEvidenceSearch();await _pOld;'
         'if(_el("#snap-list").innerHTML.indexOf("FRESH_NEW")<0||_el("#snap-list").innerHTML.indexOf("STALE_OLD")>=0){console.error("E5: 过期深度检索响应覆盖了新结果");process.exit(83);}'
         'setSnapSearchMode("normal");'
-        'console.log("console unit OK: CW1-CW5 continue-work / B03 token-strip / B04 loadOv / B06 empty+hit / B07 no-decay / T4 project-tree / M1 memory / M3 dedup / M2 msg-reader / F1 fork / Q1-Q7 quota+export / O1-O5 ops+backup+audit / SM1-SM5 skills-vault+budget+zombie / S1-S8 skills-workbench / MB1-MB5 batch-session / E1-E5 evidence-deep-search / T1 five-tabs / sync+agy");'
+        'console.log("console unit OK: CW1-CW9 continue-work+handoff+demo / B03 token-strip / B04 loadOv / B06 empty+hit / B07 no-decay / T4 project-tree / M1 memory / M3 dedup / M2 msg-reader / F1 fork / Q1-Q7 quota+export / O1-O5 ops+backup+audit / SM1-SM5 skills-vault+budget+zombie / S1-S8 skills-workbench / MB1-MB5 batch-session / E1-E5 evidence-deep-search / T1 five-tabs / sync+agy");'
         'process.exit(0);'
         '})().catch(e=>{console.error("unit failed:",(e&&e.message)||e);process.exit(6)});')
     Path("console_unit.js").write_text(mock + js + tests, encoding="utf-8")

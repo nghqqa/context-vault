@@ -172,6 +172,81 @@ def _get_progress_history(h, ctx: _ServerCtx, q: dict):
         _handle_err(h, exc)
 
 
+def _get_continue_demo(h, ctx: _ServerCtx, q: dict):
+    import cv_resume as R
+    try:
+        h._json(R.build_demo_payload())
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _get_handoff_project_options(h, ctx: _ServerCtx, q: dict):
+    """返回指定项目/工作线下可用于自定义精确交接的待办、需求/记录与最近证据块。"""
+    import cv_progress as P
+    import cv_resume as R
+    import cv_tasks as T
+    try:
+        pref = str(q.get("project_id") or q.get("project") or "").strip()
+        if not pref:
+            return h._json({"error": "缺少 project_id 参数"}, 400)
+        ws = str(q.get("workstream") or "").strip() or None
+        st = R.build_resume_state(ctx.vault, pref, workstream_ref=ws, session_limit=3)
+        proj = st["project"]
+        if not proj:
+            return h._json({"error": "未找到项目"}, 404)
+        pid = proj["project_id"]
+        tasks = T.list_tasks(ctx.vault, project_ref=pid, workstream_ref=ws, limit=120)
+        items = P.list_progress_items(ctx.vault, project_ref=pid, workstream_ref=ws, include_superseded=False, limit=200)
+        ev_blocks: list[dict] = []
+        for s in st.get("recent_sessions") or []:
+            sid = s.get("snapshot_id") or ""
+            if not sid:
+                continue
+            for key in ("user", "assistant"):
+                blk = s.get(key)
+                if blk and isinstance(blk, dict) and blk.get("block") is not None:
+                    ev_blocks.append({
+                        "snapshot_id": sid,
+                        "block": int(blk["block"]),
+                        "role": key,
+                        "agent": s.get("agent") or "",
+                        "created_at": s.get("created_at") or "",
+                        "preview": str(blk.get("text") or "")[:120],
+                    })
+        h._json({
+            "project_id": pid,
+            "project_name": proj["display_name"],
+            "description": proj.get("description") or "",
+            "workstreams": [w for w in proj.get("workstreams") or [] if not w.get("archived")],
+            "workstream": st.get("workstream"),
+            "tasks": [
+                {
+                    "task_id": t["task_id"],
+                    "title": t["title"],
+                    "status": t["status"],
+                    "status_label": t["status_label"],
+                    "workstream_name": t.get("workstream_name") or "",
+                    "user_confirmed": bool(t.get("user_confirmed")),
+                }
+                for t in tasks
+            ],
+            "progress_items": [
+                {
+                    "item_id": it["item_id"],
+                    "kind": it["kind"],
+                    "kind_label": it["kind_label"],
+                    "review_status": it["review_status"],
+                    "content": it["content"][:160],
+                    "workstream_name": it.get("workstream_name") or "",
+                }
+                for it in items
+            ],
+            "evidence_blocks": ev_blocks[:12],
+        })
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
 def _get_handoff_project(h, ctx: _ServerCtx, q: dict):
     import cv_handoff_project as HP
     try:
@@ -584,6 +659,13 @@ def _post_handoff_project(h, ctx: _ServerCtx, body: dict):
     import cv_handoff_project as HP
     try:
         bt = _parse_int_arg(body.get("budget_tokens", 4000) or 4000, "budget_tokens", lo=200, hi=32000)
+        inc_goal = body.get("include_goal") if "include_goal" in body else None
+        if inc_goal is not None:
+            inc_goal = bool(inc_goal)
+        inc_secs = body.get("include_sections") if "include_sections" in body else None
+        sel_t = body.get("selected_task_ids") if "selected_task_ids" in body else None
+        sel_i = body.get("selected_item_ids") if "selected_item_ids" in body else None
+        sel_e = body.get("selected_evidence") if "selected_evidence" in body else None
         res = HP.build_project_handoff(
             ctx.vault,
             str(body.get("project_id") or body.get("project") or ""),
@@ -592,9 +674,12 @@ def _post_handoff_project(h, ctx: _ServerCtx, body: dict):
             confirmed_only=bool(body.get("confirmed_only", False)),
             include_unverified=bool(body.get("include_unverified", True)),
             include_memories=bool(body.get("include_memories", True)),
-            selected_task_ids=body.get("selected_task_ids") if isinstance(body.get("selected_task_ids"), list) else None,
-            selected_item_ids=body.get("selected_item_ids") if isinstance(body.get("selected_item_ids"), list) else None,
-            selected_evidence=body.get("selected_evidence") if isinstance(body.get("selected_evidence"), list) else None,
+            include_goal=inc_goal,
+            include_sections=inc_secs,
+            selected_task_ids=sel_t,
+            selected_item_ids=sel_i,
+            selected_evidence=sel_e,
+            scope_mode=str(body.get("scope_mode") or "").strip() or None,
             budget_tokens=bt,
             redact=bool(body.get("redact", True)),
             fmt=str(body.get("format") or "markdown"),
@@ -621,6 +706,7 @@ def _post_ops_mcp_policy(h, ctx: _ServerCtx, body: dict):
 GET_ROUTES = {
     "/continue/projects": _get_continue_projects,
     "/continue/resume": _get_continue_resume,
+    "/continue/demo": _get_continue_demo,
     "/projects/hub": _get_projects_hub,
     "/projects/hub/detail": _get_projects_hub_detail,
     "/projects/hub/merge-preview": _get_projects_merge_preview,
@@ -629,6 +715,7 @@ GET_ROUTES = {
     "/progress": _get_progress,
     "/progress/history": _get_progress_history,
     "/handoff/project": _get_handoff_project,
+    "/handoff/project/options": _get_handoff_project_options,
     "/ops/mcp-policy": _get_ops_mcp_policy,
 }
 

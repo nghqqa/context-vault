@@ -25,8 +25,8 @@ if hasattr(sys.stdout, "reconfigure"):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cv  # noqa: E402
 
-VIEWPORTS = [(380, 740), (900, 800), (1000, 900), (1440, 900), (2560, 1300)]
-TABS = ["ov", "snap", "mig", "ops"]
+VIEWPORTS = [(360, 800), (380, 740), (768, 900), (900, 800), (1000, 900), (1440, 900), (2560, 1300)]
+TABS = ["cont", "ov", "snap", "mig", "ops"]
 # 页面级溢出与列碰撞检测: 文档宽于视口、元素越出视口或表格首列文本挤撞第二列均判定回归。
 PROBE = """() => {
   const vw = window.innerWidth, bad = [];
@@ -121,6 +121,17 @@ def main() -> int:
                               + ("OK" if ok else "OVERFLOW " + "; ".join(r["bad"])))
                         if not ok:
                             failures.append((w, tab))
+                        if tab == "cont":
+                            for c_sel, c_lbl in (("#cont-sub-tasks", "cont:tsk"), ("#cont-sub-progress", "cont:prg"), ("#cont-sub-hub", "cont:hub")):
+                                page.click(c_sel)
+                                page.wait_for_timeout(300)
+                                r_c = page.evaluate(PROBE)
+                                ok_c = r_c["docW"] <= r_c["vw"] and not r_c["bad"]
+                                print(f"{w:>5}px {c_lbl:<8} docW={r_c['docW']:<5} "
+                                      + ("OK" if ok_c else "OVERFLOW " + "; ".join(r_c["bad"])))
+                                if not ok_c:
+                                    failures.append((w, c_lbl))
+                            page.click("#cont-sub-home")
                         if tab == "snap":
                             for sub_sel, sub_lbl in (("#snap-tree-btn", "snap:tree"), ("#snap-mem-btn", "snap:mem")):
                                 page.click(sub_sel)

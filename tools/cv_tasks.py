@@ -402,7 +402,7 @@ def update_task(
                     )
 
             protected = bool(row["user_confirmed"])
-            mutating_core = any(x is not None for x in (title, status, blocked_reason, verification_status, acceptance_status, user_confirmed))
+            mutating_core = any(x is not None for x in (title, description, status, priority, blocked_reason, workstream_ref, verification_status, acceptance_status, user_confirmed))
             if not is_user and protected and mutating_core:
                 raise UserConfirmedProtectedError(
                     f"任务「{row['title']}」已由用户确认，Agent 不能静默覆盖；请补充备注或在需求追踪中提交候选汇报。"

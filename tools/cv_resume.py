@@ -392,11 +392,21 @@ def build_resume_state(
         warnings.append(f"暂停中的工作线：{'、'.join(ws_paused_names)}（不会混入待执行列表）")
 
     has_info = bool(last_turn or tasks_rows or prog_rows)
+    resume_summary = _build_resume_summary(
+        in_progress=in_progress,
+        blockers=blockers,
+        pending_confirmations=pending_confirmations,
+        todo_items=todo_items,
+        ws_paused_names=ws_paused_names if not selected_ws else [],
+        last_turn=last_turn,
+        has_info=has_info,
+    )
     return {
         "empty_vault": False,
         "project": proj,
         "workstream": selected_ws,
         "last_activity_at": (last_turn["created_at"] if last_turn else "") or proj["last_activity_at"],
+        "resume_summary": resume_summary,
         "last_turn": last_turn,
         "recent_sessions": hydrated_sessions,
         "counts": counts,
@@ -405,6 +415,7 @@ def build_resume_state(
         "todo_items": todo_items,
         "blockers": blockers,
         "paused_items": paused_items,
+        "paused_workstreams": ws_paused_names if not selected_ws else [],
         "decisions": decisions,
         "requirements": requirements,
         "superseded_requirements": superseded_reqs[:10],
@@ -413,4 +424,121 @@ def build_resume_state(
         "unverified_reports": unverified_reports,
         "continuity_warnings": list(dict.fromkeys(warnings))[:10],
         "has_sufficient_info": has_info,
+    }
+
+
+def _build_resume_summary(
+    *,
+    in_progress: list[dict],
+    blockers: list[dict],
+    pending_confirmations: list[dict],
+    todo_items: list[dict],
+    ws_paused_names: list[str],
+    last_turn: dict | None,
+    has_info: bool,
+) -> str:
+    """确定性规则生成一句可核验的项目恢复摘要（严禁假百分比、预测工期或臆测）。"""
+    if not has_info:
+        return "暂未记录足够进度信息，可直接查看原始对话或添加一条待办。"
+    parts: list[str] = []
+    if in_progress:
+        first_t = str(in_progress[0].get("title") or "").strip()[:36]
+        if len(in_progress) == 1:
+            parts.append(f"正在推进「{first_t}」")
+        else:
+            parts.append(f"正在推进「{first_t}」等 {len(in_progress)} 项任务")
+    elif last_turn and last_turn.get("user"):
+        snippet = " ".join(str(last_turn["user"].get("text") or "").split())[:34]
+        if last_turn.get("unanswered"):
+            parts.append(f"上次停在「{snippet}」（尚无 AI 回复）")
+        else:
+            parts.append(f"上次讨论到「{snippet}」")
+    elif todo_items:
+        parts.append(f"有 {len(todo_items)} 项待办等待开始")
+    status_bits: list[str] = []
+    if blockers:
+        status_bits.append(f"{len(blockers)} 个阻塞事项")
+    if pending_confirmations:
+        status_bits.append(f"{len(pending_confirmations)} 项待你确认")
+    if not in_progress and todo_items and last_turn:
+        status_bits.append(f"{len(todo_items)} 项待处理")
+    if status_bits:
+        parts.append("目前还有 " + "、".join(status_bits))
+    if ws_paused_names:
+        parts.append("、".join(ws_paused_names[:3]) + " 已暂停")
+    return "，".join(parts) + "。" if parts else "已记录项目上下文，可从下方待办或对话继续。"
+
+
+def build_demo_payload() -> dict:
+    """纯内存合成示例项目（完全隔离，不读不写任何真实 Vault 或 snapshots，供空库首次体验）。"""
+    demo_proj = {
+        "project_id": "demo_baiyu",
+        "display_name": "白隅摄影工作室（示例）",
+        "description": "制作黑白极简风格的作品集与预约官网（无需注册，手机号码直接预约）。",
+        "status": "active",
+        "archived": False,
+        "is_auto": False,
+        "is_demo": True,
+        "session_count": 3,
+        "workstream_count": 3,
+        "sources": [{"path": "示例目录（未读取本机文件）", "session_count": 3}],
+        "workstreams": [
+            {"workstream_id": "demo_ws_design", "name": "视觉设计", "status": "completed", "archived": False},
+            {"workstream_id": "demo_ws_book", "name": "预约功能", "status": "active", "archived": False},
+            {"workstream_id": "demo_ws_photo", "name": "胶片归档研究", "status": "paused", "archived": False},
+        ],
+    }
+    tasks = [
+        {"task_id": "demo_t1", "title": "首页黑白极简排版", "status": "done", "priority": "normal", "workstream_id": "demo_ws_design", "workstream_name": "视觉设计", "revision": 2, "verification_status": "verified", "acceptance_status": "accepted", "user_confirmed": True, "source_agent": "user", "source_snapshot": "", "source_block": None, "updated_at": "2026-12-20T18:20:00Z"},
+        {"task_id": "demo_t2", "title": "实现免注册预约日历", "status": "in_progress", "priority": "high", "workstream_id": "demo_ws_book", "workstream_name": "预约功能", "revision": 3, "verification_status": "unverified", "acceptance_status": "pending", "user_confirmed": False, "source_agent": "codex", "source_snapshot": "", "source_block": None, "updated_at": "2026-12-22T09:10:00Z"},
+        {"task_id": "demo_t3", "title": "核对移动端时段按钮间距", "status": "todo", "priority": "normal", "workstream_id": "demo_ws_book", "workstream_name": "预约功能", "revision": 1, "verification_status": "unverified", "acceptance_status": "pending", "user_confirmed": False, "source_agent": "user", "source_snapshot": "", "source_block": None, "updated_at": "2026-12-22T09:30:00Z"},
+        {"task_id": "demo_t4", "title": "短信提醒接口凭据未配置", "status": "blocked", "priority": "high", "blocked_reason": "缺少测试环境短信通道，预约成功页先展示本地确认编号", "workstream_id": "demo_ws_book", "workstream_name": "预约功能", "revision": 2, "verification_status": "unverified", "acceptance_status": "pending", "user_confirmed": False, "source_agent": "claude", "source_snapshot": "", "source_block": None, "updated_at": "2026-12-22T08:40:00Z"},
+        {"task_id": "demo_t5", "title": "调研底片自动校色脚本", "status": "paused", "priority": "low", "workstream_id": "demo_ws_photo", "workstream_name": "胶片归档研究", "revision": 1, "verification_status": "unverified", "acceptance_status": "pending", "user_confirmed": False, "source_agent": "user", "source_snapshot": "", "source_block": None, "updated_at": "2026-12-18T14:00:00Z"},
+    ]
+    progress = [
+        {"item_id": "demo_p1", "kind": "requirement", "content": "无需注册，客户仅填手机号与时间即可完成预约。", "review_status": "confirmed", "verification_status": "verified", "acceptance_status": "accepted", "origin": "user", "workstream_id": "demo_ws_book", "source_snapshot": "", "source_block": None, "is_quoted_or_pasted": False},
+        {"item_id": "demo_p2", "kind": "decision", "content": "全站采用黑白极简影集式排版，仅在关键预约按钮使用高对比实心色。", "review_status": "confirmed", "verification_status": "verified", "acceptance_status": "accepted", "origin": "user", "workstream_id": "demo_ws_design", "source_snapshot": "", "source_block": None, "is_quoted_or_pasted": False},
+        {"item_id": "demo_p3", "kind": "execution_report", "content": "AI 汇报：已完成全部上线与双端验证。", "review_status": "candidate", "verification_status": "partial", "acceptance_status": "pending", "origin": "agent", "workstream_id": "demo_ws_book", "confidence_note": "示例：AI 声称完成不等于已验收，请核对证据后再确认或驳回", "source_snapshot": "", "source_block": None, "is_quoted_or_pasted": False},
+        {"item_id": "demo_p4", "kind": "next_step", "content": "完成预约日历日期禁用态，并在 390px 手机视口检查提交按钮位置。", "review_status": "confirmed", "verification_status": "unverified", "acceptance_status": "pending", "origin": "user", "workstream_id": "demo_ws_book", "source_snapshot": "", "source_block": None, "is_quoted_or_pasted": False},
+    ]
+    brief = (
+        "# 项目工作交接 — 白隅摄影工作室（示例）\n\n"
+        "> 示例数据：仅用于体验“交给另一个 AI 继续”流程，不会读取或写入你的真实 Vault。\n\n"
+        "## 项目目标\n- 制作黑白极简风格的作品集与预约官网（无需注册，手机号码直接预约）。\n\n"
+        "## 用户当前明确要求\n- [已确认] 无需注册，客户仅填手机号与时间即可完成预约。\n\n"
+        "## 正在进行与阻塞\n- [进行中] 实现免注册预约日历\n- [阻塞] 短信提醒接口凭据未配置：预约成功页先展示本地确认编号\n\n"
+        "## 待确认（未验证汇报）\n- [候选·未验证] AI 汇报：已完成全部上线与双端验证（请先核对后再当成事实）\n\n"
+        "## 下一步已有计划\n- 完成预约日历日期禁用态，并在 390px 手机视口检查提交按钮位置。\n"
+    )
+    return {
+        "is_demo": True,
+        "empty_vault": False,
+        "project": demo_proj,
+        "workstream": None,
+        "last_activity_at": "2026-12-22T09:30:00Z",
+        "resume_summary": "正在推进「实现免注册预约日历」，目前还有 1 个阻塞事项、1 项待你确认，胶片归档研究 已暂停。",
+        "last_turn": {
+            "snapshot_id": "",
+            "agent": "claude",
+            "created_at": "2026-12-22T09:30:00Z",
+            "user": {"block": 0, "text": "预约改成无需注册，先做日期选择，再核对手机端排版。", "truncated": False},
+            "assistant": {"block": 1, "text": "好的，已拆解为预约日历与移动端核对两项待办，短信接口缺凭据暂标为阻塞。", "truncated": False},
+            "unanswered": False,
+        },
+        "counts": {"sessions": 3, "workstreams": 3, "todo": 1, "in_progress": 1, "blocked": 1, "paused": 1, "done": 1, "cancelled": 0, "pending_review": 1},
+        "in_progress": [tasks[1]],
+        "todo_items": [tasks[2]],
+        "blockers": [{"source_type": "task", "id": "demo_t4", "text": tasks[3]["blocked_reason"], "title": tasks[3]["title"], "workstream_name": "预约功能", "source_snapshot": "", "source_block": None}],
+        "paused_items": [tasks[4]],
+        "paused_workstreams": ["胶片归档研究"],
+        "recent_done": [tasks[0]],
+        "decisions": [progress[1]],
+        "requirements": [progress[0]],
+        "next_steps": [progress[3]],
+        "pending_confirmations": [progress[2]],
+        "tasks": tasks,
+        "progress_items": progress,
+        "continuity_warnings": [],
+        "handoff_brief": brief,
+        "has_sufficient_info": True,
     }

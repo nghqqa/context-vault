@@ -35,6 +35,11 @@ EXPECTED_MCP_TOOLS = frozenset({
     "vault_handoff",
     "vault_stats",
     "vault_evidence",
+    "vault_project_list",
+    "vault_resume",
+    "vault_task_list",
+    "vault_task_create",
+    "vault_task_update",
 })
 
 
@@ -204,13 +209,15 @@ def smoke_test_exe(ver: str, *, dist_dir: Path | None = None) -> None:
         frames = [json.loads(ln) for ln in mcp_res.stdout.splitlines() if ln.strip()]
         init_ver = frames[0]["result"]["serverInfo"]["version"]
         tools = frames[1]["result"]["tools"]
-        tool_names = {t["name"] for t in tools}
-        if init_ver != ver or tool_names != EXPECTED_MCP_TOOLS:
+        tool_name_list = [t["name"] for t in tools]
+        tool_names = set(tool_name_list)
+        dups = sorted({n for n in tool_name_list if tool_name_list.count(n) > 1})
+        if init_ver != ver or dups or tool_names != EXPECTED_MCP_TOOLS:
             missing = sorted(EXPECTED_MCP_TOOLS - tool_names)
             extra = sorted(tool_names - EXPECTED_MCP_TOOLS)
             raise RuntimeError(
                 f"EXE --mcp 元数据异常: version={init_ver}, tools={len(tools)}, "
-                f"missing={missing}, extra={extra}"
+                f"dups={dups}, missing={missing}, extra={extra}"
             )
     print(f"[release] EXE isolated smoke OK: v{ver}, {exe.stat().st_size:,} bytes, {len(covered)} py-modules, {len(EXPECTED_MCP_TOOLS)} MCP tools")
 

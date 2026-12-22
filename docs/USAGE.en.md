@@ -14,7 +14,7 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
    Get-FileHash .\ContextVault.exe -Algorithm SHA256
    ```
 2. Double-click `ContextVault.exe` (if Windows SmartScreen shows an unknown-publisher dialog on first run, click **More info → Run anyway**). The tray icon appears in the system tray and starts the local Web Console at `http://127.0.0.1:8791/`. If `8791` is taken or sits in a reserved port range, the service falls back to `18791` / `28791` (then any free port) — the tray menu always opens the address actually in use.
-3. **Zero-CLI Onboarding**: On an empty vault, the Overview displays a 3-step guide to sync all local sessions, sync the multi-client token ledger, and select which MCP clients to connect (Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness) via **Settings & Ops (`4`)** — the `.exe` itself runs as a native `--mcp` stdio server (9 tools) without Python!
+3. **Zero-CLI Onboarding**: On an empty vault, Continue Work offers a 3-step starting point (sync local sessions, preview a synthetic isolated demo project, or create a project). Connect MCP clients (Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness) via **Settings & Ops (`5`)** — the `.exe` itself runs as a native `--mcp` stdio server (14 tools; new task writes default to disabled) without Python!
 4. **Data location & uninstall**: Standalone runs store data in `~/.context-vault/vault` (recorded in `~/.context-vault/config.json` so moving the `.exe` never loses your vault). To uninstall, disable autostart in the tray menu, exit, and delete the `.exe` and `~/.context-vault/`.
 
 ### Option B — Python Wheel (Local Install) or Source CLI (Windows / Linux / macOS, Python 3.9+, Zero Dependencies)
@@ -39,10 +39,10 @@ cv serve --open                      # start resident hot-index server & open We
 
 ![Context Vault Overview](assets/console-overview-dark.png)
 
-- **`1` – `4`**: Switch between **Overview**, **Snapshots**, **Migrate**, and **Settings & Ops**.
+- **`1` – `5`**: Switch between **Continue Work**, **Overview**, **Snapshots**, **Migrate**, and **Settings & Ops**.
 - **`Ctrl+K` / `Cmd+K`**: Open the global command palette (instant live search across both cross-session memories and snapshots).
 - **`/`**: Focus global search; **`Esc`**: close drawer or palette.
-- **Settings & Ops (`4`)**: Selective MCP detection, per-client installation & safe removal (distinguishes real client binaries from uninstall residual dirs, collapses undetected entries, creates `.bak-cv` backups), local Ollama embeddings/LLM setup & distillation, quota token config & ledger sync, consistent zip backup list / CRC+SQLite verification / download, snapshot pruning, and the full-width **Audit Timeline** filterable by `all` / `error` / `switch` / `ok`. (In **Overview**, export CSV/Markdown quota reports; in **Snapshots**, toggle **不衰减 (`no_decay`)**.)
+- **Settings & Ops (`5`)**: Selective MCP detection, per-client installation & safe removal (distinguishes real client binaries from uninstall residual dirs, collapses undetected entries, creates `.bak-cv` backups), local Ollama embeddings/LLM setup & distillation, quota token config & ledger sync, consistent zip backup list / CRC+SQLite verification / download, snapshot pruning, and the full-width **Audit Timeline** filterable by `all` / `error` / `switch` / `ok`. (In **Overview**, export CSV/Markdown quota reports; in **Snapshots**, toggle **不衰减 (`no_decay`)**.)
 
 ![Context Vault Settings & Ops](assets/console-ops-dark.png)
 

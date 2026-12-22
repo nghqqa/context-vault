@@ -233,10 +233,10 @@ const CMDK_QUICK=[
   {grp:"常用操作",label:"打开跨会话长期记忆库",sub:"Memory",fn:()=>openMemoryView()},
   {grp:"常用操作",label:"打开独立 Token 经济面板",sub:"/dashboard",fn:()=>{try{window.open("/dashboard","_blank")}catch(e){}}},
   {grp:"常用操作",label:"查看快捷键与术语说明",sub:"?",fn:()=>openHelp()},
-  {grp:"工作台跳转",label:"查看全部快照与项目树",sub:"快捷键 2",fn:()=>{setTab("snap");snapTreeToggle(true)}},
-  {grp:"工作台跳转",label:"前往整端批量会话迁移",sub:"快捷键 3",fn:()=>{setTab("mig");if(typeof setMigScope==="function")setMigScope("batch")}},
+  {grp:"工作台跳转",label:"查看全部快照与项目树",sub:"快捷键 3",fn:()=>{setTab("snap");snapTreeToggle(true)}},
+  {grp:"工作台跳转",label:"前往整端批量会话迁移",sub:"快捷键 4",fn:()=>{setTab("mig");if(typeof setMigScope==="function")setMigScope("batch")}},
   {grp:"工作台跳转",label:"前往 Skill 资产库",sub:"Skills",fn:()=>{setTab("mig");if(typeof setMigMode==="function")setMigMode("skills")}},
-  {grp:"工作台跳转",label:"管理 MCP 接入与备份体检",sub:"快捷键 4",fn:()=>setTab("ops")}
+  {grp:"工作台跳转",label:"管理 MCP 接入与备份体检",sub:"快捷键 5",fn:()=>setTab("ops")}
 ];
 function cmdkIsOpen(){const d=$("#cmdk");return !!(d&&d.open)}
 function openCmdk(){

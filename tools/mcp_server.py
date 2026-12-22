@@ -3,16 +3,21 @@
 
 零第三方依赖 (Python 3.9+ stdlib only), stdio transport, 换行分隔 JSON-RPC 2.0 (MCP 规范)。
 
-工具:
+工具 (14 个):
     vault_recent(limit)          最近快照列表 (id/agent/token/完整性)
     vault_search(query, limit)   全库文本搜索, 词频评分 (支持 project/agent/since 过滤)
     vault_context(query, limit)  记忆检索: 命中块 + 前后文摘录 (支持 project/agent/since 过滤)
     vault_snapshot(id)           单快照详情 (capture/stats/块分布/活上下文)
     vault_remember(query, limit) 跨会话长期记忆检索 (含演变链, 支持 project/since/kind 过滤)
     vault_memorize(content, ...) Agent 直接写入长期记忆 (支持置顶与 supersedes 推翻链)
-    vault_handoff(id|query|...) 生成带预算的跨工具交接简报 (id 五槽位快照 / query 跨会话任务交接)
+    vault_handoff(id|query|...) 生成带预算的跨工具交接简报 (id 五槽位 / query 任务交接 / project_id 项目交接)
     vault_evidence(query, ...)   跨会话多条可溯源工程证据检索 (Bug 排障/方案复用/根因与验证过程)
     vault_stats()                token 账本汇总 (本地多端直采)
+    vault_project_list(...)      列出受管与自动识别的项目及工作线 (只读，受 allowed_projects 限制)
+    vault_resume(project, ...)   读取项目最近进度、用户要求、待办、阻塞与上次对话 (只读)
+    vault_task_list(...)         按项目、工作线与状态查询跨 AI 共享待办 (只读)
+    vault_task_create(...)       创建共享待办 (默认受本地策略禁用，需显式开启 tasks_only)
+    vault_task_update(...)       更新共享待办状态与进展 (默认禁用，乐观锁与用户确认保护)
 
 接入 (任一 MCP 客户端):
     claude mcp add context-vault -s user -- python /path/to/mcp_server.py --vault /path/to/vault
@@ -1135,6 +1140,8 @@ def t_task_create(vault: Path, args_dict: dict) -> str:
     import cv_tasks as T
     MP.assert_mcp_task_write_allowed(vault)
     proj = PH.resolve_project_scope(vault, str(args_dict.get("project") or ""), read_only=True)
+    if proj.get("archived"):
+        raise ValueError(f"项目「{proj['display_name']}」已归档，请先在项目中心恢复后再创建待办")
     MP.assert_mcp_project_allowed(vault, proj["project_id"])
     t = T.create_task(
         vault,
@@ -1157,12 +1164,16 @@ def t_task_create(vault: Path, args_dict: dict) -> str:
 def t_task_update(vault: Path, args_dict: dict) -> str:
     sys.path.insert(0, str(Path(__file__).parent))
     import cv_mcp_policy as MP
+    import cv_project_hub as PH
     import cv_tasks as T
     MP.assert_mcp_task_write_allowed(vault)
     tid = str(args_dict.get("task_id") or "").strip()
     existing = T.get_task(vault, tid, read_only=True)
     if not existing:
         raise ValueError(f"未找到任务: {tid}")
+    proj = PH.resolve_project_scope(vault, existing["project_id"], read_only=True)
+    if proj.get("archived"):
+        raise ValueError(f"项目「{proj['display_name']}」已归档，已拒绝通过 MCP 修改其待办")
     MP.assert_mcp_project_allowed(vault, existing["project_id"])
     t = T.update_task(
         vault,

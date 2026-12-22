@@ -802,25 +802,35 @@
     </div>
   </div>
   <div class="ev-ho-body">
+    <div class="cho-mode-bar" role="radiogroup" aria-label="交接范围模式">
+      <button type="button" class="pill-btn on" id="cho-mode-recommended" data-m="recommended" onclick="setContHandoffMode('recommended')">推荐交接</button>
+      <button type="button" class="pill-btn" id="cho-mode-workstream" data-m="workstream" onclick="setContHandoffMode('workstream')">按工作线交接</button>
+      <button type="button" class="pill-btn" id="cho-mode-custom" data-m="custom" onclick="setContHandoffMode('custom')">自定义交接</button>
+    </div>
     <div class="ev-ho-opts">
-      <label class="ev-f-field"><span>项目</span><select id="cho-proj" onchange="generateContHandoff()"></select></label>
-      <label class="ev-f-field"><span>工作线</span><select id="cho-ws" onchange="generateContHandoff()"><option value="">全部工作线</option></select></label>
-      <label class="ev-f-field"><span>预算</span><select id="cho-budget" onchange="generateContHandoff()">
+      <label class="ev-f-field"><span>项目</span><select id="cho-proj" onchange="onContHandoffControlChange('proj')"></select></label>
+      <label class="ev-f-field"><span>工作线</span><select id="cho-ws" onchange="onContHandoffControlChange('ws')"><option value="">全部工作线</option></select></label>
+      <label class="ev-f-field"><span>预算</span><select id="cho-budget" onchange="onContHandoffControlChange('budget')">
         <option value="2000">2K tokens</option>
         <option value="4000" selected>4K tokens</option>
         <option value="8000">8K tokens</option>
       </select></label>
-      <button type="button" class="btn sm" onclick="generateContHandoff()">重新生成</button>
+      <button type="button" class="btn sm" onclick="generateContHandoff({manualRegen:true})">重新生成</button>
     </div>
     <div class="ev-ho-opts">
-      <label class="ev-chk"><input type="checkbox" id="cho-conf-only" onchange="generateContHandoff()"><span>仅含已确认内容</span></label>
-      <label class="ev-chk"><input type="checkbox" id="cho-inc-unver" checked onchange="generateContHandoff()"><span>包含未验证汇报（明确标注）</span></label>
-      <label class="ev-chk"><input type="checkbox" id="cho-redact" checked onchange="generateContHandoff()"><span>敏感信息脱敏（默认开启）</span></label>
+      <label class="ev-chk"><input type="checkbox" id="cho-conf-only" onchange="onContHandoffControlChange('conf')"><span>仅含已确认内容</span></label>
+      <label class="ev-chk"><input type="checkbox" id="cho-inc-unver" checked onchange="onContHandoffControlChange('unver')"><span>包含未验证汇报（明确标注）</span></label>
+      <label class="ev-chk"><input type="checkbox" id="cho-redact" checked onchange="onContHandoffControlChange('redact')"><span>敏感信息脱敏（默认开启）</span></label>
+    </div>
+    <div id="cho-custom-box" class="cho-custom-box" hidden></div>
+    <div class="cho-preview-hd">
+      <span class="ev-ho-label">这次将交给另一个 AI 的具体内容（可直接编辑或删减）</span>
+      <span id="cho-edit-state" class="hint"></span>
     </div>
     <div id="cho-meta" class="ev-ho-meta"></div>
-    <textarea id="cho-text" class="cont-ho-ta" rows="14" aria-label="可编辑的项目交接包内容"></textarea>
+    <textarea id="cho-text" class="cont-ho-ta" rows="13" aria-label="可编辑的项目交接包内容" oninput="onContHandoffEdit()"></textarea>
     <div class="ev-ho-foot">
-      <span class="ev-ho-next">复制或导出后，粘贴到另一个 AI 新会话即可继续。请先核对脱敏与未验证标记。</span>
+      <span class="ev-ho-next">复制、导出 Markdown 与导出 JSON 均以当前预览内容为准，不会重新带入已删除信息。</span>
       <div class="ev-ho-foot-acts">
         <button type="button" class="btn sm" id="cho-dl-json-btn" onclick="downloadContHandoff('json')" disabled>导出 JSON</button>
         <button type="button" class="btn sm" id="cho-dl-btn" onclick="downloadContHandoff('md')" disabled>导出 .md</button>
