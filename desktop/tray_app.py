@@ -577,7 +577,8 @@ def _latest_release():
         if retry:
             hint += f"，请 {int(retry)} 秒后重试"
         elif reset and limited:
-            hint += time.strftime("，请在本地时间 %m-%d %H:%M 后重试", time.localtime(int(reset)))
+            local_ts = time.strftime("%m-%d %H:%M", time.localtime(int(reset)))
+            hint += f"，请在本地时间 {local_ts} 后重试"
         else:
             hint += "，请稍后重试"
     except (OSError, ValueError, OverflowError):

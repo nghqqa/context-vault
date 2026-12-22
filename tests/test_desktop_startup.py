@@ -291,6 +291,7 @@ def test_stop_mid_rebuild_does_not_corrupt_or_mark_failed(tmp_path, monkeypatch)
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows tray popover")
 def test_tray_popover_renders_long_index_label():
+    pytest.importorskip("PIL")
     import tray_ui
     for dark in (False, True):
         for label in ("正在重建搜索索引 · 3280 / 5850", "搜索索引失败，请重启服务"):
