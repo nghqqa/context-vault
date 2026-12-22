@@ -280,7 +280,7 @@ def main() -> int:
             for k, v in report["checks"].items()
             if isinstance(v, bool)
         )
-        and report["checks"]["changelog_total_count"] == 28
+        and report["checks"]["changelog_total_count"] == 29
         and not report["checks"]["mobile_tap_targets_44px"]["small"]
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
