@@ -243,7 +243,7 @@ class VaultIndex:
                  weights=DEFAULT_WEIGHTS, ident_boost: float = IDENT_BOOST,
                  half_life: float | None = None, code_aware: bool = True,
                  config_id: str | None = None, readonly: bool = False,
-                 text_caps: TextCaps | None = None):
+                 text_caps: TextCaps | None = None, *, startup_progress=None):
         self.vault = Path(vault)
         self.block_text = block_text_fn
         self.tokenizer = tokenizer
@@ -293,6 +293,17 @@ class VaultIndex:
         self._last_rebuild = 0.0
         self.stats = {"full": 0, "incr": 0, "cache_load": 0}
         self.counters = {"fast": 0, "tail_merge": 0}   # 第二阶段增量路径的计数 (不进 stats: 其键集是既有契约)
+        # 仅首次装载时报告进度；不保留托盘回调，也不改变后续增量更新。
+        self._startup_progress = startup_progress
+        try:
+            self._initialize()
+        except Exception:
+            self._close()
+            raise
+        finally:
+            self._startup_progress = None
+
+    def _initialize(self):
         if self._readonly:
             # 只读模式 (MCP 冷路径直查 search_index.db): 装载失败不重建/不落盘/不删文件
             if not self._load_db(readonly=True):
@@ -357,15 +368,23 @@ class VaultIndex:
 
     # ---------------- 快照全文按需加载 ----------------
 
+    @staticmethod
+    def read_env(vault, sid):
+        """直接读已知快照，不要求搜索索引就绪。"""
+        try:
+            env = json.loads((vault / "snapshots" / f"{sid}.json").read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            return None
+        env["_sid"] = sid
+        return env
+
     def load_env(self, sid):
         with self._env_lock:
             env = self._env_cache.pop(sid, None)
         if env is None:
-            try:
-                env = json.loads((self.vault / "snapshots" / f"{sid}.json").read_text(encoding="utf-8"))
-            except (ValueError, OSError):
+            env = self.read_env(self.vault, sid)
+            if env is None:
                 return None
-            env["_sid"] = sid
         with self._env_lock:
             self._env_cache[sid] = env
             while len(self._env_cache) > self.ENV_CACHE_MAX:
@@ -1101,7 +1120,9 @@ class VaultIndex:
         new_order = [sid for sid in chain_walk_order(sorted(files), parents_all) if sid in added_ids]
         self._lineage_add([(sid, parents_all.get(sid)) for sid in new_order])
         adopt, failed = [], False
-        for sid in new_order:
+        for i, sid in enumerate(new_order):
+            if self._startup_progress:
+                self._startup_progress("updating", i, len(new_order))
             ledger.sid = sid
             on_dup, moves, undo = self._dup_collector(sid)
             n_before = len(staging["sid_list"])
@@ -1112,6 +1133,8 @@ class VaultIndex:
                 failed = True
                 for fp, prev in undo:
                     self._dedup_owner[fp] = prev
+        if self._startup_progress:
+            self._startup_progress("saving", len(new_order), len(new_order))
         ok_mtimes = dict(self._mtimes)
         ok_mtimes.update(staging["mtimes"])  # staging 只含成功索引的文件
         try:
@@ -1130,10 +1153,18 @@ class VaultIndex:
         _load_db 判定结构性损坏时才被删除, 此处对健康文件是纯内容覆盖。
         失败文件不计入指纹 (与增量同语义), 下次 rebuild 自动追赶。"""
         staging = self._fresh_staging(full=True)
-        parents_all = {s: _lineage_parent(f) for s, f in files.items()}
+        parents_all = {}
+        for i, (sid, f) in enumerate(files.items()):
+            if self._startup_progress:
+                self._startup_progress("scanning", i, len(files))
+            parents_all[sid] = _lineage_parent(f)
         dedup = _DedupSet()
-        for sid in chain_walk_order(sorted(files), parents_all):
+        for i, sid in enumerate(chain_walk_order(sorted(files), parents_all)):
+            if self._startup_progress:
+                self._startup_progress("building", i, len(files))
             self._index_one(files[sid], staging, dedup=dedup, parent=parents_all.get(sid))
+        if self._startup_progress:
+            self._startup_progress("saving", len(files), len(files))
         fp_ok = _fp_from(staging["mtimes"])
         hashes = dedup.rows
         if self._init_locked and not self._state[1]:
@@ -1144,10 +1175,13 @@ class VaultIndex:
             self._init_locked = False
             try:
                 self._commit_staging(staging, hashes, fp_ok)
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                err_msg = str(exc).lower()
+                if any(k in err_msg for k in ("full", "readonly", "i/o error")):
+                    raise
                 if self._state[1]:
                     return  # 运行期重建撞外部锁: 已有健康旧代, 保留 (指纹未动, 下次再试)
-                # 构造期撞外部锁: 派生索引换装到 :memory: 兜底, 构造不失败、库文件不动
+                # 构造期撞外部锁/目录未就绪: 派生索引换装到 :memory: 兜底, 构造不失败、库文件不动
                 self._fallback_memory_install(staging, hashes, fp_ok)
         self._reset_write_cache()   # 全量重建后表内容整体换掉: 写侧缓存作废, 按需重装
         self.stats["full"] += 1

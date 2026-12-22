@@ -118,7 +118,7 @@ async function snapSearch(keepPage){
     renderSnapTable(d.hits||[],{search:q,hits:d.total!=null?d.total:(d.hits?d.hits.length:0)});
   }catch(e){
     if(e&&e.stale)return;
-    $("#snap-list").innerHTML=errEmpty("搜索失败："+e.message,"snapSearch(true)");
+    $("#snap-list").innerHTML=indexErrHtml(e,"搜索失败："+e.message,"snapSearch(true)");
     $("#snap-meta").textContent="";
   }
 }
@@ -484,7 +484,7 @@ async function renderSnaps(){
     renderSnapTable(rows,{recent:true,total,rows:rows.length,versionsTotal:d.versions_total});
   }catch(e){
     if(e&&e.stale)return;
-    $("#snap-list").innerHTML=errEmpty("快照列表加载失败："+e.message,"renderSnaps()");
+    $("#snap-list").innerHTML=indexErrHtml(e,"快照列表加载失败："+e.message,"renderSnaps()");
     $("#snap-meta").textContent="";
   }
 }

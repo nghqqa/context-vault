@@ -19,6 +19,7 @@ import threading
 import time
 import traceback
 import webbrowser
+from contextlib import contextmanager
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent.parent / "tools"
@@ -215,6 +216,39 @@ def make_icon_image():
 
 # ---------------- 后台线程 ----------------
 
+@contextmanager
+def _tray_instance(vault: Path):
+    """Windows 命名对象的生命周期即锁；进程崩溃也会释放，不依赖过期 PID。"""
+    if sys.platform != "win32":
+        yield True
+        return
+    import ctypes
+    from ctypes import wintypes
+    from cv_core import vault_identity
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    ctypes.set_last_error(0)
+    handle = create(None, False, "Local\\ContextVault.Tray." + vault_identity(vault))
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    try:
+        yield error != 183  # ERROR_ALREADY_EXISTS
+    finally:
+        close(handle)
+
+
+_INDEX_LABELS = {
+    "loading": "正在加载搜索索引", "scanning": "正在扫描快照", "building": "正在重建搜索索引",
+    "updating": "正在更新搜索索引", "saving": "正在保存搜索索引", "failed": "搜索索引失败，请重启服务",
+}
+
 class TrayState:
     def __init__(self, vault: Path):
         self.vault = vault
@@ -230,6 +264,17 @@ class TrayState:
         self._sync_stop = threading.Event()
         self._op_lock = threading.Lock()
         self._threads = []
+        self.index_progress = ("loading", 0, 0)
+        self._index_thread = None
+        self._on_index_tip = None
+
+    def index_label(self):
+        phase, done, total = self.index_progress
+        if phase == "ready":
+            return ""
+        base = _INDEX_LABELS.get(phase, "正在准备搜索索引")
+        suffix = f" · {done:,} / {total:,}" if total and phase not in ("saving", "failed") else ""
+        return base + suffix
 
     def notify_ui(self) -> None:
         cb = self._on_state_change
@@ -261,6 +306,9 @@ class TrayState:
                 srv.shutdown()
             except Exception:
                 pass
+        if self._index_thread is not None:
+            self._index_thread.join(timeout=30)
+        if srv is not None:
             try:
                 srv.server_close()
             except Exception:
@@ -279,12 +327,10 @@ class TrayState:
         if self.service_on:
             return
         try:
-            srv, idx = cv.build_vault_server(self.vault, SERVICE_PORT)
+            srv, _ = cv.build_vault_server(self.vault, SERVICE_PORT, defer_index=True)
             if sys.platform == "win32":
                 srv.manage_autostart = manage_autostart
             self._srv = srv
-            self._idx = idx
-            self.n_snapshots = len(idx.meta)  # v2: _state 已移除 (SQLite 倒排, meta/sids 为公开属性)
         except OSError as e:
             # build_vault_server 只在首选端口上探活到另一个 Context Vault 实例时才抛:
             # 端口被系统保留 (WinError 10013) 会自动退到备用端口, 不再误判成重复实例退出
@@ -296,11 +342,73 @@ class TrayState:
             SERVICE_PORT = actual  # 菜单/自检/打开控制台都用实际端口
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
-        if hasattr(srv, "warm_async"):
-            srv.warm_async()  # 后台预热账本与实时额度缓存, 浏览器首次打开即秒回
         self.service_on = True
         self._threads.append(t)
-        log(f"服务启动: 127.0.0.1:{SERVICE_PORT}, 快照 {self.n_snapshots}")
+        log(f"控制台已启动: 127.0.0.1:{SERVICE_PORT}，准备加载搜索索引")
+
+    def start_index(self):
+        srv = self._srv
+        if self.stop.is_set() or srv is None or self._index_thread is not None:
+            return
+
+        def run():
+            started = time.monotonic()
+            last_notify = started
+            last_phase = ""
+            announced = False
+
+            def _push_tip(text: str):
+                cb = self._on_index_tip
+                if cb is not None:
+                    try:
+                        cb(text[:120])
+                    except Exception:
+                        pass
+
+            def progress(phase, done, total):
+                nonlocal last_notify, last_phase, announced
+                if self.stop.is_set():
+                    raise InterruptedError("托盘退出，停止构建")
+                self.index_progress = (phase, done, total)
+                now = time.monotonic()
+                phase_changed = phase != last_phase
+                if phase_changed or now - last_notify >= 1:
+                    last_notify = now
+                    last_phase = phase
+                    label = self.index_label()
+                    self.notify_ui()
+                    _push_tip(f"Context Vault · {label}")
+                    if not announced and now - started >= 1:
+                        announced = True
+                        toast(APP_NAME, f"{label}，可先打开控制台使用项目和待办。")
+
+            try:
+                idx = srv.load_index(progress)
+            except InterruptedError:
+                return
+            except Exception:
+                if not self.stop.is_set():
+                    self.index_progress = ("failed", 0, 0)
+                    log("搜索索引加载失败：\n" + traceback.format_exc())
+                    self.notify_ui()
+                    _push_tip("Context Vault · 搜索索引失败，请重启服务")
+                    toast(APP_NAME, "搜索索引加载失败，请重启服务。项目和待办仍可使用。")
+                return
+            if self.stop.is_set():
+                return
+            self._idx = idx
+            self.n_snapshots = len(idx.meta)
+            self.index_progress = ("ready", self.n_snapshots, self.n_snapshots)
+            log(f"搜索索引就绪：{self.n_snapshots} 快照，耗时 {time.monotonic()-started:.1f}s")
+            self.notify_ui()
+            _push_tip(f"Context Vault v{str(getattr(cv, 'VERSION', '')).lstrip('vV')} · 搜索索引已就绪")
+            if announced:
+                toast(APP_NAME, "搜索索引已就绪")
+            if not self.stop.is_set():
+                srv.warm_async()
+
+        self._index_thread = threading.Thread(target=run, name="vault-index-init", daemon=True)
+        self._index_thread.start()
 
     def stop_service(self):
         # 单文件常驻场景下服务与托盘同生命周期, 菜单只切换"未来是否自启"没有意义;
@@ -317,6 +425,10 @@ class TrayState:
 
         def loop():
             n_round = 0
+            # 初次扫描与全库构建错峰，防止快照集合在重建期间变化。
+            while self.index_progress[0] not in ("ready", "failed"):
+                if self.stop.is_set() or ev.wait(0.25):
+                    return
             while not self.stop.is_set() and not ev.is_set() and self.sync_on:
                 n_round += 1
                 self.busy_op = "sync"
@@ -434,15 +546,120 @@ def toggle_autostart():
 
 # ---------------- 托盘 UI ----------------
 
+def _latest_release():
+    """API 限流时只识别官方稳定版页面；没有可信附件摘要时不自动安装。"""
+    import re
+    import urllib.error
+    import urllib.request
+
+    headers = {"User-Agent": f"ContextVault/{cv.VERSION}"}
+    req = urllib.request.Request(
+        "https://api.github.com/repos/nghqqa/context-vault/releases/latest",
+        headers={**headers, "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (403, 429):
+            raise
+        limited = exc.code == 429 or (exc.headers or {}).get("X-RateLimit-Remaining") == "0"
+        reset = (exc.headers or {}).get("X-RateLimit-Reset")
+        retry = (exc.headers or {}).get("Retry-After")
+        exc.close()
+    hint = "GitHub 暂时限流" if limited else "GitHub 暂时拒绝检查更新"
+    try:
+        if retry:
+            hint += f"，请 {int(retry)} 秒后重试"
+        elif reset and limited:
+            hint += time.strftime("，请在本地时间 %m-%d %H:%M 后重试", time.localtime(int(reset)))
+        else:
+            hint += "，请稍后重试"
+    except (OSError, ValueError, OverflowError):
+        hint += "，请稍后重试"
+    root = "https://github.com/nghqqa/context-vault/releases/"
+    for method in ("HEAD", "GET"):
+        try:
+            req = urllib.request.Request(root + "latest", headers=headers, method=method)
+            with urllib.request.urlopen(req, timeout=8) as response:
+                url = response.geturl()
+            match = re.fullmatch(re.escape(root) + r"tag/(v\d+\.\d+\.\d+)", url)
+            if match:
+                return {"tag_name": match[1], "html_url": url}
+            break
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if method == "HEAD" and exc.code == 405:
+                continue
+            break
+        except OSError:
+            break
+    raise RuntimeError(hint)
+
+
+def _open_existing_console(vault: Path) -> bool:
+    """重复双击时：已有控制台已响应则直接打开，否则返回 False 提示正在准备。"""
+    import urllib.request
+    from cv_core import vault_identity
+
+    try:
+        info = json.loads((vault / "serve.json").read_text(encoding="utf-8"))
+        port = int(info.get("port") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    if not (1 <= port <= 65535):
+        return False
+    expected = vault_identity(vault)
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        req = urllib.request.Request(
+            url + "healthz",
+            headers={"User-Agent": f"ContextVault/{cv.VERSION}", "X-Context-Vault-Id": expected},
+        )
+        with urllib.request.urlopen(req, timeout=0.8) as resp:
+            health = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(health, dict) or health.get("service") != "context-vault":
+            return False
+        if health.get("vault_id") and health["vault_id"] != expected:
+            return False
+    except Exception:
+        return False
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    state = health.get("index_state")
+    if state and state not in ("ready", "failed"):
+        toast(APP_NAME, "已在后台准备搜索索引，已为你打开现有控制台。")
+    elif state == "failed":
+        toast(APP_NAME, "已为你打开现有控制台；搜索索引加载失败，可从托盘重启服务。")
+    return True
+
+
 def run_tray():
+    vault = resolve_vault()
+    with _tray_instance(vault) as first:
+        if not first:
+            if not _open_existing_console(vault):
+                toast(APP_NAME, "正在启动或准备中，请稍候从任务栏托盘打开控制台。")
+            return
+        log("启动托盘：已取得单实例锁")
+        restart = _run_primary(vault)
+    if restart:
+        # 重启必须在旧监听器和互斥句柄释放后发起。
+        cwd = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
+               else Path(__file__).resolve().parent.parent)
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen(_launch_argv(), cwd=str(cwd), creationflags=flags, close_fds=True)
+
+
+def _run_primary(vault):
     import tray_ui
     tray_ui.enable_dpi_awareness()
     tray_ui.enable_win32_dark_menus()
 
-    vault = resolve_vault()
     st = TrayState(vault)
     st.start_service()
-    st.start_sync()
+    restart = False
 
     import pystray
 
@@ -483,6 +700,10 @@ def run_tray():
         threading.Thread(target=work, daemon=True).start()
 
     def sync_now(icon, item=None):
+        label = st.index_label()
+        if label:
+            toast(APP_NAME, label + "，请在搜索就绪后再同步。")
+            return
         def work():
             st.busy_op = "sync"
             st.notify_ui()
@@ -516,6 +737,9 @@ def run_tray():
         log(f"自动入库 {'开' if st.sync_on else '关'}")
 
     def status_text(item):
+        label = st.index_label()
+        if label:
+            return "Context Vault · " + label
         n = len(st._idx.meta) if st._idx is not None else st.n_snapshots
         ver = str(getattr(cv, "VERSION", "")).lstrip("vV")
         return f"Context Vault v{ver} · 127.0.0.1:{SERVICE_PORT} · 快照 {n}"
@@ -531,55 +755,24 @@ def run_tray():
                     return
             except Exception:
                 pass
-        pop = popover_ref[0]
-        if pop is not None:
-            pop.destroy()
-        st.stop_all()
         icon.stop()
 
     def restart_tray(icon, item=None):
-        def _do_restart():
-            log("托盘重载启动...")
-            pop = popover_ref[0]
-            if pop is not None:
-                pop.destroy()
-            st.stop_all()
-            time.sleep(0.25)
-            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            try:
-                _restart_cwd = (
-                    Path(sys.executable).resolve().parent
-                    if getattr(sys, "frozen", False)
-                    else Path(__file__).resolve().parent.parent
-                )
-                subprocess.Popen(
-                    _launch_argv(),
-                    cwd=str(_restart_cwd),
-                    creationflags=flags,
-                    close_fds=True,
-                )
-            except Exception as e:
-                log(f"托盘重载失败: {e}")
-            icon.stop()
-        threading.Thread(target=_do_restart, daemon=True).start()
+        nonlocal restart
+        restart = True
+        icon.stop()
 
     def check_update(icon, item):
         def work():
-            import urllib.request
             import cv_ops
             try:
-                req = urllib.request.Request(
-                    "https://api.github.com/repos/nghqqa/context-vault/releases/latest",
-                    headers={"User-Agent": f"ContextVault/{cv.VERSION}", "Accept": "application/vnd.github+json"},
-                )
-                with urllib.request.urlopen(req, timeout=8) as r:
-                    data = json.loads(r.read().decode("utf-8", errors="replace"))
+                data = _latest_release()
                 assets = cv_ops.select_release_assets(data)
                 tag = assets.get("version") or str(data.get("tag_name") or "").lstrip("vV")
                 url = assets.get("html_url") or str(data.get("html_url") or "https://github.com/nghqqa/context-vault/releases")
                 cur = str(getattr(cv, "VERSION", "0.0.0")).lstrip("vV")
-                parse_v = lambda s: tuple(int(x) for x in s.split("-", 1)[0].split(".") if x.isdigit())
-                if not (tag and parse_v(tag) > parse_v(cur)):
+                parse_v = lambda s: tuple(int(x) for x in str(s).split("-", 1)[0].split(".") if x.isdigit())
+                if not (tag and parse_v(tag) and parse_v(tag) > parse_v(cur)):
                     toast(APP_NAME, f"当前已是最新版本 (v{cur})")
                     return
 
@@ -678,6 +871,7 @@ def run_tray():
             autostart=autostart_on(),
             frozen=bool(getattr(sys, "frozen", False)),
             dark=tray_ui.is_system_dark_mode(),
+            index_label=st.index_label(),
         )
 
     def _handle_action(action_id: str) -> None:
@@ -724,13 +918,24 @@ def run_tray():
     ver_tip = str(getattr(cv, "VERSION", "")).lstrip("vV")
     tip = f"Context Vault v{ver_tip} · 本地上下文资产库" if ver_tip else "Context Vault · 本地上下文资产库"
     icon = _SwissTrayIcon(APP_NAME, make_icon_image(), tip, menu)
+    st._on_index_tip = lambda text: setattr(icon, "title", text[:120])
     global _ICON
     _ICON = icon  # 之后 toast 全走气泡
     log("托盘启动")
+    def setup(active_icon):
+        active_icon.visible = True
+        st.start_index()
+        st.start_sync()
+
     try:
-        icon.run()
+        icon.run(setup=setup)
     finally:
+        st._on_state_change = None
+        st._on_index_tip = None
         popover.destroy()
+        st.stop_all()
+        _ICON = None
+    return restart
 
 
 # ---------------- 无头自检 ----------------

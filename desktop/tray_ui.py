@@ -452,6 +452,7 @@ class TrayPopoverModel:
     autostart: bool
     frozen: bool
     dark: bool
+    index_label: str = ""
 
 
 _FONT_CACHE: Dict[Tuple[str, int], ImageFont.ImageFont] = {}
@@ -773,7 +774,12 @@ def render_popover_card(
         cd.rounded_rectangle([dx, vy, dx + dw, vy + vh], radius=s(3), fill=pal["warn_bg"], outline=pal["warn_line"], width=1)
         _draw_text_center(cd, dx + dw / 2.0, vy + vh / 2.0, "DEV", f_pill, pal["warn"])
 
-    if model.syncing:
+    if model.index_label:
+        if "失败" in model.index_label:
+            st_lbl, st_fg, st_bg, st_bd = "索引异常", pal["err"], pal["err_bg"], pal["err_line"]
+        else:
+            st_lbl, st_fg, st_bg, st_bd = "准备中", pal["warn"], pal["warn_bg"], pal["warn_line"]
+    elif model.syncing:
         st_lbl, st_fg, st_bg, st_bd = "同步中", pal["warn"], pal["warn_bg"], pal["warn_line"]
     elif model.service_on:
         st_lbl, st_fg, st_bg, st_bd = "运行中", pal["ok"], pal["ok_bg"], pal["ok_line"]
@@ -795,14 +801,28 @@ def render_popover_card(
     # 2) 指标网格带 (Metrics Strip)
     mx0, my0, mx1, my1 = s(14), s(y_metrics), cw - s(14), s(y_metrics + metrics_h)
     cd.rounded_rectangle([mx0, my0, mx1, my1], radius=s(2), fill=pal["subtle"], outline=pal["line_soft"], width=1)
-    mid_x = (mx0 + mx1) // 2
-    cd.line([(mid_x, my0 + s(8)), (mid_x, my1 - s(8))], fill=pal["line_soft"], width=1)
-
-    _draw_text_vcenter(cd, mx0 + s(12), my0 + s(15), "快照资产", f_k_lbl, pal["ink_3"])
-    _draw_text_vcenter(cd, mx0 + s(12), my0 + s(35), f"{model.snapshots:,}", f_k_num, pal["ink"])
-
-    _draw_text_vcenter(cd, mid_x + s(12), my0 + s(15), "本地服务", f_k_lbl, pal["ink_3"])
-    _draw_text_vcenter(cd, mid_x + s(12), my0 + s(35), f"127.0.0.1:{model.port}", f_k_host, pal["ink"])
+    if model.index_label:
+        # 索引准备或异常时改用通栏展示，避免长进度文案压到右侧「本地服务」。
+        _draw_text_vcenter(cd, mx0 + s(12), my0 + s(15), "搜索索引", f_k_lbl, pal["ink_3"])
+        host_txt = f"127.0.0.1:{model.port}"
+        hl, _, hr, _ = _text_bounds(cd, host_txt, f_k_lbl)
+        _draw_text_vcenter(cd, mx1 - s(12) - (hr - hl), my0 + s(15), host_txt, f_k_lbl, pal["ink_3"])
+        lbl = str(model.index_label)
+        max_w = (mx1 - mx0) - s(24)
+        while len(lbl) > 4:
+            ll, _, lr, _ = _text_bounds(cd, lbl, f_k_lbl)
+            if (lr - ll) <= max_w:
+                break
+            lbl = lbl[:-2] + "…"
+        idx_fg = pal["err"] if "失败" in model.index_label else pal["ink"]
+        _draw_text_vcenter(cd, mx0 + s(12), my0 + s(35), lbl, f_k_lbl, idx_fg)
+    else:
+        mid_x = (mx0 + mx1) // 2
+        cd.line([(mid_x, my0 + s(8)), (mid_x, my1 - s(8))], fill=pal["line_soft"], width=1)
+        _draw_text_vcenter(cd, mx0 + s(12), my0 + s(15), "快照资产", f_k_lbl, pal["ink_3"])
+        _draw_text_vcenter(cd, mx0 + s(12), my0 + s(35), f"{model.snapshots:,}", f_k_num, pal["ink"])
+        _draw_text_vcenter(cd, mid_x + s(12), my0 + s(15), "本地服务", f_k_lbl, pal["ink_3"])
+        _draw_text_vcenter(cd, mid_x + s(12), my0 + s(35), f"127.0.0.1:{model.port}", f_k_host, pal["ink"])
 
     # 3) 主行动按钮 (Primary CTA)
     cx0, cy0, cx1, cy1 = s(14), s(y_cta), cw - s(14), s(y_cta + cta_h)

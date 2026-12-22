@@ -38,7 +38,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.19.0"
+SERVER_VERSION = "0.19.1"
 PROTO = "2025-06-18"
 SEARCH_CONTEXT_CHARS = 400  # vault_context 每个命中块返回的摘录长度
 MAX_TEXT_LEN = 2000
@@ -496,6 +496,9 @@ def _svc_request(req: urllib.request.Request, timeout: float):
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         msg, obj = _svc_http_err_info(exc)
+        if exc.code == 503 and isinstance(obj, dict) and obj.get("index_state"):
+            # 服务在线但索引尚未就绪：不要回退冷路径触发第二次全库扫描。
+            raise _SvcClientError(503, msg) from exc
         if exc.code in (401, 403):
             raise _SvcAuthError(exc.code, f"HTTP {exc.code}: {msg}") from exc
         if exc.code == 400 and isinstance(obj, dict) and isinstance(obj.get("error"), str):
@@ -509,7 +512,7 @@ def _svc_request(req: urllib.request.Request, timeout: float):
     return data
 
 
-def _service_headers(base: str) -> dict:
+def _service_headers(base: str, *, require_index: bool = False) -> dict:
     headers = {"User-Agent": _user_agent()}
     tok = os.environ.get("CV_SERVE_TOKEN")  # 与 cv serve --token 配对: 鉴权档热索引联动
     if tok:
@@ -518,22 +521,27 @@ def _service_headers(base: str) -> dict:
         if _serve_stamp() is None:
             raise OSError("所选 Vault 没有常驻服务记录")
         expected = vault_identity(Path(_VAULT))
-        health = _svc_request(urllib.request.Request(base + "/healthz", headers=headers), 0.5)
+        health = _svc_request(urllib.request.Request(base + "/healthz", headers=headers), 1.0)
         if not isinstance(health, dict) or health.get("vault_id") != expected:
             raise OSError("常驻服务与所选 Vault 不匹配")
+        state = health.get("index_state")
+        if require_index and state and state != "ready":
+            msg = ("搜索索引加载失败，请从托盘重启服务" if state == "failed"
+                   else "正在准备搜索索引，请稍后重试。项目和待办仍可使用。")
+            raise _SvcClientError(503, msg)
         headers["X-Context-Vault-Id"] = expected
     return headers
 
 
-def _svc_get(path: str, timeout: float = 0.5):
+def _svc_get(path: str, timeout: float = 0.5, *, require_index: bool = False):
     base = _resolve_base()
-    req = urllib.request.Request(base + path, headers=_service_headers(base))
+    req = urllib.request.Request(base + path, headers=_service_headers(base, require_index=require_index))
     return _svc_request(req, timeout)
 
 
-def _svc_post(path: str, payload: dict, timeout: float = 2.0):
+def _svc_post(path: str, payload: dict, timeout: float = 2.0, *, require_index: bool = False):
     base = _resolve_base()
-    headers = _service_headers(base)
+    headers = _service_headers(base, require_index=require_index)
     headers.update({"Content-Type": "application/json; charset=utf-8", "Origin": base})
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(base + path, data=raw, headers=headers, method="POST")
@@ -610,7 +618,7 @@ def _via_service(name: str, args_dict: dict):
                 "since": args_dict.get("since"),
                 "no_decay": "1" if args_dict.get("no_decay") else None,
             })
-            r = _svc_get(f"/search?{qs}")
+            r = _svc_get(f"/search?{qs}", require_index=True)
             if not r.get("terms"):
                 return "查询词太短"  # 与冷回退同口径: 参数无效不是一次真实搜索的无命中
             # 判空用服务端 total (截断前的真实命中数): limit=0 曾把真实命中报成"未命中" (二轮 mcp-6)
@@ -638,7 +646,7 @@ def _via_service(name: str, args_dict: dict):
                 "since": args_dict.get("since"),
                 "no_decay": "1" if args_dict.get("no_decay") else None,
             })
-            r = _svc_get(f"/context?{qs}")
+            r = _svc_get(f"/context?{qs}", require_index=True)
             if not r.get("terms"):
                 return "查询词太短"  # 与冷回退同口径
             if not r.get("total"):  # 截断前真实命中数, 同 mcp-6 口径
@@ -658,7 +666,7 @@ def _via_service(name: str, args_dict: dict):
             )
         if name == "vault_recent":
             lim = max(1, min(int(args_dict.get('limit', 5)), 200))  # 与 /recent 服务端钳制同口径 (修复5)
-            r = _svc_get(f"/recent?limit={lim}")
+            r = _svc_get(f"/recent?limit={lim}", require_index=True)
             rows = r.get("rows", []) if isinstance(r, dict) else r  # /recent 契约 {total, rows[]} (2026-11-01); 兼容旧数组形态
             lines = [f"最近 {len(rows)} 个快照 (via 热索引):"]
             for h in rows:
@@ -699,7 +707,7 @@ def _via_service(name: str, args_dict: dict):
                 "include_memories": bool(args_dict.get("include_memories", False)),
                 "include_history": bool(args_dict.get("include_history", False)),
             }
-            res = _svc_post("/evidence/search", payload, timeout=3.0)
+            res = _svc_post("/evidence/search", payload, timeout=3.0, require_index=True)
             sys.path.insert(0, str(Path(__file__).parent))
             from cv_evidence_service import format_evidence_text
             return format_evidence_text(res, via_hot=True, redact=bool(args_dict.get("redact", False)))
@@ -721,7 +729,7 @@ def _via_service(name: str, args_dict: dict):
                     "include_memories": inc_mem,
                     "redact": bool(args_dict.get("redact", False)),
                 }
-                res = _svc_post("/handoff/task", payload, timeout=3.0)
+                res = _svc_post("/handoff/task", payload, timeout=3.0, require_index=True)
                 return _format_task_handoff_text(res, via_hot=True)
             qs = _qs({
                 "id": sid,
@@ -729,7 +737,7 @@ def _via_service(name: str, args_dict: dict):
                 "budget_tokens": bt,
                 "include_memories": "1" if inc_mem else "0",
             })
-            res = _svc_get(f"/handoff?{qs}", timeout=2.0)
+            res = _svc_get(f"/handoff?{qs}", timeout=2.0, require_index=True)
             return _format_handoff_text(res, via_hot=True)
     except _SvcRouteMissing:
         return None

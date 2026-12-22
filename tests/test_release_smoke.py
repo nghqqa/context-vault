@@ -45,7 +45,7 @@ def test_build_isolated_skips_taskkill_and_uses_custom_paths(tmp_path, monkeypat
 
     with pytest.raises(SystemExit) as ei:
         build.main([
-            "--version", "0.19.0",
+            "--version", "0.19.1",
             "--distpath", str(dist_dir),
             "--workpath", str(work_dir),
             "--specpath", str(spec_dir),
@@ -146,8 +146,8 @@ def test_tray_isolated_run_check_refuses_fallback_on_busy_port(tmp_path, monkeyp
         sock.close()
 
 
-def test_release_version_alignment_0190():
+def test_release_version_alignment_0191():
     rel = _load("_test_release_align", DESKTOP / "release.py")
-    notes = rel.check_version_alignment("0.19.0", check_site=False)
-    assert notes.name == "release-notes-v0.19.0.md"
+    notes = rel.check_version_alignment("0.19.1", check_site=False)
+    assert notes.name == "release-notes-v0.19.1.md"
     assert notes.is_file()

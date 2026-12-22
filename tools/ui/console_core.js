@@ -63,7 +63,9 @@ async function api(p,opt){
   try{r=await fetch(p,opt)}catch(e){markSvcBad();throw e}
   if(!r.ok){
     const j=await r.json().catch(()=>({}));
-    throw new ApiError(j.error||("HTTP "+r.status),r.status);
+    const error=new ApiError(j.error||("HTTP "+r.status),r.status);
+    if(r.status===503&&j.index_state)error.indexState=j.index_state;
+    throw error;
   }
   return r.json();
 }
@@ -80,6 +82,11 @@ function seqGuard(){
 const WARN='<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2L15 14H1L8 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" style="color:var(--warn)"/><path d="M8 6.5v3.5M8 12v.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" style="color:var(--warn)"/></svg>';
 const GOOD='<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.5" style="color:var(--ok)"/><path d="M5.4 8.2l1.8 1.8 3.4-3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ok)"/></svg>';
 const ERRIC='<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.5" style="color:var(--err)"/><path d="M8 4.8v4M8 11.2v.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="color:var(--err)"/></svg>';
+const indexWaiting=e=>e&&e.indexState&&e.indexState!=="failed";
+const indexFailed=e=>e&&e.indexState==="failed";
+const indexHint='<div class="empty" role="status">搜索索引准备中，完成后会自动刷新。可以先查看项目和待办。</div>';
+const indexFailedHint='<div class="empty" role="alert">'+ERRIC+'<div>搜索索引加载失败，请从托盘重启服务后再试。项目和待办仍可使用。</div></div>';
+const indexErrHtml=(e,fb,retry)=>indexWaiting(e)?indexHint:(indexFailed(e)?indexFailedHint:errEmpty(fb,retry));
 const errEmpty=(msg,retry)=>'<div class="empty">'+ERRIC+'<div>'+esc(msg)+"</div>"+
   (retry?'<button class="btn sm" onclick="'+retry+'">重试</button>':"")+"</div>";
 async function withBusy(btnOrSel,label,fn){
@@ -372,17 +379,41 @@ $("#g-q").addEventListener("keydown",e=>{
 });
 
 /* ================= 服务健康与窗口焦点自愈 ================= */
-let lastSnapTotal=null,lastHealthAt=0;
+let lastSnapTotal=null,lastHealthAt=0,indexTimer=null,indexPending=false,indexPollGen=0;
 function stripToken(){
   if(/[?&]token=/.test(location.search||"")&&window.history)
     history.replaceState(null,"",location.pathname+(location.hash||""));
 }
 async function checkHealth(){
+  const myPoll=++indexPollGen;
+  clearTimeout(indexTimer);indexTimer=null;
   const h=await api("/healthz");
+  if(myPoll!==indexPollGen)return h;
   lastHealthAt=Date.now();
   const s=$("#status");s.classList.remove("err","auth");
-  s.title="数据已同步于 "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
-  s.innerHTML='<span class="pulse"></span><span>服务正常 · '+num(h.snapshots)+" 快照 · "+num(h.terms)+" 索引词项</span>";
+  const phase=h.index_state;
+  if(phase&&phase!=="ready"){
+    indexPending=true;
+    const labels={loading:"正在加载搜索索引",scanning:"正在扫描快照",building:"正在重建搜索索引",
+      updating:"正在更新搜索索引",saving:"正在保存搜索索引",failed:"搜索索引失败，请重启服务"};
+    const failed=phase==="failed";
+    const count=h.index_total&&phase!=="saving"&&!failed?" · "+num(h.index_done)+" / "+num(h.index_total):"";
+    s.classList.add(failed?"err":"auth");
+    s.title=failed?"搜索不可用，请从托盘重启服务。项目和待办仍可使用。":"搜索准备中，可以先查看项目和待办。";
+    s.innerHTML='<span class="pulse"></span><span>'+esc((labels[phase]||"正在准备搜索索引")+count)+'</span>';
+    if(!failed)indexTimer=setTimeout(()=>checkHealth().catch(markSvcBad),1500);
+    return h;
+  }
+  const recovered=indexPending;
+  if(recovered){
+    indexPending=false;
+    lastSnapTotal=h.snapshots;
+    loadOv();
+    if(curTab==="snap")refreshSnaps();else snapsLoaded=false;
+    if(curTab==="mig"&&!$("#mig-sid").dataset.filled)fillMig();
+  }
+  s.title=recovered?"搜索索引已就绪 · "+new Date().toLocaleTimeString("zh-CN",{hour12:false}):"数据已同步于 "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
+  s.innerHTML='<span class="pulse"></span><span>'+(recovered?"搜索索引已就绪 · ":"服务正常 · ")+num(h.snapshots)+" 快照 · "+num(h.terms)+" 索引词项</span>";
   return h;
 }
 let healthSeq=seqGuard();

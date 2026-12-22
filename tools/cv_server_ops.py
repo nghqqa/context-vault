@@ -24,9 +24,16 @@ def _get_dashboard(h, ctx: _ServerCtx, q: dict):
 
 
 def _get_healthz(h, ctx: _ServerCtx, q: dict):
+    if ctx.idx is None:
+        phase, done, total = ctx.index_progress
+        return h._json({"service": "context-vault", "status": "ok", "vault_id": ctx.vault_id,
+                        "index_state": phase, "index_done": done, "index_total": total,
+                        "snapshots": None, "terms": None})
     ctx.idx.request_rebuild(60)
+    n_snaps = len(ctx.idx.meta)
     h._json({"service": "context-vault", "status": "ok", "vault_id": ctx.vault_id,
-             "snapshots": len(ctx.idx.meta), "terms": ctx.idx.term_count})
+             "index_state": "ready", "index_done": n_snaps, "index_total": n_snaps,
+             "snapshots": n_snaps, "terms": ctx.idx.term_count})
 
 
 def _get_audit(h, ctx: _ServerCtx, q: dict):
@@ -136,8 +143,11 @@ def _get_ops_status(h, ctx: _ServerCtx, q: dict):
         "version": _cv().VERSION,
         "vault": str(ctx.vault.resolve()),
         "frozen": bool(getattr(sys, "frozen", False)),
-        "snapshots": len(ctx.idx.meta),
-        "terms": ctx.idx.term_count,
+        "snapshots": len(ctx.idx.meta) if ctx.idx is not None else None,
+        "terms": ctx.idx.term_count if ctx.idx is not None else None,
+        "index_state": "ready" if ctx.idx is not None else ctx.index_progress[0],
+        "index_done": len(ctx.idx.meta) if ctx.idx is not None else ctx.index_progress[1],
+        "index_total": len(ctx.idx.meta) if ctx.idx is not None else ctx.index_progress[2],
         "db_mb": round(vdb.stat().st_size / 1048576, 2) if vdb.is_file() else 0.0,
         "index_mb": round(idb.stat().st_size / 1048576, 2) if idb.is_file() else 0.0,
         "backups_count": len(bfiles),
