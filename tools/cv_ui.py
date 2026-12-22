@@ -13,6 +13,8 @@ from pathlib import Path
 _FROZEN_CACHE: dict[str, str] = {}
 _CONSOLE_JS_PARTS = (
     "console_core.js",
+    "console_continue.js",
+    "console_continue_hub.js",
     "console_overview.js",
     "console_memory.js",
     "console_snapshots.js",

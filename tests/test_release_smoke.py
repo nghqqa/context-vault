@@ -45,7 +45,7 @@ def test_build_isolated_skips_taskkill_and_uses_custom_paths(tmp_path, monkeypat
 
     with pytest.raises(SystemExit) as ei:
         build.main([
-            "--version", "0.18.1",
+            "--version", "0.19.0",
             "--distpath", str(dist_dir),
             "--workpath", str(work_dir),
             "--specpath", str(spec_dir),
@@ -146,9 +146,8 @@ def test_tray_isolated_run_check_refuses_fallback_on_busy_port(tmp_path, monkeyp
         sock.close()
 
 
-def test_release_version_alignment_0181():
+def test_release_version_alignment_0190():
     rel = _load("_test_release_align", DESKTOP / "release.py")
-    # Stage A: 软件版本、MCP、pyproject 与 release notes 必须对齐 0.18.1；官网下载页在 Release 上传前保持指向线上 v0.18.0。
-    notes = rel.check_version_alignment("0.18.1", check_site=False)
-    assert notes.name == "release-notes-v0.18.1.md"
+    notes = rel.check_version_alignment("0.19.0", check_site=False)
+    assert notes.name == "release-notes-v0.19.0.md"
     assert notes.is_file()

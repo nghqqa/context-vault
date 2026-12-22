@@ -20,18 +20,21 @@
     <span class="brand-tag">LOCAL</span>
   </div>
   <nav class="side-nav" aria-label="控制台分区">
-    <button data-t="ov" class="on" aria-current="page">
+    <button data-t="cont" class="on" aria-current="page">
+      <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4.5 3.2 12.2 8l-7.7 4.8V3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      继续工作<span class="kbd">1</span></button>
+    <button data-t="ov">
       <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2 13.5h12M4 13.5V8m4 5.5V3.5m4 10V6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      概览<span class="kbd">1</span></button>
+      概览<span class="kbd">2</span></button>
     <button data-t="snap">
       <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"><ellipse cx="7" cy="7" rx="4.5" ry="4.5" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      快照资产<span class="kbd">2</span></button>
+      快照资产<span class="kbd">3</span></button>
     <button data-t="mig">
       <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2 8h11m0 0-3.5-3.5M13 8l-3.5 3.5M14 2.5v11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity=".4"/><path d="M2 8h9m0 0-3-3M11 8l-3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      迁移<span class="kbd">3</span></button>
+      迁移<span class="kbd">4</span></button>
     <button data-t="ops">
       <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.3" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.7v1.8M8 12.5v1.8M1.7 8h1.8M12.5 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-      设置与运维<span class="kbd">4</span></button>
+      设置与运维<span class="kbd">5</span></button>
   </nav>
   <div class="side-foot">
     <div class="help-foot">
@@ -54,7 +57,7 @@
 
 <div class="workspace">
   <header class="topbar">
-    <h1 id="sec-title">概览</h1>
+    <h1 id="sec-title">继续工作</h1>
     <div class="gsearch">
       <span class="gs-ic"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
       <input type="search" id="g-q" placeholder="全局检索历史会话 — 项目名、模型或关键词" aria-label="全局搜索历史会话">
@@ -68,8 +71,109 @@
 
   <main class="content" id="main-content" tabindex="-1"><div class="content-inner">
 
+  <!-- ============ 继续工作 (v0.19.0 默认首页) ============ -->
+  <section id="t-cont" aria-label="继续工作">
+    <div class="cont-hero">
+      <div class="cont-hero-txt">
+        <h2>欢迎回来，你上次做到这里。</h2>
+        <p>AI 可以换，进度不用重来。</p>
+      </div>
+      <div class="cont-hero-acts">
+        <select id="cont-proj-sel" class="cont-proj-sel" aria-label="选择当前项目" onchange="onContProjectChange(this.value)"><option value="">加载中…</option></select>
+        <button type="button" class="btn sm" onclick="setContSubTab('tasks')">新建待办</button>
+        <button type="button" class="btn sm" id="cont-hero-handoff-btn" hidden onclick="openContHandoff()">交给另一个 AI 继续</button>
+      </div>
+    </div>
+    <div class="cont-subbar">
+      <div class="sk-subtabs" role="tablist" aria-label="继续工作子视图">
+        <button type="button" role="tab" id="cont-sub-home" class="on" aria-selected="true" aria-controls="cont-pane-home" onclick="setContSubTab('home')">继续工作</button>
+        <button type="button" role="tab" id="cont-sub-tasks" aria-selected="false" aria-controls="cont-pane-tasks" onclick="setContSubTab('tasks')">共享待办</button>
+        <button type="button" role="tab" id="cont-sub-progress" aria-selected="false" aria-controls="cont-pane-progress" onclick="setContSubTab('progress')">需求与执行</button>
+        <button type="button" role="tab" id="cont-sub-hub" aria-selected="false" aria-controls="cont-pane-hub" onclick="setContSubTab('hub')">项目与工作线</button>
+      </div>
+      <div class="agent-pills" id="cont-ws-bar" role="group" aria-label="切换工作线" hidden></div>
+    </div>
+    <div id="cont-pane-home" role="tabpanel" aria-labelledby="cont-sub-home">
+      <div id="cont-home-body"><div class="skel" style="width:55%;height:24px;margin-bottom:12px"></div><div class="skel" style="width:100%;height:150px"></div></div>
+    </div>
+    <div id="cont-pane-tasks" role="tabpanel" aria-labelledby="cont-sub-tasks" hidden>
+      <div class="cont-panel">
+        <div class="cont-hub-form">
+          <input type="text" id="cont-new-task-title" placeholder="记录一条要继续处理的待办…" aria-label="新待办标题" onkeydown="if(event.key==='Enter')contCreateTaskSubmit()">
+          <select id="cont-new-task-ws" aria-label="所属工作线"><option value="">不限工作线</option></select>
+          <select id="cont-new-task-prio" aria-label="优先级">
+            <option value="normal" selected>普通</option>
+            <option value="high">高</option>
+            <option value="critical">紧急</option>
+            <option value="low">低</option>
+          </select>
+          <button type="button" class="btn sm primary" onclick="contCreateTaskSubmit()">添加待办</button>
+        </div>
+        <input type="text" id="cont-new-task-desc" class="cont-task-desc-in" placeholder="补充说明或预期验收条件（可选）" aria-label="待办说明">
+      </div>
+      <div class="agent-pills" id="cont-task-filters" role="group" aria-label="按任务状态筛选" style="margin:10px 0">
+        <button type="button" class="pill-btn on" data-s="all" onclick="setContTaskFilter('all')">全部</button>
+        <button type="button" class="pill-btn" data-s="todo" onclick="setContTaskFilter('todo')">待处理</button>
+        <button type="button" class="pill-btn" data-s="in_progress" onclick="setContTaskFilter('in_progress')">进行中</button>
+        <button type="button" class="pill-btn" data-s="blocked" onclick="setContTaskFilter('blocked')">已阻塞</button>
+        <button type="button" class="pill-btn" data-s="paused" onclick="setContTaskFilter('paused')">已暂停</button>
+        <button type="button" class="pill-btn" data-s="done" onclick="setContTaskFilter('done')">已完成</button>
+        <button type="button" class="pill-btn" data-s="cancelled" onclick="setContTaskFilter('cancelled')">已取消</button>
+      </div>
+      <div id="cont-tasks-list"></div>
+    </div>
+    <div id="cont-pane-progress" role="tabpanel" aria-labelledby="cont-sub-progress" hidden>
+      <div class="cont-panel">
+        <div class="cont-hub-form">
+          <select id="cont-new-prog-kind" aria-label="记录类型">
+            <option value="requirement">用户要求</option>
+            <option value="decision">重要决定</option>
+            <option value="proposal">AI 建议</option>
+            <option value="execution_report">执行汇报</option>
+            <option value="verification">验证证据</option>
+            <option value="acceptance">用户验收</option>
+            <option value="blocker">当前阻塞</option>
+            <option value="failure">失败方法</option>
+            <option value="next_step">下一步计划</option>
+          </select>
+          <input type="text" id="cont-new-prog-text" placeholder="记录明确的要求、决定、验证证据或验收结论…" aria-label="记录内容" onkeydown="if(event.key==='Enter')contAddProgSubmit()">
+          <button type="button" class="btn sm primary" onclick="contAddProgSubmit()">添加记录</button>
+          <button type="button" class="btn sm" onclick="contExtractCandidates()">提取候选</button>
+        </div>
+      </div>
+      <div class="cont-prog-toolbar">
+        <div class="agent-pills" id="cont-prog-filters" role="group" aria-label="按信息类型筛选">
+          <button type="button" class="pill-btn on" data-k="all" onclick="setContProgKind('all')">全部</button>
+          <button type="button" class="pill-btn" data-k="requirement" onclick="setContProgKind('requirement')">用户要求</button>
+          <button type="button" class="pill-btn" data-k="proposal" onclick="setContProgKind('proposal')">AI 建议</button>
+          <button type="button" class="pill-btn" data-k="execution_report" onclick="setContProgKind('execution_report')">执行汇报</button>
+          <button type="button" class="pill-btn" data-k="verification" onclick="setContProgKind('verification')">验证证据</button>
+          <button type="button" class="pill-btn" data-k="acceptance" onclick="setContProgKind('acceptance')">用户验收</button>
+          <button type="button" class="pill-btn" data-k="decision" onclick="setContProgKind('decision')">重要决定</button>
+          <button type="button" class="pill-btn" data-k="blocker" onclick="setContProgKind('blocker')">阻塞</button>
+          <button type="button" class="pill-btn" data-k="failure" onclick="setContProgKind('failure')">失败方法</button>
+        </div>
+        <label class="sk-chk-inline"><input type="checkbox" onchange="toggleContProgHist(this.checked)">包含已替代与已驳回</label>
+      </div>
+      <div id="cont-prog-list"></div>
+    </div>
+    <div id="cont-pane-hub" role="tabpanel" aria-labelledby="cont-sub-hub" hidden>
+      <div class="cont-panel">
+        <div class="cont-hub-form">
+          <input type="text" id="cont-new-proj-name" placeholder="新项目名称（例如：白隅摄影）" aria-label="新项目名称">
+          <input type="text" id="cont-new-proj-path" placeholder="可选：初始本地工作目录" aria-label="初始工作目录">
+          <button type="button" class="btn sm primary" onclick="contCreateProjSubmit()">创建项目</button>
+        </div>
+      </div>
+      <div class="cont-hub-grid">
+        <div class="cont-hub-list" id="cont-hub-list"></div>
+        <div class="cont-hub-detail" id="cont-hub-detail"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- ============ 概览 ============ -->
-  <section id="t-ov" aria-label="概览">
+  <section id="t-ov" style="display:none" aria-label="概览">
     <div id="ov-onboard" hidden></div>
     <div class="kpi-band" id="ov-band">
       <div class="kpi"><div class="skel" style="width:70%"></div></div>
@@ -532,6 +636,13 @@
         </div>
         <div class="card-b" id="ops-maint-box"><div class="skel" style="width:70%"></div></div>
       </div>
+      <div class="card">
+        <div class="card-h">
+          <span class="ch-l">MCP 新增写入权限</span>
+          <button class="btn sm" onclick="loadOpsMcpPolicy()">刷新</button>
+        </div>
+        <div class="card-b" id="ops-policy-box"><div class="skel" style="width:60%"></div></div>
+      </div>
       <div class="card ops-audit-card">
         <div class="card-h">
           <span class="ch-l">本地运维日志</span>
@@ -602,7 +713,7 @@
   <div class="help-kv">
     <kbd>/</kbd><span>聚焦顶部全局搜索框</span>
     <kbd>Ctrl/⌘ K</kbd><span>打开快速命令与全库检索面板</span>
-    <kbd>1 – 4</kbd><span>切换 概览 / 快照资产 / 迁移 / 设置与运维</span>
+    <kbd>1 – 5</kbd><span>切换 继续工作 / 概览 / 快照资产 / 迁移 / 设置与运维</span>
     <kbd>?</kbd><span>打开或关闭本说明窗口</span>
     <kbd>Esc</kbd><span>关闭当前抽屉或弹窗</span>
   </div>
@@ -674,6 +785,56 @@
       <div class="ev-ho-foot-acts">
         <button type="button" class="btn sm" id="ev-ho-copy-btn" onclick="copyEvidenceHandoff()" disabled>复制交接包</button>
         <button type="button" class="btn sm primary" id="ev-ho-dl-btn" onclick="downloadEvidenceHandoff()" disabled>导出 .md 文件</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+<dialog class="ev-ho-dlg" id="cont-ho-dlg" aria-labelledby="cho-title" closedby="any">
+  <div class="dw-head">
+    <div style="min-width:0">
+      <h2 id="cho-title">交给另一个 AI 继续</h2>
+      <p class="dw-sub">生成可编辑的项目工作交接包（仅本地组装，不会自动发送到任何外部服务）</p>
+    </div>
+    <div class="dw-head-acts">
+      <button type="button" class="dw-close" aria-label="关闭项目交接包对话框" onclick="closeContHandoff()">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3.5 3.5l9 9m0-9-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="ev-ho-body">
+    <div class="cho-mode-bar" role="radiogroup" aria-label="交接范围模式">
+      <button type="button" class="pill-btn on" id="cho-mode-recommended" data-m="recommended" onclick="setContHandoffMode('recommended')">推荐交接</button>
+      <button type="button" class="pill-btn" id="cho-mode-workstream" data-m="workstream" onclick="setContHandoffMode('workstream')">按工作线交接</button>
+      <button type="button" class="pill-btn" id="cho-mode-custom" data-m="custom" onclick="setContHandoffMode('custom')">自定义交接</button>
+    </div>
+    <div class="ev-ho-opts">
+      <label class="ev-f-field"><span>项目</span><select id="cho-proj" onchange="onContHandoffControlChange('proj')"></select></label>
+      <label class="ev-f-field"><span>工作线</span><select id="cho-ws" onchange="onContHandoffControlChange('ws')"><option value="">全部工作线</option></select></label>
+      <label class="ev-f-field"><span>预算</span><select id="cho-budget" onchange="onContHandoffControlChange('budget')">
+        <option value="2000">2K tokens</option>
+        <option value="4000" selected>4K tokens</option>
+        <option value="8000">8K tokens</option>
+      </select></label>
+      <button type="button" class="btn sm" onclick="generateContHandoff({manualRegen:true})">重新生成</button>
+    </div>
+    <div class="ev-ho-opts">
+      <label class="ev-chk"><input type="checkbox" id="cho-conf-only" onchange="onContHandoffControlChange('conf')"><span>仅含已确认内容</span></label>
+      <label class="ev-chk"><input type="checkbox" id="cho-inc-unver" checked onchange="onContHandoffControlChange('unver')"><span>包含未验证汇报（明确标注）</span></label>
+      <label class="ev-chk"><input type="checkbox" id="cho-redact" checked onchange="onContHandoffControlChange('redact')"><span>敏感信息脱敏（默认开启）</span></label>
+    </div>
+    <div id="cho-custom-box" class="cho-custom-box" hidden></div>
+    <div class="cho-preview-hd">
+      <span class="ev-ho-label">这次将交给另一个 AI 的具体内容（可直接编辑或删减）</span>
+      <span id="cho-edit-state" class="hint"></span>
+    </div>
+    <div id="cho-meta" class="ev-ho-meta"></div>
+    <textarea id="cho-text" class="cont-ho-ta" rows="13" aria-label="可编辑的项目交接包内容" placeholder="生成完成后将在此显示可编辑的交接内容" oninput="onContHandoffEdit()"></textarea>
+    <div class="ev-ho-foot">
+      <span class="ev-ho-next">复制、导出 Markdown 与导出 JSON 均以当前预览内容为准，不会重新带入已删除信息。</span>
+      <div class="ev-ho-foot-acts">
+        <button type="button" class="btn sm" id="cho-dl-json-btn" onclick="downloadContHandoff('json')" disabled>导出 JSON</button>
+        <button type="button" class="btn sm" id="cho-dl-btn" onclick="downloadContHandoff('md')" disabled>导出 .md</button>
+        <button type="button" class="btn sm primary" id="cho-copy-btn" onclick="copyContHandoff()" disabled>复制交接包</button>
       </div>
     </div>
   </div>

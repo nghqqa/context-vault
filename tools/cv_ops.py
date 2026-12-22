@@ -1276,16 +1276,24 @@ def verify_backup_api(vault: Path, name: str | None = None, out_dir: Path | None
                                 db_snaps = int(cnt_r[0]) if cnt_r else 0
                             except sqlite3.DatabaseError:
                                 db_snaps = None
+                            try:
+                                from cv_continuity_db import continuity_counts
+                                continuity_info = continuity_counts(conn)
+                            except Exception:
+                                continuity_info = {}
                         else:
+                            continuity_info = {}
                             err_msg = f"SQLite quick_check 异常: {db_check}"
                     except sqlite3.DatabaseError as e:
                         db_check = f"error: {e}"
                         db_ok = False
+                        continuity_info = {}
                         err_msg = f"SQLite 读取失败: {e}"
                     finally:
                         if conn is not None:
                             conn.close()
     except (zipfile.BadZipFile, OSError) as e:
+        continuity_info = {}
         err_msg = f"ZIP 无法读取: {e}"
 
     return {
@@ -1302,6 +1310,7 @@ def verify_backup_api(vault: Path, name: str | None = None, out_dir: Path | None
         "db_check": db_check,
         "db_snapshots": db_snaps,
         "zip_snapshots": zip_snaps,
+        "continuity": continuity_info,
         "files_count": files_cnt,
         "error": err_msg,
     }

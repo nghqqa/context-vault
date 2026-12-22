@@ -269,6 +269,7 @@ async function loadOps(probeSem){
         '</div><div class="hint" id="ops-dsh-result" role="status"></div>'+renderOpsBackupsList(bk)+'<div id="ops-maint-out"></div>';
     }
     renderOpsAudit(audit);
+    if(typeof loadOpsMcpPolicy==="function")loadOpsMcpPolicy();
   }catch(e){
     if(e&&e.stale)return;
     const mb=$("#ops-mcp-box");
@@ -449,5 +450,5 @@ async function opsPrune(apply){
 /* ================= 启动 ================= */
 if(typeof bindAllTablists==="function")bindAllTablists();
 const h0=(location.hash||"").slice(1);
-setTab(TABS.includes(h0)?h0:"ov");
+setTab(TABS.includes(h0)?h0:"cont");
 boot();

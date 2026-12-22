@@ -21,25 +21,44 @@ function closeDrawer(){
   }
 }
 
-let confirmRes=null;
-$("#confirm-dlg").addEventListener("close",()=>{
-  const v=$("#confirm-dlg").returnValue;
-  $("#confirm-dlg").returnValue="";
-  $("#confirm-t").textContent="确认写入真实会话目录";
-  const ok=$("#confirm-ok");
-  ok.textContent="确认写入";
-  ok.className="btn danger";
-  const r=confirmRes;confirmRes=null;
-  if(r)r(v==="ok");
-});
-const askConfirm=(msg,title,okText,opts)=>new Promise(res=>{confirmRes=res;
+let confirmRes=null,confirmPrevFocus=null;
+const _confirmDlg=$("#confirm-dlg");
+if(_confirmDlg&&_confirmDlg.addEventListener){
+  _confirmDlg.addEventListener("close",()=>{
+    const v=_confirmDlg.returnValue;
+    _confirmDlg.returnValue="";
+    $("#confirm-t").textContent="确认写入真实会话目录";
+    const ok=$("#confirm-ok");
+    ok.textContent="确认写入";
+    ok.className="btn danger";
+    const prev=confirmPrevFocus;confirmPrevFocus=null;
+    const r=confirmRes;confirmRes=null;
+    if(prev&&prev.isConnected&&typeof prev.focus==="function"){try{prev.focus()}catch(e){}}
+    if(r)r(v==="ok");
+  });
+  _confirmDlg.addEventListener("click",e=>{
+    if(e.target!==_confirmDlg||(!e.clientX&&!e.clientY))return;
+    const rect=_confirmDlg.getBoundingClientRect&&_confirmDlg.getBoundingClientRect();
+    if(rect&&(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)){
+      try{_confirmDlg.close("cancel")}catch(err){}
+    }
+  });
+}
+const askConfirm=(msg,title,okText,opts)=>new Promise(res=>{
+  if(confirmRes){const prevRes=confirmRes;confirmRes=null;prevRes(false);}
+  confirmRes=res;
+  confirmPrevFocus=(typeof document!=="undefined"&&document.activeElement)||null;
   const tone=(opts&&opts.tone)==="primary"?"primary":"danger";
   $("#confirm-t").textContent=title||"确认写入真实会话目录";
   const ok=$("#confirm-ok");
   ok.textContent=okText||"确认写入";
   ok.className="btn "+tone;
   $("#confirm-msg").textContent=msg;
-  $("#confirm-dlg").showModal();});
+  const d=$("#confirm-dlg");
+  if(d&&!d.open&&d.showModal)d.showModal();
+  const cBtn=d&&d.querySelector&&d.querySelector('button[value="cancel"]');
+  if(cBtn&&cBtn.focus){try{cBtn.focus()}catch(e){}}
+});
 
 let dwSeq=0,dwMsgSeq=0,dwCurSid="",dwView="meta",dwWide=false,dwMsgScope="live",dwMsgQuery="",dwMsgItems=[],dwMsgOffsetBase=0,dwFocusBlock=null,dwFocusEnd=null,dwFocusQuery="";
 function toggleDrawerWide(force){

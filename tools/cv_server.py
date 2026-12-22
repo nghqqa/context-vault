@@ -52,17 +52,23 @@ from cv_server_ops import (  # noqa: F401
     GET_ROUTES as _OPS_GET_ROUTES,
     POST_ROUTES as _OPS_POST_ROUTES,
 )
+from cv_server_continuity import (  # noqa: F401
+    GET_ROUTES as _CONT_GET_ROUTES,
+    POST_ROUTES as _CONT_POST_ROUTES,
+)
 
 GET_ROUTES = {
     **_OPS_GET_ROUTES,
     **_ASSETS_GET_ROUTES,
     **_MIGRATE_GET_ROUTES,
+    **_CONT_GET_ROUTES,
 }
 
 POST_ROUTES = {
     **_ASSETS_POST_ROUTES,
     **_MIGRATE_POST_ROUTES,
     **_OPS_POST_ROUTES,
+    **_CONT_POST_ROUTES,
 }
 
 

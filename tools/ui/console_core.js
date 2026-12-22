@@ -173,11 +173,11 @@ const copyText=async(t,msg)=>{
   toast(msg||"已复制")};
 
 /* ================= 分区导航 + 快捷键 ================= */
-const TABS=["ov","snap","mig","ops"];
-const TAB_TITLE={ov:"概览",snap:"快照资产",mig:"迁移工作台",ops:"设置与运维"};
-let curTab="ov",booted=false,snapsLoaded=false;
+const TABS=["cont","ov","snap","mig","ops"];
+const TAB_TITLE={cont:"继续工作",ov:"概览",snap:"快照资产",mig:"迁移工作台",ops:"设置与运维"};
+let curTab="cont",booted=false,snapsLoaded=false;
 function setTab(t){
-  if(!TABS.includes(t))t="ov";
+  if(!TABS.includes(t))t="cont";
   curTab=t;
   $$("nav.side-nav button").forEach(x=>{const on=x.dataset.t===t;
     x.classList.toggle("on",on);on?x.setAttribute("aria-current","page"):x.removeAttribute("aria-current")});
@@ -185,6 +185,7 @@ function setTab(t){
   $("#sec-title").textContent=TAB_TITLE[t];
   const sc=$(".content");if(sc)sc.scrollTop=0;
   if(window.scrollTo)window.scrollTo(0,0);
+  if(t==="cont"&&booted&&typeof loadContinueBoot==="function")loadContinueBoot(true);
   if(t==="snap"&&booted&&!snapsLoaded){snapsLoaded=true;refreshSnaps();}
   if(t==="mig"&&!$("#mig-sid").dataset.filled)fillMig();
   if(t!=="mig"&&typeof stopSkmAuditPoll==="function")stopSkmAuditPoll();
@@ -195,6 +196,7 @@ function setTab(t){
   if(t==="ops"){
     if(!$("#ops-mcp-box").dataset.loaded)loadOps(false);
     else refreshOpsStartup();
+    if(typeof loadOpsMcpPolicy==="function")loadOpsMcpPolicy();
   }
   if(window.history)history.replaceState(null,"","#"+t);
 }
@@ -225,14 +227,16 @@ function openHelp(){
 function closeHelp(){const d=$("#help-dlg");if(d&&d.open&&d.close)d.close()}
 let cmdkTimer=null,cmdkSeq=0,cmdkItems=[],cmdkIdx=0;
 const CMDK_QUICK=[
+  {grp:"常用操作",label:"回到继续工作首页",sub:"快捷键 1",fn:()=>setTab("cont")},
+  {grp:"常用操作",label:"生成项目交接包（交给另一个 AI 继续）",sub:"Handoff",fn:()=>{setTab("cont");if(typeof openContHandoff==="function")openContHandoff()}},
   {grp:"常用操作",label:"立即扫描同步全端会话",sub:"Sync",fn:()=>syncVaultNow()},
   {grp:"常用操作",label:"打开跨会话长期记忆库",sub:"Memory",fn:()=>openMemoryView()},
   {grp:"常用操作",label:"打开独立 Token 经济面板",sub:"/dashboard",fn:()=>{try{window.open("/dashboard","_blank")}catch(e){}}},
   {grp:"常用操作",label:"查看快捷键与术语说明",sub:"?",fn:()=>openHelp()},
-  {grp:"工作台跳转",label:"查看全部快照与项目树",sub:"快捷键 2",fn:()=>{setTab("snap");snapTreeToggle(true)}},
-  {grp:"工作台跳转",label:"前往整端批量会话迁移",sub:"快捷键 3",fn:()=>{setTab("mig");if(typeof setMigScope==="function")setMigScope("batch")}},
+  {grp:"工作台跳转",label:"查看全部快照与项目树",sub:"快捷键 3",fn:()=>{setTab("snap");snapTreeToggle(true)}},
+  {grp:"工作台跳转",label:"前往整端批量会话迁移",sub:"快捷键 4",fn:()=>{setTab("mig");if(typeof setMigScope==="function")setMigScope("batch")}},
   {grp:"工作台跳转",label:"前往 Skill 资产库",sub:"Skills",fn:()=>{setTab("mig");if(typeof setMigMode==="function")setMigMode("skills")}},
-  {grp:"工作台跳转",label:"管理 MCP 接入与备份体检",sub:"快捷键 4",fn:()=>setTab("ops")}
+  {grp:"工作台跳转",label:"管理 MCP 接入与备份体检",sub:"快捷键 5",fn:()=>setTab("ops")}
 ];
 function cmdkIsOpen(){const d=$("#cmdk");return !!(d&&d.open)}
 function openCmdk(){
@@ -386,6 +390,7 @@ async function boot(){
   booted=true;
   // 并发启动健康探活与概览首屏, 消除首屏串行等待; 快照列表按需在进入 snap 分区时再加载
   const ovP=loadOv();
+  const contP=(typeof loadContinueBoot==="function")?loadContinueBoot(false):Promise.resolve();
   if(curTab==="snap"){snapsLoaded=true;refreshSnaps();}
   try{
     const h=await healthSeq(async()=>checkHealth());
@@ -399,7 +404,7 @@ async function boot(){
       s.innerHTML="<span class='pulse'></span><span>服务异常 · 4s 后重试</span>";}
     scheduleBoot();
   }
-  await ovP;
+  await Promise.allSettled([ovP,contP]);
 }
 document.addEventListener("visibilitychange",async()=>{
   if(document.visibilityState!=="visible"||(Date.now()-lastHealthAt)<25000)return;

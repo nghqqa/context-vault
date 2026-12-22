@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-> **Switch AI. Keep your progress.** Recover past conversations, decisions, and fixes, and carry project context across supported AI coding assistants — local-first, zero third-party dependencies.
+> **Welcome back — pick up where you left off. Switch AI. Keep your progress.** Resume ongoing projects across AI coding assistants, track shared tasks, keep user requirements distinct from AI claims, and hand off exactly what you review — local-first, zero third-party dependencies.
 
 Your AI coding sessions are your most valuable engineering asset — yet they're locked inside each agent's private format. Switch models, switch relays, switch tools, and you end up re-explaining the whole project and re-debugging the same issues. Context Vault turns history into a **reusable local asset on your own machine**. Agents come and go; the vault stays.
 
@@ -17,7 +17,7 @@ Your AI coding sessions are your most valuable engineering asset — yet they're
 | **B. Find a bug you solved weeks ago** | Use **Deep Search** (`cv evidence` / Web Console / MCP `vault_evidence`) to recover the error log, root cause, fix, and source snapshot |
 | **C. Hand off across multiple sessions** | Select evidence items and generate a budgeted Markdown handoff brief with optional regex redaction |
 
-- **Zero setup friction**: Ready-to-run Windows `.exe` (`17.68 MiB`, no Python needed) or pure Python 3.9+ stdlib (`44` modules, zero third-party deps).
+- **Zero setup friction**: Ready-to-run Windows `.exe` (no Python needed) or pure Python 3.9+ stdlib (`53` modules, zero third-party deps).
 - **100% local & free**: No API keys, no cloud account, no telemetry. MIT licensed.
 - 79.7% of developers use two or more AI coding tools every week (Stack Overflow 2026) — context scattered across vendors.
 - Every migration tool on the market is a one-shot **porter**. None of them is an **asset vault** (persistent store, content addressing, lineage, ledger, audit trail).
@@ -52,7 +52,8 @@ Your AI coding sessions are your most valuable engineering asset — yet they're
 - **Open reproducible benchmark** — `python benchmarks/run_bench.py` reproduces a 162-query, 5-dimension ablation (full v0→v2+ evolution) in ~30s; see [docs/BENCHMARK.md](docs/BENCHMARK.md).
 - **Token ledger & report export** — per-model costs, cache hit rates aggregated from usage records *inside your own session files*. No proxy required. `cv ledger sync` harvests Claude Code / Codex / ZCode / Antigravity / DeepSeek Harness local logs into `usage_events`, `cv ledger quota` reports 5-hour windows, cooldown ETA, 7d/monthly runway, and `cv ledger export --format csv|markdown` exports multi-window reports (also in Web Console).
 - **Cross-session temporal memory & rules compiler** — decisions, preferences, summaries, pitfalls and hard constraints auto-extracted from history with exact provenance (snapshot#block + real session time) and topic signatures; when a decision is superseded, stale memories are marked and hidden by default (`include_history` traces the full evolution chain). `cv memory compile-rules` (and the Web Console Memory view) compiles active project memories within a token budget into sentinel-protected `AGENTS.md` / `CLAUDE.md` / `.cursorrules` files while preserving handwritten sections.
-- **Bidirectional MCP backend** — 9 tools (`vault_evidence`, `vault_remember`, `vault_memorize`, `vault_handoff`, `vault_context`, `vault_search`, `vault_recent`, `vault_snapshot`, `vault_stats`) turn any MCP client (Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness Cordis patch) into a persistent, writing-back agent with `project`/`agent`/`since` scoped filtering, `no_decay`, and `budget_tokens` trimming; `vault_evidence` returns multi-message engineering evidence with provenance, and `vault_handoff(query=...)` assembles task-scoped cross-session handoff briefs. Selective multi-client onboarding (`--clients`) & safe uninstall (`cv mcp uninstall`, skipping uninstalled residual dirs).
+- **Continue Work Home & Project Hub (v0.19.0)** — Default console view (`1`, existing tabs shift to `2–5`) for resuming ongoing projects, binding multiple local folders/worktrees and workstreams under stable `project_id`, managing cross-AI shared tasks (`todo / in_progress / blocked / paused / done / cancelled`) with optimistic `revision` locking and user-confirmation protection, separating requirements/proposals/execution reports/verification/acceptance, and exporting trusted project handoffs (recommended, workstream, or custom precision — clipboard, Markdown, and JSON match your exact final preview with neutral filenames and default regex redaction).
+- **Bidirectional MCP backend** — **14 tools** (preserving all 9 legacy tools + 5 Continue Work tools: `vault_project_list`, `vault_resume`, `vault_task_list`, `vault_task_create`, `vault_task_update`; legacy tools: `vault_evidence`, `vault_remember`, `vault_memorize`, `vault_handoff`, `vault_context`, `vault_search`, `vault_recent`, `vault_snapshot`, `vault_stats`). **New MCP task writes are disabled by default (`mcp_write_mode=disabled`)** until explicitly enabled per vault/project; agents cannot forge user confirmations or acceptance. Selective multi-client onboarding (`--clients`) & safe uninstall (`cv mcp uninstall`, skipping uninstalled residual dirs).
 - **Universal Engineering Evidence Engine & AML adapter** — `tools/cv_evidence_service.py` brings message-level engineering evidence assembly (neighbor expansion, overlap dedup, signal-preserving log truncation, 4-tier token budgets, pre-truncation project/agent/time scoping) to **all ordinary user entry points**: CLI (`cv evidence`, `cv handoff --query`), MCP (`vault_evidence`, `vault_handoff(query=...)`), and Web Console (**Deep Search** mode with role-separated cards, source block jump/highlight, copy/Markdown export with optional redaction, and task-scoped handoff preview). The AML adapter (`cv-aml` / `/aml/*`) shares the same retrieval core with strict `user_id` isolation (`422` when missing), `request_id` idempotency / `409 Conflict`, auth, `Dockerfile.aml`, and pinned `competition/aml/` profiles.
 - **Optional secret redaction** — `cv export --redact` or `CV_REDACT_SECRETS=1` masks common API keys, GitHub/AWS tokens, JWTs and PEM private keys before persisting snapshots.
 - **Optional local semantic layer (Ollama / LLM)** — `cv semantic` (and the Console **Settings & Ops** tab) configures local Ollama dense reranking, LLM memory distillation, and automatic session titles; off by default with zero outbound traffic.
@@ -60,7 +61,9 @@ Your AI coding sessions are your most valuable engineering asset — yet they're
 
 ## 🚀 Quick Start
 
-> **Windows ready-to-run tray app (no Python required, 17.69 MiB / 18.54 MB single binary)**: Download [ContextVault.exe (v0.18.1)](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe) (`SHA-256: 6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3`) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.18.1). Double-click to launch the resident Web Console (`127.0.0.1:8791`), **built-in zero-Python MCP server (`--mcp`, 9 tools)**, periodic sync, daily backups, and SHA-256 self-update checks.
+> **Current downloadable release below is still `v0.18.1` until `v0.19.0` assets are published.** See [docs/release-notes-v0.19.0.md](docs/release-notes-v0.19.0.md) for v0.19.0 highlights, upgrade guidance, and backup recommendations.
+
+> **Windows ready-to-run tray app (no Python required, 17.69 MiB / 18.54 MB single binary)**: Download [ContextVault.exe (v0.18.1)](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe) (`SHA-256: 6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3`) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.18.1). Double-click to launch the resident Web Console (`127.0.0.1:8791`), **built-in zero-Python MCP server (`--mcp`, 9 tools in v0.18.1 / 14 tools in v0.19.0)**, periodic sync, daily backups, and SHA-256 self-update checks.
 >
 > **Python Wheel (not yet published to PyPI — local install only, 557.6 KiB)**: Download [context_vault-0.18.1-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/context_vault-0.18.1-py3-none-any.whl) (`SHA-256: 24c8264ab0ed089dc1c8e79b7477272f5e7cb3baeea39064ca2081779a937939`) and install locally with `pip install --no-deps ./context_vault-0.18.1-py3-none-any.whl`. Verify either download with `Get-FileHash <file> -Algorithm SHA256` against [SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/SHA256SUMS.txt).
 
@@ -137,14 +140,19 @@ Honesty first — this is the whole table, not a highlight reel:
 | Sub-agent transcripts · images | ❌ not yet | |
 | env / hooks / MCP config / permissions | ❌ stays with source | cannot and should not be moved |
 
-## 🧠 Memory backend — API at a glance (9 MCP tools)
+## 🧠 Memory & Continuity backend — API at a glance (14 MCP tools in v0.19.0)
 
 | MCP tool | Purpose |
 |---|---|
+| `vault_project_list([include_archived, limit])` | list available projects and workstreams (respects `allowed_projects`) |
+| `vault_resume(project[, workstream, budget_tokens])` | resume summary, user requirements, shared tasks, blockers, and sourced evidence |
+| `vault_task_list(project[, workstream, status, limit])` | query cross-AI shared tasks by project, workstream, and status |
+| `vault_task_create(project, title[, ...])` | create a shared task (disabled by default via `mcp_write_mode=disabled`; idempotent; rejects archived projects) |
+| `vault_task_update(task_id[, ...])` | update task status/progress (disabled by default; optimistic `revision` lock; protects user-confirmed tasks) |
 | `vault_evidence(query[, project, agent, since, limit, budget_tokens, include_memories, include_history, redact])` | message-level engineering evidence (error logs, root cause, fix, verification, and source snapshot blocks) |
 | `vault_remember(query[, kind, project, since, include_history])` | long-term memory with `#id` and snapshot/time provenance (superseded-chain aware) |
 | `vault_memorize(content[, kind, project, pinned, supersedes])` | persist a new decision, constraint, pitfall, or preference directly to `memory_items` (snapshots stay immutable) |
-| `vault_handoff([id, query, project, agent, since, limit, budget_tokens, include_memories, redact])` | budgeted cross-tool handoff brief (`id` for single-snapshot 5-slot brief, or `query` for task-scoped handoff; mutually exclusive) |
+| `vault_handoff([id, query, project_id, workstream, task_id, confirmed_only, project, agent, since, limit, budget_tokens, include_memories, redact])` | budgeted cross-tool handoff brief (`id` for single-snapshot 5-slot brief, `query` for task-scoped handoff, or `project_id` for project continuation brief) |
 | `vault_context(query[, project, agent, since, no_decay, budget_tokens])` | relevant excerpts from history for the task at hand |
 | `vault_search(query[, project, agent, since, no_decay, budget_tokens])` | full-text search over all snapshots (hot index & cold scan equivalent) |
 | `vault_recent(limit)` | recent snapshots |

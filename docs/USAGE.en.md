@@ -14,7 +14,7 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
    Get-FileHash .\ContextVault.exe -Algorithm SHA256
    ```
 2. Double-click `ContextVault.exe` (if Windows SmartScreen shows an unknown-publisher dialog on first run, click **More info → Run anyway**). The tray icon appears in the system tray and starts the local Web Console at `http://127.0.0.1:8791/`. If `8791` is taken or sits in a reserved port range, the service falls back to `18791` / `28791` (then any free port) — the tray menu always opens the address actually in use.
-3. **Zero-CLI Onboarding**: On an empty vault, the Overview displays a 3-step guide to sync all local sessions, sync the multi-client token ledger, and select which MCP clients to connect (Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness) via **Settings & Ops (`4`)** — the `.exe` itself runs as a native `--mcp` stdio server (9 tools) without Python!
+3. **Zero-CLI Onboarding**: On an empty vault, Continue Work offers a 3-step starting point (sync local sessions, preview a synthetic isolated demo project, or create a project). Connect MCP clients (Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness) via **Settings & Ops (`5`)** — the `.exe` itself runs as a native `--mcp` stdio server (14 tools; new task writes default to disabled) without Python!
 4. **Data location & uninstall**: Standalone runs store data in `~/.context-vault/vault` (recorded in `~/.context-vault/config.json` so moving the `.exe` never loses your vault). To uninstall, disable autostart in the tray menu, exit, and delete the `.exe` and `~/.context-vault/`.
 
 ### Option B — Python Wheel (Local Install) or Source CLI (Windows / Linux / macOS, Python 3.9+, Zero Dependencies)
@@ -39,10 +39,10 @@ cv serve --open                      # start resident hot-index server & open We
 
 ![Context Vault Overview](assets/console-overview-dark.png)
 
-- **`1` – `4`**: Switch between **Overview**, **Snapshots**, **Migrate**, and **Settings & Ops**.
+- **`1` – `5`**: Switch between **Continue Work**, **Overview**, **Snapshots**, **Migrate**, and **Settings & Ops**.
 - **`Ctrl+K` / `Cmd+K`**: Open the global command palette (instant live search across both cross-session memories and snapshots).
 - **`/`**: Focus global search; **`Esc`**: close drawer or palette.
-- **Settings & Ops (`4`)**: Selective MCP detection, per-client installation & safe removal (distinguishes real client binaries from uninstall residual dirs, collapses undetected entries, creates `.bak-cv` backups), local Ollama embeddings/LLM setup & distillation, quota token config & ledger sync, consistent zip backup list / CRC+SQLite verification / download, snapshot pruning, and the full-width **Audit Timeline** filterable by `all` / `error` / `switch` / `ok`. (In **Overview**, export CSV/Markdown quota reports; in **Snapshots**, toggle **不衰减 (`no_decay`)**.)
+- **Settings & Ops (`5`)**: Selective MCP detection, per-client installation & safe removal (distinguishes real client binaries from uninstall residual dirs, collapses undetected entries, creates `.bak-cv` backups), local Ollama embeddings/LLM setup & distillation, quota token config & ledger sync, consistent zip backup list / CRC+SQLite verification / download, snapshot pruning, and the full-width **Audit Timeline** filterable by `all` / `error` / `switch` / `ok`. (In **Overview**, export CSV/Markdown quota reports; in **Snapshots**, toggle **不衰减 (`no_decay`)**.)
 
 ![Context Vault Settings & Ops](assets/console-ops-dark.png)
 
@@ -111,7 +111,7 @@ cv mcp status                            # inspect detected binaries vs uninstal
 cv mcp install --all                     # register MCP in detected apps (or --clients claude,dsh)
 cv mcp uninstall --client cursor         # remove context-vault safely (supports --clients a,b; writes .bak-cv backup)
 ```
-MCP tools exposed (`cv-mcp` / `ContextVault.exe --mcp`, 9 tools): `vault_evidence` (multi-message sourced engineering evidence for debugging/root-cause/fix lookup; refuses silent fallback on 401 auth errors), `vault_remember`, `vault_memorize` (write back with `pinned`/`supersedes`), `vault_handoff` (`id` for 5-slot single-snapshot brief, or `query` for task-scoped cross-session handoff; mutually exclusive), `vault_context`, `vault_search` (supporting `project`/`agent`/`since` scoped filtering, `no_decay`, & `budget_tokens` trimming), `vault_recent`, `vault_snapshot`, `vault_stats`.
+MCP tools exposed (`cv-mcp` / `ContextVault.exe --mcp`, **14 tools** — preserving all 9 legacy tools + 5 Continue Work tools): `vault_project_list`, `vault_resume`, `vault_task_list`, `vault_task_create`, `vault_task_update` (new task writes default to **disabled** via `mcp_write_mode=disabled`), `vault_evidence` (multi-message sourced engineering evidence for debugging/root-cause/fix lookup; refuses silent fallback on 401 auth errors), `vault_remember`, `vault_memorize` (write back with `pinned`/`supersedes`), `vault_handoff` (`id` for 5-slot single-snapshot brief, `query` for task-scoped cross-session handoff, or `project_id` for project-scoped continuation brief), `vault_context`, `vault_search` (supporting `project`/`agent`/`since` scoped filtering, `no_decay`, & `budget_tokens` trimming), `vault_recent`, `vault_snapshot`, `vault_stats`.
 
 CLI equivalents (no resident server required):
 ```bash
@@ -122,6 +122,44 @@ cv handoff --query "continue webhook idempotency refactor" --project phoenix --b
 cv handoff --id cv_xxxx --budget-tokens 4000   # single-snapshot 5-slot brief (mutually exclusive with --query)
 ```
 `--output` refuses to overwrite existing files silently unless `--force` is passed.
+
+### Continue Work: Project Hub, Shared Tasks & Handoff (v0.19.0)
+
+#### Everyday Walkthrough: Switching AIs Mid-Project (Booking Website Example)
+1. **Sync past conversations**: Click **Sync** (or tray → *Sync now*) to ingest existing sessions read-only into immutable snapshots.
+2. **Open Continue Work (`1`)**: The console now opens directly to **Continue Work**.
+3. **Select your project**: Choose *Baiyu Studio* from the top selector (bind multiple folders/worktrees under **Project & Workstreams**; identical folder names are never merged automatically).
+4. **Switch or create workstreams**: Keep web pages, booking logic, and visual work cleanly separated; paused workstreams stay out of active work.
+5. **Review progress & confirmations**: Inspect ongoing/blocked tasks, key decisions, and separate user requirements, AI proposals, execution reports, verification evidence, and user acceptance.
+6. **Update shared tasks**: Add, edit, block, complete, or reopen tasks — user-confirmed tasks are protected from silent AI overwrites.
+7. **Build a handoff package**: Click the single primary button **交给另一个 AI 继续** (*Hand off to another AI*), choosing Recommended, Workstream, or Custom Precision mode (empty custom selections never fall back to full project content).
+8. **Edit & review**: Delete anything you don't want to share; edited previews honestly remind you to double-check sensitive content.
+9. **Copy or export manually**: Copy or download `context-vault-handoff.md` / `.json` and paste it into your next AI. Clipboard, Markdown, and JSON match your exact final preview with no hidden metadata restoring deleted names or text.
+
+**Important guardrails**: Nothing is ever sent automatically to external AIs; AI execution reports never become user acceptance automatically; new MCP task writes are **disabled by default** until explicitly opted in via **Settings & Ops (`5`)** or `cv mcp-policy`; regex redaction is assistive — review before sharing.
+
+**Upgrade & rollback (v0.18.1 → v0.19.0)**: Run `cv backup --keep 10` before upgrading. Read-only browsing does not modify old databases; the first continuity write adds tables to `vault.db` (`continuity_schema_version = 1`), leaving `snapshots/` immutable and `search_index.db` rebuildable. Older releases (v0.18.1 and earlier) do not understand v0.19.0 continuity tables — restore your pre-upgrade backup rather than running an older version directly against a modified v0.19.0 database.
+
+```bash
+cv resume --project phoenix
+cv resume --project phoenix --workstream core --format json
+cv project list
+cv project create --name "Baiyu Studio" --path E:/baiyu --workstream core
+cv project link --project <id> --path E:/baiyu-site --workstream web
+cv project unlink --project <id> --path E:/baiyu-site       # preserves raw snapshots
+cv task list --project <id>
+cv task add --project <id> --title "Build booking calendar" --priority high
+cv task update --id <task_id> --status blocked --blocked-reason "waiting on API"
+cv task done --id <task_id>
+cv task reopen --id <task_id>
+cv handoff --project-id <id> --confirmed-only --format markdown
+cv mcp-policy show                                          # default: disabled (read-only)
+cv mcp-policy set --mode tasks_only --allow-project <id>    # opt-in scoped task writes
+```
+
+The Web Console opens to **Continue Work** (`1`), keeping Overview / Snapshots / Migrate / Ops on shortcuts `2–5`. All project identities, workstreams, tasks, requirement/report/verification/acceptance records, and audit events live in `vault.db` (separate from rebuildable `search_index.db` and included in `cv backup`). Immutable `snapshots/` files are never modified.
+
+Five MCP tools are added (14 total, preserving all 9 existing tools): `vault_project_list`, `vault_resume`, `vault_task_list`, `vault_task_create`, and `vault_task_update`. `vault_handoff` also accepts `project_id`, `workstream`, `task_id`, and `confirmed_only`. New MCP write tools are disabled by default until explicitly enabled via `cv mcp-policy` or Console Settings, and agents can never forge user confirmations or acceptance.
 
 ### Local Multi-Client Token Ledger, Quota ETA & Export
 ```bash

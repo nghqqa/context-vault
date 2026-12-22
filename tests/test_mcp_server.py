@@ -25,6 +25,11 @@ EXPECTED_MCP_TOOLS = frozenset({
     "vault_handoff",
     "vault_stats",
     "vault_evidence",
+    "vault_project_list",
+    "vault_resume",
+    "vault_task_list",
+    "vault_task_create",
+    "vault_task_update",
 })
 
 
@@ -51,7 +56,7 @@ def test_mcp_rpc_dispatch(tmp_path, monkeypatch):
 
     tools = mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                               vault)["result"]["tools"]
-    assert len(tools) == 9 and {t["name"] for t in tools} == EXPECTED_MCP_TOOLS
+    assert len(tools) == 14 and {t["name"] for t in tools} == EXPECTED_MCP_TOOLS
 
     call = lambda name, **kw: mcp_server.handle(
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
@@ -472,3 +477,20 @@ def test_vault_handoff_query_mode_conflict_and_compat(tmp_path, monkeypatch):
     assert "[vault_handoff · via 热索引]" in out_id_hot
     assert "HOT_SNAP_BRIEF" in out_id_hot
     assert seen[1][0] == "GET" and seen[1][1].startswith("/handoff?")
+
+
+def test_mcp_tool_contract_matches_release_py():
+    """防止 desktop/release.py EXPECTED_MCP_TOOLS 与 mcp_server.TOOLS 再次漂移或出现重复项。"""
+    import importlib.util
+
+    rel_path = Path(__file__).resolve().parent.parent / "desktop" / "release.py"
+    spec = importlib.util.spec_from_file_location("_cv_release_contract", rel_path)
+    assert spec is not None and spec.loader is not None
+    rel_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rel_mod)
+
+    names_list = [t["name"] for t in mcp_server.TOOLS]
+    assert len(names_list) == len(set(names_list)) == 14, f"重复或数量异常: {names_list}"
+    assert set(names_list) == EXPECTED_MCP_TOOLS
+    assert rel_mod.EXPECTED_MCP_TOOLS == EXPECTED_MCP_TOOLS
+

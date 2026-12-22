@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-> **AI 可以换，进度不用重来。** 找回过去的对话、决定和解决方案，带着项目进度，在受支持的 AI 编程助手之间继续工作——默认本地运行、快照不可变、源会话只读。
+> **欢迎回来，你上次做到这里。AI 可以换，进度不用重来。** 找回过去的对话、决定和解决方案，带着项目进度与共享待办，在受支持的 AI 编程助手之间继续工作——默认本地运行、快照不可变、源会话只读。
 
 你的 AI 编程会话是最有价值的工程资产，却分散锁在每家 Agent 的私有格式里。换模型、换中转站、换工具，往往又要重新解释整个项目、重新排查踩过的坑。Context Vault 把历史经验变成**你自己机器上的中立资产**：Agent 来来去去，Vault 一直在。
 
@@ -17,7 +17,7 @@
 | **B. 找回几周前解决过的 Bug** | 在控制台切换「深度检索」（或 `cv evidence` / MCP `vault_evidence`），直接找回报错、根因、修复、验证与原始快照出处 |
 | **C. 多会话打包为任务交接** | 勾选多条证据生成带 Token 预算的 Markdown 交接包，支持可选正则脱敏，直接粘贴给下一个 AI |
 
-- **零配置门槛**：Windows 免装 Python 单文件 EXE（`17.68 MiB`）双击即用，或 Python 3.9+ 纯标准库（`44` 模块零第三方依赖）。
+- **零配置门槛**：Windows 免装 Python 单文件 EXE 双击即用，或 Python 3.9+ 纯标准库（`53` 模块零第三方依赖）。
 - **本地运行、完全免费**：不需要 API Key、不需要账号、无遥测，MIT 开源。
 - 79.7% 的开发者每周使用两种以上 AI 编程工具（Stack Overflow 2026）——上下文散落各家。
 - 市面上的迁移工具全是**一次性搬运工**；没有一个是**资产库**（持久存储、内容寻址、谱系、账本、审计）。
@@ -52,7 +52,8 @@
 - **公开可复现 Benchmark**——`python benchmarks/run_bench.py` 30 秒复现 162 题五维度消融（v0→v2+ 全演进链），见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
 - **token 账本与报表导出**——从你自己会话文件内嵌的 usage 记录聚合出按模型成本、缓存命中率，不需要任何代理。`cv ledger sync` 直接只读采集 Claude Code / Codex / ZCode / Antigravity / DeepSeek Harness（内置 DeepSeek V4/Flash 费率）本地日志形成 `usage_events` 事件流，`cv ledger quota` 输出 5 小时滚动窗口、恢复 ETA 与多维排行，`cv ledger export --format csv|markdown`（含 Web 控制台一键导出）可输出多窗口统计报表——纯本地离线，无需 headroom。
 - **跨会话双时态记忆与规则编译器**——从历史自动提取决策/偏好/摘要/踩坑/架构红线，每条带精确出处（快照#块 + 会话真实时间）与主题签名；方案被推翻时旧记忆自动标记 `superseded` 并默认不再返回，`include_history` 可追溯完整演变链。`cv memory compile-rules`（及 Web 控制台「记忆库 → 编译项目规则」）可将项目有效记忆按 token 预算编译为受哨兵保护的 `AGENTS.md` / `CLAUDE.md` / `.cursorrules`，保留手写段落。
-- **双向 MCP 记忆后端**——9 个工具（`vault_evidence`、`vault_remember`、`vault_memorize`、`vault_handoff`、`vault_context`、`vault_search`、`vault_recent`、`vault_snapshot`、`vault_stats`）让任意 MCP 客户端（Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness `cordis.patch.yml`）既能按 `project`/`agent`/`since` 过滤检索历史（支持 `no_decay` 关衰减），又能调用 `vault_evidence` 获取多条带出处的工程证据、`vault_handoff(query=...)` 生成按任务跨会话交接包，以及直接写入决策/红线与裁剪预算；精确识别卸载残留目录，支持 `--clients` 多选接入与 `.bak-cv` 安全移除（`cv mcp uninstall`）。
+- **继续工作首页与统一项目中心（v0.19.0）**——控制台默认打开「继续工作」首页（快捷键 `1`，原 4 页顺移为 `2–5`），为项目建立稳定 `project_id`，支持多目录/多 Git Worktree 绑定、工作线隔离、跨 AI 共享待办（`todo / in_progress / blocked / paused / done / cancelled`、幂等去重、`revision` 乐观并发锁与用户确认保护）、需求/建议/执行汇报/验证/验收五类分离，以及「交给另一个 AI 继续」可信交接包（推荐/按工作线/自定义精确选择，默认正则脱敏，复制/Markdown/JSON 严格与最终预览一致，中性文件名且不隐藏带回已删除信息）。
+- **双向 MCP 记忆与进度后端**——**14 个工具**（保留原 9 个兼容 + 新增 5 个：`vault_project_list`、`vault_resume`、`vault_task_list`、`vault_task_create`、`vault_task_update`；原 9 个：`vault_evidence`、`vault_remember`、`vault_memorize`、`vault_handoff`、`vault_context`、`vault_search`、`vault_recent`、`vault_snapshot`、`vault_stats`）。**新增任务写入默认关闭（`mcp_write_mode=disabled`）**，需显式开启并可限制可访问项目；Agent 禁止伪造用户确认或验收。精确识别卸载残留目录，支持 `--clients` 多选接入与 `.bak-cv` 安全移除（`cv mcp uninstall`）。
 - **通用工程证据检索引擎与 AML 适配**——`tools/cv_evidence_service.py` 把消息级工程证据检索（相邻补全、去重、长日志保尾截取、四级 Token 预算、候选截断前项目/Agent/时间过滤）正式开放给**全部普通用户入口**：CLI（`cv evidence`、`cv handoff --query`）、MCP（`vault_evidence`、`vault_handoff(query=...)`）与 Web 控制台（**深度检索**模式、角色分层卡片、来源定位高亮、可选正则脱敏复制/Markdown 导出与按任务交接包预览）。AML 适配器（`cv-aml` / `/aml/*`）共用同一检索内核，保持严格 `user_id` 隔离（缺失返回 `422`）、`request_id` 幂等重放与 `409 Conflict`、鉴权、`Dockerfile.aml` 及 `competition/aml/` 竞赛配置档。
 - **可选敏感信息脱敏**——`cv export --redact` 或 `CV_REDACT_SECRETS=1` 在入库前自动对常见 API Key / GitHub Token / AWS Key / JWT / PEM 私钥打码。
 - **可选本地语义增强（Ollama / LLM）**——`cv semantic`（及控制台「设置与运维」页）支持接入本地 Ollama 做向量混合重排、LLM 记忆精炼与自动会话标题；默认关闭零外发。
@@ -60,7 +61,9 @@
 
 ## 🚀 快速开始
 
-> **Windows 绿色托盘版（免装 Python，17.69 MiB / 18.54 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.18.1)](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe)（`SHA-256: 6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.18.1)），内置 Web 控制台（`127.0.0.1:8791`）、**免 Python 原生 MCP 服务（`--mcp`，9 工具）**、定时同步全端会话、每日自动备份与 SHA-256 自更新。
+> **当前可公开下载的正式安装包仍为 `v0.18.1`，待 `v0.19.0` 正式 Release 上线校验后再切换下载链接。** v0.19.0 更新内容与升级/备份说明见 [docs/release-notes-v0.19.0.md](docs/release-notes-v0.19.0.md)。
+
+> **Windows 绿色托盘版（免装 Python，17.69 MiB / 18.54 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.18.1)](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe)（`SHA-256: 6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.18.1)），内置 Web 控制台（`127.0.0.1:8791`）、**免 Python 原生 MCP 服务（`--mcp`，v0.18.1 为 9 工具 / v0.19.0 为 14 工具）**、定时同步全端会话、每日自动备份与 SHA-256 自更新。
 >
 > **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 557.6 KiB）**：从 Release 下载 [context_vault-0.18.1-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/context_vault-0.18.1-py3-none-any.whl)（`SHA-256: 24c8264ab0ed089dc1c8e79b7477272f5e7cb3baeea39064ca2081779a937939`），执行 `pip install --no-deps ./context_vault-0.18.1-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/SHA256SUMS.txt)。
 
@@ -137,14 +140,19 @@ python tools/cv.py import --agent antigravity --target markdown --valid-projects
 | 子代理转录 · 图片 | ❌ 暂不支持 | |
 | env / hooks / MCP 配置 / 权限 | ❌ 留在源端 | 搬不走，也不该搬 |
 
-## 🧠 记忆后端 —— API 一览（9 个 MCP 工具）
+## 🧠 记忆与进度后端 —— API 一览（v0.19.0 共 14 个 MCP 工具）
 
 | MCP 工具 | 用途 |
 |---|---|
+| `vault_project_list([include_archived, limit])` | 读取可用项目与工作线列表（受 `allowed_projects` 约束） |
+| `vault_resume(project[, workstream, budget_tokens])` | 读取项目最近进度、用户要求、待办、阻塞与来源证据 |
+| `vault_task_list(project[, workstream, status, limit])` | 按项目、工作线与状态查询跨 AI 共享待办 |
+| `vault_task_create(project, title[, ...])` | 创建共享待办（默认禁用，幂等去重，拒绝写入已归档项目） |
+| `vault_task_update(task_id[, ...])` | 更新待办状态/进展（默认禁用，`revision` 乐观锁，保护用户已确认任务） |
 | `vault_evidence(query[, project, agent, since, limit, budget_tokens, include_memories, include_history, redact])` | 工程证据深度检索：返回含报错日志、根因、修复、验证与原始快照块出处的消息级证据 |
 | `vault_remember(query[, kind, project, since, include_history])` | 长期记忆检索：返回带 `#id` 与快照/时间出处的有效记忆（支持历史演变链） |
 | `vault_memorize(content[, kind, project, pinned, supersedes])` | Agent 直接写入决策/红线/踩坑/偏好（支持置顶与 `supersedes` 推翻旧记忆，永不改快照） |
-| `vault_handoff([id, query, project, agent, since, limit, budget_tokens, include_memories, redact])` | 生成带预算的跨工具交接简报（`id` 为单快照五槽位简报，`query` 为按任务跨会话交接包；二者互斥） |
+| `vault_handoff([id, query, project_id, workstream, task_id, confirmed_only, project, agent, since, limit, budget_tokens, include_memories, redact])` | 生成带预算的跨工具交接简报（`id` 单快照五槽位 / `query` 任务交接 / `project_id` 项目可信交接） |
 | `vault_context(query[, project, agent, since, no_decay, budget_tokens])` | 与当前任务相关的历史摘录 |
 | `vault_search(query[, project, agent, since, no_decay, budget_tokens])` | 全库文本搜索（热索引与冷扫严格等价） |
 | `vault_recent(limit)` | 最近快照列表 |

@@ -291,8 +291,14 @@ async function skmImportLegacy(apply){
 async function skmSync(apply,opts){
   const o=opts||{};
   const sel=o.selected||(skmSelected.size?[...skmSelected]:null);
-  if(apply&&!await askConfirm("将按 Vault 启用清单对齐"+(o.harness&&o.harness!=="all"?(" "+o.harness):"各端")+
-    "（真实目录复制 + 自动解绑软链 + 覆盖前备份）。确认写入？","同步对齐","确认同步"))return;
+  const tgtLbl=o.harness&&o.harness!=="all"?(" "+o.harness+" "):"所选工具";
+  const isOv=(o.conflict==="overwrite");
+  if(apply){
+    const msg=isOv
+      ?("将根据当前启用清单更新"+tgtLbl+"的技能目录，并用中央库版本覆盖存在差异的现有内容。\n\n已有内容在覆盖前会先备份（仅含 SKILL.md 的目录）；如遇到符号链接，会解除链接并改为普通目录复制。")
+      :("将根据当前启用清单更新"+tgtLbl+"的技能目录。\n\n默认跳过存在差异的已有目录；如遇到符号链接或目录联接，会先备份（含 SKILL.md 时）再解除链接并改为普通目录复制。");
+    if(!await askConfirm(msg,isOv?"确认覆盖同步技能？":"确认同步技能？",isOv?"确认覆盖同步":"确认同步",{tone:isOv?"danger":"primary"}))return;
+  }
   await withBusy("#skm-sync-btn",apply?"同步中…":"预演中…",async()=>{
     try{
       const r=await api("/skills/sync",{method:"POST",headers:{"Content-Type":"application/json"},
