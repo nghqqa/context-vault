@@ -15,6 +15,13 @@ async function fillMig(){
   try{d=await migPoolSeq(()=>api("/recent?limit=200&offset=0&leaves=1"))}
   catch(e){
     if(e&&e.stale)return;
+    if(indexWaiting(e)||indexFailed(e)){
+      const fail=indexFailed(e);
+      $("#mig-sid").innerHTML='<option value="">'+(fail?"搜索索引加载失败":"正在准备搜索索引")+'</option>';
+      $("#mig-src-meta").textContent="";
+      $("#mig-preview").innerHTML=fail?indexFailedHint:indexHint;
+      return;
+    }
     $("#mig-sid").innerHTML='<option value="">加载失败 — 服务异常</option>';
     $("#mig-src-meta").innerHTML="<span class='hint'>加载失败: "+esc(String(e&&e.message||e))+"</span>";
     $("#mig-preview").innerHTML='<div class="mig-idle">快照列表加载失败 — 服务恢复后重进本页重试。</div>';

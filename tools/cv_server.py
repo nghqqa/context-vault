@@ -72,6 +72,14 @@ POST_ROUTES = {
 }
 
 
+# 索引未发布时在进入处理器前拒绝依赖它的操作，尤其不能先写入再报错。
+_INDEX_ROUTES = frozenset({
+    "/search", "/context", "/recent", "/handoff",
+    "/evidence", "/evidence/search", "/evidence/export", "/handoff/task", "/sync",
+    "/fork", "/ops/prune", "/aml/add", "/aml/search",
+})
+
+
 def _make_handler(ctx: _ServerCtx):
     from http.server import BaseHTTPRequestHandler
     from urllib.parse import parse_qs, urlparse
@@ -177,10 +185,21 @@ def _make_handler(ctx: _ServerCtx):
                     self._new_cookie = f"vault_token={tok}; Path=/; HttpOnly; SameSite=Strict"
             return True
 
+        def _index_unavailable(self, path):
+            if ctx.idx is not None or path not in _INDEX_ROUTES:
+                return False
+            phase = ctx.index_progress[0]
+            msg = ("搜索索引加载失败，请从托盘重启服务" if phase == "failed"
+                   else "正在准备搜索索引，请稍后重试。项目和待办仍可使用。")
+            self._json({"error": msg, "index_state": phase}, 503)
+            return True
+
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             if not self._guard(False):
+                return
+            if self._index_unavailable(u.path):
                 return
             try:
                 fn = GET_ROUTES.get(u.path)
@@ -222,6 +241,8 @@ def _make_handler(ctx: _ServerCtx):
                     return self._json({"error": "invalid JSON body: 需要对象"}, 400)
                 if not isinstance(body, dict):
                     return self._json({"error": "invalid JSON body: 需要对象"}, 400)
+                if self._index_unavailable(u.path):
+                    return
                 fn = POST_ROUTES.get(u.path)
                 if fn is not None:
                     return fn(self, ctx, body)
@@ -238,14 +259,13 @@ def _make_handler(ctx: _ServerCtx):
     return H
 
 
-def build_vault_server(vault: Path, port: int, token: str | None = None):
-    """构建热索引 HTTP 服务 (不阻塞); cmd_serve 与 Pro 托盘共用, 避免实现漂移。"""
+def build_vault_server(vault: Path, port: int, token: str | None = None, *, defer_index=False):
+    """先绑定端口。默认同步返回索引；托盘在图标可见后调用 srv.load_index。"""
     sys.path.insert(0, str(Path(__file__).parent))
     from mcp_server import ledger_summary
     import cv_ledger
 
-    idx = VaultIndex(vault, block_text)
-    ctx = _ServerCtx(vault, idx, token, cv_ledger, ledger_summary)
+    ctx = _ServerCtx(vault, None, token, cv_ledger, ledger_summary)
     handler = _make_handler(ctx)
 
     fallback = getattr(_cv(), "SERVE_FALLBACK_PORTS", SERVE_FALLBACK_PORTS)
@@ -263,6 +283,42 @@ def build_vault_server(vault: Path, port: int, token: str | None = None):
         ctx.close()
         raise last_err
     actual = srv.server_address[1]
+    load_lock = threading.Lock()
+
+    def _load_index(progress=None):
+        with load_lock:
+            if ctx.idx is not None:
+                return ctx.idx
+
+            def report(phase, done, total):
+                ctx.index_progress = (phase, done, total)
+                if progress:
+                    progress(phase, done, total)
+
+            try:
+                report("loading", 0, 0)
+                if defer_index:
+                    idx = VaultIndex(vault, block_text, startup_progress=report)
+                else:
+                    idx = VaultIndex(vault, block_text)
+            except InterruptedError:
+                raise
+            except Exception:
+                ctx.index_progress = ("failed", 0, 0)
+                raise
+            n_snaps = len(idx.meta)
+            ctx.index_progress = ("ready", n_snaps, n_snaps)
+            ctx.idx = idx  # 就绪态先落位再发布索引对象，读者不会看到半成品或陈旧 phase
+            return idx
+
+    srv.load_index = _load_index
+    if not defer_index:
+        try:
+            _load_index()
+        except Exception:
+            srv.server_close()
+            ctx.close()
+            raise
     if port and actual != port:
         print(f"  ⚠ 端口 {port} 不可用 ({last_err}) — 改用 {actual}, 实际地址见 vault/serve.json",
               file=sys.stderr)
@@ -306,7 +362,7 @@ def build_vault_server(vault: Path, port: int, token: str | None = None):
     srv.server_close = _close_with_resources
     srv.warm_async = _warm_async
     srv.clear_cache = ctx.cache.clear
-    return srv, idx
+    return srv, ctx.idx
 
 
 def _cv_service_alive(port: int, vault: Path) -> bool:

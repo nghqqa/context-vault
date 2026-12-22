@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from cv_core import cv_mod as _cv
-from cv_index import block_text, format_snapshot_messages
+from cv_index import VaultIndex, block_text, format_snapshot_messages
 from cv_server_common import (
     _ServerCtx,
     _db_stamp,
@@ -369,12 +369,16 @@ def _get_ledger_export(h, ctx: _ServerCtx, q: dict):
     )
 
 
+def _load_snapshot(ctx: _ServerCtx, sid: str):
+    return ctx.idx.load_env(sid) if ctx.idx is not None else VaultIndex.read_env(ctx.vault, sid)
+
+
 def _get_preview(h, ctx: _ServerCtx, q: dict):
     import cv_codex
     qid = q.get("id", "")
     if not _sid_ok(qid):
         return h._json({"error": "invalid id: 需要 cv_ 前缀的快照 id"}, 400)
-    env2 = ctx.idx.load_env(qid)
+    env2 = _load_snapshot(ctx, qid)
     if not env2:
         return h._json({"error": "not found"}, 404)
     blocks = env2["conversation"]
@@ -552,7 +556,7 @@ def _get_messages(h, ctx: _ServerCtx, q: dict):
         lim = _parse_int_arg(q.get("limit", 40) or 40, "offset/limit", lo=1, hi=100)
     except ValueError:
         return h._json({"error": "invalid offset/limit: 需要整数"}, 400)
-    env_m = ctx.idx.load_env(qid)
+    env_m = _load_snapshot(ctx, qid)
     if not env_m:
         return h._json({"error": "not found"}, 404)
     res_m = format_snapshot_messages(
@@ -566,7 +570,7 @@ def _get_snapshot(h, ctx: _ServerCtx, q: dict):
     qid = q.get("id", "")
     if not _sid_ok(qid):
         return h._json({"error": "invalid id: 需要 cv_ 前缀的快照 id"}, 400)
-    env = ctx.idx.load_env(qid)
+    env = _load_snapshot(ctx, qid)
     if not env:
         return h._json({"error": "not found"}, 404)
     dist = dict(Counter(b["type"] for b in env["conversation"]))

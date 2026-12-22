@@ -140,6 +140,14 @@ cv handoff --id cv_xxxx --budget-tokens 4000   # single-snapshot 5-slot brief (m
 
 **Upgrade & rollback (v0.18.1 → v0.19.0)**: Run `cv backup --keep 10` before upgrading. Read-only browsing does not modify old databases; the first continuity write adds tables to `vault.db` (`continuity_schema_version = 1`), leaving `snapshots/` immutable and `search_index.db` rebuildable. Older releases (v0.18.1 and earlier) do not understand v0.19.0 continuity tables — restore your pre-upgrade backup rather than running an older version directly against a modified v0.19.0 database.
 
+#### Background Search Indexing & Startup Recovery (v0.19.1)
+
+When you have a large history or upgrade search indexing, Context Vault organizes the search index in the background. You can keep viewing projects, managing tasks, and reading known past conversations while it works. Search resumes automatically once ready.
+
+- **Double-clicking twice**: Only one tray instance runs per Windows user session and Vault. A second launch opens the existing console when ready (or shows a friendly hint while starting) instead of triggering a duplicate rebuild.
+- **If the index reports a failure**: Your raw snapshots, projects, and tasks remain intact. Use **Restart service** from the tray menu, or ensure `search_index.db` is not locked by another process and disk space is available.
+- **If update checks hit GitHub rate limits**: Unauthenticated GitHub API requests are rate-limited per hour. Context Vault displays the local reset time and falls back to checking the official Releases page for manual download (never bypassing SHA-256 verification).
+
 ```bash
 cv resume --project phoenix
 cv resume --project phoenix --workstream core --format json
