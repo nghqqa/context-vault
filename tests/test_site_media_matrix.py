@@ -1,4 +1,4 @@
-"""官网正式视频接入、媒体可用性矩阵、字幕与 sync_site media/ 安全的真实浏览器回归测试。"""
+"""官网 2.0 正式视频接入、媒体可用性矩阵、字幕/资源菜单、无误报防卫与 sync_site media/ 安全的真实浏览器回归测试。"""
 from __future__ import annotations
 
 import importlib.util
@@ -49,7 +49,7 @@ def _run_matrix_page(playwright, port: int, *, hostname_override: bool, demos_ov
         url = "https://vault.test/"
 
     page.goto(url, wait_until="domcontentloaded")
-    page.wait_for_timeout(250)
+    page.wait_for_timeout(300)
     state = page.evaluate("""() => ({
       posterBtnHidden: document.getElementById('demo-poster-btn').hidden,
       videoHidden: document.getElementById('demo-video').hidden,
@@ -60,7 +60,10 @@ def _run_matrix_page(playwright, port: int, *, hostname_override: bool, demos_ov
       activeTab: (document.querySelector('.demo-tab[aria-selected="true"]') || {}).dataset?.demo || '',
       subNoteHidden: document.getElementById('demo-sub-note').hidden,
       linksHidden: document.getElementById('demo-links').hidden,
+      menusHidden: document.getElementById('demo-menus').hidden,
       posterSrc: document.getElementById('demo-poster-img').getAttribute('src') || '',
+      moreMenuHidden: document.getElementById('demo-more-menu').hidden,
+      subMenuHidden: document.getElementById('demo-sub-menu').hidden,
     })""")
     browser.close()
     return state, media_reqs
@@ -81,8 +84,7 @@ def _slot(enabled: bool, hosted: bool, mp4: str = "", vtt: str = "", srt: str = 
         "fallbackImg": "demo-evidence-expanded.webp",
         "fallbackShot": "ev-exp",
         "duration": "1:00",
-        "label": "▶ 播放",
-        "desc": "desc",
+        "label": "播放",
         "spec": "spec",
     }
 
@@ -93,7 +95,7 @@ def test_site_media_availability_matrix():
     port = srv.server_address[1]
     try:
         with pw_mod.sync_playwright() as p:
-            # 1) 生产默认: 已正式托管 brandFilm 与 quickLook，首屏零视频请求、仅显示封面
+            # 1) 生产默认: 已正式托管 brandFilm 与 quickLook，首屏零视频/字幕请求、无字幕报错、下载菜单默认收起
             s1, r1 = _run_matrix_page(p, port, hostname_override=True, demos_override=None)
             assert s1["posterBtnHidden"] is False
             assert s1["videoHidden"] is True
@@ -102,15 +104,20 @@ def test_site_media_availability_matrix():
             assert s1["activeTab"] == "brandFilm"
             assert s1["posterSrc"].startswith("media/poster-brand-film.")
             assert s1["linksHidden"] is False
+            assert s1["menusHidden"] is False
+            assert s1["moreMenuHidden"] is True
+            assert s1["subMenuHidden"] is True
+            assert s1["subNoteHidden"] is True
             assert r1 == []
 
-            # 2) 模拟全未托管场景 -> 保留原有零播放按钮、静态截图降级能力
+            # 2) 模拟全未托管场景 -> 保留原有零播放按钮、静态截图降级能力、隐藏菜单
             d_none = {k: _slot(k in ("demo80", "promo30", "tut3m"), False) for k in ("brandFilm", "quickLook", "demo80", "promo30", "tut3m")}
             s_none, r_none = _run_matrix_page(p, port, hostname_override=True, demos_override=d_none)
             assert s_none["posterBtnHidden"] is True
             assert s_none["videoHidden"] is True
             assert s_none["stillHidden"] is False
             assert s_none["linksHidden"] is True
+            assert s_none["menusHidden"] is True
             assert r_none == []
 
             # 3) 仅品牌片可用
@@ -138,12 +145,16 @@ def test_site_media_availability_matrix():
             assert s5["activeTab"] == "brandFilm"
             assert r5 == []
 
-            # 6) 真实播放 + 子路径 /context-vault/ + 字幕切换 + 切至 15s + 暂停 + 404/VTT 降级
+            # 6) 真实播放 + 子路径 /context-vault/ + 字幕下拉菜单 + 切至 15s 不误报字幕失败 + 404/VTT 降级
             browser = p.chromium.launch()
             pg = browser.new_page(viewport={"width": 1440, "height": 900})
             errs: list[str] = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.goto(f"http://127.0.0.1:{port}/context-vault/", wait_until="domcontentloaded")
+            pg.wait_for_timeout(200)
+            assert pg.evaluate("() => document.getElementById('demo-sub-note').hidden") is True
+
+            # 点击播放 52s 主片
             pg.click("#demo-poster-btn")
             pg.wait_for_function("() => document.getElementById('demo-video').readyState >= 2", timeout=8000)
             info = pg.evaluate("""async () => {
@@ -166,8 +177,42 @@ def test_site_media_availability_matrix():
             assert info["muted"] is False
             assert any(t["lang"] == "zh-CN" and t["cues"] >= 8 for t in info["tracks"])
 
-            # 切换 15 秒速览并确认播放
+            # 使用字幕下拉菜单切换 EN / 关闭 / 中文
+            pg.click("#demo-sub-trigger")
+            assert pg.is_visible("#demo-sub-menu")
+            pg.click('#demo-sub-menu [data-sub-lang="en"]')
+            pg.wait_for_timeout(350)
+            sub_en = pg.evaluate("() => [...document.getElementById('demo-video').textTracks].map(t => ({lang: t.language, mode: t.mode}))")
+            assert any(t["lang"] == "en" and t["mode"] == "showing" for t in sub_en)
+            assert pg.is_hidden("#demo-sub-menu")
+
+            pg.click("#demo-sub-trigger")
+            pg.click('#demo-sub-menu [data-sub-lang="off"]')
+            sub_off = pg.evaluate("() => [...document.getElementById('demo-video').textTracks].every(t => t.mode === 'disabled')")
+            assert sub_off is True
+
+            # Escape 关闭菜单并返回焦点
+            pg.click("#demo-more-trigger")
+            assert pg.is_visible("#demo-more-menu")
+            pg.keyboard.press("Escape")
+            assert pg.is_hidden("#demo-more-menu")
+            assert pg.evaluate("() => document.activeElement && document.activeElement.id") == "demo-more-trigger"
+
+            # 切换至 15 秒速览（播放前）-> 绝对不能误报“字幕加载失败”！且隐藏不存在的 EN SRT
             pg.click('.demo-tab[data-demo="quickLook"]')
+            pg.wait_for_timeout(350)
+            ql_pre = pg.evaluate("""() => ({
+              subNoteHidden: document.getElementById('demo-sub-note').hidden,
+              dlVttHidden: document.getElementById('demo-dl-vtt').hidden,
+              dlEnSrtHidden: document.getElementById('demo-dl-en-srt').hidden,
+              posterSrc: document.getElementById('demo-poster-img').getAttribute('src') || '',
+            })""")
+            assert ql_pre["subNoteHidden"] is True
+            assert ql_pre["dlVttHidden"] is False
+            assert ql_pre["dlEnSrtHidden"] is True
+            assert ql_pre["posterSrc"].startswith("media/poster-quick-look.")
+
+            # 播放 15 秒速览
             pg.click("#demo-poster-btn")
             pg.wait_for_function("() => document.getElementById('demo-video').readyState >= 2 && document.getElementById('demo-video').duration < 20", timeout=8000)
             ql_dur = pg.evaluate("() => document.getElementById('demo-video').duration")
@@ -188,11 +233,15 @@ def test_site_media_availability_matrix():
               videoHidden: document.getElementById('demo-video').hidden,
             })""")
             assert st6 == {"fallbackHidden": False, "stillHidden": False, "posterBtnHidden": True, "videoHidden": True}
+            pg6.close()
 
-            # 字幕 VTT 404 -> 视频仍可播放，显示非阻塞字幕提示
+            # 字幕 VTT 404（仅在真实点击播放请求当前字幕时触发）-> 视频仍可播放，显示非阻塞字幕提示
             pg7 = browser.new_page(viewport={"width": 1440, "height": 900})
             pg7.route("**/media/*.vtt", lambda rt: rt.fulfill(status=404, body=""))
             pg7.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
+            pg7.wait_for_timeout(200)
+            # 未播放前不得报错
+            assert pg7.evaluate("() => document.getElementById('demo-sub-note').hidden") is True
             pg7.click("#demo-poster-btn")
             pg7.wait_for_timeout(900)
             st7 = pg7.evaluate("""() => ({
