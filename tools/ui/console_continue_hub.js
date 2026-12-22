@@ -1,5 +1,5 @@
 /* ================= 项目与工作线管理 + 统一交接包模型 (RC2 P0-3 / P0-4) ================= */
-let contHandoffDirty=false,contHandoffScopeMode="recommended",contHandoffSeq=0,contHandoffOptSeq=0,contHandoffOpen=false,contHandoffOptions=null;
+let contHandoffDirty=false,contHandoffState="idle",contHandoffScopeMode="recommended",contHandoffSeq=0,contHandoffOptSeq=0,contHandoffOpen=false,contHandoffOptions=null;
 let contHandoffLastParams={proj:"",ws:"",budget:4000,confOnly:false,incUnver:true,redact:true,mode:"recommended"};
 let contHandoffSelTasks=new Set(),contHandoffSelItems=new Set(),contHandoffSelEv=new Set();
 let contHandoffCustomSecs=new Set(["goal","requirements","decisions","open_tasks","blockers_and_pending","recent_done","next_steps","selected_evidence"]);
@@ -144,17 +144,25 @@ function _choEstTokens(txt){
   for(let i=0;i<s.length;i++)if(s.charCodeAt(i)>0x7f)cjk++;
   return Math.max(1,Math.ceil(cjk*0.65+(s.length-cjk)/3.8));
 }
-function _choSyncActions(){
-  const ta=$("#cho-text"),cp=$("#cho-copy-btn"),dl=$("#cho-dl-btn"),dlj=$("#cho-dl-json-btn"),st=$("#cho-edit-state");
+function _choCanShare(){
+  if(contHandoffState!=="ready"&&contHandoffState!=="edited")return false;
+  const ta=$("#cho-text");
   const val=ta?String(ta.value):"";
-  const hasTxt=val.length>0;
-  if(cp)cp.disabled=!hasTxt;
-  if(dl)dl.disabled=!hasTxt;
-  if(dlj)dlj.disabled=!hasTxt;
+  return val.trim().length>0;
+}
+function _choSyncActions(){
+  const cp=$("#cho-copy-btn"),dl=$("#cho-dl-btn"),dlj=$("#cho-dl-json-btn"),st=$("#cho-edit-state");
+  const can=_choCanShare();
+  if(cp)cp.disabled=!can;
+  if(dl)dl.disabled=!can;
+  if(dlj)dlj.disabled=!can;
   if(st){
-    if(!hasTxt)st.innerHTML='<span class="cho-edited-chip empty">内容已清空（不会回退旧文本）</span>';
-    else if(contHandoffDirty)st.innerHTML='<span class="cho-edited-chip">已手动编辑 · 导出将按当前文本为准</span>';
-    else st.innerHTML='<span class="hint">与生成预览一致</span>';
+    if(contHandoffState==="loading")st.innerHTML='<span class="hint">正在本机组装预览…</span>';
+    else if(contHandoffState==="error")st.innerHTML='<span class="cho-edited-chip empty">生成失败（不可导出）</span>';
+    else if(contHandoffState==="empty")st.innerHTML='<span class="cho-edited-chip empty">内容为空（不会回退旧文本）</span>';
+    else if(contHandoffState==="edited")st.innerHTML='<span class="cho-edited-chip">已手动编辑 · 请在分享前复核敏感信息</span>';
+    else if(contHandoffState==="ready")st.innerHTML='<span class="hint">与生成预览一致</span>';
+    else st.innerHTML='<span class="hint">等待生成预览</span>';
   }
 }
 function _choSyncModeButtons(){
@@ -176,27 +184,58 @@ function _choResetControlsToLast(){
   contHandoffScopeMode=contHandoffLastParams.mode||"recommended";
   _choSyncModeButtons();
 }
-function _choConfirmOverwrite(){
+async function _choConfirmOverwrite(){
   if(!contHandoffDirty)return true;
-  if(typeof confirm==="function"){
-    return confirm("当前预览包含手动修改。重新生成将覆盖这些修改，是否继续？");
+  if(typeof askConfirm==="function"){
+    return !!(await askConfirm(
+      "当前预览包含手动修改。重新生成将覆盖这些修改，是否继续？",
+      "覆盖手动修改？",
+      "重新生成",
+      {tone:"primary"}
+    ));
   }
   return false;
 }
+function _choRenderMeta(txt){
+  const meta=$("#cho-meta");
+  if(!meta)return;
+  if(contHandoffState==="loading"){
+    meta.innerHTML='<span class="chip">正在本机组装交接包…</span>';
+    return;
+  }
+  if(contHandoffState==="error"||!contHandoffRes)return;
+  const budget=contHandoffRes.budget_tokens||4000;
+  const est=_choEstTokens(txt);
+  const redChip=contHandoffDirty
+    ?'<span class="chip warn">内容已编辑，请在分享前再次检查敏感信息</span>'
+    :(contHandoffRes.redacted
+      ?'<span class="chip ok">规则脱敏已开（替换 '+num(contHandoffRes.redacted_count||0)+' 处 · 分享前请复核）</span>'
+      :'<span class="chip warn">未开启脱敏</span>');
+  const cts=contHandoffRes.counts||{};
+  const itemCnt=(!contHandoffDirty&&cts.total_items!=null)?('<span class="chip">已含 '+num(cts.total_items)+' 项</span>'):"";
+  meta.innerHTML=(contHandoffRes.is_demo?'<span class="chip">示例数据</span>':"")+itemCnt+
+    '<span class="chip">约 '+num(String(txt||"").length)+' 字符 / '+num(est)+' / '+num(budget)+' tokens</span>'+
+    redChip+
+    (!contHandoffDirty&&contHandoffRes.trimmed?'<span class="chip warn">已按预算裁剪</span>':"")+
+    (contHandoffDirty?'<span class="cho-edited-chip">已编辑</span>':"");
+}
 function onContHandoffEdit(){
+  if(contHandoffState==="loading"||contHandoffState==="error")return;
   const ta=$("#cho-text");
   const cur=ta?String(ta.value):"";
   const base=(contHandoffRes&&typeof contHandoffRes.brief==="string")?contHandoffRes.brief:"";
   contHandoffDirty=(cur!==base);
-  _choSyncActions();
-  const meta=$("#cho-meta");
-  if(meta&&contHandoffRes){
-    const budget=contHandoffRes.budget_tokens||4000;
-    const est=_choEstTokens(cur);
-    meta.innerHTML='<span class="chip">约 '+num(cur.length)+' 字符 / '+num(est)+' / '+num(budget)+' tokens</span>'+
-      (contHandoffRes.redacted?'<span class="chip ok">规则脱敏已开启（分享前请复核）</span>':'<span class="chip warn">未开启脱敏</span>')+
-      (contHandoffDirty?'<span class="cho-edited-chip">已编辑</span>':"");
+  if(!cur.trim()){
+    contHandoffState="empty";
+  }else if(contHandoffDirty){
+    contHandoffState="edited";
+  }else if(contHandoffRes){
+    contHandoffState="ready";
+  }else{
+    contHandoffState="edited";
   }
+  _choSyncActions();
+  _choRenderMeta(cur);
 }
 function _choRenderCustomPicker(){
   const box=$("#cho-custom-box");
@@ -217,28 +256,29 @@ function _choRenderCustomPicker(){
     '<details class="cho-pick-fold"><summary>指定需求 / 决定 / 汇报（已选 '+contHandoffSelItems.size+' / '+(opts.progress_items||[]).length+'）</summary><div class="cho-pick-list">'+itemsHtml+'</div></details>'+
     '<details class="cho-pick-fold"><summary>指定原始证据（已选 '+contHandoffSelEv.size+' / '+(opts.evidence_blocks||[]).length+'）</summary><div class="cho-pick-list">'+evHtml+'</div></details>';
 }
-function onChoSecToggle(k,on){
+async function onChoSecToggle(k,on){
+  if(!await _choConfirmOverwrite()){_choRenderCustomPicker();return;}
   if(on)contHandoffCustomSecs.add(k);else contHandoffCustomSecs.delete(k);
-  if(!_choConfirmOverwrite()){if(on)contHandoffCustomSecs.delete(k);else contHandoffCustomSecs.add(k);_choRenderCustomPicker();return;}
-  generateContHandoff();
+  _choRenderCustomPicker();
+  await generateContHandoff();
 }
-function onChoTaskToggle(id,on){
-  if(!_choConfirmOverwrite()){_choRenderCustomPicker();return;}
+async function onChoTaskToggle(id,on){
+  if(!await _choConfirmOverwrite()){_choRenderCustomPicker();return;}
   if(on)contHandoffSelTasks.add(id);else contHandoffSelTasks.delete(id);
   _choRenderCustomPicker();
-  generateContHandoff();
+  await generateContHandoff();
 }
-function onChoItemToggle(id,on){
-  if(!_choConfirmOverwrite()){_choRenderCustomPicker();return;}
+async function onChoItemToggle(id,on){
+  if(!await _choConfirmOverwrite()){_choRenderCustomPicker();return;}
   if(on)contHandoffSelItems.add(id);else contHandoffSelItems.delete(id);
   _choRenderCustomPicker();
-  generateContHandoff();
+  await generateContHandoff();
 }
-function onChoEvToggle(key,on){
-  if(!_choConfirmOverwrite()){_choRenderCustomPicker();return;}
+async function onChoEvToggle(key,on){
+  if(!await _choConfirmOverwrite()){_choRenderCustomPicker();return;}
   if(on)contHandoffSelEv.add(key);else contHandoffSelEv.delete(key);
   _choRenderCustomPicker();
-  generateContHandoff();
+  await generateContHandoff();
 }
 async function _choLoadOptions(pid,ws){
   if(contDemoMode||!pid){contHandoffOptions=null;return;}
@@ -254,13 +294,14 @@ async function _choLoadOptions(pid,ws){
     }
     if(contHandoffScopeMode==="custom")_choRenderCustomPicker();
   }catch(e){
+    if(mySeq!==contHandoffOptSeq||!contHandoffOpen)return;
     contHandoffOptions=null;
     if(contHandoffScopeMode==="custom")_choRenderCustomPicker();
   }
 }
-function setContHandoffMode(mode){
+async function setContHandoffMode(mode){
   if(!["recommended","workstream","custom"].includes(mode))return;
-  if(mode!==contHandoffScopeMode&&!_choConfirmOverwrite())return;
+  if(mode!==contHandoffScopeMode&&!await _choConfirmOverwrite())return;
   contHandoffScopeMode=mode;
   _choSyncModeButtons();
   if(mode==="custom"){
@@ -270,17 +311,18 @@ function setContHandoffMode(mode){
   if(mode==="workstream"){
     const wSel=$("#cho-ws");
     if(wSel&&!wSel.value){
+      contHandoffSeq++;
       const ta=$("#cho-text");
-      if(ta)ta.value="";
-      contHandoffRes=null;contHandoffDirty=false;_choSyncActions();
+      if(ta){ta.disabled=false;ta.value="";ta.placeholder="请先选择一条工作线";}
+      contHandoffRes=null;contHandoffDirty=false;contHandoffState="empty";_choSyncActions();
       const meta=$("#cho-meta");if(meta)meta.innerHTML='<span class="chip warn">请先选择一条工作线后再生成按工作线交接包</span>';
       return;
     }
   }
-  generateContHandoff();
+  await generateContHandoff();
 }
-function onContHandoffControlChange(which){
-  if(!_choConfirmOverwrite()){_choResetControlsToLast();return;}
+async function onContHandoffControlChange(which){
+  if(!await _choConfirmOverwrite()){_choResetControlsToLast();return;}
   if(which==="proj"){
     contHandoffSelTasks.clear();contHandoffSelItems.clear();contHandoffSelEv.clear();
     contHandoffOptions=null;
@@ -293,19 +335,31 @@ function onContHandoffControlChange(which){
     contHandoffOptions=null;
     _choLoadOptions(String(($("#cho-proj")&&$("#cho-proj").value)||""),String(($("#cho-ws")&&$("#cho-ws").value)||""));
   }
-  generateContHandoff();
+  await generateContHandoff();
+}
+function _choOnDlgClose(){
+  contHandoffSeq++;
+  contHandoffOptSeq++;
+  contHandoffOpen=false;
+  contHandoffState="idle";
 }
 function openContHandoff(){
   const dlg=$("#cont-ho-dlg");if(!dlg)return;
+  if(dlg.addEventListener&&(!dlg.dataset||dlg.dataset.boundClose!=="1")){
+    if(dlg.dataset)dlg.dataset.boundClose="1";
+    dlg.addEventListener("close",_choOnDlgClose);
+  }
   contHandoffSeq++;
+  contHandoffOptSeq++;
   contHandoffOpen=true;
   contHandoffRes=null;
   contHandoffDirty=false;
+  contHandoffState="idle";
   contHandoffOptions=null;
   contHandoffSelTasks.clear();contHandoffSelItems.clear();contHandoffSelEv.clear();
   contHandoffScopeMode=contCurWs?"workstream":"recommended";
   const ta=$("#cho-text"),meta=$("#cho-meta");
-  if(ta)ta.value="";
+  if(ta){ta.disabled=false;ta.value="";ta.placeholder="生成完成后将在此显示可编辑的交接内容";}
   if(meta)meta.innerHTML="";
   _choSyncActions();
   _choSyncModeButtons();
@@ -315,9 +369,10 @@ function openContHandoff(){
     if(wSel)wSel.innerHTML='<option value="">全部工作线</option>';
     try{if(!dlg.open&&dlg.showModal)dlg.showModal();}catch(e){}
     const brief=String(contDemoData.handoff_brief||"");
-    contHandoffRes={mode:"project",scope_mode:"recommended",is_demo:true,project_id:"demo_baiyu",project_name:contDemoData.project.display_name,workstream:null,redacted:true,redacted_count:0,budget_tokens:4000,tokens_est:_choEstTokens(brief),trimmed:false,filename:"context-vault-demo-baiyu.md",disclaimer:"示例合成数据，不读取或写入真实 Vault。",brief:brief};
-    if(ta)ta.value=brief;
-    if(meta)meta.innerHTML='<span class="chip">示例数据</span><span class="chip">约 '+num(brief.length)+' 字符 / '+num(_choEstTokens(brief))+' tokens</span>';
+    contHandoffRes={mode:"project",scope_mode:"recommended",is_demo:true,project_id:"demo_baiyu",project_name:contDemoData.project.display_name,workstream:null,redacted:true,redacted_count:0,budget_tokens:4000,tokens_est:_choEstTokens(brief),trimmed:false,filename:"context-vault-handoff.md",disclaimer:"示例合成数据，不读取或写入真实 Vault。",brief:brief};
+    contHandoffState=brief.trim()?"ready":"empty";
+    if(ta){ta.disabled=false;ta.value=brief;}
+    _choRenderMeta(brief);
     _choSyncActions();
     return;
   }
@@ -335,19 +390,19 @@ function openContHandoff(){
   }
 }
 function closeContHandoff(){
-  contHandoffSeq++;
-  contHandoffOptSeq++;
-  contHandoffOpen=false;
+  _choOnDlgClose();
   const d=$("#cont-ho-dlg");if(d&&d.open&&d.close)d.close();
 }
 async function generateContHandoff(opts){
   const manualRegen=!!(opts&&opts.manualRegen);
-  if(manualRegen&&!_choConfirmOverwrite())return;
+  if(manualRegen&&!await _choConfirmOverwrite())return;
   if(contDemoMode&&contDemoData){
     const brief=String(contDemoData.handoff_brief||"");
-    contHandoffRes={mode:"project",scope_mode:"recommended",is_demo:true,project_id:"demo_baiyu",project_name:contDemoData.project.display_name,workstream:null,redacted:true,redacted_count:0,budget_tokens:4000,tokens_est:_choEstTokens(brief),trimmed:false,filename:"context-vault-demo-baiyu.md",disclaimer:"示例合成数据，不读取或写入真实 Vault。",brief:brief};
+    contHandoffRes={mode:"project",scope_mode:"recommended",is_demo:true,project_id:"demo_baiyu",project_name:contDemoData.project.display_name,workstream:null,redacted:true,redacted_count:0,budget_tokens:4000,tokens_est:_choEstTokens(brief),trimmed:false,filename:"context-vault-handoff.md",disclaimer:"示例合成数据，不读取或写入真实 Vault。",brief:brief};
     contHandoffDirty=false;
-    if($("#cho-text"))$("#cho-text").value=brief;
+    contHandoffState=brief.trim()?"ready":"empty";
+    const ta=$("#cho-text");if(ta){ta.disabled=false;ta.value=brief;}
+    _choRenderMeta(brief);
     _choSyncActions();
     return;
   }
@@ -355,8 +410,9 @@ async function generateContHandoff(opts){
   if(!pid){toast("请先选择项目",1);return;}
   const ws=String(($("#cho-ws")&&$("#cho-ws").value)||"");
   if(contHandoffScopeMode==="workstream"&&!ws){
-    const ta=$("#cho-text");if(ta)ta.value="";
-    contHandoffRes=null;contHandoffDirty=false;_choSyncActions();
+    contHandoffSeq++;
+    const ta=$("#cho-text");if(ta){ta.disabled=false;ta.value="";ta.placeholder="请先选择一条工作线";}
+    contHandoffRes=null;contHandoffDirty=false;contHandoffState="empty";_choSyncActions();
     const meta=$("#cho-meta");if(meta)meta.innerHTML='<span class="chip warn">请选择一条工作线</span>';
     return;
   }
@@ -367,7 +423,12 @@ async function generateContHandoff(opts){
   contHandoffLastParams={proj:pid,ws:ws,budget:budget,confOnly:confOnly,incUnver:incUnver,redact:redact,mode:contHandoffScopeMode};
   const mySeq=++contHandoffSeq;
   const ta=$("#cho-text"),meta=$("#cho-meta");
-  if(ta)ta.value="正在本机组装交接包…";
+  contHandoffRes=null;
+  contHandoffDirty=false;
+  contHandoffState="loading";
+  if(ta){ta.disabled=true;ta.value="";ta.placeholder="正在本机组装交接包…";}
+  _choRenderMeta("");
+  _choSyncActions();
   const payload={
     project_id:pid,
     workstream:ws||null,
@@ -392,70 +453,66 @@ async function generateContHandoff(opts){
     if(mySeq!==contHandoffSeq||(dlg&&dlg.open===false&&!contHandoffOpen))return;
     contHandoffRes=r;
     contHandoffDirty=false;
-    const brief=String(r.brief||"");
-    if(ta)ta.value=brief;
-    if(meta){
-      const cts=r.counts||{};
-      const itemCnt=(cts.total_items!=null)?('已含 '+num(cts.total_items)+' 项'):"";
-      meta.innerHTML=(itemCnt?'<span class="chip">'+itemCnt+'</span>':"")+
-        '<span class="chip">约 '+num(brief.length)+' 字符 / '+num(r.tokens_est||0)+' / '+num(r.budget_tokens||4000)+' tokens</span>'+
-        (r.redacted?'<span class="chip ok">脱敏已开（替换 '+num(r.redacted_count||0)+' 处）</span>':'<span class="chip warn">未开启脱敏</span>')+
-        (r.trimmed?'<span class="chip warn">已按预算裁剪</span>':"");
+    const isEmptyCustom=!!(r.explicit_selection&&r.counts&&Number(r.counts.total_items)===0);
+    const brief=isEmptyCustom?"":String(r.brief||"");
+    if(ta){
+      ta.disabled=false;
+      ta.value=brief;
+      ta.placeholder=isEmptyCustom?"当前未勾选任何交接项，请在上方选择需要分享的内容":"生成完成后将在此显示可编辑的交接内容";
+    }
+    contHandoffState=brief.trim()?"ready":"empty";
+    if(isEmptyCustom&&meta){
+      meta.innerHTML='<span class="chip warn">当前未勾选任何交接项（精确模式不会退化为全量交接）</span>';
+    }else{
+      _choRenderMeta(brief);
     }
     _choSyncActions();
   }catch(e){
-    if(mySeq!==contHandoffSeq)return;
-    contHandoffRes=null;contHandoffDirty=false;
-    if(ta)ta.value="生成失败："+String(e&&e.message||e);
+    const dlg=$("#cont-ho-dlg");
+    if(mySeq!==contHandoffSeq||(dlg&&dlg.open===false&&!contHandoffOpen))return;
+    contHandoffRes=null;contHandoffDirty=false;contHandoffState="error";
+    if(ta){ta.disabled=true;ta.value="";ta.placeholder="生成失败，请调整条件后重试";}
+    if(meta)meta.innerHTML='<span class="chip err">生成失败：'+esc(String(e&&e.message||e))+'</span>';
     _choSyncActions();
     toast("生成交接包失败："+String(e&&e.message||e),1);
   }
 }
 function buildContHandoffExportObject(){
+  // 统一最终分享模型：无论是否手动编辑，严禁透传原始 sections、project_id、project_name、workstream 或文件名元数据
+  if(!_choCanShare())return null;
   const ta=$("#cho-text");
   const curTxt=ta?String(ta.value):"";
-  if(!curTxt)return null;
-  const base=contHandoffRes||{};
-  if(contHandoffDirty){
-    // 手动编辑后严禁带入原始 sections / brief，杜绝已删除内容通过 JSON 泄漏
-    return {
-      mode:"project",
-      format:"edited_markdown",
-      edited:true,
-      project_id:base.project_id||"",
-      project_name:base.project_name||"",
-      workstream:base.workstream||null,
-      scope_mode:base.scope_mode||contHandoffScopeMode,
-      redacted:!!base.redacted,
-      generated_at:base.generated_at||"",
-      exported_at:new Date().toISOString(),
-      disclaimer:base.disclaimer||"",
-      char_count:curTxt.length,
-      tokens_est:_choEstTokens(curTxt),
-      content_markdown:curTxt
-    };
-  }
-  return Object.assign({},base,{edited:false,exported_at:new Date().toISOString(),char_count:curTxt.length,brief:curTxt});
+  if(!curTxt.trim())return null;
+  return {
+    format:"context-vault-handoff",
+    schema_version:1,
+    content_markdown:curTxt,
+    edited:!!contHandoffDirty,
+    char_count:curTxt.length,
+    tokens_est:_choEstTokens(curTxt),
+    exported_at:new Date().toISOString()
+  };
 }
 async function copyContHandoff(){
+  if(!_choCanShare()){toast("当前预览不可分享，请先生成或填写有效内容",1);return;}
   const ta=$("#cho-text");
   const txt=ta?String(ta.value):"";
-  if(!txt){toast("当前内容为空，已阻止复制",1);return;}
+  if(!txt.trim()){toast("当前内容为空，已阻止复制",1);return;}
   await copyText(txt,"已复制当前预览内容，可粘贴到另一个 AI 新会话继续");
 }
 function downloadContHandoff(fmt){
+  if(!_choCanShare()){toast("当前预览不可导出，请先生成或填写有效内容",1);return;}
   const ta=$("#cho-text");
   const txt=ta?String(ta.value):"";
-  if(!txt){toast("当前内容为空，已阻止导出",1);return;}
-  const baseFn=(contHandoffRes&&contHandoffRes.filename)||"context-vault-handoff.md";
+  if(!txt.trim()){toast("当前内容为空，已阻止导出",1);return;}
   if(fmt==="json"){
     const obj=buildContHandoffExportObject();
     if(!obj)return;
-    _evTriggerDownload(JSON.stringify(obj,null,2),baseFn.replace(/\.md$/,".json"));
-    toast(obj.edited?"已导出编辑后的 JSON 交接包（不含已删除原内容）":"已导出 JSON 交接包");
+    _evTriggerDownload(JSON.stringify(obj,null,2),"context-vault-handoff.json");
+    toast(obj.edited?"已导出编辑后的 JSON 交接包（仅含当前确认正文）":"已导出 JSON 交接包（仅含当前确认正文）");
     return;
   }
-  _evTriggerDownload(txt,baseFn);
+  _evTriggerDownload(txt,"context-vault-handoff.md");
   toast("已导出 Markdown 交接包");
 }
 

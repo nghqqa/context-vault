@@ -280,23 +280,26 @@ def build_project_handoff(
             return _src_label(ss, t.get("source_block"), missing=miss) + f" [任务: {t['task_id']} rev={t['revision']}]"
         return f"[来源: 任务 {t['task_id']} rev={t['revision']} · 创建者={t['source_agent']}]"
 
-    # 分桶组织
-    reqs = [it for it in items if it["kind"] == "requirement"] if _sec_on("requirements") else []
-    decs = [it for it in items if it["kind"] == "decision"] if _sec_on("decisions") else []
-    verifs = [it for it in items if it["kind"] == "verification"] if _sec_on("verified_results") else []
-    accepts = [it for it in items if it["kind"] == "acceptance"] if _sec_on("verified_results") else []
-    reports_unver = [it for it in items if it["kind"] == "execution_report" and it["verification_status"] != "verified"] if (include_unverified and _sec_on("unverified_reports")) else []
-    fails = [it for it in items if it["kind"] == "failure"] if _sec_on("failed_methods") else []
-    nexts = [it for it in items if it["kind"] == "next_step"] if _sec_on("next_steps") else []
-    blockers_prog = [it for it in items if it["kind"] == "blocker"] if _sec_on("blockers_and_pending") else []
+    # 分桶组织: 用户显式勾选的具体任务/记录/证据不受分类开关误吞，空勾选则严格保持为空
+    explicit_task_pick = bool(tasks) and (selected_task_ids is not None or bool(task_id))
+    explicit_item_pick = bool(items) and (selected_item_ids is not None)
+    explicit_ev_pick = bool(ev_lines) and (selected_evidence is not None)
+    reqs = [it for it in items if it["kind"] == "requirement"] if (explicit_item_pick or _sec_on("requirements")) else []
+    decs = [it for it in items if it["kind"] == "decision"] if (explicit_item_pick or _sec_on("decisions")) else []
+    verifs = [it for it in items if it["kind"] == "verification"] if (explicit_item_pick or _sec_on("verified_results")) else []
+    accepts = [it for it in items if it["kind"] == "acceptance"] if (explicit_item_pick or _sec_on("verified_results")) else []
+    reports_unver = [it for it in items if it["kind"] == "execution_report" and it["verification_status"] != "verified"] if (include_unverified and (explicit_item_pick or _sec_on("unverified_reports"))) else []
+    fails = [it for it in items if it["kind"] == "failure"] if (explicit_item_pick or _sec_on("failed_methods")) else []
+    nexts = [it for it in items if it["kind"] == "next_step"] if (explicit_item_pick or _sec_on("next_steps")) else []
+    blockers_prog = [it for it in items if it["kind"] == "blocker"] if (explicit_item_pick or _sec_on("blockers_and_pending")) else []
 
-    done_tasks = [t for t in tasks if t["status"] == "done"] if _sec_on("recent_done") else []
-    open_tasks = [t for t in tasks if t["status"] in ("todo", "in_progress", "paused")] if _sec_on("open_tasks") else []
-    blocked_tasks = [t for t in tasks if t["status"] == "blocked"] if _sec_on("blockers_and_pending") else []
+    done_tasks = [t for t in tasks if t["status"] == "done"] if (explicit_task_pick or _sec_on("recent_done")) else []
+    open_tasks = [t for t in tasks if t["status"] in ("todo", "in_progress", "paused")] if (explicit_task_pick or _sec_on("open_tasks")) else []
+    blocked_tasks = [t for t in tasks if t["status"] == "blocked"] if (explicit_task_pick or _sec_on("blockers_and_pending")) else []
     pending_cands = [
         it for it in state["pending_confirmations"][:6]
     ] if (not confirmed_only and not explicit_mode and include_unverified and _sec_on("blockers_and_pending")) else []
-    if explicit_mode and selected_item_ids is not None and not confirmed_only and include_unverified and _sec_on("blockers_and_pending"):
+    if explicit_mode and selected_item_ids is not None and not confirmed_only and include_unverified and (explicit_item_pick or _sec_on("blockers_and_pending")):
         pending_cands = [it for it in items if it["review_status"] == "candidate" and it["kind"] in ("proposal", "execution_report")]
 
     ws_label = f" / 工作线：{ws['name']}" if ws else ""
@@ -361,7 +364,7 @@ def build_project_handoff(
             {"text": r(it["content"]), "source": _src_label(it["source_snapshot"], it["source_block"], it["origin"])}
             for it in nexts
         ],
-        "selected_evidence": ev_lines if _sec_on("selected_evidence") else [],
+        "selected_evidence": ev_lines if (explicit_ev_pick or _sec_on("selected_evidence")) else [],
     }
     counts = {
         "goal": 1 if goal_text else 0,
@@ -391,101 +394,103 @@ def build_project_handoff(
     if task_id:
         header_lines.append(f"> 任务范围：`{task_id}`")
 
-    blocks_md: list[tuple[str, list[str]]] = []
+    blocks_md: list[tuple[str | None, str, list[tuple[str, dict | str | None]]]] = []
     if explicit_mode:
         if counts["total_items"] == 0:
-            blocks_md.append(("已选择内容", ["- 当前未勾选任何交接项（精确模式不会自动附带项目目标、历史对话或未选择记录）"]))
+            blocks_md.append((None, "已选择内容", [("- 当前未勾选任何交接项（精确模式不会自动附带项目目标、历史对话或未选择记录）", None)]))
         else:
             if eff_include_goal and goal_text:
-                blocks_md.append(("项目目标", [f"- {goal_text}"]))
+                blocks_md.append(("goal", "项目目标", [(f"- {goal_text}", goal_text)]))
             if sections_data["requirements"]:
-                blocks_md.append(("用户当前明确要求", [
-                    f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}"
+                blocks_md.append(("requirements", "用户当前明确要求", [
+                    (f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}", x)
                     for x in sections_data["requirements"]
                 ]))
             if sections_data["decisions"]:
-                blocks_md.append(("已确认的重要决定", [
-                    f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}"
+                blocks_md.append(("decisions", "已确认的重要决定", [
+                    (f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}", x)
                     for x in sections_data["decisions"]
                 ]))
             if sections_data["recent_done"]:
-                blocks_md.append(("最近完成的工作", [
-                    f"- {x['title']}（验证：{x['verification_status']} / 验收：{x['acceptance_status']}） {x['source']}"
+                blocks_md.append(("recent_done", "最近完成的工作", [
+                    (f"- {x['title']}（验证：{x['verification_status']} / 验收：{x['acceptance_status']}） {x['source']}", x)
                     for x in sections_data["recent_done"]
                 ]))
             if sections_data["verified_results"]:
-                blocks_md.append(("已验证结果", [f"- {x['text']} {x['source']}" for x in sections_data["verified_results"]]))
+                blocks_md.append(("verified_results", "已验证结果", [(f"- {x['text']} {x['source']}", x) for x in sections_data["verified_results"]]))
             if sections_data["unverified_reports"]:
-                blocks_md.append(("AI 汇报但尚未验证的工作", [
-                    f"- [未验证] {x['text']} {x['source']}" for x in sections_data["unverified_reports"]
+                blocks_md.append(("unverified_reports", "AI 汇报但尚未验证的工作", [
+                    (f"- [未验证] {x['text']} {x['source']}", x) for x in sections_data["unverified_reports"]
                 ]))
             if sections_data["open_tasks"]:
-                blocks_md.append(("尚未完成的任务", [
-                    f"- [{x['status']}{' · ' + x['workstream_name'] if x['workstream_name'] else ''}] {x['title']} {x['source']}"
+                blocks_md.append(("open_tasks", "尚未完成的任务", [
+                    (f"- [{x['status']}{' · ' + x['workstream_name'] if x['workstream_name'] else ''}] {x['title']} {x['source']}", x)
                     for x in sections_data["open_tasks"]
                 ]))
             if sections_data["blockers_and_pending"]:
-                blocks_md.append(("当前阻塞与待确认事项", [
-                    f"- {x['text']} {x['source']}" for x in sections_data["blockers_and_pending"]
+                blocks_md.append(("blockers_and_pending", "当前阻塞与待确认事项", [
+                    (f"- {x['text']} {x['source']}", x) for x in sections_data["blockers_and_pending"]
                 ]))
             if sections_data["failed_methods"]:
-                blocks_md.append(("已失败的方法与原因", [f"- {x['text']} {x['source']}" for x in sections_data["failed_methods"]]))
+                blocks_md.append(("failed_methods", "已失败的方法与原因", [(f"- {x['text']} {x['source']}", x) for x in sections_data["failed_methods"]]))
             if sections_data["next_steps"]:
-                blocks_md.append(("下一步已有计划", [f"- {x['text']} {x['source']}" for x in sections_data["next_steps"]]))
+                blocks_md.append(("next_steps", "下一步已有计划", [(f"- {x['text']} {x['source']}", x) for x in sections_data["next_steps"]]))
             if sections_data["selected_evidence"]:
-                blocks_md.append(("显式选择的原始证据", [f"- {x['text']} {x['source']}" for x in sections_data["selected_evidence"]]))
+                blocks_md.append(("selected_evidence", "显式选择的原始证据", [(f"- {x['text']} {x['source']}", x) for x in sections_data["selected_evidence"]]))
     else:
-        blocks_md = [
-            ("项目目标", [f"- {goal_text}"]) if eff_include_goal else None,
-            ("用户当前明确要求", [
-                f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}"
+        raw_blocks: list[tuple[str | None, str, list[tuple[str, dict | str | None]]] | None] = [
+            ("goal", "项目目标", [(f"- {goal_text}", goal_text)]) if eff_include_goal else None,
+            ("requirements", "用户当前明确要求", [
+                (f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}", x)
                 for x in sections_data["requirements"]
-            ] or ["- 暂未记录"]),
-            ("必须遵守的约束", [f"- {x['text']} {x['source']}" for x in sections_data["constraints"]] or ["- 暂未记录"]),
-            ("已确认的重要决定", [
-                f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}"
+            ] or [("- 暂未记录", None)]),
+            ("constraints", "必须遵守的约束", [(f"- {x['text']} {x['source']}", x) for x in sections_data["constraints"]] or [("- 暂未记录", None)]),
+            ("decisions", "已确认的重要决定", [
+                (f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}", x)
                 for x in sections_data["decisions"]
-            ] or ["- 暂未记录"]),
-            ("最近完成的工作", [
-                f"- {x['title']}（验证：{x['verification_status']} / 验收：{x['acceptance_status']}） {x['source']}"
+            ] or [("- 暂未记录", None)]),
+            ("recent_done", "最近完成的工作", [
+                (f"- {x['title']}（验证：{x['verification_status']} / 验收：{x['acceptance_status']}） {x['source']}", x)
                 for x in sections_data["recent_done"]
-            ] or ["- 暂未记录"]),
-            ("已验证结果", [f"- {x['text']} {x['source']}" for x in sections_data["verified_results"]] or ["- 暂未记录"]),
-            ("AI 汇报但尚未验证的工作", [
-                f"- [未验证] {x['text']} {x['source']}" for x in sections_data["unverified_reports"]
-            ] or ["- 暂无未验证汇报" if include_unverified else "- 已按设置隐藏未验证汇报"]),
-            ("尚未完成的任务", [
-                f"- [{x['status']}{' · ' + x['workstream_name'] if x['workstream_name'] else ''}] {x['title']} {x['source']}"
+            ] or [("- 暂未记录", None)]),
+            ("verified_results", "已验证结果", [(f"- {x['text']} {x['source']}", x) for x in sections_data["verified_results"]] or [("- 暂未记录", None)]),
+            ("unverified_reports", "AI 汇报但尚未验证的工作", [
+                (f"- [未验证] {x['text']} {x['source']}", x) for x in sections_data["unverified_reports"]
+            ] or [("- 暂无未验证汇报" if include_unverified else "- 已按设置隐藏未验证汇报", None)]),
+            ("open_tasks", "尚未完成的任务", [
+                (f"- [{x['status']}{' · ' + x['workstream_name'] if x['workstream_name'] else ''}] {x['title']} {x['source']}", x)
                 for x in sections_data["open_tasks"]
-            ] or ["- 暂未记录"]),
-            ("当前阻塞与待确认事项", [
-                f"- {x['text']} {x['source']}" for x in sections_data["blockers_and_pending"]
-            ] or ["- 暂未记录"]),
-            ("已失败的方法与原因", [f"- {x['text']} {x['source']}" for x in sections_data["failed_methods"]] or ["- 暂未记录"]),
-            ("下一步已有计划", [f"- {x['text']} {x['source']}" for x in sections_data["next_steps"]] or ["- 尚无明确下一步"]),
+            ] or [("- 暂未记录", None)]),
+            ("blockers_and_pending", "当前阻塞与待确认事项", [
+                (f"- {x['text']} {x['source']}", x) for x in sections_data["blockers_and_pending"]
+            ] or [("- 暂未记录", None)]),
+            ("failed_methods", "已失败的方法与原因", [(f"- {x['text']} {x['source']}", x) for x in sections_data["failed_methods"]] or [("- 暂未记录", None)]),
+            ("next_steps", "下一步已有计划", [(f"- {x['text']} {x['source']}", x) for x in sections_data["next_steps"]] or [("- 尚无明确下一步", None)]),
         ]
-        blocks_md = [b for b in blocks_md if b is not None]
+        blocks_md = [b for b in raw_blocks if b is not None]
         if sections_data["selected_evidence"]:
-            blocks_md.append(("显式选择的原始证据", [f"- {x['text']} {x['source']}" for x in sections_data["selected_evidence"]]))
+            blocks_md.append(("selected_evidence", "显式选择的原始证据", [(f"- {x['text']} {x['source']}", x) for x in sections_data["selected_evidence"]]))
 
-        src_footer_lines = [
-            f"- 关联目录：{', '.join(r(s['path']) for s in proj['sources']) or '无'}",
-            f"- 最近活动时间：{state.get('last_activity_at') or '未知'}",
-            f"- 关联顶层会话数：{state['counts']['sessions']}",
+        src_footer_lines: list[tuple[str, dict | str | None]] = [
+            (f"- 关联目录：{', '.join(r(s['path']) for s in proj['sources']) or '无'}", None),
+            (f"- 最近活动时间：{state.get('last_activity_at') or '未知'}", None),
+            (f"- 关联顶层会话数：{state['counts']['sessions']}", None),
         ]
         if state.get("last_turn"):
             lt = state["last_turn"]
             u_txt = r(lt["user"]["text"]) if lt.get("user") else "未记录"
             a_txt = r(lt["assistant"]["text"]) if lt.get("assistant") else "尚无回复"
-            src_footer_lines.append(f"- 最近主对话：`{lt['snapshot_id']}` ({lt['agent']} · {lt['created_at']})")
-            src_footer_lines.append(f"  - 用户末次要求：{u_txt[:220]}")
-            src_footer_lines.append(f"  - AI 最后回复：{a_txt[:220]}")
-        blocks_md.append(("来源与时间", src_footer_lines))
+            src_footer_lines.append((f"- 最近主对话：`{lt['snapshot_id']}` ({lt['agent']} · {lt['created_at']})", None))
+            src_footer_lines.append((f"  - 用户末次要求：{u_txt[:220]}", None))
+            src_footer_lines.append((f"  - AI 最后回复：{a_txt[:220]}", None))
+        blocks_md.append((None, "来源与时间", src_footer_lines))
 
+    # 同步裁剪 brief_md 与 sections，杜绝被预算省略的章节或条目仍出现在结构化 sections 中
+    included_sections: dict[str, Any] = {k: ([] if k != "goal" else "") for k in sections_data}
     used = estimate_text_tokens("\n".join(header_lines))
     assembled = list(header_lines)
     trimmed = False
-    for sec_title, sec_lines in blocks_md:
+    for sec_key, sec_title, sec_entries in blocks_md:
         sec_head = f"\n## {sec_title}\n"
         head_cost = estimate_text_tokens(sec_head)
         if used + head_cost > bt:
@@ -494,7 +499,7 @@ def build_project_handoff(
             break
         used += head_cost
         assembled.append(sec_head)
-        for ln in sec_lines:
+        for ln, obj in sec_entries:
             cost = estimate_text_tokens(ln) + 1
             if used + cost > bt:
                 rem = max(8, bt - used - 4)
@@ -505,8 +510,18 @@ def build_project_handoff(
                 break
             assembled.append(ln)
             used += cost
+            if sec_key == "goal" and isinstance(obj, str):
+                included_sections["goal"] = obj
+            elif sec_key is not None and isinstance(obj, dict):
+                included_sections[sec_key].append(obj)
         if trimmed:
             break
+
+    included_counts = {
+        k: ((1 if v else 0) if k == "goal" else len(v))
+        for k, v in included_sections.items()
+    }
+    included_counts["total_items"] = sum(included_counts.values())
 
     brief_md = "\n".join(assembled)
     tokens_est = estimate_text_tokens(brief_md)
@@ -528,11 +543,11 @@ def build_project_handoff(
         "tokens_est": tokens_est,
         "char_count": len(brief_md),
         "trimmed": trimmed,
-        "counts": counts,
+        "counts": included_counts,
         "generated_at": utc_now_iso(),
         "disclaimer": _HANDOFF_DISCLAIMER,
-        "filename": f"context-vault-handoff-{re.sub(r'[^0-9A-Za-z_-]+', '-', pid)}.md",
-        "sections": sections_data,
+        "filename": "context-vault-handoff.md",
+        "sections": included_sections,
         "brief": brief_md,
     }
     return result

@@ -81,7 +81,7 @@
       <div class="cont-hero-acts">
         <select id="cont-proj-sel" class="cont-proj-sel" aria-label="选择当前项目" onchange="onContProjectChange(this.value)"><option value="">加载中…</option></select>
         <button type="button" class="btn sm" onclick="setContSubTab('tasks')">新建待办</button>
-        <button type="button" class="btn sm primary" onclick="openContHandoff()">交给另一个 AI 继续</button>
+        <button type="button" class="btn sm" id="cont-hero-handoff-btn" hidden onclick="openContHandoff()">交给另一个 AI 继续</button>
       </div>
     </div>
     <div class="cont-subbar">
@@ -828,7 +828,7 @@
       <span id="cho-edit-state" class="hint"></span>
     </div>
     <div id="cho-meta" class="ev-ho-meta"></div>
-    <textarea id="cho-text" class="cont-ho-ta" rows="13" aria-label="可编辑的项目交接包内容" oninput="onContHandoffEdit()"></textarea>
+    <textarea id="cho-text" class="cont-ho-ta" rows="13" aria-label="可编辑的项目交接包内容" placeholder="生成完成后将在此显示可编辑的交接内容" oninput="onContHandoffEdit()"></textarea>
     <div class="ev-ho-foot">
       <span class="ev-ho-next">复制、导出 Markdown 与导出 JSON 均以当前预览内容为准，不会重新带入已删除信息。</span>
       <div class="ev-ho-foot-acts">

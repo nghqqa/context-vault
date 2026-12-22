@@ -530,3 +530,54 @@ def test_rc2_legacy_v0181_upgrade_snapshot_hash_unchanged(tmp_path):
 
     assert hashlib.sha256(snap_p.read_bytes()).hexdigest() == sha_before
 
+
+def test_rc3_handoff_budget_trim_and_privacy_markers(tmp_path):
+    """验证 budget 同步裁剪 sections、精确勾选排除未选与跨工作线、脱敏不泄漏原值且文件名中性。"""
+    import json as _json
+
+    vault, _ = _make_vault_with_snaps(tmp_path, [
+        {"cwd": "E:/priv-proj", "blocks": [{"type": "text", "role": "user", "content": "初始化项目"}]},
+    ])
+    p = PH.create_project(
+        vault,
+        "PRIVATE_PROJECT_NAME_F",
+        description="VISIBLE_ITEM_A " + ("背景说明" * 180) + " REDACTED_VALUE_G=sk-proj-1234567890abcdefghijklmnop",
+        paths=["E:/priv-proj"],
+        workstreams=["主线", "其他线"],
+    )
+    t_vis = TSK.create_task(vault, p["project_id"], "VISIBLE_ITEM_A", workstream_ref="主线", actor="user")
+    TSK.create_task(vault, p["project_id"], "UNSELECTED_TASK_C", workstream_ref="主线", actor="user")
+    TSK.create_task(vault, p["project_id"], "OTHER_WORKSTREAM_D", workstream_ref="其他线", actor="user")
+    PRG.add_progress_item(
+        vault, p["project_id"], "requirement",
+        "VISIBLE_ITEM_A 脱敏测试 sk-proj-1234567890abcdefghijklmnop",
+        workstream_ref="主线", actor="user",
+    )
+    PRG.add_progress_item(
+        vault, p["project_id"], "next_step",
+        "HIDDEN_BY_BUDGET_B " + ("预算外细节" * 160),
+        workstream_ref="主线", actor="user",
+    )
+
+    ho_bud = HP.build_project_handoff(vault, p["project_id"], budget_tokens=200, redact=True)
+    assert ho_bud["trimmed"] is True
+    assert ho_bud["filename"] == "context-vault-handoff.md"
+    assert "PRIVATE_PROJECT_NAME_F" not in ho_bud["filename"]
+    assert p["project_id"] not in ho_bud["filename"]
+    bud_dump = _json.dumps(ho_bud["sections"], ensure_ascii=False)
+    assert "HIDDEN_BY_BUDGET_B" not in ho_bud["brief"]
+    assert "HIDDEN_BY_BUDGET_B" not in bud_dump
+    assert "sk-proj-1234567890abcdefghijklmnop" not in ho_bud["brief"]
+    assert "sk-proj-1234567890abcdefghijklmnop" not in bud_dump
+
+    ho_sel = HP.build_project_handoff(
+        vault, p["project_id"], scope_mode="custom", workstream_ref="主线",
+        include_goal=False, include_sections=[], selected_task_ids=[t_vis["task_id"]], redact=True,
+    )
+    sel_dump = _json.dumps(ho_sel["sections"], ensure_ascii=False)
+    assert "VISIBLE_ITEM_A" in ho_sel["brief"] and "VISIBLE_ITEM_A" in sel_dump
+    for bad in ("UNSELECTED_TASK_C", "OTHER_WORKSTREAM_D", "HIDDEN_BY_BUDGET_B"):
+        assert bad not in ho_sel["brief"]
+        assert bad not in sel_dump
+
+

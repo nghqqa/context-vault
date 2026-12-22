@@ -380,17 +380,32 @@ elif out == "unit":
         'if(_el("#cont-hub-detail").innerHTML.indexOf("白隅摄影")<0){console.error("CW4: 项目中心详情未渲染");process.exit(87);}'
         'contHandoffOpen=true;await generateContHandoff();'
         'if(_el("#cho-text").value.indexOf("项目工作交接")<0){console.error("CW5: 项目交接包未生成预览");process.exit(88);}'
-        # CW6: 编辑后 JSON 导出严禁带入已删除的敏感标记; CW7: 清空后不得回退旧文本
-        '_el("#cho-text").value="# 项目工作交接 — 白隅摄影\\n- 实现预约日历";onContHandoffEdit();'
+        # CW6: 统一最终分享模型 — 无论编辑与否均不得透传 sections / project_id / project_name / workstream / filename
+        'const _rawExpObj=buildContHandoffExportObject();'
+        'if(!_rawExpObj||_rawExpObj.format!=="context-vault-handoff"||_rawExpObj.schema_version!==1||_rawExpObj.edited!==false||_rawExpObj.sections!==undefined||_rawExpObj.project_id!==undefined||_rawExpObj.project_name!==undefined||_rawExpObj.filename!==undefined){console.error("CW6a: 未编辑 JSON 仍透传内部字段:",JSON.stringify(_rawExpObj));process.exit(89);}'
+        '_el("#cho-text").value="# 项目工作交接\\n- 实现预约日历";onContHandoffEdit();'
         'const _expObj=buildContHandoffExportObject();'
-        'if(!_expObj||_expObj.edited!==true||JSON.stringify(_expObj).indexOf("SECRET_MARKER_999")>=0||_expObj.sections!==undefined){console.error("CW6: 编辑后 JSON 导出泄漏了已删除原内容:",JSON.stringify(_expObj));process.exit(89);}'
+        'if(!_expObj||_expObj.edited!==true||_expObj.redacted!==undefined||JSON.stringify(_expObj).indexOf("SECRET_MARKER_999")>=0||JSON.stringify(_expObj).indexOf("白隅摄影")>=0||JSON.stringify(_expObj).indexOf("proj_cw1")>=0||_expObj.sections!==undefined){console.error("CW6b: 编辑后 JSON 导出泄漏了已删除原内容或元数据:",JSON.stringify(_expObj));process.exit(89);}'
+        'if(_el("#cho-meta").innerHTML.indexOf("内容已编辑，请在分享前再次检查敏感信息")<0||_el("#cho-meta").innerHTML.indexOf("规则脱敏已开")>=0){console.error("CW6c: 编辑后仍误标脱敏状态:",_el("#cho-meta").innerHTML);process.exit(89);}'
+        # CW6d: 编辑后重新生成取消时，必须保留当前修改与原控件状态
+        'const _rcP=generateContHandoff({manualRegen:true});await tick();confirmRes(false);confirmRes=null;await _rcP;'
+        'if(_el("#cho-text").value!=="# 项目工作交接\\n- 实现预约日历"||contHandoffState!=="edited"){console.error("CW6d: 取消重新生成后修改被覆盖");process.exit(89);}'
+        # CW7: 清空与纯空白后不得回退旧文本或允许导出
         '_el("#cho-text").value="";onContHandoffEdit();'
-        'if(!_el("#cho-copy-btn").disabled||!_el("#cho-dl-btn").disabled||!_el("#cho-dl-json-btn").disabled||buildContHandoffExportObject()!==null){console.error("CW7: 清空预览后按钮未禁用或仍返回旧对象");process.exit(90);}'
+        'if(!_el("#cho-copy-btn").disabled||!_el("#cho-dl-btn").disabled||!_el("#cho-dl-json-btn").disabled||buildContHandoffExportObject()!==null){console.error("CW7a: 清空预览后按钮未禁用或仍返回旧对象");process.exit(90);}'
+        '_el("#cho-text").value="   \\n  ";onContHandoffEdit();'
+        'if(contHandoffState!=="empty"||!_el("#cho-copy-btn").disabled||buildContHandoffExportObject()!==null){console.error("CW7b: 纯空白预览仍允许导出");process.exit(90);}'
+        # CW7c: loading / error / 自定义空选择 状态禁止导出且文本框不包含占位报错
+        'contHandoffState="loading";_el("#cho-text").value="";_choSyncActions();'
+        'if(!_el("#cho-copy-btn").disabled||buildContHandoffExportObject()!==null){console.error("CW7c: loading 状态未禁用导出");process.exit(90);}'
+        'window._hoCustomRes={mode:"project",scope_mode:"custom",explicit_selection:true,project_id:"proj_cw1",project_name:"白隅摄影",brief:"# 空",counts:{total_items:0},tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,filename:"context-vault-handoff.md"};'
+        'await generateContHandoff();'
+        'if(contHandoffState!=="empty"||_el("#cho-text").value!==""||!_el("#cho-dl-json-btn").disabled){console.error("CW7d: 空自定义选择未禁用导出");process.exit(90);}'
         # CW8: 异步乱序 + 关闭弹窗保护
-        'openContHandoff();window._hoDelayMs=50;window._hoCustomRes={mode:"project",project_id:"proj_OLD",project_name:"OLD",brief:"STALE_HO_OLD",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"old.md"};const _hoP=generateContHandoff();'
-        'await new Promise(r=>setTimeout(r,10));window._hoDelayMs=0;window._hoCustomRes={mode:"project",project_id:"proj_NEW",project_name:"NEW",brief:"FRESH_HO_NEW",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"new.md"};await generateContHandoff();await _hoP;'
+        'openContHandoff();window._hoDelayMs=50;window._hoCustomRes={mode:"project",project_id:"proj_OLD",project_name:"OLD",brief:"STALE_HO_OLD",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"context-vault-handoff.md"};const _hoP=generateContHandoff();'
+        'await new Promise(r=>setTimeout(r,10));window._hoDelayMs=0;window._hoCustomRes={mode:"project",project_id:"proj_NEW",project_name:"NEW",brief:"FRESH_HO_NEW",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"context-vault-handoff.md"};await generateContHandoff();await _hoP;'
         'if(_el("#cho-text").value!=="FRESH_HO_NEW"){console.error("CW8a: 异步乱序交接响应覆盖了新项目:",_el("#cho-text").value);process.exit(91);}'
-        'closeContHandoff();window._hoDelayMs=25;window._hoCustomRes={mode:"project",project_id:"proj_LATE",project_name:"LATE",brief:"LATE_AFTER_CLOSE",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"late.md"};_el("#cho-text").value="";const _hoLate=generateContHandoff();closeContHandoff();await _hoLate;'
+        'closeContHandoff();window._hoDelayMs=25;window._hoCustomRes={mode:"project",project_id:"proj_LATE",project_name:"LATE",brief:"LATE_AFTER_CLOSE",tokens_est:10,budget_tokens:4000,redacted:true,redacted_count:0,trimmed:false,counts:{total_items:1},filename:"context-vault-handoff.md"};_el("#cho-text").value="";const _hoLate=generateContHandoff();closeContHandoff();await _hoLate;'
         'if(_el("#cho-text").value.indexOf("LATE_AFTER_CLOSE")>=0){console.error("CW8b: 关闭弹窗后的过期响应重新填充了预览");process.exit(92);}'
         # CW9: 示例体验模式隔离渲染与退出
         'await enterContDemoMode();'

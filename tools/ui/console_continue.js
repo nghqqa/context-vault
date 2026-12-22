@@ -64,6 +64,8 @@ function setContSubTab(tab){
     if(pane)pane.hidden=(k!==contSubTab);
   });
   if(typeof syncTablistOf==="function"&&$("#cont-sub-"+contSubTab))syncTablistOf($("#cont-sub-"+contSubTab));
+  const hh=$("#cont-hero-handoff-btn");
+  if(hh)hh.hidden=(contSubTab==="home");
   if(contSubTab==="home")loadContinueHome();
   else if(contSubTab==="tasks")loadContTasks();
   else if(contSubTab==="progress")loadContProgress();
