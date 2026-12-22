@@ -1,6 +1,6 @@
 # Context Vault
 
-> Local-first asset vault and AI engineering memory system (v0.18.1): Switch AI. Keep your progress. Recover past conversations, decisions, and fixes across supported AI coding assistants. Immutable content-addressed snapshots, universal message-level evidence retrieval (`cv evidence` / Web Deep Search / MCP `vault_evidence`), task-scoped handoff briefs (`cv handoff --query` / `vault_handoff`), honest bidirectional migration (native 5 + bridged 18), cross-agent Skill asset library & audit, token ledger & real-time quota monitor (vault-owned stats isolated from host global ZCode DB), code-aware weighted BM25 + optional dense RRF retrieval with lineage folding (-87% index size, `INDEX_VER 7` incremental `term_tail`), temporal memory with conflict superseding (stale-memory intrusion 0.0), 9-tool MCP backend, AML Add/Search adapter (strict `user_id` isolation / `422` when missing, `request_id`/409 idempotency, `Dockerfile.aml`), optional Ollama/LLM semantic refinement, and reproducible local benchmarks. Pure Python 3.9+ stdlib (44 modules, zero third-party deps), all data stays on the machine.
+> Local-first asset vault, Continue Work hub, and AI engineering memory system (v0.19.0 — Continue Work): Welcome back — pick up where you left off. Switch AI. Keep your progress. Includes unified Project Hub (stable `project_id`, multi-dir/worktree binding, workstreams), Continue Work home (`1`), cross-AI shared tasks (idempotency, `revision` locking, user-confirmation protection), separated requirement/proposal/execution_report/verification/acceptance tracking, trusted editable project handoffs (clipboard/Markdown/JSON exact match, neutral filenames, default regex redaction), immutable content-addressed snapshots, universal message-level evidence retrieval (`cv evidence` / Web Deep Search / MCP `vault_evidence`), honest bidirectional migration (native 5 + bridged 18), cross-agent Skill asset library & audit, token ledger & real-time quota monitor, code-aware weighted BM25 + optional dense RRF retrieval with lineage folding (`INDEX_VER 7` incremental `term_tail`), temporal memory with conflict superseding, **14-tool MCP backend** (new task writes default to `disabled`), AML Add/Search adapter, optional Ollama/LLM semantic refinement, and reproducible local benchmarks. Pure Python 3.9+ stdlib (53 modules, zero third-party deps), all data stays on the machine.
 
 Rules for agents using this tool: never modify source session files (read-only); migration is dry-run by default — write to real session dirs only with explicit `--apply` after showing the user the diff; every memory cites its source snapshot — verify important decisions by re-reading the snapshot; the resident service on 127.0.0.1:8791 is an accelerator only, file-scan fallback returns identical results.
 
@@ -27,12 +27,17 @@ Rules for agents using this tool: never modify source session files (read-only);
 - `cv-aml --serve` — standalone AML Add/Search HTTP server (or `Dockerfile.aml` on `0.0.0.0:8000`)
 - `python benchmarks/run_bench.py` — reproducible 162-query ablation + noisy & streaming panels (CodingVault-Bench)
 
-## MCP tools (9)
+## MCP tools (14 in v0.19.0; new task writes disabled by default)
 
+- `vault_project_list([include_archived, limit])` — list projects and workstreams (respects `allowed_projects`)
+- `vault_resume(project[, workstream, budget_tokens])` — project progress summary, requirements, tasks, blockers, and sourced evidence
+- `vault_task_list(project[, workstream, status, limit])` — query shared tasks
+- `vault_task_create(project, title[, ...])` — create shared task (disabled by default via `mcp_write_mode=disabled`; idempotent; rejects archived projects)
+- `vault_task_update(task_id[, ...])` — update shared task (disabled by default; `revision` optimistic lock; protects user-confirmed tasks)
 - `vault_evidence(query[, project, agent, since, limit, budget_tokens, include_memories, include_history, redact])` — message-level engineering evidence (error logs, root cause, fix, verification, and source snapshot blocks; refuses silent fallback on 401/403 auth errors)
 - `vault_remember(query[, limit, kind, project, since, include_history, budget_tokens])` — long-term memory with `#id` and snapshot/time provenance (pinned-first, active-only by default)
 - `vault_memorize(content[, kind, project, pinned, supersedes])` — persist a decision/constraint/pitfall/preference directly into `memory_items` (snapshots stay immutable)
-- `vault_handoff([id, query, project, agent, since, limit, budget_tokens, include_memories, redact])` — budgeted cross-tool handoff brief (`id` for 5-slot single-snapshot brief, `query` for task-scoped cross-session brief; mutually exclusive)
+- `vault_handoff([id, query, project_id, workstream, task_id, confirmed_only, project, agent, since, limit, budget_tokens, include_memories, redact])` — budgeted cross-tool handoff brief (`id` for 5-slot single-snapshot brief, `query` for task-scoped cross-session brief, or `project_id` for project continuation brief)
 - `vault_context(query[, limit, project, agent, since, no_decay, budget_tokens])` — relevant history excerpts for the current task (bounded decay by default, `no_decay=true` to disable)
 - `vault_search(query[, limit, project, agent, since, no_decay, budget_tokens])` — full-text search over all snapshots (bounded decay + `no_decay`)
 - `vault_recent(limit)` / `vault_snapshot(id)` / `vault_stats()`

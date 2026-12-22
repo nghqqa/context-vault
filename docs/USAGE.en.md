@@ -111,7 +111,7 @@ cv mcp status                            # inspect detected binaries vs uninstal
 cv mcp install --all                     # register MCP in detected apps (or --clients claude,dsh)
 cv mcp uninstall --client cursor         # remove context-vault safely (supports --clients a,b; writes .bak-cv backup)
 ```
-MCP tools exposed (`cv-mcp` / `ContextVault.exe --mcp`, 9 tools): `vault_evidence` (multi-message sourced engineering evidence for debugging/root-cause/fix lookup; refuses silent fallback on 401 auth errors), `vault_remember`, `vault_memorize` (write back with `pinned`/`supersedes`), `vault_handoff` (`id` for 5-slot single-snapshot brief, or `query` for task-scoped cross-session handoff; mutually exclusive), `vault_context`, `vault_search` (supporting `project`/`agent`/`since` scoped filtering, `no_decay`, & `budget_tokens` trimming), `vault_recent`, `vault_snapshot`, `vault_stats`.
+MCP tools exposed (`cv-mcp` / `ContextVault.exe --mcp`, **14 tools** — preserving all 9 legacy tools + 5 Continue Work tools): `vault_project_list`, `vault_resume`, `vault_task_list`, `vault_task_create`, `vault_task_update` (new task writes default to **disabled** via `mcp_write_mode=disabled`), `vault_evidence` (multi-message sourced engineering evidence for debugging/root-cause/fix lookup; refuses silent fallback on 401 auth errors), `vault_remember`, `vault_memorize` (write back with `pinned`/`supersedes`), `vault_handoff` (`id` for 5-slot single-snapshot brief, `query` for task-scoped cross-session handoff, or `project_id` for project-scoped continuation brief), `vault_context`, `vault_search` (supporting `project`/`agent`/`since` scoped filtering, `no_decay`, & `budget_tokens` trimming), `vault_recent`, `vault_snapshot`, `vault_stats`.
 
 CLI equivalents (no resident server required):
 ```bash
@@ -124,6 +124,21 @@ cv handoff --id cv_xxxx --budget-tokens 4000   # single-snapshot 5-slot brief (m
 `--output` refuses to overwrite existing files silently unless `--force` is passed.
 
 ### Continue Work: Project Hub, Shared Tasks & Handoff (v0.19.0)
+
+#### Everyday Walkthrough: Switching AIs Mid-Project (Booking Website Example)
+1. **Sync past conversations**: Click **Sync** (or tray → *Sync now*) to ingest existing sessions read-only into immutable snapshots.
+2. **Open Continue Work (`1`)**: The console now opens directly to **Continue Work**.
+3. **Select your project**: Choose *Baiyu Studio* from the top selector (bind multiple folders/worktrees under **Project & Workstreams**; identical folder names are never merged automatically).
+4. **Switch or create workstreams**: Keep web pages, booking logic, and visual work cleanly separated; paused workstreams stay out of active work.
+5. **Review progress & confirmations**: Inspect ongoing/blocked tasks, key decisions, and separate user requirements, AI proposals, execution reports, verification evidence, and user acceptance.
+6. **Update shared tasks**: Add, edit, block, complete, or reopen tasks — user-confirmed tasks are protected from silent AI overwrites.
+7. **Build a handoff package**: Click the single primary button **交给另一个 AI 继续** (*Hand off to another AI*), choosing Recommended, Workstream, or Custom Precision mode (empty custom selections never fall back to full project content).
+8. **Edit & review**: Delete anything you don't want to share; edited previews honestly remind you to double-check sensitive content.
+9. **Copy or export manually**: Copy or download `context-vault-handoff.md` / `.json` and paste it into your next AI. Clipboard, Markdown, and JSON match your exact final preview with no hidden metadata restoring deleted names or text.
+
+**Important guardrails**: Nothing is ever sent automatically to external AIs; AI execution reports never become user acceptance automatically; new MCP task writes are **disabled by default** until explicitly opted in via **Settings & Ops (`5`)** or `cv mcp-policy`; regex redaction is assistive — review before sharing.
+
+**Upgrade & rollback (v0.18.1 → v0.19.0)**: Run `cv backup --keep 10` before upgrading. Read-only browsing does not modify old databases; the first continuity write adds tables to `vault.db` (`continuity_schema_version = 1`), leaving `snapshots/` immutable and `search_index.db` rebuildable. Older releases (v0.18.1 and earlier) do not understand v0.19.0 continuity tables — restore your pre-upgrade backup rather than running an older version directly against a modified v0.19.0 database.
 
 ```bash
 cv resume --project phoenix

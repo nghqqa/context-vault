@@ -9,7 +9,7 @@
 > **路径 A · Windows 绿色托盘版（免装 Python，17.69 MiB / 18.54 MB 单文件双击即用）**
 > 1. 前往 [GitHub Releases (v0.18.1)](https://github.com/nghqqa/context-vault/releases/tag/v0.18.1) 下载 [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe)（SHA-256：`6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3`；可用同页 [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/SHA256SUMS.txt) 校验：`Get-FileHash .\ContextVault.exe -Algorithm SHA256`）。
 > 2. 双击启动：如首次触发 Windows SmartScreen 未知发布者提示，点击「更多信息 → 仍要运行」即可。托盘图标出现在右下角系统托盘，双击图标打开 Web 控制台 `http://127.0.0.1:8791/`。
-> 3. **免命令行用满全部功能**：首次空库会在概览顶部显示 **3 步引导卡**——点击即可完成全端会话同步、账本同步，并在「设置与运维」页按需勾选将 `ContextVault.exe --mcp`（9 工具）接入 Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness（全程无需安装 Python）。
+> 3. **免命令行用满全部功能**：首次空库会在「继续工作」提供 **3 步起点**——点击即可同步本机对话、体验隔离的合成示例项目或创建首个项目；并在「设置与运维（`5`）」按需勾选将 `ContextVault.exe --mcp`（14 工具，新增任务写入默认关闭）接入 Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness（全程无需安装 Python）。
 > 4. **数据存放在哪 / 如何卸载**：首次在独立目录运行时自动初始化到 `~/.context-vault/vault`，并在 `~/.context-vault/config.json` 记录正本路径（移动 exe 位置也不丢数据）；右键托盘菜单提供「立即同步」「立即备份」「检查新版本」（Windows 冻结版支持 SHA-256 校验后自动更新重启）「开机自启」。如需彻底卸载：先取消勾选「开机自启」→ 退出托盘 → 删除 exe 及 `~/.context-vault/` 即可。
 
 ### 路径 B · Python Wheel 本地安装或源码安装（Windows / Linux / macOS，Python 3.9+ 零依赖）
@@ -84,7 +84,7 @@ cv init          # 如需显式初始化空 vault（setup / sync 也会按需自
 ![Context Vault 概览视图](assets/console-overview-dark.png)
 
 ### 快捷键一览
-- **`1` / `2` / `3` / `4`**：切换「概览」「快照资产」「迁移」「设置与运维」四大分区
+- **`1` / `2` / `3` / `4` / `5`**：切换「继续工作」「概览」「快照资产」「迁移」「设置与运维」五大分区
 - **`Ctrl + K` / `Cmd + K`**（或点击顶栏 `/ · ⌘K`）：打开**全局快速命令面板**，实时并发联想「跨会话记忆 + 历史快照」，`↑↓` 选择、`Enter` 直达详情抽屉
 - **`/`**：快速聚焦顶部全局搜索框，`Enter` 跳转全库搜索
 - **`Esc`**：关闭抽屉或命令面板
@@ -96,7 +96,7 @@ cv init          # 如需显式初始化空 vault（setup / sync 也会按需自
    - **项目树**：按项目文件夹折叠主对话，来源筛选支持 `ZCode` / `Antigravity` / `Claude Code` / `Codex` / `DeepSeek Harness` 及库内动态发现的其他来源，支持整项或单条一键迁移，以及 Antigravity 免命令行双向清理/补齐。
    - **记忆库**：按「决策 / 偏好 / 踩坑 / 红线 / 压缩摘要」筛选；支持 **「+ 手动记一条」** 直接录入个人红线、**置顶优先**、**删除**、**增量提取** 与 **去重合并**。
 3. **迁移工作台**：顶部可切换 **「会话迁移」** 与 **「Skill 技能迁移」**。会话迁移内置 **「单条精调 / 整端批量迁移」** 双粒度切换：单条支持 Codex / Claude Code / Antigravity / DeepSeek Harness (`dsh`) / ZCode / Markdown 交接简报（可选 Token 预算档位与一键复制正文）；**整端批量迁移** 支持按源 Harness（自动聚合 `claude` 系列）/ 项目目录 / 关键词盘点全部顶层主对话，自动跳过同源与 `migrations.jsonl` 已迁会话、单条异常不影响整批，ZCode 写回整批前仅备份 1 次主库（命中超 300 条预览上限时保持「全选整端待迁」即由后端全量处理）；Skill 迁移与「设置与运维」已接入 MCP 后端强一致——仅展示已接入且非零 Skill 的源端和已接入的目标端（自动隐藏 0 Skill 与未接入工具，切源撞同源时自动切换目标），每行可点击 **「预览 / 对比差异」** 查看 unified diff 与文件增删清单，支持 **「目标端管理与历史备份」**（移除或覆盖前自动完整备份至 `vault/backups/`，支持一键恢复），迁往 Antigravity 时可自由切换 **直写全局目录** 或 **打包为可一键开关的独立插件**。
-4. **设置与运维页（`4`）**：免命令行管理 **MCP 客户端按需勾选与单项安全移除**（精确探测真实主程序并识别卸载残留目录，默认折叠未检测到/未接入客户端，移除时仅删除 `context-vault` 条目并自动备份 `.bak-cv`）、**本地 Ollama 语义重排与 LLM 记忆精炼/自动标题**、**智谱 Coding Plan Token 配置与多端账本同步**、**一致性 zip 备份管理（含历史清单逐份 CRC+SQLite 校验与下载）/ 中间版本裁剪**，以及全宽 **「审计与运维时间线」**（支持按全部 / 异常失败 / 模型切换 / 正常探测筛选）。
+4. **设置与运维页（`5`）**：免命令行管理 **MCP 客户端按需勾选与单项安全移除**（精确探测真实主程序并识别卸载残留目录，默认折叠未检测到/未接入客户端，移除时仅删除 `context-vault` 条目并自动备份 `.bak-cv`）、**本地 Ollama 语义重排与 LLM 记忆精炼/自动标题**、**智谱 Coding Plan Token 配置与多端账本同步**、**一致性 zip 备份管理（含历史清单逐份 CRC+SQLite 校验与下载）/ 中间版本裁剪**，以及全宽 **「审计与运维时间线」**（支持按全部 / 异常失败 / 模型切换 / 正常探测筛选），以及 **AI 共享待办写入权限**（默认关闭，仅在用户显式开启后才允许 MCP 客户端创建/更新指定项目的待办）。
 
 ![Context Vault 设置与运维工作台](assets/console-ops-dark.png)
 
@@ -141,6 +141,31 @@ cv show cv_xxxxxxxx                                    # 打印单条快照详�
 ---
 
 ### 继续工作：项目进度中心、共享待办与工作交接 (v0.19.0)
+
+#### 普通用户完整例子：昨天用一个 AI 做预约网站，今天换另一个 AI 接着完善
+
+以「白隅摄影工作室」为例（无需学习 CLI 或 MCP）：
+
+1. **找回原有对话**：点击「同步本机对话」或托盘右键「立即同步全部会话」，原有 AI 会话只读入库为不可变快照。
+2. **打开「继续工作」**：启动控制台默认进入「继续工作」（快捷键 `1`）。
+3. **选择项目**：在顶部项目选择器切换到「白隅摄影工作室」（若项目有多个工作目录，可在「项目与工作线」里绑定在一起；同名不同目录绝不会自动合并）。
+4. **切换或建立工作线**：比如把「网站首页」「预约功能」「品牌视觉」拆成独立工作线，切换后互不串数据，已暂停的研究线也不会混入正在进行的任务。
+5. **查看进度和待确认事项**：确认「首页已完成」等有依据事项、「实现预约日历」等当前任务与阻塞原因；在「需求与执行」里将用户要求、AI 建议、执行汇报、验证证据与用户验收分开确认或驳回。
+6. **维护共享待办**：新建、编辑、标为阻塞、完成或重新打开待办；用户已确认的任务不会被 AI 静默覆盖。
+7. **生成交接包**：点击唯一主按钮「交给另一个 AI 继续」，选择「推荐交接」「按工作线交接」或「自定义交接」（空选择不会退化为全量内容）。
+8. **编辑并检查内容**：在预览框删去不想分享的段落，确认提示「内容已编辑，请在分享前再次检查敏感信息」。
+9. **复制给另一个 AI**：点击复制或导出 `context-vault-handoff.md` / `.json`，手动粘贴到新 AI 对话中继续。复制、Markdown 与 JSON 严格一致，绝不会通过隐藏字段带回已删掉的项目名或正文。
+
+**安全与边界说明**：
+- Context Vault **不会自动把任何内容发送给其他 AI**，也不会操作其他 AI 客户端。
+- Context Vault **不会自动把 AI 执行汇报当作用户验收**，引用/粘贴文本也不会自动视为新授权。
+- **新增 MCP 任务写入默认关闭**（`mcp_write_mode=disabled`），如需让 AI 读写待办，须在「设置与运维（`5`）」或用 `cv mcp-policy` 显式开启并限定项目范围。
+- 脱敏基于确定性规则辅助，**分享前仍建议人工复核敏感信息**。
+
+**升级与回退（v0.18.1 → v0.19.0）**：
+- 升级前建议先执行 `cv backup --keep 10`（或托盘右键「立即备份 Vault」）。
+- 无需手动迁移：首次只读浏览不会改写旧数据库；首次写入连续工作数据时才会在 `vault.db` 增量建表，原有 `snapshots/` 永远只读不变，`search_index.db` 删除重建也不会丢失项目、任务与确认记录。
+- 旧版本（v0.18.1 及更早）不识别 v0.19.0 新增的连续工作数据表；如需回退，请恢复升级前备份，避免直接在已写入新数据的 `vault.db` 上降级覆盖。
 
 ```bash
 cv resume --project phoenix                                      # 查看项目最近进度、任务与末次对话
@@ -283,11 +308,16 @@ cv mcp install --clients claude,dsh      # 或按需显式指定多个客户端�
 cv mcp uninstall --client cursor         # 安全摘除 context-vault 条目（支持 --clients a,b；自动 .bak-cv 备份）
 ```
 
-接入后 Agent 获得 9 个纯本地 MCP 工具（检索类工具均支持 `project` / `agent` / `since` 作用域过滤与可选 `budget_tokens` 预算裁剪）：
+接入后 Agent 获得 14 个纯本地 MCP 工具（兼容原 9 个工具；检索类工具均支持 `project` / `agent` / `since` 作用域过滤与可选 `budget_tokens` 预算裁剪；**新增任务写入工具默认关闭，需显式配置开启**）：
+- `vault_project_list(include_archived?, limit?)`：读取可用项目与工作线列表（受 `allowed_projects` 约束）
+- `vault_resume(project, workstream?, budget_tokens?)`：读取指定项目的最近进度、用户要求、待办、阻塞与来源证据
+- `vault_task_list(project, workstream?, status?, limit?)`：按项目、工作线与状态查询共享待办
+- `vault_task_create(project, title, ...)`：创建共享待办（默认受 `mcp_write_mode=disabled` 保护；幂等去重；拒绝写入已归档项目）
+- `vault_task_update(task_id, ...)`：更新待办状态或进展（默认禁用；支持 `expected_revision` 乐观锁；保护用户已确认任务，禁止伪造验收）
 - `vault_evidence(query, project?, agent?, since?, limit?, budget_tokens?, include_memories?, include_history?, redact?)`：工程证据检索（处理 Bug、复用历史方案、追查根因与验证过程时使用，返回带出处的多条消息级证据；热服务 401 鉴权失败拒绝绕过）
 - `vault_remember(query, limit?, kind?, project?, since?, include_history?, budget_tokens?)`：跨会话长期记忆（含 `#id`、出处与演变链）
 - `vault_memorize(content, kind?, project?, pinned?, supersedes?)`：Agent 直接写入长期记忆（支持置顶与显式推翻旧 `#id`）
-- `vault_handoff(id?, query?, project?, agent?, since?, limit?, budget_tokens?, include_memories?, redact?)`：生成交接简报（传 `id` 按单快照五槽位交接，传 `query` 按任务跨会话组装交接包；`id` 与 `query` 互斥）
+- `vault_handoff(id?, query?, project_id?, workstream?, task_id?, confirmed_only?, project?, agent?, since?, limit?, budget_tokens?, include_memories?, redact?)`：生成交接简报（`id` 为单快照五槽位交接，`query` 为按任务跨会话交接，`project_id` 为项目级可信交接）
 - `vault_context(query, limit?, project?, agent?, since?, no_decay?, budget_tokens?)`：与当前任务相关的历史对话摘录（支持关闭时间衰减）
 - `vault_search(query, limit?, project?, agent?, since?, no_decay?, budget_tokens?)`：全库快照搜索（支持 `no_decay` 按原始相关度检索）
 - `vault_recent(limit?)`：最近快照列表
