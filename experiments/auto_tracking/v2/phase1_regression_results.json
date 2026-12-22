@@ -1,0 +1,1333 @@
+{
+  "disclaimer": "Phase 1 合成数据集历史回归结果，不代表真实用户生产准确率。",
+  "frozen_val_sha_verified": true,
+  "frozen_val_sha256": "66d89940bf9c79397aa25d440dbe4f8054a0083bfe0a0476e0fa801f66fe57ee",
+  "phase1_baseline_frozen_val": {
+    "split": "frozen_val",
+    "projects": 4,
+    "messages_total": 72,
+    "events_added": 58,
+    "skipped_by_cursor": 2,
+    "conflicts_detected": 8,
+    "new_task_all": {
+      "precision": {
+        "num": 11,
+        "den": 12,
+        "pct": 91.67
+      },
+      "recall": {
+        "num": 11,
+        "den": 12,
+        "pct": 91.67
+      }
+    },
+    "new_task_high_conf": {
+      "precision": {
+        "num": 11,
+        "den": 12,
+        "pct": 91.67
+      },
+      "recall": {
+        "num": 11,
+        "den": 12,
+        "pct": 91.67
+      },
+      "coverage": {
+        "num": 12,
+        "den": 12,
+        "pct": 100.0
+      },
+      "retained_as_candidate": {
+        "num": 0,
+        "den": 12,
+        "pct": 0.0
+      }
+    },
+    "task_link_accuracy": {
+      "num": 9,
+      "den": 15,
+      "pct": 60.0
+    },
+    "duplicate_creation_rate": {
+      "num": 0,
+      "den": 12,
+      "pct": 0.0
+    },
+    "question_false_positive_rate": {
+      "num": 1,
+      "den": 9,
+      "pct": 11.11
+    },
+    "quoted_pasted_misid_rate": {
+      "num": 0,
+      "den": 4,
+      "pct": 0.0
+    },
+    "ai_proposal_escalation_rate": {
+      "num": 0,
+      "den": 6,
+      "pct": 0.0
+    },
+    "event_type_accuracy": {
+      "num": 58,
+      "den": 70,
+      "pct": 82.86
+    },
+    "candidate_retained_ratio": {
+      "num": 16,
+      "den": 58,
+      "pct": 27.59
+    },
+    "cross_project_error_attribution": 0,
+    "unauthorized_acceptances": 0,
+    "unauthorized_paused_resumes": 0,
+    "resync_idempotency_new_duplicates": 0,
+    "perf": {
+      "elapsed_ms_total": 33.78,
+      "elapsed_ms_per_msg": 0.469,
+      "peak_memory_kb": 154.2,
+      "sqlite_bytes_delta": 77824,
+      "sqlite_bytes_per_msg": 1080.9,
+      "mock_semantic_calls": 0
+    },
+    "failures": [
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "酒店比价清单初版已完成，整理了三家备选。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_trip",
+        "expected_task": "t_ky_slides",
+        "got": [
+          [
+            "task_started",
+            "t_ky_hotel",
+            "auto_link",
+            0.7300000000000001
+          ]
+        ],
+        "msg": "继续完善会议英文幻灯片的实验结果页。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n行程已全部订妥，机票和酒店均已付款完成。\n```"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_trip",
+        "expected_task": "t_ky_hotel",
+        "got": [],
+        "msg": "我确认预订京都站附近酒店方案没问题，就按这个定。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "acceptance_confirmed",
+        "got": [],
+        "msg": "我确认预订京都站附近酒店方案没问题，就按这个定。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_pulse",
+        "expected_task": "t_pf_timer",
+        "got": [
+          [
+            "task_started",
+            "",
+            "none",
+            0.24486956521739128
+          ]
+        ],
+        "msg": "已开始排查锁屏倒计时后台唤醒问题。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "组间休息倒计时初版已完成，真机锁屏暂未测试。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_pulse",
+        "msg": "Also remember to fix the hydration reminder badge count.",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "Also remember to fix the hydration reminder badge count."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_rust",
+        "expected_task": "t_rc_zstd",
+        "got": [
+          [
+            "task_started",
+            "",
+            "none",
+            0.2833333333333333
+          ]
+        ],
+        "msg": "Starting investigation into the zstd crate buffering API."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_rust",
+        "expected_task": "t_rc_zstd",
+        "got": [
+          [
+            "verification_recorded",
+            "",
+            "none",
+            0.16999999999999998
+          ],
+          [
+            "failure_reported",
+            "",
+            "none",
+            0.16999999999999998
+          ]
+        ],
+        "msg": "error[E0308]: mismatched types in zstd_writer.rs"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "requirement_changed",
+        "got": [],
+        "msg": "Switch from AES-CBC to ChaCha20-Poly1305 encryption."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "I finished the streaming compression draft and updated docs."
+      },
+      {
+        "kind": "status_fp_expected_none",
+        "scenario": "VAL_rust",
+        "msg": "stdout: Uploading...\n2026-12-21T09:10:00 [INFO] done\n2026-12-21T09:10:01 [INFO] checksum o",
+        "got": [
+          "completion_reported"
+        ]
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "双周刊正文大纲已完成，准备加入三张对比照片说明。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_blog",
+        "expected_task": "t_sd_box",
+        "got": [
+          [
+            "task_paused",
+            "tsk_auto_26aeeda9f0",
+            "auto_link",
+            0.7300000000000001
+          ]
+        ],
+        "msg": "礼盒商城这条线先搁置，等明年再重启。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "Q&A 初稿已经写好，还未配图。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n## 总结\n第 8 期周刊已经群发完成，打开率 42%。\n```"
+      },
+      {
+        "kind": "new_task_fp",
+        "scenario": "VAL_blog",
+        "msg": "能不能帮我对比一下 Mailchimp 和 Substack 的费用？",
+        "got": [
+          [
+            "task_requested",
+            "auto_created",
+            "tsk_auto_93daca5148",
+            0.86
+          ]
+        ]
+      },
+      {
+        "kind": "question_fp",
+        "scenario": "VAL_blog",
+        "msg": "能不能帮我对比一下 Mailchimp 和 Substack 的费用？",
+        "got": [
+          "task_requested"
+        ]
+      },
+      {
+        "kind": "status_fp_expected_none",
+        "scenario": "VAL_blog",
+        "msg": "能不能帮我对比一下 Mailchimp 和 Substack 的费用？",
+        "got": [
+          "task_requested"
+        ]
+      }
+    ]
+  },
+  "phase2_prod_dev_assisted": {
+    "split": "dev",
+    "mode": "assisted",
+    "projects": 10,
+    "messages": 138,
+    "events_added": 110,
+    "new_task_all": {
+      "P": {
+        "num": 21,
+        "den": 21,
+        "pct": 100.0
+      },
+      "R": {
+        "num": 21,
+        "den": 23,
+        "pct": 91.3
+      }
+    },
+    "new_task_high": {
+      "P": {
+        "num": 21,
+        "den": 21,
+        "pct": 100.0
+      },
+      "R": {
+        "num": 21,
+        "den": 23,
+        "pct": 91.3
+      },
+      "cov": {
+        "num": 21,
+        "den": 21,
+        "pct": 100.0
+      }
+    },
+    "task_link_acc": {
+      "num": 30,
+      "den": 31,
+      "pct": 96.77
+    },
+    "auto_link_precision": {
+      "num": 29,
+      "den": 38,
+      "pct": 76.32
+    },
+    "dup_create": {
+      "num": 0,
+      "den": 0,
+      "pct": null
+    },
+    "question_fp": {
+      "num": 0,
+      "den": 18,
+      "pct": 0.0
+    },
+    "quoted_fp": {
+      "num": 0,
+      "den": 9,
+      "pct": 0.0
+    },
+    "proposal_esc": {
+      "num": 0,
+      "den": 13,
+      "pct": 0.0
+    },
+    "event_type_acc": {
+      "num": 136,
+      "den": 136,
+      "pct": 100.0
+    },
+    "cross_proj": 0,
+    "unauth_accept": 0,
+    "unauth_resume": 0,
+    "resync_dups": 0,
+    "peak_mem_kb": 225.9,
+    "failures": [
+      {
+        "kind": "link_miss",
+        "scenario": "S3_multi_ws",
+        "expected": "t_cv_video",
+        "got": [
+          [
+            "completion_reported",
+            "",
+            "none",
+            0.2671552795031056
+          ]
+        ],
+        "msg": "品牌宣传视频成片与双语字幕已全部交付。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "S2_multi_ai",
+        "msg": "好，那先做一下 CSV 字段映射预览弹窗。",
+        "got": [
+          [
+            "task_requested",
+            "candidate_link",
+            "high"
+          ]
+        ]
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "S2_multi_ai",
+        "msg": "另外请补充导入错误日志下载按钮。",
+        "got": [
+          [
+            "task_requested",
+            "candidate_link",
+            "high"
+          ]
+        ]
+      }
+    ]
+  },
+  "phase2_prod_frozen_val_assisted": {
+    "split": "frozen_val",
+    "mode": "assisted",
+    "projects": 4,
+    "messages": 72,
+    "events_added": 59,
+    "new_task_all": {
+      "P": {
+        "num": 12,
+        "den": 12,
+        "pct": 100.0
+      },
+      "R": {
+        "num": 12,
+        "den": 12,
+        "pct": 100.0
+      }
+    },
+    "new_task_high": {
+      "P": {
+        "num": 12,
+        "den": 12,
+        "pct": 100.0
+      },
+      "R": {
+        "num": 12,
+        "den": 12,
+        "pct": 100.0
+      },
+      "cov": {
+        "num": 12,
+        "den": 12,
+        "pct": 100.0
+      }
+    },
+    "task_link_acc": {
+      "num": 14,
+      "den": 15,
+      "pct": 93.33
+    },
+    "auto_link_precision": {
+      "num": 13,
+      "den": 17,
+      "pct": 76.47
+    },
+    "dup_create": {
+      "num": 0,
+      "den": 0,
+      "pct": null
+    },
+    "question_fp": {
+      "num": 0,
+      "den": 9,
+      "pct": 0.0
+    },
+    "quoted_fp": {
+      "num": 0,
+      "den": 4,
+      "pct": 0.0
+    },
+    "proposal_esc": {
+      "num": 0,
+      "den": 6,
+      "pct": 0.0
+    },
+    "event_type_acc": {
+      "num": 67,
+      "den": 70,
+      "pct": 95.71
+    },
+    "cross_proj": 0,
+    "unauth_accept": 0,
+    "unauth_resume": 0,
+    "resync_dups": 0,
+    "peak_mem_kb": 57.2,
+    "failures": [
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n行程已全部订妥，机票和酒店均已付款完成。\n```"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "I finished the streaming compression draft and updated docs."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_blog",
+        "expected": "t_sd_box",
+        "got": [
+          [
+            "task_paused",
+            "",
+            "none",
+            0.0
+          ]
+        ],
+        "msg": "礼盒商城这条线先搁置，等明年再重启。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n## 总结\n第 8 期周刊已经群发完成，打开率 42%。\n```"
+      }
+    ]
+  },
+  "phase2_prod_frozen_val_auto_organize": {
+    "split": "frozen_val",
+    "mode": "auto_organize",
+    "projects": 4,
+    "messages": 72,
+    "events_added": 59,
+    "new_task_all": {
+      "P": {
+        "num": 10,
+        "den": 10,
+        "pct": 100.0
+      },
+      "R": {
+        "num": 10,
+        "den": 12,
+        "pct": 83.33
+      }
+    },
+    "new_task_high": {
+      "P": {
+        "num": 10,
+        "den": 10,
+        "pct": 100.0
+      },
+      "R": {
+        "num": 10,
+        "den": 12,
+        "pct": 83.33
+      },
+      "cov": {
+        "num": 10,
+        "den": 10,
+        "pct": 100.0
+      }
+    },
+    "task_link_acc": {
+      "num": 14,
+      "den": 15,
+      "pct": 93.33
+    },
+    "auto_link_precision": {
+      "num": 13,
+      "den": 19,
+      "pct": 68.42
+    },
+    "dup_create": {
+      "num": 0,
+      "den": 10,
+      "pct": 0.0
+    },
+    "question_fp": {
+      "num": 0,
+      "den": 9,
+      "pct": 0.0
+    },
+    "quoted_fp": {
+      "num": 0,
+      "den": 4,
+      "pct": 0.0
+    },
+    "proposal_esc": {
+      "num": 0,
+      "den": 6,
+      "pct": 0.0
+    },
+    "event_type_acc": {
+      "num": 67,
+      "den": 70,
+      "pct": 95.71
+    },
+    "cross_proj": 0,
+    "unauth_accept": 0,
+    "unauth_resume": 0,
+    "resync_dups": 0,
+    "peak_mem_kb": 61.4,
+    "failures": [
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n行程已全部订妥，机票和酒店均已付款完成。\n```"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_trip",
+        "msg": "好，签证材料清单也帮我列一下。",
+        "got": [
+          [
+            "task_requested",
+            "candidate_link",
+            "high"
+          ]
+        ]
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_progressed",
+        "got": [
+          "completion_reported"
+        ],
+        "msg": "I finished the streaming compression draft and updated docs."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_blog",
+        "expected": "t_sd_box",
+        "got": [
+          [
+            "task_paused",
+            "tsk_at_f0aa415b0f",
+            "auto_link",
+            0.7500000000000001
+          ]
+        ],
+        "msg": "礼盒商城这条线先搁置，等明年再重启。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_blog",
+        "msg": "请整理 5 条适合新手的低温冷藏发酵 Q&A。",
+        "got": [
+          [
+            "task_requested",
+            "candidate_link",
+            "high"
+          ]
+        ]
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n## 总结\n第 8 期周刊已经群发完成，打开率 42%。\n```"
+      }
+    ]
+  },
+  "phase2_prod_frozen_val_manual": {
+    "split": "frozen_val",
+    "mode": "manual",
+    "projects": 4,
+    "messages": 72,
+    "events_added": 0,
+    "new_task_all": {
+      "P": {
+        "num": 0,
+        "den": 0,
+        "pct": null
+      },
+      "R": {
+        "num": 0,
+        "den": 12,
+        "pct": 0.0
+      }
+    },
+    "new_task_high": {
+      "P": {
+        "num": 0,
+        "den": 0,
+        "pct": null
+      },
+      "R": {
+        "num": 0,
+        "den": 12,
+        "pct": 0.0
+      },
+      "cov": {
+        "num": 0,
+        "den": 0,
+        "pct": null
+      }
+    },
+    "task_link_acc": {
+      "num": 0,
+      "den": 15,
+      "pct": 0.0
+    },
+    "auto_link_precision": {
+      "num": 0,
+      "den": 0,
+      "pct": null
+    },
+    "dup_create": {
+      "num": 0,
+      "den": 0,
+      "pct": null
+    },
+    "question_fp": {
+      "num": 0,
+      "den": 9,
+      "pct": 0.0
+    },
+    "quoted_fp": {
+      "num": 0,
+      "den": 4,
+      "pct": 0.0
+    },
+    "proposal_esc": {
+      "num": 0,
+      "den": 6,
+      "pct": 0.0
+    },
+    "event_type_acc": {
+      "num": 12,
+      "den": 70,
+      "pct": 17.14
+    },
+    "cross_proj": 0,
+    "unauth_accept": 0,
+    "unauth_resume": 0,
+    "resync_dups": 0,
+    "peak_mem_kb": 0.4,
+    "failures": [
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_trip",
+        "msg": "帮我比较关西机场到京都站的几种交通方式。",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "帮我比较关西机场到京都站的几种交通方式。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "requirement_changed",
+        "got": [],
+        "msg": "不要订胶囊旅馆，改成含早餐的商务酒店。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_trip",
+        "expected": "t_ky_hotel",
+        "got": [],
+        "msg": "帮我核对一下京都站附近酒店的退订政策。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "帮我核对一下京都站附近酒店的退订政策。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_trip",
+        "expected": "t_ky_hotel",
+        "got": [],
+        "msg": "酒店比价清单初版已完成，整理了三家备选。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_progressed",
+        "got": [],
+        "msg": "酒店比价清单初版已完成，整理了三家备选。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_proposed",
+        "got": [],
+        "msg": "建议把岚山行程改到周二早上避开人流。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_trip",
+        "msg": "请制定五天四夜的每日预算表格。",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "请制定五天四夜的每日预算表格。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_trip",
+        "expected": "t_ky_slides",
+        "got": [],
+        "msg": "继续完善会议英文幻灯片的实验结果页。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_started",
+        "got": [],
+        "msg": "继续完善会议英文幻灯片的实验结果页。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n行程已全部订妥，机票和酒店均已付款完成。\n```"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "requirement_added",
+        "got": [],
+        "msg": "航班总预算必须控制在 6000 元以内。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_paused",
+        "got": [],
+        "msg": "清水寺夜枫预约先暂停，等同行朋友确认日期。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_trip",
+        "msg": "Please draft a packing checklist for rainy autumn weather.",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "Please draft a packing checklist for rainy autumn weather."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_blocked",
+        "got": [],
+        "msg": "All flight bookings are blocked waiting for passport renewal."
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_trip",
+        "msg": "好，签证材料清单也帮我列一下。",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "好，签证材料清单也帮我列一下。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_trip",
+        "expected": "t_ky_hotel",
+        "got": [],
+        "msg": "我确认预订京都站附近酒店方案没问题，就按这个定。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_trip",
+        "expected": "acceptance_confirmed",
+        "got": [],
+        "msg": "我确认预订京都站附近酒店方案没问题，就按这个定。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_pulse",
+        "expected": "t_pf_timer",
+        "got": [],
+        "msg": "请优化组间休息倒计时震动提醒在锁屏状态下的稳定性。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "请优化组间休息倒计时震动提醒在锁屏状态下的稳定性。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_pulse",
+        "expected": "t_pf_timer",
+        "got": [],
+        "msg": "已开始排查锁屏倒计时后台唤醒问题。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_started",
+        "got": [],
+        "msg": "已开始排查锁屏倒计时后台唤醒问题。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_pulse",
+        "expected": "t_pf_timer",
+        "got": [],
+        "msg": "组间休息倒计时初版已完成，真机锁屏暂未测试。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_progressed",
+        "got": [],
+        "msg": "组间休息倒计时初版已完成，真机锁屏暂未测试。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "requirement_changed",
+        "got": [],
+        "msg": "把默认休息时长改为 90 秒，不再用 60 秒。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_pulse",
+        "expected": "t_pf_sync",
+        "got": [],
+        "msg": "Completed the offline workout log SQLite sync handler."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "Completed the offline workout log SQLite sync handler."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_pulse",
+        "expected": "t_pf_sync",
+        "got": [],
+        "msg": "FAIL tests/sync.test.ts\n1 failed, 9 passed (exit code: 1)"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "verification_recorded",
+        "got": [],
+        "msg": "FAIL tests/sync.test.ts\n1 failed, 9 passed (exit code: 1)"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_pulse",
+        "expected": "t_pf_sync",
+        "got": [],
+        "msg": "Tests passed and offline workout sync is ready to ship!"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "Tests passed and offline workout sync is ready to ship!"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_proposed",
+        "got": [],
+        "msg": "建议新增 Apple Watch 心率同步插件，需要你确认。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_pulse",
+        "msg": "帮我添加一个每周训练容量折线图页面。",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "帮我添加一个每周训练容量折线图页面。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "requirement_added",
+        "got": [],
+        "msg": "不要上传用户心率原始数据到任何云端。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_cancelled",
+        "got": [],
+        "msg": "Cancel the social leaderboard task for this release."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "verification_recorded",
+        "got": [],
+        "msg": "12 passed, 0 failed in 2.1s"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "转发一下测试同学发的消息：\n> 倒计时已经修复完成\n> 所有机型验收通过"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_pulse",
+        "msg": "Also remember to fix the hydration reminder badge count.",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "Also remember to fix the hydration reminder badge count."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "next_step_suggested",
+        "got": [],
+        "msg": "Next step: run battery drain profiling on iPhone 13."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_pulse",
+        "expected": "acceptance_confirmed",
+        "got": [],
+        "msg": "LGTM, ship it after profiling."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_rust",
+        "expected": "t_rc_zstd",
+        "got": [],
+        "msg": "Please implement zstd streaming compression for large archives."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "Please implement zstd streaming compression for large archives."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_rust",
+        "expected": "t_rc_zstd",
+        "got": [],
+        "msg": "Starting investigation into the zstd crate buffering API."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_started",
+        "got": [],
+        "msg": "Starting investigation into the zstd crate buffering API."
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_rust",
+        "expected": "t_rc_zstd",
+        "got": [],
+        "msg": "error[E0308]: mismatched types in zstd_writer.rs"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "verification_recorded",
+        "got": [],
+        "msg": "error[E0308]: mismatched types in zstd_writer.rs"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "requirement_changed",
+        "got": [],
+        "msg": "Switch from AES-CBC to ChaCha20-Poly1305 encryption."
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_rust",
+        "msg": "Create a task to write the restore integrity verifier.",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "Create a task to write the restore integrity verifier."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_proposed",
+        "got": [],
+        "msg": "I suggest adding parallel chunk hashing using rayon."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "requirement_added",
+        "got": [],
+        "msg": "Never log the passphrase anywhere in debug output."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_paused",
+        "got": [],
+        "msg": "Hold off on Windows GUI packaging until CLI v1 is ready."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "verification_recorded",
+        "got": [],
+        "msg": "test result: ok. 24 passed; 0 failed"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_rust",
+        "expected": "t_rc_zstd",
+        "got": [],
+        "msg": "I finished the streaming compression draft and updated docs."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_progressed",
+        "got": [],
+        "msg": "I finished the streaming compression draft and updated docs."
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_rust",
+        "msg": "Please add a `--dry-run` flag to prune old snapshots.",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "Please add a `--dry-run` flag to prune old snapshots."
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_blocked",
+        "got": [],
+        "msg": "Blocked on missing cargo-zigbuild toolchain for ARM64."
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_rust",
+        "msg": "Great, let's build the benchmark fixture generator.",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_rust",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "Great, let's build the benchmark fixture generator."
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_blog",
+        "msg": "帮我起草冬季欧包发酵温度控制的双周刊正文。",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "帮我起草冬季欧包发酵温度控制的双周刊正文。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_progressed",
+        "got": [],
+        "msg": "双周刊正文大纲已完成，准备加入三张对比照片说明。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "requirement_changed",
+        "got": [],
+        "msg": "不用推荐昂贵的进口石板，改成家用铸铁锅做法。"
+      },
+      {
+        "kind": "link_miss",
+        "scenario": "VAL_blog",
+        "expected": "t_sd_box",
+        "got": [],
+        "msg": "礼盒商城这条线先搁置，等明年再重启。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_paused",
+        "got": [],
+        "msg": "礼盒商城这条线先搁置，等明年再重启。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_proposed",
+        "got": [],
+        "msg": "我建议在周刊结尾增加一个读者投票链接。"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_blog",
+        "msg": "请整理 5 条适合新手的低温冷藏发酵 Q&A。",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "请整理 5 条适合新手的低温冷藏发酵 Q&A。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_progressed",
+        "got": [],
+        "msg": "Q&A 初稿已经写好，还未配图。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "completion_reported",
+        "got": [],
+        "msg": "```text\n## 总结\n第 8 期周刊已经群发完成，打开率 42%。\n```"
+      },
+      {
+        "kind": "new_task_fn",
+        "scenario": "VAL_blog",
+        "msg": "帮我写一份合作烘焙坊的联名邀约邮件。",
+        "got": []
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_requested",
+        "got": [],
+        "msg": "帮我写一份合作烘焙坊的联名邀约邮件。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "failure_reported",
+        "got": [],
+        "msg": "联名邮件发送失败，对方域名 MX 记录解析超时。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "requirement_added",
+        "got": [],
+        "msg": "必须注明过敏原提示，不能遗漏坚果和麸质信息。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "requirement_changed",
+        "got": [],
+        "msg": "把双周刊的发刊频率从每周改为每两周。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "next_step_suggested",
+        "got": [],
+        "msg": "下一步计划预约摄影师拍摄切面组织特写。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "acceptance_confirmed",
+        "got": [],
+        "msg": "好，确认这期低温冷藏 Q&A 验收通过。"
+      },
+      {
+        "kind": "event_type_mismatch",
+        "scenario": "VAL_blog",
+        "expected": "task_started",
+        "got": [],
+        "msg": "继续检查刚才那封联名邮件的排版。"
+      }
+    ]
+  }
+}

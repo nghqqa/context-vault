@@ -309,3 +309,154 @@ def test_queue_retry_isolation_and_recovery(tmp_path):
         assert bad["status"] == "pending" and bad["attempts"] == 1
     finally:
         conn.close()
+
+
+def test_backfill_scope_whitelist_blacklist_pause_and_no_auto_mutate(tmp_path):
+    """P0 回归: 历史回溯在预估/入队/消费三阶段严格遵守黑白名单、暂停与 manual，且不自动修改正式待办。"""
+    vault = tmp_path / "v_bf"
+    proj_a = PH.create_project(vault, "ProjA", paths=["E:\\proj_a"])
+    proj_b = PH.create_project(vault, "ProjB", paths=["E:\\proj_b"])
+    proj_c = PH.create_project(vault, "ProjC", paths=["E:\\proj_c"])
+    s_a = _write_snap(vault, agent="codex", cwd="E:\\proj_a", session_ref="sa", blocks=[
+        {"type": "text", "role": "user", "content": "帮我重构项目 A 的缓存层", "ts": "2026-12-20T10:00:00Z"},
+    ], created_at="2026-12-20T10:00:00Z")
+    s_b = _write_snap(vault, agent="codex", cwd="E:\\proj_b", session_ref="sb", blocks=[
+        {"type": "text", "role": "user", "content": "帮我优化项目 B 的导出速度", "ts": "2026-12-20T10:05:00Z"},
+    ], created_at="2026-12-20T10:05:00Z")
+    s_c = _write_snap(vault, agent="codex", cwd="E:\\proj_c", session_ref="sc", blocks=[
+        {"type": "text", "role": "user", "content": "帮我编写项目 C 的发布脚本", "ts": "2026-12-20T10:10:00Z"},
+    ], created_at="2026-12-20T10:10:00Z")
+
+    # 1. manual 模式下预估/入队/消费均为 0
+    est_m = AT.estimate_backfill(vault, scope="all")
+    assert est_m["snapshots"] == 0 and est_m["blocked_reason"] == "manual_mode"
+    enq_m = AT.enqueue_backfill(vault, scope="all")
+    assert enq_m["enqueued"] == 0 and enq_m.get("skipped") is True
+    assert AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)["events_added"] == 0
+
+    # 2. assisted + disabled_projects=[B]: 仅 A, C 可被预估/入队/消费
+    AT.update_autotrack_settings(vault, mode="assisted", disabled_projects=[proj_b["project_id"]])
+    est = AT.estimate_backfill(vault, scope="all")
+    assert est["snapshots"] == 2 and est["excluded_snapshots"] == 1
+    est_b = AT.estimate_backfill(vault, scope="all", project_ref=proj_b["project_id"])
+    assert est_b["snapshots"] == 0 and est_b["blocked_reason"] == "project_disabled"
+    enq = AT.enqueue_backfill(vault, scope="all")
+    assert enq["matched"] == 2 and enq["enqueued"] == 2 and enq["excluded"] == 1
+    proc = AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)
+    assert proc["done"] == 2
+    assert len(AT.list_work_events(vault, project_id=proj_a["project_id"])["events"]) == 1
+    assert len(AT.list_work_events(vault, project_id=proj_b["project_id"])["events"]) == 0
+    assert len(AT.list_work_events(vault, project_id=proj_c["project_id"])["events"]) == 1
+
+    # 3. enabled_projects 白名单 + 黑名单叠加 (B 同时出现在黑白名单仍须被排除)
+    AT.clear_derived_data(vault, keep_confirmed=False)
+    conn = CDB.open_rw(vault)
+    try:
+        conn.execute("DELETE FROM work_events")
+        conn.execute("DELETE FROM autotrack_cursors")
+        conn.execute("DELETE FROM autotrack_queue")
+        conn.commit()
+    finally:
+        conn.close()
+    AT.update_autotrack_settings(
+        vault, mode="assisted",
+        enabled_projects=[proj_a["project_id"], proj_b["project_id"]],
+        disabled_projects=[proj_b["project_id"]],
+    )
+    assert AT.estimate_backfill(vault, scope="all")["snapshots"] == 1
+    assert AT.enqueue_backfill(vault, scope="all")["enqueued"] == 1
+    AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)
+    assert len(AT.list_work_events(vault, project_id=proj_a["project_id"])["events"]) == 1
+    assert len(AT.list_work_events(vault, project_id=proj_b["project_id"])["events"]) == 0
+    assert len(AT.list_work_events(vault, project_id=proj_c["project_id"])["events"]) == 0
+
+    # 4. 已入队后才被用户排除的项目，消费前必须重新检查并跳过；paused 时不得静默消费存量队列
+    conn = CDB.open_rw(vault)
+    try:
+        conn.execute("DELETE FROM autotrack_cursors WHERE snapshot_id=?", (s_c,))
+        conn.commit()
+    finally:
+        conn.close()
+    AT.update_autotrack_settings(vault, mode="assisted", enabled_projects=[], disabled_projects=[])
+    assert AT.enqueue_backfill(vault, scope="all", project_ref=proj_c["project_id"])["enqueued"] == 1
+    AT.update_autotrack_settings(vault, paused=True)
+    p_paused = AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)
+    assert p_paused["processed"] == 0 and p_paused["skipped"] == "disabled_or_paused"
+    # 恢复后将 C 加入黑名单再消费 -> 必须被跳过且零新增事件
+    AT.update_autotrack_settings(vault, paused=False, disabled_projects=[proj_c["project_id"]])
+    p_skip = AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)
+    assert p_skip["skipped_items"] == 1 and p_skip["events_added"] == 0
+    assert len(AT.list_work_events(vault, project_id=proj_c["project_id"])["events"]) == 0
+
+    # 5. auto_organize 模式下显式历史回溯不得自动创建正式待办
+    conn = CDB.open_rw(vault)
+    try:
+        conn.execute("DELETE FROM autotrack_cursors WHERE snapshot_id=?", (s_b,))
+        conn.execute("DELETE FROM autotrack_queue WHERE snapshot_id=?", (s_b,))
+        conn.commit()
+    finally:
+        conn.close()
+    AT.update_autotrack_settings(vault, mode="auto_organize", paused=False, disabled_projects=[])
+    AT.enqueue_backfill(vault, scope="all", project_ref=proj_b["project_id"])
+    AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)
+    assert len(AT.list_work_events(vault, project_id=proj_b["project_id"])["events"]) == 1
+    assert len(T.list_tasks(vault, project_ref=proj_b["project_id"])) == 0
+
+
+def test_concurrent_queue_accept_done_deadlock_and_mcp_cross_project(tmp_path, monkeypatch):
+    """P0 安全回归: 并发消费零重复、accept_done 无死锁且防跨项目、MCP 证据/幂等键项目隔离。"""
+    import concurrent.futures
+
+    vault = tmp_path / "v_sec"
+    proj_a = PH.create_project(vault, "SecA", paths=["E:\\sec_a"])
+    proj_b = PH.create_project(vault, "SecB", paths=["E:\\sec_b"])
+    AT.update_autotrack_settings(vault, mode="assisted")
+    s_a = _write_snap(vault, agent="codex", cwd="E:\\sec_a", session_ref="sa", blocks=[
+        {"type": "text", "role": "user", "content": "帮我编写数据库备份校验工具", "ts": "2026-12-22T10:00:00Z"},
+    ])
+    s_b_pass = _write_snap(vault, agent="codex", cwd="E:\\sec_b", session_ref="sb", blocks=[
+        {"type": "tool_result", "call_id": "c1", "content": "615 passed", "is_error": False, "exit_code": 0, "status_known": True},
+    ])
+    AT.enqueue_snapshots(vault, [s_a])
+
+    # 并发消费同一队列仅产出 1 条事件
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(AT.process_queue_batch, vault, max_items=5, yield_sec=0.0) for _ in range(4)]
+        results = [f.result() for f in futs]
+    assert sum(r["done"] for r in results) == 1
+    evs = AT.list_work_events(vault, project_id=proj_a["project_id"])["events"]
+    assert len(evs) == 1
+
+    # confirm + accept_done 无 SQLite 自死锁，且拒绝跨项目 target_task_id
+    t_b = T.create_task(vault, proj_b["project_id"], "B项目任务", user_confirmed=True, actor="user")
+    with pytest.raises(CDB.ContinuityError):
+        AT.review_work_event(vault, evs[0]["event_id"], "accept_done", target_task_id=t_b["task_id"])
+    add_res = AT.review_work_event(vault, evs[0]["event_id"], "add_task")
+    acc_res = AT.review_work_event(vault, evs[0]["event_id"], "accept_done")
+    assert acc_res["ok"] is True
+    assert T.get_task(vault, add_res["task_id"])["acceptance_status"] == "accepted"
+
+    # MCP 跨项目挪用工具证据必须降级为 unverified；相同 idempotency_key 跨项目隔离
+    monkeypatch.setattr(mcp_server, "SVC_BASE", "http://127.0.0.1:1")
+    MP.set_mcp_policy(vault, write_mode="tasks_only", allowed_projects=[proj_a["project_id"], proj_b["project_id"]])
+    r_a = AT.submit_work_report(
+        vault, project=proj_a["project_id"], event="verification_passed",
+        summary="A 项目验证", evidence=[{"snapshot_id": s_b_pass, "block": 0}], idempotency_key="shared-k",
+    )
+    assert r_a["verification_status"] == "unverified" and r_a["origin"] == "agent_report"
+    r_b = AT.submit_work_report(
+        vault, project=proj_b["project_id"], event="verification_passed",
+        summary="B 项目验证", evidence=[{"snapshot_id": s_b_pass, "block": 0}], idempotency_key="shared-k",
+    )
+    assert r_b["deduplicated"] is False and r_b["event_id"] != r_a["event_id"]
+    assert r_b["verification_status"] == "passed" and r_b["origin"] == "tool_structured"
+
+    # 切回 manual 后存量队列绝不继续后台消费
+    s_a2 = _write_snap(vault, agent="codex", cwd="E:\\sec_a", session_ref="sa2", blocks=[
+        {"type": "text", "role": "user", "content": "帮我追加日志脱敏测试", "ts": "2026-12-22T11:00:00Z"},
+    ])
+    AT.enqueue_snapshots(vault, [s_a2])
+    AT.update_autotrack_settings(vault, mode="manual")
+    res_off = AT.process_queue_batch(vault, max_items=5, yield_sec=0.0)
+    assert res_off["processed"] == 0 and res_off["skipped"] == "disabled_or_paused"
+    assert len(AT.list_work_events(vault, project_id=proj_a["project_id"])["events"]) == 2  # 仅原事件 + r_a

@@ -611,8 +611,8 @@ def ingest_messages_into_db(
 
             # 强制守卫: 规则层永远不能写入 acceptance_status='accepted' 或 review_status='confirmed'
             ev_refs = [{"snapshot_id": ev.snapshot_id, "block": ev.block_idx, "agent": ev.agent}] if ev.snapshot_id else []
-            conn.execute(
-                "INSERT INTO work_events("
+            ins_cur = conn.execute(
+                "INSERT OR IGNORE INTO work_events("
                 "event_id, idempotency_key, message_uid, project_id, workstream_id, workstream_basis,"
                 " session_ref, snapshot_id, block_idx, clause_idx, agent, ts, event_type, origin,"
                 " summary, excerpt, confidence, confidence_band, reasons_json, is_quoted_or_pasted,"
@@ -634,6 +634,9 @@ def ingest_messages_into_db(
                     ev.next_step, ev.extractor_version, json_dumps(ev.raw_flags), "", ts_now,
                 ),
             )
+            if ins_cur.rowcount == 0:
+                stats["events_deduped"] += 1
+                continue
             stats["events_added"] += 1
 
             # 关联汇报与受控 auto_organize 动作
@@ -788,14 +791,21 @@ def _auto_create_unconfirmed_task(
 
 
 def ingest_snapshot(vault: Path, snapshot_id: str, *, force_backfill: bool = False) -> dict[str, Any]:
-    """只读读取单个不可变快照并增量分析其新增消息。"""
+    """只读读取单个不可变快照并增量分析其新增消息。
+
+    安全契约:
+      - manual / paused 模式下绝不执行分析 (即使 force_backfill=True)。
+      - disabled_projects 与 enabled_projects 白名单始终生效，绝不绕过。
+      - force_backfill=True 仅允许在已启用范围内读取 skipped_legacy 旧快照，且强制以 assisted 模式运行
+        (显式历史回溯不等于授权自动创建或修改正式待办)。
+    """
     settings = get_autotrack_settings(vault)
     mode = settings["mode"]
-    if mode == "manual" and not force_backfill:
+    if mode == "manual":
         return {"ok": True, "skipped": True, "reason": "manual_mode", "events_added": 0}
-    if settings["paused"] and not force_backfill:
+    if settings["paused"]:
         return {"ok": True, "skipped": True, "reason": "paused", "events_added": 0}
-    effective_mode = "assisted" if (force_backfill and mode == "manual") else mode
+    effective_mode = "assisted" if force_backfill else mode
 
     env = load_snapshot(vault, snapshot_id)
     cap = env.get("capture") if isinstance(env.get("capture"), dict) else {}
@@ -814,9 +824,9 @@ def ingest_snapshot(vault: Path, snapshot_id: str, *, force_backfill: bool = Fal
                 (snapshot_id, str(cap.get("session_ref") or snapshot_id), EXTRACTOR_VERSION, ts_now),
             )
             conn.commit()
-            return {"ok": True, "skipped": True, "reason": "ungrouped_cwd", "events_added": 0}
+            return {"ok": True, "skipped": True, "reason": "ungrouped_cwd", "project_id": "", "events_added": 0}
 
-        if not force_backfill and not is_project_tracking_enabled(settings, pid):
+        if not is_project_tracking_enabled(settings, pid):
             return {"ok": True, "skipped": True, "reason": "project_disabled", "project_id": pid, "events_added": 0}
 
         conn.execute("BEGIN IMMEDIATE")
@@ -847,24 +857,37 @@ def ingest_snapshot(vault: Path, snapshot_id: str, *, force_backfill: bool = Fal
 # ---------------- 队列管理 (异步低优先级 / 崩溃恢复 / 有限重试) ----------------
 
 def enqueue_snapshots(vault: Path, snapshot_ids: list[str], *, reason: str = "sync") -> int:
-    """将 sync 新增/更新的快照 ID 入队。manual 或 paused 状态下严格 noop。"""
-    ids = [str(s).strip() for s in (snapshot_ids or []) if str(s).strip()]
+    """将快照 ID 入队。manual / paused 状态以及已排除项目严格不入队。"""
+    ids = list(dict.fromkeys(str(s).strip() for s in (snapshot_ids or []) if str(s).strip()))
     if not ids:
         return 0
     settings = get_autotrack_settings(vault)
-    if reason != "backfill" and (settings["mode"] == "manual" or settings["paused"]):
+    if settings["mode"] == "manual" or settings["paused"]:
         return 0
     ts = utc_now_iso()
     conn = open_rw(vault)
     added = 0
     try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        cwd_map: dict[str, str] = {}
+        if "snapshots" in tables:
+            for i in range(0, len(ids), 400):
+                chunk = ids[i:i + 400]
+                ph = ",".join("?" * len(chunk))
+                for sr in conn.execute(f"SELECT id, cwd FROM snapshots WHERE id IN ({ph})", chunk).fetchall():
+                    cwd_map[str(sr["id"])] = str(sr["cwd"] or "")
         conn.execute("BEGIN")
-        for sid in dict.fromkeys(ids):
+        for sid in ids:
+            pid = ""
+            if sid in cwd_map:
+                pid, _ws, _nc = _resolve_project_for_cwd(conn, cwd_map[sid])
+                if pid and not is_project_tracking_enabled(settings, pid):
+                    continue
             cur = conn.execute(
                 "INSERT OR IGNORE INTO autotrack_queue("
                 "snapshot_id, project_id, reason, status, attempts, max_attempts, next_retry_at, last_error, enqueued_at, updated_at)"
-                " VALUES(?, '', ?, 'pending', 0, ?, '', '', ?, ?)",
-                (sid, reason, _MAX_QUEUE_ATTEMPTS, ts, ts),
+                " VALUES(?, ?, ?, 'pending', 0, ?, '', '', ?, ?)",
+                (sid, pid, reason, _MAX_QUEUE_ATTEMPTS, ts, ts),
             )
             added += int(cur.rowcount or 0)
         conn.commit()
@@ -891,50 +914,90 @@ def recover_stale_running(vault: Path) -> int:
 
 
 def process_queue_batch(vault: Path, *, max_items: int = 5, yield_sec: float = 0.01) -> dict[str, Any]:
-    """消费至多 max_items 个队列任务；单条失败隔离且有界重试，绝不阻塞主同步。"""
+    """消费至多 max_items 个队列任务；原子认领防止并发重复消费，始终遵守追踪开关与项目范围。"""
     settings = get_autotrack_settings(vault)
+    if settings["mode"] == "manual" or settings["paused"]:
+        return {"processed": 0, "done": 0, "failed": 0, "skipped_items": 0, "events_added": 0, "skipped": "disabled_or_paused"}
+
     now_iso = utc_now_iso()
     conn = open_rw(vault)
+    rows: list[sqlite3.Row] = []
     try:
-        # 仅当 manual 且无显式 backfill 任务时直接旁路
-        if settings["mode"] == "manual" or settings["paused"]:
-            has_bf = conn.execute(
-                "SELECT 1 FROM autotrack_queue WHERE status='pending' AND reason='backfill' LIMIT 1"
-            ).fetchone()
-            if not has_bf:
-                return {"processed": 0, "done": 0, "failed": 0, "events_added": 0, "skipped": "disabled_or_paused"}
-        rows = conn.execute(
+        conn.execute("BEGIN IMMEDIATE")
+        cands = conn.execute(
             "SELECT snapshot_id, reason, attempts, max_attempts FROM autotrack_queue"
             " WHERE status='pending' AND (next_retry_at='' OR next_retry_at<=?)"
             " ORDER BY CASE WHEN reason='backfill' THEN 1 ELSE 0 END, enqueued_at ASC LIMIT ?",
             (now_iso, max(1, min(int(max_items or 5), 25))),
         ).fetchall()
-        if not rows:
-            return {"processed": 0, "done": 0, "failed": 0, "events_added": 0}
-        # 标记 running
-        for r in rows:
-            conn.execute(
-                "UPDATE autotrack_queue SET status='running', attempts=attempts+1, updated_at=? WHERE snapshot_id=?",
+        for r in cands:
+            ucur = conn.execute(
+                "UPDATE autotrack_queue SET status='running', attempts=attempts+1, updated_at=?"
+                " WHERE snapshot_id=? AND status='pending'",
                 (now_iso, r["snapshot_id"]),
             )
+            if ucur.rowcount == 1:
+                rows.append(r)
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
-    done_n = fail_n = ev_n = 0
+    if not rows:
+        return {"processed": 0, "done": 0, "failed": 0, "skipped_items": 0, "events_added": 0}
+
+    done_n = fail_n = skip_n = ev_n = 0
+    paused_abort = False
     for r in rows:
         sid = str(r["snapshot_id"])
         is_bf = str(r["reason"]) == "backfill"
         attempts = int(r["attempts"]) + 1
         max_att = int(r["max_attempts"] or _MAX_QUEUE_ATTEMPTS)
+        if paused_abort:
+            c2 = open_rw(vault)
+            try:
+                c2.execute(
+                    "UPDATE autotrack_queue SET status='pending', attempts=?, updated_at=? WHERE snapshot_id=? AND status='running'",
+                    (max(0, attempts - 1), utc_now_iso(), sid),
+                )
+                c2.commit()
+            finally:
+                c2.close()
+            continue
         try:
             res = ingest_snapshot(vault, sid, force_backfill=is_bf)
+            if res.get("skipped") and res.get("reason") in ("manual_mode", "paused"):
+                paused_abort = True
+                c2 = open_rw(vault)
+                try:
+                    c2.execute(
+                        "UPDATE autotrack_queue SET status='pending', attempts=?, updated_at=? WHERE snapshot_id=? AND status='running'",
+                        (max(0, attempts - 1), utc_now_iso(), sid),
+                    )
+                    c2.commit()
+                finally:
+                    c2.close()
+                continue
+            if res.get("skipped") and res.get("reason") == "project_disabled":
+                skip_n += 1
+                c2 = open_rw(vault)
+                try:
+                    c2.execute(
+                        "UPDATE autotrack_queue SET status='skipped', project_id=?, last_error='project_disabled', updated_at=? WHERE snapshot_id=?",
+                        (str(res.get("project_id") or ""), utc_now_iso(), sid),
+                    )
+                    c2.commit()
+                finally:
+                    c2.close()
+                continue
             ev_n += int(res.get("events_added") or 0)
             c2 = open_rw(vault)
             try:
                 c2.execute(
-                    "UPDATE autotrack_queue SET status='done', last_error='', updated_at=? WHERE snapshot_id=?",
-                    (utc_now_iso(), sid),
+                    "UPDATE autotrack_queue SET status='done', project_id=?, last_error='', updated_at=? WHERE snapshot_id=?",
+                    (str(res.get("project_id") or ""), utc_now_iso(), sid),
                 )
                 c2.commit()
             finally:
@@ -957,7 +1020,16 @@ def process_queue_batch(vault: Path, *, max_items: int = 5, yield_sec: float = 0
                 c2.close()
         if yield_sec > 0:
             time.sleep(yield_sec)
-    return {"processed": len(rows), "done": done_n, "failed": fail_n, "events_added": ev_n}
+    out: dict[str, Any] = {
+        "processed": done_n + fail_n + skip_n,
+        "done": done_n,
+        "failed": fail_n,
+        "skipped_items": skip_n,
+        "events_added": ev_n,
+    }
+    if paused_abort:
+        out["skipped"] = "disabled_or_paused"
+    return out
 
 
 def _scope_cutoff_iso(scope: str) -> str:
@@ -974,74 +1046,114 @@ def _scope_cutoff_iso(scope: str) -> str:
     return (now - dt.timedelta(days=7)).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def estimate_backfill(vault: Path, *, scope: str = "7d", project_ref: str | None = None) -> dict[str, Any]:
-    """仅查 SQLite 预估显式历史回溯涉及的快照数 (不读任何快照 JSON)。"""
+def _backfill_candidate_snapshots(
+    conn: sqlite3.Connection,
+    settings: dict[str, Any],
+    *,
+    scope: str = "7d",
+    project_ref: str | None = None,
+    vault: Path,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """预估与入队共用的唯一范围筛选入口: 严格遵守 manual/paused/enabled_projects/disabled_projects。"""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "snapshots" not in tables:
+        return {"ids": [], "eligible": 0, "raw": 0, "excluded": 0, "blocked_reason": "", "project_id": ""}
+    target_pid = ""
+    if project_ref:
+        proj = resolve_project_scope(vault, project_ref, read_only=True)
+        target_pid = str(proj["project_id"])
+    blocked_reason = ""
+    if settings.get("mode", "manual") == "manual":
+        blocked_reason = "manual_mode"
+    elif settings.get("paused"):
+        blocked_reason = "paused"
+    elif target_pid and not is_project_tracking_enabled(settings, target_pid):
+        blocked_reason = "project_disabled"
+
     cutoff = _scope_cutoff_iso(scope)
+    conds: list[str] = []
+    params: list[Any] = []
+    if cutoff:
+        conds.append("created_at >= ?")
+        params.append(cutoff)
+    where = f"WHERE {' AND '.join(conds)}" if conds else ""
+    rows = conn.execute(f"SELECT id, cwd FROM snapshots {where} ORDER BY created_at DESC", params).fetchall()
+
+    ids: list[str] = []
+    raw_n = 0
+    excluded_n = 0
+    eligible_n = 0
+    for r in rows:
+        pid, _ws, _nc = _resolve_project_for_cwd(conn, str(r["cwd"] or ""))
+        if not pid:
+            continue
+        if target_pid and pid != target_pid:
+            continue
+        raw_n += 1
+        if blocked_reason or not is_project_tracking_enabled(settings, pid):
+            excluded_n += 1
+            continue
+        eligible_n += 1
+        if limit is None or len(ids) < limit:
+            ids.append(str(r["id"]))
+    return {
+        "ids": ids,
+        "eligible": eligible_n,
+        "raw": raw_n,
+        "excluded": excluded_n,
+        "blocked_reason": blocked_reason,
+        "project_id": target_pid,
+    }
+
+
+def estimate_backfill(vault: Path, *, scope: str = "7d", project_ref: str | None = None) -> dict[str, Any]:
+    """仅查 SQLite 预估显式历史回溯涉及的合法快照数 (与入队/消费完全同源，不读任何快照 JSON)。"""
+    settings = get_autotrack_settings(vault)
     conn = open_ro(vault)
     if conn is None:
-        return {"scope": scope, "snapshots": 0, "estimated_seconds": 0.0}
+        return {"scope": scope, "snapshots": 0, "excluded_snapshots": 0, "raw_snapshots": 0, "estimated_seconds": 0.0, "blocked_reason": "manual_mode" if settings["mode"] == "manual" else ("paused" if settings["paused"] else "")}
     try:
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "snapshots" not in tables:
-            return {"scope": scope, "snapshots": 0, "estimated_seconds": 0.0}
-        conds = []
-        params: list[Any] = []
-        if cutoff:
-            conds.append("created_at >= ?")
-            params.append(cutoff)
-        if project_ref:
-            proj = resolve_project_scope(vault, project_ref, read_only=True)
-            paths = [s["norm_path"] for s in proj.get("sources") or []]
-            if not paths:
-                return {"scope": scope, "snapshots": 0, "estimated_seconds": 0.0, "project_id": proj["project_id"]}
-            rows = conn.execute(
-                f"SELECT cwd FROM snapshots {'WHERE ' + ' AND '.join(conds) if conds else ''}", params
-            ).fetchall()
-            n = sum(1 for r in rows if normalize_path(str(r["cwd"] or "")) in paths)
-            return {"scope": scope, "project_id": proj["project_id"], "snapshots": n, "estimated_seconds": round(n * 0.04, 1)}
-        where = f"WHERE {' AND '.join(conds)}" if conds else ""
-        n = int(conn.execute(f"SELECT COUNT(*) FROM snapshots {where}", params).fetchone()[0])
-        return {"scope": scope, "snapshots": n, "estimated_seconds": round(n * 0.04, 1)}
+        sel = _backfill_candidate_snapshots(conn, settings, scope=scope, project_ref=project_ref, vault=vault, limit=0)
+        n = sel["eligible"]
+        out: dict[str, Any] = {
+            "scope": scope,
+            "snapshots": n,
+            "raw_snapshots": sel["raw"],
+            "excluded_snapshots": sel["excluded"],
+            "blocked_reason": sel["blocked_reason"],
+            "estimated_seconds": round(n * 0.04, 1),
+        }
+        if sel["project_id"]:
+            out["project_id"] = sel["project_id"]
+        return out
     finally:
         conn.close()
 
 
 def enqueue_backfill(vault: Path, *, scope: str = "7d", project_ref: str | None = None, limit: int = 100) -> dict[str, Any]:
-    """用户显式发起历史回溯 (仅入队，不立即阻塞请求)。"""
-    cutoff = _scope_cutoff_iso(scope)
+    """用户显式发起历史回溯 (严格遵守项目范围/黑白名单/暂停/manual; 仅入队且消费时强制 assisted)。"""
+    settings = get_autotrack_settings(vault)
     lim = max(1, min(int(limit or 100), 500))
     conn = open_ro(vault)
     if conn is None:
-        return {"enqueued": 0, "scope": scope}
+        return {"ok": True, "enqueued": 0, "matched": 0, "excluded": 0, "scope": scope}
     try:
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "snapshots" not in tables:
-            return {"enqueued": 0, "scope": scope}
-        conds = []
-        params: list[Any] = []
-        if cutoff:
-            conds.append("created_at >= ?")
-            params.append(cutoff)
-        target_paths: set[str] | None = None
-        if project_ref:
-            proj = resolve_project_scope(vault, project_ref, read_only=True)
-            target_paths = {s["norm_path"] for s in proj.get("sources") or []}
-        where = f"WHERE {' AND '.join(conds)}" if conds else ""
-        rows = conn.execute(
-            f"SELECT id, cwd FROM snapshots {where} ORDER BY created_at DESC LIMIT ?",
-            [*params, lim * 2 if target_paths else lim],
-        ).fetchall()
-        ids = []
-        for r in rows:
-            if target_paths is not None and normalize_path(str(r["cwd"] or "")) not in target_paths:
-                continue
-            ids.append(str(r["id"]))
-            if len(ids) >= lim:
-                break
+        sel = _backfill_candidate_snapshots(conn, settings, scope=scope, project_ref=project_ref, vault=vault, limit=lim)
     finally:
         conn.close()
-    enq = enqueue_snapshots(vault, ids, reason="backfill")
-    return {"ok": True, "scope": scope, "matched": len(ids), "enqueued": enq}
+    if sel["blocked_reason"]:
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": sel["blocked_reason"],
+            "scope": scope,
+            "matched": 0,
+            "excluded": sel["excluded"],
+            "enqueued": 0,
+        }
+    enq = enqueue_snapshots(vault, sel["ids"], reason="backfill")
+    return {"ok": True, "scope": scope, "matched": len(sel["ids"]), "excluded": sel["excluded"], "enqueued": enq}
 
 
 # ---------------- MCP 主动工作汇报协议 (默认禁用, 严禁伪造验收) ----------------
@@ -1101,14 +1213,24 @@ def submit_work_report(
             verified_refs.append({"snapshot_id": sid, "block": blk_i, "note": "MCP 汇报引用（已核对存在）"})
             try:
                 env = load_snapshot(vault, sid)
-                blocks = env.get("conversation") or []
-                if blk_i is not None and 0 <= blk_i < len(blocks):
-                    b = blocks[blk_i]
-                    if isinstance(b, dict) and b.get("type") == "tool_result":
-                        if b.get("is_error"):
-                            has_real_tool_fail = True
-                        elif b.get("status_known") is not False and b.get("exit_code") in (None, 0):
-                            has_real_tool_pass = True
+                cap = env.get("capture") if isinstance(env.get("capture"), dict) else {}
+                ref_cwd = str(cap.get("cwd") or "")
+                c_ref = open_ro(vault)
+                try:
+                    ref_pid, _rws, _rnc = _resolve_project_for_cwd(c_ref, ref_cwd) if c_ref else ("", "", "")
+                finally:
+                    if c_ref:
+                        c_ref.close()
+                # 严禁跨项目挪用其他项目的工具输出作为本项目验证通过依据!
+                if ref_pid == pid:
+                    blocks = env.get("conversation") or []
+                    if blk_i is not None and 0 <= blk_i < len(blocks):
+                        b = blocks[blk_i]
+                        if isinstance(b, dict) and b.get("type") == "tool_result":
+                            if b.get("is_error"):
+                                has_real_tool_fail = True
+                            elif b.get("status_known") is not False and b.get("exit_code") in (None, 0):
+                                has_real_tool_pass = True
             except Exception:
                 pass
 
@@ -1130,9 +1252,13 @@ def submit_work_report(
         origin = "agent_report"
         reasons = ["AI 主动通过 MCP 提交的结构化工作汇报（待你核验）"]
 
-    idem = str(idempotency_key or "").strip() or hashlib.sha256(
-        f"mcp|{pid}|{source_agent}|{internal_type}|{clean_sum}".encode("utf-8")
-    ).hexdigest()[:24]
+    raw_idem = str(idempotency_key or "").strip()
+    if raw_idem:
+        idem = f"mcp:{pid}:{raw_idem}"
+    else:
+        idem = hashlib.sha256(
+            f"mcp|{pid}|{source_agent}|{internal_type}|{clean_sum}".encode("utf-8")
+        ).hexdigest()[:24]
     ev_id = "ev_m" + hashlib.sha256(idem.encode("utf-8")).hexdigest()[:15]
     ts = utc_now_iso()
 
@@ -1148,7 +1274,10 @@ def submit_work_report(
         ws_basis = "已授权 AI 汇报指定工作线" if ws_id else ""
         # 暂停保护: 禁止 MCP 汇报自动重启已暂停工作线或项目
         conflict_flags: list[str] = []
-        if ws_id:
+        if proj.get("status") == "paused" and internal_type in ("task_started", "task_progressed"):
+            conflict_flags.append("PAUSED_SCOPE_PROTECTED")
+            reasons.append("目标项目已暂停，汇报仅作记录，不自动恢复")
+        elif ws_id:
             wrow = conn.execute("SELECT status FROM project_workstreams WHERE workstream_id=?", (ws_id,)).fetchone()
             if wrow and wrow["status"] == "paused" and internal_type in ("task_started", "task_progressed"):
                 conflict_flags.append("PAUSED_SCOPE_PROTECTED")
@@ -1295,18 +1424,21 @@ def review_work_event(
             return {"ok": True, "event_id": event_id, "action": act, "task_id": created_tid or str(row["matched_task_id"])}
 
         if act == "accept_done":
-            conn.execute(
-                "UPDATE work_events SET review_status='confirmed', acceptance_status='accepted', user_modified_at=? WHERE event_id=?",
-                (ts, event_id),
-            )
             mtid = str(row["matched_task_id"] or target_task_id)
             if mtid:
-                t_row = conn.execute("SELECT revision FROM tasks WHERE task_id=?", (mtid,)).fetchone()
+                t_row = conn.execute("SELECT project_id, revision FROM tasks WHERE task_id=?", (mtid,)).fetchone()
                 if t_row:
+                    if str(t_row["project_id"]) != pid:
+                        raise ContinuityError("拒绝跨项目验收关联任务")
+                    # 先调用 cv_tasks.update_task (在当前 conn 持有写锁前执行，防止 SQLite 自死锁)
                     cv_tasks.update_task(
                         vault, mtid, status="done", acceptance_status="accepted",
                         user_confirmed=True, note=note or "用户确认完成并验收", actor="user",
                     )
+            conn.execute(
+                "UPDATE work_events SET review_status='confirmed', acceptance_status='accepted', user_modified_at=? WHERE event_id=?",
+                (ts, event_id),
+            )
             _log_undo(
                 conn, pid, "review_accept", "event", event_id, before_ev,
                 {"review_status": "confirmed", "acceptance_status": "accepted", "user_modified_at": ts},
@@ -1419,8 +1551,10 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
     """冲突安全撤销: 若目标记录在之后被用户手动修改，拒绝静默覆盖!"""
     conn = open_rw(vault)
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM autotrack_undo_log WHERE undo_id=?", (int(undo_id),)).fetchone()
         if not row or row["undone"]:
+            conn.rollback()
             return {"ok": False, "error": "记录不存在或已撤销"}
         act = str(row["action"])
         before = json_loads(row["before_json"], {})
@@ -1431,11 +1565,13 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
             t = conn.execute("SELECT revision, user_confirmed FROM tasks WHERE task_id=?", (row["target_id"],)).fetchone()
             if t:
                 if exp_rev is not None and int(t["revision"]) != int(exp_rev):
+                    conn.rollback()
                     return {
                         "ok": False, "conflict": True,
                         "error": "该任务在自动整理后已被你手动修改，已跳过自动撤销以免覆盖你的最新更改。",
                     }
                 if act == "auto_create_task" and bool(t["user_confirmed"]):
+                    conn.rollback()
                     return {
                         "ok": False, "conflict": True,
                         "error": "该任务已由你确认，不能通过自动撤销删除。",
@@ -1449,16 +1585,26 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
                 )
             else:
                 conn.execute(
-                    "UPDATE work_events SET matched_task_id='', match_action='new_task_candidate' WHERE matched_task_id=?",
+                    "UPDATE work_events SET matched_task_id='', match_action='new_task_candidate' WHERE matched_task_id=? AND user_modified_at=''",
                     (row["target_id"],),
                 )
         elif act == "auto_link_event":
             t = conn.execute("SELECT revision, user_confirmed FROM tasks WHERE task_id=?", (row["target_id"],)).fetchone()
             if t and exp_rev is not None and int(t["revision"]) != int(exp_rev):
+                conn.rollback()
                 return {
                     "ok": False, "conflict": True,
                     "error": "该任务在自动关联后已被你手动修改，已跳过回退以保护你的更改。",
                 }
+            ev_id = str(after.get("event_id") or "")
+            if ev_id:
+                ev_chk = conn.execute("SELECT user_modified_at FROM work_events WHERE event_id=?", (ev_id,)).fetchone()
+                if ev_chk and str(ev_chk["user_modified_at"] or ""):
+                    conn.rollback()
+                    return {
+                        "ok": False, "conflict": True,
+                        "error": "该事件关联已被你手动修改，已跳过回退以保护你的更改。",
+                    }
             if t:
                 conn.execute(
                     "UPDATE tasks SET evidence_refs_json=?, verification_status=?, updated_at=?, revision=? WHERE task_id=?",
@@ -1470,7 +1616,6 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
                         row["target_id"],
                     ),
                 )
-            ev_id = str(after.get("event_id") or "")
             if ev_id:
                 conn.execute(
                     "UPDATE work_events SET matched_task_id='', match_action='candidate_link' WHERE event_id=?",
@@ -1479,6 +1624,7 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
         else:
             ev = conn.execute("SELECT user_modified_at FROM work_events WHERE event_id=?", (row["target_id"],)).fetchone()
             if ev and after.get("user_modified_at") and str(ev["user_modified_at"]) != str(after["user_modified_at"]):
+                conn.rollback()
                 return {
                     "ok": False, "conflict": True,
                     "error": "该记录在之后又有新的手动调整，已跳过自动撤销以免覆盖最新状态。",

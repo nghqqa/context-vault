@@ -195,7 +195,30 @@ cv mcp-policy set --mode tasks_only --allow-project <id>         # 显式开启�
 控制台默认打开「继续工作」首页（快捷键 `1`，原「概览 / 快照资产 / 迁移 / 设置与运维」顺移为 `2–5`）。
 持久化项目、工作线、待办与需求追踪表存储在 `vault.db` 中，与可重建的 `search_index.db` 严格分离，并随 `cv backup` 一并备份校验；原始 `snapshots/` 永远只读。
 
-MCP 新增 5 个工具（总计 14 个，兼容原 9 个）：`vault_project_list`、`vault_resume`、`vault_task_list`、`vault_task_create`、`vault_task_update`，且 `vault_handoff` 新增可选 `project_id` / `workstream` / `task_id` / `confirmed_only`。新增写入工具默认受 `mcp_write_mode=disabled` 保护，且 Agent 无权伪造用户确认或验收状态。
+MCP 新增 6 个工具（总计 15 个，兼容原 9 个）：`vault_project_list`、`vault_resume`、`vault_task_list`、`vault_task_create`、`vault_task_update`、`vault_work_report`（v0.20.0 新增），且 `vault_handoff` 新增可选 `project_id` / `workstream` / `task_id` / `confirmed_only`。新增写入工具默认受 `mcp_write_mode=disabled` 保护，且 Agent 无权伪造用户确认或验收状态。
+
+### 3.x 自动工作追踪（v0.20.0，纯本地零依赖）
+
+> 在「继续工作」基础上升级为低打扰自动整理体验：无需配置 API Key，无需上传聊天内容，无需改变日常提问习惯。
+
+- **三种追踪模式**：
+  - `manual`（手动管理，老用户升级默认）：不自动分析新增快照，不产生自动候选，完全保持 v0.19.1 行为。
+  - `assisted`（智能辅助，推荐）：后台低优先级增量分析新增快照，发现新任务候选、工作进度、阻塞与冲突预警；正式待办创建、状态变更、任务合并与最终验收始终由你确认。
+  - `auto_organize`（自动整理，高级实验）：仅限用户显式开启，仅执行可完整撤销的低风险整理（追加来源证据、记录未确认候选待办），严禁自动验收、自动删除或恢复已暂停工作线。
+- **常用命令**：
+  ```bash
+  cv autotrack status                                      # 查看当前模式、队列与最近整理摘要
+  cv autotrack mode assisted                               # 切换为智能辅助（可选 manual / assisted / auto_organize）
+  cv autotrack events --limit 30                           # 查看自动整理的时间线与冲突标记
+  cv autotrack backfill --scope 7d --dry-run               # 预估合法范围内待回溯历史快照数（严格遵守黑白名单与暂停状态）
+  cv autotrack undo <undo_id>                              # 冲突安全撤销（检测到后续手动编辑时拒绝覆盖）
+  cv autotrack clear --confirm                             # 清除未确认派生候选（不删原始快照、项目或已确认待办）
+  ```
+- **数据安全与权限边界**：
+  - 原始 `snapshots/` 只读不可变；自动提取事件保存在 `vault.db` 的独立派生表中（Schema v2，兼容 `MIN_READER_VERSION=1`，旧库迁移自动将既有快照标记为 `skipped_legacy`，默认不回扫历史）。
+  - 历史回溯在预估、入队、消费三阶段严格遵守 `manual`、`paused`、`enabled_projects`、`disabled_projects`，且回溯消费强制以 `assisted` 模式运行，不自动修改正式待办。
+  - 完成、验证与验收严格分离：AI 文本声称测试通过仅记为未验证汇报；仅同项目真实结构化 `tool_result` 的 `exit_code`/错误状态可产生验证状态；缺失状态保留 `unknown`。
+  - 所有纠偏记忆按项目隔离，支持随时查看、撤销和清除派生数据。
 
 ## 4. 跨工具迁移与交接简报
 
@@ -316,7 +339,8 @@ cv mcp install --clients claude,dsh      # 或按需显式指定多个客户端�
 cv mcp uninstall --client cursor         # 安全摘除 context-vault 条目（支持 --clients a,b；自动 .bak-cv 备份）
 ```
 
-接入后 Agent 获得 14 个纯本地 MCP 工具（兼容原 9 个工具；检索类工具均支持 `project` / `agent` / `since` 作用域过滤与可选 `budget_tokens` 预算裁剪；**新增任务写入工具默认关闭，需显式配置开启**）：
+接入后 Agent 获得 15 个纯本地 MCP 工具（兼容原 9 个工具 + 5 个继续工作工具 + 1 个自动工作追踪汇报工具；检索类工具均支持 `project` / `agent` / `since` 作用域过滤与可选 `budget_tokens` 预算裁剪；**新增任务写入与汇报工具默认关闭，需显式配置开启**）：
+- `vault_work_report(project, event, summary, workstream?, task?, evidence?, next_step?, idempotency_key?)`：主动提交结构化工作汇报（默认受 `mcp_write_mode=disabled` 保护，支持按项目授权与项目隔离幂等键；无同项目真实结构化工具证据时强制降级为 `agent_report` + `unverified`；禁止伪造 `acceptance_confirmed` 或重启已暂停工作线）
 - `vault_project_list(include_archived?, limit?)`：读取可用项目与工作线列表（受 `allowed_projects` 约束）
 - `vault_resume(project, workstream?, budget_tokens?)`：读取指定项目的最近进度、用户要求、待办、阻塞与来源证据
 - `vault_task_list(project, workstream?, status?, limit?)`：按项目、工作线与状态查询共享待办
