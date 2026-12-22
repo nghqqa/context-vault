@@ -31,9 +31,7 @@ async function loadOv(){
     const hit=(ow.cache_hit_rate!=null)?ow.cache_hit_rate:null;
     const hitSem=ow.semantics||"cache 读 / 全部输入 (按来源口径规范化的分母)";
     const inEff=(ow.input_effective!=null)?ow.input_effective:(ow.tokens_in||0);
-    const ztIn=Object.values(zu).reduce((s,a)=>s+(a.tin||0),0);
-    const zOwned=(((ow.by_agent||[]).find(a=>a.agent==="zcode"))||{}).tokens_in||0;
-    const totalIn=(inEff||0)-(ztIn>0?zOwned:0)+ztIn;
+    const totalIn=inEff||0;
     const snapSub=(ow.disk_snapshots!=null&&ow.disk_snapshots>0&&ow.disk_snapshots!==ow.snapshots)
       ?("在库文件 "+num(ow.disk_snapshots)+" · 台账记录 "+num(ow.snapshots))
       :"不可变内容寻址";
@@ -41,9 +39,9 @@ async function loadOv(){
       kpi(num(ow.snapshots||0),"快照版本","vault/snapshots 内容寻址快照 · 含被演进替代的历史版本",snapSub)+
       kpi(sessions==null?"—":num(sessions),"独立会话",sessions==null?"后端未提供独立会话口径":"按 lineage 演进链去重后的会话数","按演进链去重")+
       kpi('<span title="'+num(totalIn)+'">'+bn(totalIn)+'</span><small>tokens</small>',
-        '累计输入 tokens',
-        "口径: 快照内嵌 usage 规范化总输入 ("+num(inEff||0)+", Claude 语义补回 cache 读/写) · zcode 以 model_usage 全量调用 ("+num(ztIn)+") 替换快照内的 zcode 部分 · 均含 cache 读",
-        '精确 '+num(totalIn)+(ztIn>0?' · 含 zcode 全量':''))+
+        '当前 Vault 输入',
+        "口径: 仅统计当前 Vault 快照内嵌 usage 规范化总输入 ("+num(totalIn)+", Claude/DSH 语义补回 cache 读/写)；不含宿主机外部工具全局库",
+        '精确 '+num(totalIn)+' · 仅当前 Vault')+
       kpi(hit==null?"—":'<span class="'+(hit>1?"kpi-bad":"")+'">'+(hit*100).toFixed(1)+"%</span>",
         "缓存命中率",
         "口径: "+hitSem+" · 数据源: vault 快照内嵌 usage",
@@ -381,14 +379,20 @@ function renderQuota(u,ledger){
       '"></div><div class="lb">'+esc(String(x.day).slice(5))+"</div></div>"}).join("")+"</div></div>";
   }
   h+="</div>";
-  // 底部小字: ZCode 历史累计库 (model_usage 全量真相源, 与 usage_events 窗口口径分离)
+  // 底部小字: 宿主机外部工具全局用量 (与当前 Vault 自有统计严格分离)
   const zu=(usageLedger&&usageLedger.zcode_usage)||{};
+  const zScope=(usageLedger&&usageLedger.zcode_usage_scope)||"";
   const zkeys=Object.keys(zu);
   if(zkeys.length){
     const zcalls=zkeys.reduce((s,k)=>s+(zu[k].n||0),0);
     const zline=zkeys.map(k=>esc(k)+" "+bn(zu[k].tin||0)).join(" · ");
-    h+='<div class="section-note" style="margin-top:10px">ZCode 历史累计库（<code>model_usage</code>）：'+
+    const zLabel=zScope==="explicit_override"
+      ?"外部 ZCode 参考库（非当前 Vault 统计 · <code>model_usage</code>）："
+      :"宿主机全局 ZCode 用量（非当前 Vault 统计 · <code>model_usage</code>）：";
+    h+='<div class="section-note" style="margin-top:10px">'+zLabel+
       zline+" · 共 "+num(zcalls)+" 次调用</div>"}
+  else if(zScope==="disabled_isolated"){
+    h+='<div class="section-note" style="margin-top:10px">当前为独立/自定义 Vault，已隔离宿主机外部工具全局统计。</div>'}
   el.innerHTML=h;
   usageRankData=u;
   renderUsageRank();

@@ -101,7 +101,7 @@ def _extract_version(path: Path, pattern: str) -> str:
     return m.group(1).strip()
 
 
-def check_version_alignment(ver: str) -> Path:
+def check_version_alignment(ver: str, *, check_site: bool = True) -> Path:
     cv_v = _extract_version(ROOT / "tools" / "cv.py", r'^VERSION\s*=\s*"([^"]+)"')
     mcp_v = _extract_version(ROOT / "tools" / "mcp_server.py", r'^SERVER_VERSION\s*=\s*"([^"]+)"')
     pyp_v = _extract_version(ROOT / "pyproject.toml", r'^version\s*=\s*"([^"]+)"')
@@ -112,10 +112,11 @@ def check_version_alignment(ver: str) -> Path:
     notes = ROOT / "docs" / f"release-notes-v{ver}.md"
     if not notes.is_file():
         raise FileNotFoundError(f"缺少发布说明文件: {notes}")
-    site_html = _read_text(ROOT / "docs" / "site" / "index.html")
-    for marker in (f"v{ver}", f"releases/download/v{ver}/ContextVault.exe", f'id="v{ver}"'):
-        if marker not in site_html:
-            raise ValueError(f"docs/site/index.html 缺少 {marker!r}")
+    if check_site:
+        site_html = _read_text(ROOT / "docs" / "site" / "index.html")
+        for marker in (f"v{ver}", f"releases/download/v{ver}/ContextVault.exe", f'id="v{ver}"'):
+            if marker not in site_html:
+                raise ValueError(f"docs/site/index.html 缺少 {marker!r}")
     return notes
 
 
@@ -258,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ver = args.version.lstrip("vV")
     tag = f"v{ver}"
-    notes = check_version_alignment(ver)
+    notes = check_version_alignment(ver, check_site=not args.skip_site)
     print(f"[release] version aligned: {tag}, notes={notes.name}")
 
     if args.dry_run:

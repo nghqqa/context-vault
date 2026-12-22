@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-> **Switch AI tools without re-solving problems you already fixed.** A local-first AI memory & context asset vault — snapshots you own, deep engineering evidence search, honest migration, auditable ledger, memory that cites its sources.
+> **Switch AI. Keep your progress.** Recover past conversations, decisions, and fixes, and carry project context across supported AI coding assistants — local-first, zero third-party dependencies.
 
 Your AI coding sessions are your most valuable engineering asset — yet they're locked inside each agent's private format. Switch models, switch relays, switch tools, and you end up re-explaining the whole project and re-debugging the same issues. Context Vault turns history into a **reusable local asset on your own machine**. Agents come and go; the vault stays.
 

@@ -436,7 +436,8 @@ def check_site_and_console() -> dict[str, Any]:
             fp.wait_for_timeout(600)
             report["site_fallback"] = fp.evaluate("""() => ({
               fallbackVisible: !document.getElementById('demo-fallback').hidden,
-              posterRestored: !document.getElementById('demo-poster-btn').hidden,
+              stillRestored: !document.getElementById('demo-still').hidden,
+              posterBtnHidden: document.getElementById('demo-poster-btn').hidden,
               videoHidden: document.getElementById('demo-video').hidden,
             })""")
             fp.close()

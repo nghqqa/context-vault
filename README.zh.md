@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-> **换一个 AI，之前解决过的问题也不用重新解决。** 可复用历史工程经验的本地 AI 记忆系统——快照你拥有、深度检索找证据、迁移说实话、账本可审计、记忆带出处。
+> **AI 可以换，进度不用重来。** 找回过去的对话、决定和解决方案，带着项目进度，在受支持的 AI 编程助手之间继续工作——默认本地运行、快照不可变、源会话只读。
 
 你的 AI 编程会话是最有价值的工程资产，却分散锁在每家 Agent 的私有格式里。换模型、换中转站、换工具，往往又要重新解释整个项目、重新排查踩过的坑。Context Vault 把历史经验变成**你自己机器上的中立资产**：Agent 来来去去，Vault 一直在。
 

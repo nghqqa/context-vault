@@ -47,6 +47,21 @@ def _db_stamp(p: Path):
     return (_file_stamp(p), _file_stamp(Path(str(p) + "-wal")))
 
 
+def _real_host_zcode_db() -> Path:
+    return Path.home() / ".zcode" / "cli" / "db" / "db.sqlite"
+
+
+def _is_default_personal_vault(vault: Path) -> bool:
+    """仅默认个人主库 (~/.context-vault/vault 或仓库根目录 vault/) 允许按需关联宿主机全局工具库。"""
+    try:
+        vr = vault.resolve()
+        home_vault = (Path.home() / ".context-vault" / "vault").resolve()
+        repo_vault = (Path(__file__).resolve().parent.parent / "vault").resolve()
+        return vr == home_vault or vr == repo_vault
+    except OSError:
+        return False
+
+
 class _ServerCache:
     """进程内轻量结果缓存 (隔离在每个 build_vault_server 实例内, 避免单测串态)。
     key 纳入 DB + WAL 文件指纹, 外部进程写入自动失效; 服务内写接口亦会显式 clear()。"""
@@ -117,10 +132,30 @@ class _ServerCtx:
         self._write_lock = threading.Lock()
         self.http_logger = _make_http_logger(vault / "serve_http.log")
 
-    def compute_zcode_usage(self) -> dict:
+    def _zcode_usage_source(self) -> tuple[str, Path | None]:
+        """区分当前 Vault 隔离运行与默认个人主库，避免自定义/隔离 Vault 静默探测宿主机 ZCode 全局库。"""
+        raw_zdb = getattr(_cv(), "ZCODE_DB", None)
+        if not raw_zdb:
+            return "unavailable", None
+        zdb_path = Path(raw_zdb)
+        try:
+            is_real_default = zdb_path.resolve() == _real_host_zcode_db().resolve()
+        except OSError:
+            is_real_default = False
+        if is_real_default and not _is_default_personal_vault(self.vault):
+            return "disabled_isolated", None
+        if not zdb_path.is_file():
+            return "unavailable", zdb_path
+        return ("host_global" if is_real_default else "explicit_override"), zdb_path
+
+    def compute_zcode_usage(self, zdb_path: Path | None = None) -> dict:
         zcode_usage = {}
-        try:  # 真相源: zcode 主库 model_usage (全量调用); model-io 审计文件仅零头
-            zdb = sqlite3.connect(f"file:{_cv().ZCODE_DB}?mode=ro", uri=True)
+        if zdb_path is None:
+            _, zdb_path = self._zcode_usage_source()
+        if zdb_path is None:
+            return zcode_usage
+        try:  # 外部全局参考源: zcode 主库 model_usage (与当前 Vault 自有 owned_stats 严格分离)
+            zdb = sqlite3.connect(f"file:{zdb_path}?mode=ro", uri=True)
             try:
                 for r in zdb.execute("SELECT model_id, COUNT(*), COALESCE(SUM(input_tokens),0),"
                                      " COALESCE(SUM(output_tokens),0), COALESCE(SUM(cache_read_input_tokens),0)"
@@ -129,8 +164,8 @@ class _ServerCtx:
                                            {"n": r[1], "tin": r[2], "tout": r[3], "cr": r[4]})
             finally:
                 zdb.close()
-        except sqlite3.Error:
-            pass
+        except (sqlite3.Error, OSError):
+            return {}
         return zcode_usage
 
     def compute_ledger(self) -> dict:
@@ -151,10 +186,14 @@ class _ServerCtx:
                               if isinstance(v, dict) and num_ok(v.get("input")) and num_ok(v.get("output"))}
                 except (ValueError, AttributeError, OSError):
                     pass
-            zcode_raw = self.cache.get_or_compute(
-                ("zcode_usage", str(_cv().ZCODE_DB), _db_stamp(_cv().ZCODE_DB)),
-                self.compute_zcode_usage,
-            )
+            z_scope, z_path = self._zcode_usage_source()
+            if z_path is not None and z_scope in ("host_global", "explicit_override"):
+                zcode_raw = self.cache.get_or_compute(
+                    ("zcode_usage", z_scope, str(z_path), _db_stamp(z_path)),
+                    lambda: self.compute_zcode_usage(z_path),
+                )
+            else:
+                zcode_raw = {}
             zcode_usage = {m: dict(v) for m, v in zcode_raw.items()}
             zcode_snapshots = 0
             try:
@@ -185,21 +224,31 @@ class _ServerCtx:
         finally:
             conn.close()
         raw = json.loads(lt["raw"]) if lt else {}
+        scope_desc = {
+            "host_global": "宿主机 ZCode 全局 model_usage（外部参考，不计入当前 Vault 会话统计）",
+            "explicit_override": "显式指定的 ZCode model_usage 外部库（不计入当前 Vault 会话统计）",
+            "disabled_isolated": "当前为独立/自定义 Vault，已隔离宿主机全局 ZCode 数据库",
+            "unavailable": "未检测到可读的 ZCode 全局数据库",
+        }.get(z_scope, z_scope)
         return {"lifetime": {"tokens_saved": lt["tokens_saved"] if lt else 0,
                              "saved_usd": lt["cost_usd"] if lt else 0, **raw},
                 "by_model": [dict(r) for r in by_model],
                 "monthly": [dict(r) for r in monthly],
                 "owned": _cv().owned_stats(self.vault), "memories": mem_n,
-                "zcode_usage": zcode_usage, "zcode_snapshots": zcode_snapshots}
+                "zcode_usage": zcode_usage, "zcode_snapshots": zcode_snapshots,
+                "zcode_usage_scope": z_scope, "zcode_usage_source": scope_desc,
+                "zcode_included_in_owned": False}
 
     def get_ledger_cached(self) -> dict:
+        z_scope, z_path = self._zcode_usage_source()
         key = (
             "ledger",
             _db_stamp(self.vault / "vault.db"),
             _file_stamp(self.vault / "snapshots"),
             _file_stamp(self.vault / "prices.json"),
-            str(_cv().ZCODE_DB),
-            _db_stamp(_cv().ZCODE_DB),
+            z_scope,
+            str(z_path) if z_path is not None else "",
+            _db_stamp(z_path) if z_path is not None else None,
         )
         return self.cache.get_or_compute(key, self.compute_ledger)
 
