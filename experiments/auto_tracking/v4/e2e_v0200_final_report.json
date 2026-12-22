@@ -6,17 +6,17 @@
       "step": "1_launch_exe_isolated",
       "ok": true,
       "detail": {
-        "entry_ms": 0.01,
-        "mutex_ms": 3.17,
+        "entry_ms": 0.0,
+        "mutex_ms": 3.01,
         "single_instance_primary": true,
-        "http_bound_ms": 37.62,
-        "tray_visible_ms": 95.88,
+        "http_bound_ms": 35.64,
+        "tray_visible_ms": 90.52,
         "autotrack_mode": "manual",
         "autotrack_processed": 0,
+        "index_ready_ms": 138.93,
         "autotrack_events_added": 0,
-        "index_ready_ms": 143.05,
-        "autotrack_init_ms": 144.1,
-        "index_snapshots": 0
+        "index_snapshots": 0,
+        "autotrack_init_ms": 140.74
       }
     },
     {
@@ -50,16 +50,16 @@
       "step": "5_edit_title_and_add_task",
       "ok": true,
       "detail": {
-        "task_id": "tsk_0b90c87119a1",
-        "resp": "{'ok': True, 'event_id': 'ev_c0801149d0a367da', 'action': 'add_task', 'task_id': 'tsk_0b90c87119a1'}"
+        "task_id": "tsk_95e21bcd3f71",
+        "resp": "{'ok': True, 'event_id': 'ev_4ddec23460f6e001', 'action': 'add_task', 'task_id': 'tsk_95e21bcd3f71'}"
       }
     },
     {
-      "step": "6_cross_ai_auto_link",
+      "step": "6_cross_ai_candidate_link_only",
       "ok": true,
       "detail": [
-        "tsk_0b90c87119a1",
-        "auto_link"
+        "tsk_95e21bcd3f71",
+        "candidate_link"
       ]
     },
     {

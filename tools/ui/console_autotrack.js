@@ -394,7 +394,7 @@ async function loadOpsAutotrack(){
         '<span><b>'+esc(m.title)+'</b><small>'+esc(m.desc)+'</small></span>'+
       '</label>'
     ).join("");
-    const downgradeHtml=st.legacy_mode_downgraded_from==="auto_organize"?'<div class="cont-calm-note" style="margin-top:8px">此前保存的「自动整理」实验模式在 v0.20.0 正式版中暂未开放，已安全降级为「智能辅助（实验功能）」。你的已有待办、证据与历史记录均完整保留。</div>':"";
+    const downgradeHtml=st.legacy_mode_downgraded_from==="auto_organize"?'<div class="cont-calm-note" style="margin-top:8px">此前保存的「自动整理」实验模式在 v0.20.0 正式版中暂未开放，已安全降级为「手动管理」。你的已有待办、证据与历史记录均完整保留；如需待确认建议，可主动开启「智能辅助（实验功能）」。</div>':"";
 
     const projChecks=projs.length?projs.map(p=>
       '<label class="sk-chk-inline"><input type="checkbox" '+(disSet.has(p.project_id)?'':'checked')+' onchange="toggleAutotrackProject(\''+esc(p.project_id)+'\',this.checked)">'+esc(p.display_name)+'</label>'

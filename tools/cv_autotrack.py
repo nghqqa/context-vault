@@ -119,8 +119,8 @@ def get_autotrack_settings(vault: Path) -> dict[str, Any]:
         raw_mode = str(m.get(_KEY_MODE) or "manual").strip().lower()
         downgraded_from = ""
         if raw_mode == "auto_organize":
-            # v0.20.0 正式版安全降级: 保留历史配置备份不删数据，运行时统一降级为只生成建议的 assisted
-            mode = "assisted"
+            # v0.20.0 正式版安全降级: 遵循用户主动开启原则，统一降级为 manual 并保留历史配置备份
+            mode = "manual"
             downgraded_from = "auto_organize"
         elif raw_mode in ("manual", "assisted"):
             mode = raw_mode
@@ -364,7 +364,7 @@ def _load_session_context(conn: sqlite3.Connection, project_id: str) -> tuple[di
         if sr not in sess_ws and r["workstream_id"]:
             sess_ws[sr] = str(r["workstream_id"])
         if sr not in last_task and r["matched_task_id"] and r["match_action"] in (
-            "auto_link", "auto_created", "user_linked", "confirmed_new",
+            "user_linked", "confirmed_new",
         ):
             last_task[sr] = str(r["matched_task_id"])
     return sess_ws, last_task
@@ -584,6 +584,10 @@ def ingest_messages_into_db(
                 confirmed_task_links=task_links,
             )
             ev.matched_task_id = tid
+            if mode == "assisted" and match_act == "auto_link":
+                # assisted 严格隔离: 未经用户确认一律降级为待确认拟关联，不正式关联、不污染后续匹配
+                match_act = "candidate_link"
+                m_reasons = list(m_reasons) + ["待你确认后才会建立正式关联"]
             ev.match_action = match_act
             ev.match_score = m_score
             ev.match_reasons = m_reasons
@@ -697,8 +701,9 @@ def ingest_messages_into_db(
                 continue
             stats["events_added"] += 1
 
-            # 关联汇报与受控 auto_organize 动作
-            if tid and match_act == "auto_link":
+            # assisted 模式下严禁写入 autotrack_task_reports 或更新会话活动任务缓存!
+            # 只有用户明确确认后才在 review_work_event() 中写入正式关联与汇报。
+            if mode == "auto_organize" and tid and match_act == "auto_link":
                 last_task_cache[pid][ev.session_ref] = tid
                 _attach_event_to_task(conn, ev, tid, stats, mode=mode, scope_paused=(proj_paused or target_ws_paused), ts_now=ts_now)
             elif (
@@ -1355,7 +1360,8 @@ def submit_work_report(
         if task:
             exact = next((t for t in tasks if t["task_id"] == task.strip() or normalize_title(t["title"]) == normalize_title(task)), None)
             if exact:
-                matched_tid, match_action, match_score, match_reasons = exact["task_id"], "auto_link", 1.0, ["精确匹配汇报指定的任务"]
+                # 即使精确命中任务，在用户确认前也仅作为待确认拟关联 (candidate_link)
+                matched_tid, match_action, match_score, match_reasons = exact["task_id"], "candidate_link", 1.0, ["精确匹配汇报指定的任务（待用户确认关联）"]
             else:
                 tmp_ev = WorkEvent(
                     event_id=ev_id, idempotency_key=idem, message_uid=idem, project_id=pid,
@@ -1366,6 +1372,9 @@ def submit_work_report(
                 matched_tid, match_action, match_score, match_reasons = match_event_to_task(
                     tmp_ev, tasks, last_active_task_by_session={},
                 )
+                if match_action == "auto_link":
+                    match_action = "candidate_link"
+                    match_reasons = list(match_reasons) + ["待用户确认后正式关联"]
 
         conn.execute(
             "INSERT INTO work_events("
@@ -1389,15 +1398,7 @@ def submit_work_report(
                 "mcp-v0.2.0", json_dumps(["mcp_report"]), "", ts,
             ),
         )
-        if matched_tid:
-            rep_id = "rep_" + hashlib.sha256(f"{matched_tid}|{ev_id}".encode("utf-8")).hexdigest()[:14]
-            conn.execute(
-                "INSERT OR IGNORE INTO autotrack_task_reports("
-                "report_id, task_id, project_id, event_id, agent, event_type, origin, summary,"
-                " verification_status, conflict_flags_json, ts)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (rep_id, matched_tid, pid, ev_id, source_agent, internal_type, origin, clean_sum[:96], ver_status, json_dumps(conflict_flags), ts),
-            )
+        # v0.20.0 严格隔离: 未经用户确认不写入 autotrack_task_reports
         conn.commit()
     finally:
         conn.close()
@@ -1411,6 +1412,30 @@ def submit_work_report(
 
 
 # ---------------- 用户审核 / 纠偏 / 冲突安全撤销 / 清除派生 ----------------
+
+def _record_confirmed_task_report(conn: sqlite3.Connection, row: sqlite3.Row, tid: str, ts: str) -> None:
+    """仅在用户明确确认或关联后，将汇报写入 autotrack_task_reports。"""
+    if not tid:
+        return
+    if str(row["event_type"]) not in (
+        "completion_reported", "task_progressed", "task_blocked",
+        "failure_reported", "verification_recorded", "task_started",
+    ):
+        return
+    rep_id = "rep_" + hashlib.sha256(f"{tid}|{row['event_id']}".encode("utf-8")).hexdigest()[:14]
+    conn.execute(
+        "INSERT OR IGNORE INTO autotrack_task_reports("
+        "report_id, task_id, project_id, event_id, agent, event_type, origin, summary,"
+        " verification_status, conflict_flags_json, ts)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            rep_id, tid, str(row["project_id"]), str(row["event_id"]), str(row["agent"]),
+            str(row["event_type"]), str(row["origin"]), str(row["summary"]),
+            str(row["verification_status"]), str(row["conflict_flags_json"] or "[]"),
+            str(row["ts"] or ts),
+        ),
+    )
+
 
 def review_work_event(
     vault: Path,
@@ -1494,6 +1519,9 @@ def review_work_event(
                         conn.rollback()
                         return {"ok": True, "deduplicated": True, "event_id": event_id, "action": act, "task_id": str(row["matched_task_id"])}
                     conn.execute("UPDATE work_events SET review_status='confirmed', user_modified_at=? WHERE event_id=?", (ts, event_id))
+                    if row["matched_task_id"]:
+                        conn.execute("UPDATE work_events SET match_action='user_linked' WHERE event_id=? AND match_action IN ('candidate_link','auto_link')", (event_id,))
+                        _record_confirmed_task_report(conn, row, str(row["matched_task_id"]), ts)
                     _log_undo(
                         conn, pid, "review_confirm", "event", event_id, before_ev,
                         {"review_status": "confirmed", "user_modified_at": ts},
@@ -1543,6 +1571,9 @@ def review_work_event(
                     "UPDATE work_events SET review_status='confirmed', acceptance_status=?, user_modified_at=? WHERE event_id=?",
                     (new_acc, ts, event_id),
                 )
+                if mtid:
+                    conn.execute("UPDATE work_events SET match_action='user_linked' WHERE event_id=? AND match_action IN ('candidate_link','auto_link')", (event_id,))
+                    _record_confirmed_task_report(conn, row, mtid, ts)
                 undo_act = {"confirm_done": "review_confirm_done", "accept": "review_accept", "accept_done": "review_accept_done"}[act]
                 undo_lbl = {"confirm_done": "确认完成", "accept": "验收通过", "accept_done": "确认完成并验收"}[act]
                 before_payload = dict(before_ev)
@@ -1561,6 +1592,7 @@ def review_work_event(
                     conn.rollback()
                     return {"ok": True, "deduplicated": True, "event_id": event_id, "action": act}
                 conn.execute("UPDATE work_events SET review_status='rejected', user_modified_at=? WHERE event_id=?", (ts, event_id))
+                conn.execute("DELETE FROM autotrack_task_reports WHERE event_id=?", (event_id,))
                 if act == "mark_wrong":
                     cue = normalize_title(row["summary"])[:40]
                     if cue:
@@ -1589,6 +1621,8 @@ def review_work_event(
                     "UPDATE work_events SET matched_task_id=?, match_action='user_linked', review_status='confirmed', user_modified_at=? WHERE event_id=?",
                     (tid, ts, event_id),
                 )
+                conn.execute("DELETE FROM autotrack_task_reports WHERE event_id=?", (event_id,))
+                _record_confirmed_task_report(conn, row, tid, ts)
                 cue = normalize_title(row["summary"])[:28]
                 if len(cue) >= 4:
                     conn.execute(
@@ -1610,6 +1644,7 @@ def review_work_event(
                     "UPDATE work_events SET matched_task_id='', match_action='new_task_candidate', review_status='pending', user_modified_at=? WHERE event_id=?",
                     (ts, event_id),
                 )
+                conn.execute("DELETE FROM autotrack_task_reports WHERE event_id=?", (event_id,))
                 _log_undo(
                     conn, pid, "split_task", "event", event_id, before_ev,
                     {"matched_task_id": "", "user_modified_at": ts},
@@ -1735,6 +1770,7 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
                     "UPDATE work_events SET matched_task_id='', match_action='candidate_link' WHERE event_id=?",
                     (ev_id,),
                 )
+                conn.execute("DELETE FROM autotrack_task_reports WHERE event_id=?", (ev_id,))
         else:
             ev = conn.execute("SELECT user_modified_at FROM work_events WHERE event_id=?", (row["target_id"],)).fetchone()
             if ev and after.get("user_modified_at") and str(ev["user_modified_at"]) != str(after["user_modified_at"]):
@@ -1788,6 +1824,8 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
                     row["target_id"],
                 ),
             )
+            if before.get("review_status", "pending") == "pending":
+                conn.execute("DELETE FROM autotrack_task_reports WHERE event_id=?", (row["target_id"],))
             if before.get("supersedes_event_id"):
                 conn.execute(
                     "UPDATE work_events SET review_status='pending', user_modified_at='' WHERE event_id=?",

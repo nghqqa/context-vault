@@ -221,7 +221,7 @@ def main() -> None:
             c, pr2 = _http_post(port, "/autotrack/process-now", {"snapshot_ids": [s2]})
             _, evs2 = _http_get(port, f"/autotrack/events?project_id={pid}&limit=30")
             prog_ev = next((e for e in evs2["events"] if e["agent"] == "codex" and e["event_type"] in ("task_started", "task_progressed")), None)
-            rec("6_cross_ai_auto_link", bool(prog_ev and prog_ev["matched_task_id"] == task_id), (prog_ev and (prog_ev["matched_task_id"], prog_ev["match_action"])) or [(e["event_type"], e["summary"][:30], e["matched_task_id"]) for e in evs2["events"]])
+            rec("6_cross_ai_candidate_link_only", bool(prog_ev and prog_ev["matched_task_id"] == task_id and prog_ev["match_action"] == "candidate_link"), (prog_ev and (prog_ev["matched_task_id"], prog_ev["match_action"])) or [(e["event_type"], e["summary"][:30], e["matched_task_id"]) for e in evs2["events"]])
 
             # 7. Evidence lookup works
             c, evd = _http_get(port, f"/autotrack/event/evidence?event_id={prog_ev['event_id']}")

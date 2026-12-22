@@ -391,7 +391,7 @@ def test_backfill_scope_whitelist_blacklist_pause_and_no_auto_mutate(tmp_path):
     assert p_skip["skipped_items"] == 1 and p_skip["events_added"] == 0
     assert len(AT.list_work_events(vault, project_id=proj_c["project_id"])["events"]) == 0
 
-    # 5. v0.20.0 正式版禁止启用 auto_organize；模拟旧库遗留 auto_organize 行时须安全降级为 assisted 且不自动创建正式待办
+    # 5. v0.20.0 正式版禁止启用 auto_organize；模拟旧库遗留 auto_organize 行时须安全降级为 manual（遵循主动开启原则），零事件且不创建正式待办
     with pytest.raises(CDB.PolicyDeniedError):
         AT.update_autotrack_settings(vault, mode="auto_organize")
     conn = CDB.open_rw(vault)
@@ -405,12 +405,11 @@ def test_backfill_scope_whitelist_blacklist_pause_and_no_auto_mutate(tmp_path):
     finally:
         conn.close()
     downgraded = AT.get_autotrack_settings(vault)
-    assert downgraded["mode"] == "assisted" and downgraded["legacy_mode_downgraded_from"] == "auto_organize"
+    assert downgraded["mode"] == "manual" and downgraded["legacy_mode_downgraded_from"] == "auto_organize"
     assert downgraded["auto_organize_enabled"] is False
-    AT.update_autotrack_settings(vault, paused=False, disabled_projects=[])
-    AT.enqueue_backfill(vault, scope="all", project_ref=proj_b["project_id"])
-    AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)
-    assert len(AT.list_work_events(vault, project_id=proj_b["project_id"])["events"]) == 1
+    assert AT.enqueue_backfill(vault, scope="all", project_ref=proj_b["project_id"])["enqueued"] == 0
+    assert AT.process_queue_batch(vault, max_items=10, yield_sec=0.0)["events_added"] == 0
+    assert len(AT.list_work_events(vault, project_id=proj_b["project_id"])["events"]) == 0
     assert len(T.list_tasks(vault, project_ref=proj_b["project_id"])) == 0
 
 
@@ -617,17 +616,72 @@ def test_v0200_final_product_convergence_matrix(tmp_path):
     assert len(AT.list_work_events(vault, project_id=pid)["events"]) == 0
     assert len(T.list_tasks(vault, project_ref=pid)) == 1
 
-    # 2. Assisted 模式: 只写独立候选，绝不写正式 tasks 表/改状态/改验收/改 revision
+    # 2. Assisted 模式: 只写独立候选，绝不写正式 tasks 表、不写 autotrack_task_reports、不产生 auto_link、不污染会话缓存
     AT.update_autotrack_settings(vault, mode="assisted")
     AT.ingest_snapshot(vault, s1)
-    assert len(AT.list_work_events(vault, project_id=pid)["events"]) >= 1
+    evs_s1 = AT.list_work_events(vault, project_id=pid)["events"]
+    assert len(evs_s1) >= 1
+    assert all(e["match_action"] != "auto_link" for e in evs_s1)
+    assert any(e["match_action"] == "candidate_link" and e["matched_task_id"] == t0["task_id"] for e in evs_s1)
     assert len(T.list_tasks(vault, project_ref=pid)) == 1
     t_after = T.get_task(vault, t0["task_id"])
     assert t_after["status"] == "in_progress"
     assert t_after["acceptance_status"] == "pending"
     assert t_after["revision"] == rev0
+    conn = CDB.open_ro(vault)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM autotrack_task_reports").fetchone()[0] == 0
+        _sw, _lt = AT._load_session_context(conn, pid)
+        assert "fs1" not in _lt  # 未确认候选不得进入后续会话活动任务缓存!
+    finally:
+        conn.close()
 
-    # 3. 模拟 DB 被旧版写入 auto_organize -> 读取安全降级且 ingest 纵深防御不创建任务
+    # 2b. 忽略/拆分候选必须清理任何遗留 autotrack_task_reports 行
+    linked_cand = next(e for e in evs_s1 if e["matched_task_id"] == t0["task_id"])
+    conn = CDB.open_rw(vault)
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO autotrack_task_reports VALUES('rep_legacy',?,?,?,?,?,?,?,?,?,?)",
+            (t0["task_id"], pid, linked_cand["event_id"], "codex", "completion_reported", "agent_report", "legacy", "unverified", "[]", "2026-12-22T10:05:00Z"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    AT.review_work_event(vault, linked_cand["event_id"], "ignore")
+    conn = CDB.open_ro(vault)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM autotrack_task_reports WHERE event_id=?", (linked_cand["event_id"],)).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+    # 2c. MCP 主动汇报在用户确认前同样只写 candidate_link，不写入 autotrack_task_reports
+    MP.set_mcp_policy(vault, write_mode="tasks_only", allowed_projects=[pid])
+    mcp_rep = AT.submit_work_report(vault, project=pid, task=t0["task_id"], event="task_progressed", summary="MCP 汇报进度（待确认）")
+    conn = CDB.open_ro(vault)
+    try:
+        ev_m = conn.execute("SELECT match_action FROM work_events WHERE event_id=?", (mcp_rep["event_id"],)).fetchone()
+        assert ev_m and ev_m["match_action"] == "candidate_link"
+        assert conn.execute("SELECT COUNT(*) FROM autotrack_task_reports WHERE event_id=?", (mcp_rep["event_id"],)).fetchone()[0] == 0
+    finally:
+        conn.close()
+    # 用户确认后才正式写入 user_linked 与 autotrack_task_reports；撤销后清除!
+    AT.review_work_event(vault, mcp_rep["event_id"], "link_task", target_task_id=t0["task_id"])
+    undo_link_id = AT.list_undo_log(vault, project_id=pid)[0]["undo_id"]
+    conn = CDB.open_ro(vault)
+    try:
+        assert conn.execute("SELECT match_action FROM work_events WHERE event_id=?", (mcp_rep["event_id"],)).fetchone()["match_action"] == "user_linked"
+        assert conn.execute("SELECT COUNT(*) FROM autotrack_task_reports WHERE event_id=?", (mcp_rep["event_id"],)).fetchone()[0] == 1
+    finally:
+        conn.close()
+    AT.undo_autotrack(vault, undo_link_id)
+    conn = CDB.open_ro(vault)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM autotrack_task_reports WHERE event_id=?", (mcp_rep["event_id"],)).fetchone()[0] == 0
+    finally:
+        conn.close()
+    MP.set_mcp_policy(vault, write_mode="disabled")
+
+    # 3. 模拟 DB 被旧版写入 auto_organize -> 读取安全降级为 manual 且 ingest 零事件/零任务
     conn = CDB.open_rw(vault)
     try:
         conn.execute(
@@ -636,11 +690,12 @@ def test_v0200_final_product_convergence_matrix(tmp_path):
         conn.commit()
     finally:
         conn.close()
-    assert AT.get_autotrack_settings(vault)["mode"] == "assisted"
+    assert AT.get_autotrack_settings(vault)["mode"] == "manual"
+    assert AT.get_autotrack_settings(vault)["legacy_mode_downgraded_from"] == "auto_organize"
     s2 = _write_snap(vault, agent="codex", cwd="E:\\final_p", session_ref="fs2", blocks=[
         {"type": "text", "role": "user", "content": "帮我编写发布前检查脚本", "ts": "2026-12-22T10:15:00Z"},
     ])
-    AT.ingest_snapshot(vault, s2)
+    assert AT.ingest_snapshot(vault, s2)["events_added"] == 0
     assert len(T.list_tasks(vault, project_ref=pid)) == 1  # 仍为 1，绝未 auto_create!
 
     # 4. HTTP API 封禁 auto_organize -> 403 且不破坏原数据; 更新设置时保存 legacy 备份
@@ -681,6 +736,7 @@ def test_v0200_final_product_convergence_matrix(tmp_path):
 
     # 6. 撤销保护: 用户后续手动编辑任务后，撤销旧事件操作绝不覆盖新内容
     AT.update_autotrack_settings(vault, mode="assisted")
+    AT.ingest_snapshot(vault, s2)
     evs_f = [e for e in AT.list_work_events(vault, project_id=pid)["events"] if "发布前检查脚本" in e["summary"]]
     r_add = AT.review_work_event(vault, evs_f[0]["event_id"], "add_task")
     undo_id = AT.list_undo_log(vault, project_id=pid)[0]["undo_id"]
