@@ -543,7 +543,45 @@ def write_srt(cues: list[tuple[float, float, str]], out_path: Path) -> None:
     lines = []
     for i, (st, et, txt) in enumerate(cues, 1):
         lines.append(f"{i}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(et)}\n{txt}\n")
-    out_path.write_text("\n".join(lines), encoding="utf-8")
+    srt_text = "\n".join(lines)
+    out_path.write_text(srt_text, encoding="utf-8")
+    write_vtt_from_srt(srt_text, out_path.with_suffix(".vtt"))
+
+
+def write_vtt_from_srt(srt_text: str, out_path: Path) -> None:
+    vtt_lines = ["WEBVTT", ""]
+    for block in srt_text.strip().replace("\r\n", "\n").split("\n\n"):
+        parts = [ln for ln in block.splitlines() if ln.strip()]
+        if len(parts) < 2:
+            continue
+        if "-->" in parts[0]:
+            ts_line, text_lines = parts[0], parts[1:]
+        elif len(parts) >= 3 and "-->" in parts[1]:
+            ts_line, text_lines = parts[1], parts[2:]
+        else:
+            continue
+        vtt_lines.append(ts_line.replace(",", "."))
+        vtt_lines.extend(text_lines)
+        vtt_lines.append("")
+    out_path.write_text("\n".join(vtt_lines).rstrip() + "\n", encoding="utf-8")
+
+
+def spot_selector(page: Page, selector: str, wait_ms: int = 120) -> None:
+    loc = page.locator(selector).first
+    if loc.count() == 0:
+        page.evaluate("() => window.__cvDemo.spot('')")
+        return
+    try:
+        loc.scroll_into_view_if_needed()
+    except Exception:
+        pass
+    page.wait_for_timeout(wait_ms)
+    box = loc.bounding_box()
+    if box:
+        page.evaluate("(r) => window.__cvDemo.spotRect(r)", box)
+    else:
+        page.evaluate("(s) => window.__cvDemo.spot(s)", selector)
+    page.evaluate("() => window.__cvDemo.raise()")
 
 
 def move_and_click(page: Page, selector: str, wait_ms: int = 450, spot: bool = True, keep_spot: bool = False) -> None:
@@ -595,6 +633,20 @@ def install_privacy_mocks(ctx) -> None:
         "accounts_configured": False,
         "semantic": {"embeddings": {"configured": False}, "llm": {"configured": False}},
     }
+    def _strip_host_zcode(route):
+        resp = route.fetch()
+        try:
+            data = resp.json()
+            if isinstance(data, dict):
+                data["zcode_usage"] = {}
+                data["zcode_snapshots"] = 0
+                route.fulfill(response=resp, body=json.dumps(data, ensure_ascii=False))
+                return
+        except Exception:
+            pass
+        route.fulfill(response=resp)
+
+    ctx.route("**/ledger", _strip_host_zcode)
     ctx.route("**/ops/mcp", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(fake_mcp, ensure_ascii=False)))
     ctx.route("**/ops/status", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(fake_status, ensure_ascii=False)))
     ctx.route("**/ops/backups", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({
@@ -910,7 +962,7 @@ def record_promo_30s(browser, base_url: str, tmp_rec: Path) -> dict[str, Any]:
     if first_fold.count() > 0:
         move_and_click(page, "details.ev-fold summary", wait_ms=450)
     page.wait_for_timeout(2000)
-    page.evaluate("() => window.__cvDemo.spot('.ev-card')")
+    spot_selector(page, ".ev-card")
     page.wait_for_timeout(1200)
 
     # 24-30s Handoff & outro
@@ -1098,7 +1150,7 @@ def record_tutorial_3m(browser, base_url: str, empty_url: str, term_data: dict[s
     page.evaluate("() => window.__cvDemo.hideStage()")
     page.evaluate("() => window.__cvDemo.step('步骤 2 / 7 · 首次启动空库向导')")
     tl.say("首次启动打开 http://127.0.0.1:8791/，看到 3 步新手引导卡", "无需先记命令行，按卡片顺序点击即可完成配置", hold=7.0)
-    page.evaluate("() => window.__cvDemo.spot('#ov-onboard')")
+    spot_selector(page, "#ov-onboard")
     page.wait_for_timeout(6.0 * 1000)
     page.evaluate("(h) => window.__cvDemo.stage(h)", stage_empty_onboard_html())
     tl.say("数据存放在 ~/.context-vault/vault/，移动 exe 位置也不丢数据", "默认仅绑定回环地址，不上传任何云端服务器", hold=9.5)
@@ -1108,9 +1160,9 @@ def record_tutorial_3m(browser, base_url: str, empty_url: str, term_data: dict[s
     page.evaluate("() => { setTheme('light'); window.__cvDemo.init(); }")
     page.evaluate("() => window.__cvDemo.step('步骤 3 / 7 · 导入并浏览历史会话')")
     tl.say("点击「同步」后，自动只读汇集本机多端历史会话（此处展示合成演示库）", "原始会话文件永远只读，快照以内容寻址 JSON 不可变保存", hold=9.0)
-    page.evaluate("() => window.__cvDemo.spot('#ov-latest')")
+    spot_selector(page, "#ov-latest")
     page.wait_for_timeout(5.5 * 1000)
-    page.evaluate("() => window.__cvDemo.spot('#ov-agents')")
+    spot_selector(page, "#ov-agents")
     tl.say("右侧按工具统计独立会话与 Token 用量，点击任意来源直达快照列表", "", hold=5.5)
 
     # Step 4 Normal search (75-95s)
@@ -1120,7 +1172,7 @@ def record_tutorial_3m(browser, base_url: str, empty_url: str, term_data: dict[s
     type_slow(page, "#snap-q", "SQLite 并发写入锁冲突", delay_ms=65)
     move_and_click(page, "#snap-go-btn", wait_ms=400)
     page.wait_for_timeout(5.0 * 1000)
-    page.evaluate("() => window.__cvDemo.spot('#snap-search-mode')")
+    spot_selector(page, "#snap-search-mode")
     tl.say("需要直接找回报错堆栈、根因和修复步骤？切换到「深度检索」", "", hold=5.5)
 
     # Step 5 Deep search + filters + expand + source jump (95-128s)
@@ -1128,7 +1180,7 @@ def record_tutorial_3m(browser, base_url: str, empty_url: str, term_data: dict[s
     move_and_click(page, "#snap-mode-deep", wait_ms=450)
     page.wait_for_timeout(4.5 * 1000)
     tl.say("深度检索支持按「项目 / 来源 / 时间 / Token 预算」精确筛选", "并可勾选「含记忆」与「脱敏复制/导出」", hold=5.5)
-    page.evaluate("() => window.__cvDemo.spot('#ev-filter-bar')")
+    spot_selector(page, "#ev-filter-bar")
     page.wait_for_timeout(3.5 * 1000)
     type_slow(page, "#ev-project", "phoenix-api", delay_ms=65)
     move_and_click(page, "#snap-go-btn", wait_ms=350)
@@ -1162,9 +1214,9 @@ def record_tutorial_3m(browser, base_url: str, empty_url: str, term_data: dict[s
     page.evaluate("() => window.__cvDemo.step('步骤 7 / 7 · MCP 接入与本地备份')")
     move_and_click(page, 'button[data-t="ops"]', wait_ms=450)
     page.wait_for_timeout(2.5 * 1000)
-    page.evaluate("() => window.__cvDemo.spot('#ops-mcp-box')")
+    spot_selector(page, "#ops-mcp-box")
     tl.say("在「设置与运维」按需接入 MCP（移除时自动 .bak-cv 备份）", "Windows EXE 内置 --mcp 服务，无需安装 Python", hold=6.5)
-    page.evaluate("() => window.__cvDemo.spot('#ops-maint-box')")
+    spot_selector(page, "#ops-maint-box")
     tl.say("同页提供一致性 ZIP 备份、CRC + SQLite 校验与纯本地运维日志", "", hold=5.0)
     mcp_body = (
         f"MCP Tools ({term_data['tool_count']}): {term_data['tool_names']}\n\n"
@@ -1198,6 +1250,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="promo,demo,tutorial", help="Comma list: promo,demo,tutorial")
     ap.add_argument("--screenshots-only", action="store_true")
+    ap.add_argument("--skip-shots", action="store_true", help="Keep existing screenshots and posters untouched")
     args = ap.parse_args()
     targets = {x.strip() for x in args.only.split(",") if x.strip()}
 
@@ -1238,37 +1291,40 @@ def main() -> int:
             manifest = {"version": "0.18.0", "synthetic_data": True, "videos": {}, "posters": {}, "screenshots": []}
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            print("[demo] capturing screenshots...")
-            manifest["screenshots"] = capture_screenshots(browser, base_url, empty_url)
+            if not args.skip_shots:
+                print("[demo] capturing screenshots...")
+                manifest["screenshots"] = capture_screenshots(browser, base_url, empty_url)
 
-            # Build crisp posters from real screenshots
-            s_ev = _img_data_uri(SHOT_DIR / "04_evidence_expanded_1440.webp")
-            s_ho = _img_data_uri(SHOT_DIR / "06_handoff_preview_1440.webp")
-            s_ob = _img_data_uri(SHOT_DIR / "08_empty_onboard_light_1440.webp")
-            manifest["posters"]["promo"] = _make_poster(browser, (
-                f'<div class="wrap"><div><div class="tag">30s 产品宣传版</div>'
-                f'<h1>换一个 AI，<br>踩过的坑<em>不重踩</em></h1>'
-                f'<p>从多端历史会话中秒级找回报错、根因与修复，打包交给下一个 AI。</p>'
-                f'<span class="play">▶ 观看 30 秒宣传版</span></div>'
-                f'<div class="shot"><img src="{s_ev}" alt="Evidence preview"></div></div>'
-                f'<div class="foot"><span>Context Vault v0.18.0 · 合成演示数据</span><span>1920×1080 · H.264</span></div>'
-            ), "poster-promo-30s")
-            manifest["posters"]["demo"] = _make_poster(browser, (
-                f'<div class="wrap"><div><div class="tag">80s 官网演示版 · 推荐</div>'
-                f'<h1>找回解决方案，<br>而不只是<em>找对话</em></h1>'
-                f'<p>完整演示：会话总览 → 普通搜索对比 → 深度检索 → 溯源高亮 → 脱敏交接包 → CLI &amp; 9 工具 MCP。</p>'
-                f'<span class="play">▶ 观看完整演示</span></div>'
-                f'<div class="shot"><img src="{s_ho}" alt="Handoff preview"></div></div>'
-                f'<div class="foot"><span>Context Vault v0.18.0 · 合成演示数据 · 无声也可看懂</span><span>1920×1080 · H.264</span></div>'
-            ), "poster-demo-80s")
-            manifest["posters"]["tutorial"] = _make_poster(browser, (
-                f'<div class="wrap"><div><div class="tag">3 分钟快速入门教程</div>'
-                f'<h1>从下载到 MCP，<br>一次<em>跑通全流程</em></h1>'
-                f'<p>覆盖软件获取、SHA-256 校验、首次启动、深度检索、交接导出、MCP 接入与本地备份。</p>'
-                f'<span class="play">▶ 观看入门教程</span></div>'
-                f'<div class="shot"><img src="{s_ob}" alt="Onboarding preview"></div></div>'
-                f'<div class="foot"><span>Context Vault v0.18.0 · 合成演示数据</span><span>1920×1080 · H.264</span></div>'
-            ), "poster-tutorial-3m")
+                # Build crisp posters from real screenshots
+                s_ev = _img_data_uri(SHOT_DIR / "04_evidence_expanded_1440.webp")
+                s_ho = _img_data_uri(SHOT_DIR / "06_handoff_preview_1440.webp")
+                s_ob = _img_data_uri(SHOT_DIR / "08_empty_onboard_light_1440.webp")
+                manifest["posters"]["promo"] = _make_poster(browser, (
+                    f'<div class="wrap"><div><div class="tag">30s 产品宣传版</div>'
+                    f'<h1>换一个 AI，<br>踩过的坑<em>不重踩</em></h1>'
+                    f'<p>从多端历史会话中秒级找回报错、根因与修复，打包交给下一个 AI。</p>'
+                    f'<span class="play">▶ 观看 30 秒宣传版</span></div>'
+                    f'<div class="shot"><img src="{s_ev}" alt="Evidence preview"></div></div>'
+                    f'<div class="foot"><span>Context Vault v0.18.0 · 合成演示数据</span><span>1920×1080 · H.264</span></div>'
+                ), "poster-promo-30s")
+                manifest["posters"]["demo"] = _make_poster(browser, (
+                    f'<div class="wrap"><div><div class="tag">80s 官网演示版 · 推荐</div>'
+                    f'<h1>找回解决方案，<br>而不只是<em>找对话</em></h1>'
+                    f'<p>完整演示：会话总览 → 普通搜索对比 → 深度检索 → 溯源高亮 → 脱敏交接包 → CLI &amp; 9 工具 MCP。</p>'
+                    f'<span class="play">▶ 观看完整演示</span></div>'
+                    f'<div class="shot"><img src="{s_ho}" alt="Handoff preview"></div></div>'
+                    f'<div class="foot"><span>Context Vault v0.18.0 · 合成演示数据 · 无声也可看懂</span><span>1920×1080 · H.264</span></div>'
+                ), "poster-demo-80s")
+                manifest["posters"]["tutorial"] = _make_poster(browser, (
+                    f'<div class="wrap"><div><div class="tag">3 分钟快速入门教程</div>'
+                    f'<h1>从下载到 MCP，<br>一次<em>跑通全流程</em></h1>'
+                    f'<p>覆盖软件获取、SHA-256 校验、首次启动、深度检索、交接导出、MCP 接入与本地备份。</p>'
+                    f'<span class="play">▶ 观看入门教程</span></div>'
+                    f'<div class="shot"><img src="{s_ob}" alt="Onboarding preview"></div></div>'
+                    f'<div class="foot"><span>Context Vault v0.18.0 · 合成演示数据</span><span>1920×1080 · H.264</span></div>'
+                ), "poster-tutorial-3m")
+            else:
+                print("[demo] skipping screenshot & poster regeneration (--skip-shots)")
 
             if not args.screenshots_only:
                 if "promo" in targets:

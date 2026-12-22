@@ -26,6 +26,7 @@ MEDIA_DIR = ROOT / "dist" / "product-demo-v0.18.0" / "videos"
 
 mimetypes.add_type("image/webp", ".webp")
 mimetypes.add_type("video/mp4", ".mp4")
+mimetypes.add_type("text/vtt; charset=utf-8", ".vtt")
 mimetypes.add_type("text/plain; charset=utf-8", ".srt")
 
 
@@ -43,7 +44,16 @@ class SitePreviewHandler(BaseHTTPRequestHandler):
             path = "/"
         if path.startswith("/media/"):
             rel = path[len("/media/"):].lstrip("/")
-            base = MEDIA_DIR.resolve()
+            for candidate_base in (MEDIA_DIR.resolve(), (ROOT / "dist" / "product-demo-v0.18.0" / "posters").resolve()):
+                cand = (candidate_base / rel).resolve()
+                if str(cand).startswith(str(candidate_base)) and cand.is_file():
+                    return cand
+                m_fp = re.match(r"^(.+?)\.v\d+\.\d+\.\d+\.[0-9a-f]{8}(\.[^.]+)$", rel)
+                if m_fp:
+                    unfp = (candidate_base / (m_fp.group(1) + m_fp.group(2))).resolve()
+                    if str(unfp).startswith(str(candidate_base)) and unfp.is_file():
+                        return unfp
+            return None
         else:
             rel = path.lstrip("/") or "index.html"
             if rel.endswith("/"):
@@ -82,6 +92,7 @@ class SitePreviewHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Cache-Control", "no-store")
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
