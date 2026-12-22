@@ -8,8 +8,8 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
 
 ## 1. 3-Minute Quick Start
 
-### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.68 MiB / 18.54 MB)
-1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe) (`SHA-256: b71bddcdc33360eb49f9e408743d4c7615ab44951a63365c5f9218f7b0287bc3`) from [GitHub Releases (v0.18.0)](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0) and optionally verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/SHA256SUMS.txt):
+### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.69 MiB / 18.54 MB)
+1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe) (`SHA-256: 6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3`) from [GitHub Releases (v0.18.1)](https://github.com/nghqqa/context-vault/releases/tag/v0.18.1) and optionally verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/SHA256SUMS.txt):
    ```powershell
    Get-FileHash .\ContextVault.exe -Algorithm SHA256
    ```
@@ -21,8 +21,8 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
 > **Note**: Context Vault is **not yet published on PyPI**. Do not run `pip install context-vault`; download the `.whl` from GitHub Releases for local installation, or install from source.
 
 ```bash
-# Option B1: Local Wheel install (554.6 KiB, SHA-256: 54ef69e7332793f78af9e66803a53e91a5d9cc6478a7aa6267d930697aa35c32)
-pip install --no-deps ./context_vault-0.18.0-py3-none-any.whl
+# Option B1: Local Wheel install (557.6 KiB, SHA-256: 24c8264ab0ed089dc1c8e79b7477272f5e7cb3baeea39064ca2081779a937939)
+pip install --no-deps ./context_vault-0.18.1-py3-none-any.whl
 
 # Option B2: Install from source
 git clone https://github.com/nghqqa/context-vault && cd context-vault

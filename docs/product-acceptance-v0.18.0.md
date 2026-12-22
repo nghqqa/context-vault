@@ -1,150 +1,94 @@
-# Context Vault v0.18.0 产品上线准备、视频验收与 v0.18.1 候选评估报告
+# Context Vault v0.18.1 发布候选验收与分批上线记录
 
-- **分支 / 基线**：`codex/product-growth`（worktree: `E:\context-vault-product`，主线 `main @ 96a97ca`，上一提交 `dec16e2`）
-- **协作边界**：未修改 `E:\context-vault`（`main`）、`E:\context-vault-phase3`（AML Phase 3.5）与创意线目录 `E:\context-vault-creative`（当前不存在）。
-- **核心叙事**：「换一个 AI，之前解决过的问题也不用重新解决。」
-- **数据来源声明**：全部演示与验收均运行在隔离临时合成 Vault（`D:\demo-projects\*`、`C:\Users\demo\.context-vault\vault`、`sk-demo-0000...placeholder`）；**已额外发现并记录** `tutorial-3m` 空库页一处宿主机 `ZCODE_DB` 数字聚合（`27,258` tokens）泄漏，见 §1.3。
-
----
-
-## 一、媒体成品与 108 帧密集视觉 QA（定位已调整）
-
-目录：`E:\context-vault-product\dist\product-demo-v0.18.0\`（未入 Git；上一版 v2 备份在 `backups\v2-before-spot-fix\`）
-配套清单：`manifest.json`、`SHA256SUMS.txt`、`.srt`（3 份）、`.vtt`（3 份）、`posters\poster-*.{png,webp}`（3 套）、`screenshots\01..09_*.{png,webp}`（9 套）、`terminal_transcript.txt`。
-
-### 1.1 最终媒体规格与 SHA-256
-
-| 新定位 | 文件名 / 指纹远端名 | 编码 / 分辨率 / FPS | 时长 | 体积 | 字幕 (SRT/VTT) | SHA-256 |
-|---|---|---|---:|---:|---:|---|
-| **开发者功能速览** | `context-vault-promo-30s.mp4`<br>`context-vault-promo-30s.v0.18.0.f2a15c01.mp4` | H.264 High L4.1 `yuv420p` · `1920×1080` · 25fps · `faststart` | `31.44s` | `2.27 MB` | 6 / 6 | `f2a15c01c96f39e2d436038c17b807648a2a129066a96c8890175818a3d9d653` |
-| **技术功能演示（默认预览）** | `context-vault-demo-80s.mp4`<br>`context-vault-demo-80s.v0.18.0.8bba764e.mp4` | H.264 High L4.1 `yuv420p` · `1920×1080` · 25fps · `faststart` | `82.32s` | `6.37 MB` | 13 / 13 | `8bba764e5f76d552c188898dfb1ef13b1f90d0ebcdebbcf696bca43a39854fb1` |
-| **开发者进阶教程** | `context-vault-tutorial-3m.mp4`<br>`context-vault-tutorial-3m.v0.18.0.c5ddb59f.mp4` | H.264 High L4.1 `yuv420p` · `1920×1080` · 25fps · `faststart` | `175.48s` | `9.91 MB` | 17 / 17 | `c5ddb59f8b5046c70124089014b845a2db8696ae1138dc2235d85d9943b774a4` |
-
-> 三部视频不再作为最终品牌主宣传片；`45–60s` 品牌故事片（`brandFilm`）与 `15s` 宣传短片（`quickLook`）已由独立创意线制作，并在官网 [index.html](site/index.html) 预留 `enabled: false` 配置槽位。
-
-### 1.2 红框过渡修复与重新录制
-
-- 已在 `scripts/build_demo_videos.py` 生效 `#cv-demo-spot` 仅透明度过渡 + 新增 `spot_selector()` 先滚入视口再取框 + 自动生成 `.vtt` 字幕 + `--skip-shots` 参数 + `install_privacy_mocks()` 剥离 `/ledger` 中的宿主机 `zcode_usage`。
-- 按增量原则仅重录了 `promo-30s` 与 `tutorial-3m`（`demo-80s` 复用既有成品并补生成 `.vtt`）；3 张较旧的 `docs/site/*.webp`（`poster-demo-80s`、`demo-deep-search-dark`、`demo-handoff-preview`）已从 `dist/` 同步对齐。
-- 未覆盖创意线可复用的源素材备份；未来若重录建议写入新版本目录（如 `dist/product-demo-v0.18.1/`）。
-
-### 1.3 108 帧密集视觉 QA 审计结论（独立只读子代理复审 11 张联系表）
-
-- **自动检查**：`promo-30s`（18 帧）/ `demo-80s`（39 帧）/ `tutorial-3m`（51 帧）全部 `0` 黑屏帧、`faststart=true`、SRT/VTT 条数 100% 一致、文本/字幕隐私正则 `[]` 命中、`terminal_transcript.txt` 隐私命中 `[]`。
-- **隐私检查**：无真实用户名（`ngh`）、无 `E:\context-vault` 路径、无个人对话内容、无真实 API Key/Token。
-- **检出的真实问题（未反复重录打磨，已诚实记录）**：
-  1. **[P0 数值隔离] `tutorial-3m` 空库页 KPI 显示 `27,258` tokens**：根因是 `tools/cv_server_common.py:155` 直接读取宿主机 `_cv().ZCODE_DB` 汇总（**仅泄漏数字，无文本/路径/密钥**）。`build_demo_videos.py` 已在 `/ledger` mock 中剥离 `zcode_usage` 供后续新目录重录；**建议 `tutorial-3m` 暂勿直接对外发布**。
-  2. **[MAJOR] `demo-80s` / `tutorial-3m` 开头 `0.3s` 闪现浅色 UI 帧**（`promo-30s` 正常）。
-  3. **[MAJOR] 打开「查看来源」抽屉时底部字幕条遮挡 `ASSISTANT #2` 下半部**（`demo-80s` `c08-M..c09-S`、`tutorial-3m` `c11-M`）。
-  4. **[MAJOR/MINOR] 顶部步骤胶囊紧贴 `深度检索` 聚焦框上沿**；片尾静止页仍残留鼠标指针；`tutorial-3m` 封面写 5 步而角标为 `1/7..7/7`。
-- **各片处置建议**：
-  - `promo-30s`：**最干净（PASS with minor polish）**，可作开发者功能速览候选。
-  - `demo-80s`：**条件通过**，可作临时内部预览，对外正式托管前建议在新目录修开头闪帧与抽屉字幕高度。
-  - `tutorial-3m`：**待修**，对外发布前需在新目录重录以清零空库 `27,258` 与抽屉遮挡。
+- **分支**：`codex/product-growth`（worktree: `E:\context-vault-product`，主线基线 `main @ 96a97ca` / `v0.18.0`）
+- **品牌主语**：「AI 可以换，进度不用重来。」（*Switch AI. Keep your progress.*）
+- **隔离边界**：未修改 `E:\context-vault`、`E:\context-vault-creative`、`E:\context-vault-phase3`、`E:\context-vault-aml`、`E:\context-vault-integration`；未集成任何未验收 Phase 3 算法；未触碰生产 `ContextVault.exe` 或真实用户 Vault。
 
 ---
 
-## 二、正式版（v0.18.0）一致性核对
+## 一、前向提交与分批发布架构（防止 Pages 抢跑断链）
 
-`codex/product-growth` 相比正式版 `v0.18.0`（`96a97ca`）改动了 5 个前端文件（`tools/ui/console.{html,css}`、`console_evidence.js`、`console_overview.js`、`console_reader.js`）：
+`pages.yml` 仅在 `push` 到 `main` 且改动 `docs/site/**` 时触发；`ci.yml` 在 `push main` / `pull_request` 触发。为彻底避免 v0.18.0 曾出现的「Pages 先于 Release 更新导致下载 404」问题，本次用清晰的前向提交拆分为三阶段：
 
-1. 检索模式切换按钮悬停 `title` 提示；
-2. 深度检索空态 `.ev-diff-grid`（普通搜索 vs 深度检索对比）与 3 个示例检索词按钮；
-3. 无结果态「切到普通搜索试试」按钮；
-4. 来源阅读器 `.ev-src-banner` 定位提示条 + Toast；
-5. 交接包弹窗底部 `#ev-ho-next` 下一步指引；
-6. 空库 3 步新手引导卡重排（`② 深度检索与交接经验`，`③ 接入 MCP 或同步账本`）。
+- **Stage A（软件发布提交）**：`adf7467`（含前一提交 `d55b9d3`）
+  - 内容：版本号升至 `0.18.1`、`docs/release-notes-v0.18.1.md`、P0 空库/隔离 Vault `ZCODE_DB` 统计隔离修复、P0 官网未托管媒体零播放按钮/零无效请求修复、品牌文案对齐、`snapInputTimer` 防抖竞态修复及全部新增测试；**此提交中官网下载链接仍指向已在线的 `v0.18.0`**。
+  - 验证：`desktop/release.py` `check_version_alignment("0.18.1", check_site=False)` 通过。
+- **Stage B（GitHub Release，待授权）**：
+  - 在 Stage A 提交上打 annotated tag `v0.18.1`，上传 `dist\v0.18.1-rc2\` 三件套并核验线上 `200 OK` 与 `SHA256SUMS.txt`。
+- **Stage C（官网下载入口切换提交）**：本记录所在 HEAD 提交
+  - 内容：官网、`README*.md`、`docs/USAGE*.md`、`llms.txt` 的最新下载链接/字节数/SHA-256 切换至 `v0.18.1`（保留历史 `#v0.18.0`）；5 个视频槽位仍保持 `hosted: false`（零死链）。
+  - 验证：`desktop/release.py` `check_version_alignment("0.18.1", check_site=True)` 通过。
 
-> **结论**：当前下载到的正式版 `v0.18.0` EXE **不含**上述 6 项控制台 UX 细节。官网 `#demo` 与 `#console` 已明确标注其对应 `v0.18.1` 候选 UX 优化；**推荐发布 `v0.18.1` 与新官网/视频同步对齐**。
-
----
-
-## 三、视频正式托管方案与服务器只读预检
-
-- **独立官网只读实测（2026-12-22）**：
-  - `https://vault.nghqqa.cn/` → `200 OK`、`nginx`、`Cache-Control: no-cache, must-revalidate`、无 `CORS` 头；**注**：线上 Nginx 响应注入了自建统计脚本 `https://tongji.nghqqa.cn/pulse.js`（仓库内 `docs/site/index.html` 本身零追踪脚本）。
-  - `https://vault.nghqqa.cn/robots.txt` 与 `/sitemap.xml` → `200 OK`、`Accept-Ranges: bytes`、`Cache-Control: public, max-age=3600`。
-  - `https://vault.nghqqa.cn/media/` → `404 Not Found`（符合尚未上传预期）。
-  - `https://nghqqa.github.io/context-vault/` → `200 OK`、`Access-Control-Allow-Origin: *`。
-- **新增部署脚本**：`scripts/deploy_media.py`（纯 Python 标准库）：
-  - 默认 `--dry-run`，需显式 `--apply` 与 `--host`（或 `CV_MEDIA_HOST` / `CV_SITE_HOST`）才执行远端写入；
-  - 无硬编码 IP/用户名/凭据；远端备份置于 webroot 外 `/var/backups/context-vault-media/<ts>`；
-  - 内容指纹命名 `<stem>.v0.18.0.<sha8>.<ext>`、增量 SHA-256 跳过未变更文件、临时文件上传 + 失败清理 + 原子 `mv -f` + `--rollback <backup_id>`；
-  - 不修改 Nginx/SSL/DNS，不重启服务，不删除其他媒体或站点文件；内置 `--verify-url` 校验 HTTP 200 / Content-Type / Range 206 / CORS / VTT / HTTPS / Cache-Control。
-- **线上 `Nginx` 最小建议配置（未授权不得修改）**：对 `/media/` 增加 `Access-Control-Allow-Origin "https://nghqqa.github.io";`（或 `*`）、确保 `types { text/vtt vtt; }` 存在、对指纹文件名设 `add_header Cache-Control "public, max-age=31536000, immutable";`、`add_header Accept-Ranges bytes;`（如已默认开启可省略）。
-- **自动更新隔离**：`desktop/tray_app.py:572` 查询 `releases/latest`。因媒体托管在 `vault.nghqqa.cn/media/`，**不会**干扰软件最新版本识别。
+> **合并提示**：正式上线时**禁止直接一次性合并 HEAD 到 `main`**，应先 `git merge --no-ff adf7467`（Stage A）→ 推 `main` → 等 CI → 执行 Stage B Release → 确认下载 200 OK 后再合并 Stage C 提交推 `main`。
 
 ---
 
-## 四、官网最终产品体验、SEO 与可访问性验收
+## 二、P0 修复核验结果
 
-- **第一屏**：主叙事清晰、Windows EXE 下载入口醒目、免 Python / 零 API Key / 仅本机一目了然；已补齐**可选外部增强服务边界说明**（`text-wrap: balance`）与直达演示/安装入口。
-- **三场景决策路径**：A/B/C 均已补充直达下一步的行动链接（Scenario C 直切交接包截图 tab）。
-- **下载与安装**：EXE（`17.68 MiB` / `18,543,921 B`）、Wheel（`554.6 KiB` / 标注**尚未发布到 PyPI**）、完整 64 位 SHA-256 与 `SHA256SUMS.txt`、源码安装、MCP 9 工具、**旧版升级/自动更新/数据存储路径**（`~/.context-vault/vault/`）均已核对补齐；未宣传任何 Phase 3 未合并能力。
-- **播放器架构**：默认 `demo80`（技术功能演示），支持切换 `promo30` / `tut3m`；已预留 `brandFilm` / `quickLook`（`enabled: false`）；`preload="none"`、`muted`、`playsinline`、`crossorigin="anonymous"`、`<track kind="subtitles">` `.vtt` 外挂字幕、MP4/VTT/SRT 下载入口、404 优雅降级；**`PUBLIC_MEDIA_READY=false`**，上线前不请求不存在的远端地址。
-- **SEO & A11y**：`title` / `description` / `canonical` / `robots` / `og:*` / `twitter:*` / `JSON-LD` / `robots.txt` / `sitemap.xml` / 全图 `alt` / 移动端点击热区 / 零追踪脚本全部通过 **17/17** 静态核验；`site_final_1440/390_{light,dark}.png` 视觉 QA **PASS**。
-- **本地预览**：`python E:\context-vault-product\scripts\preview_site.py --port 8799 --open`（支持 HTTP Range、`.vtt` MIME、CORS 与 `/context-vault/` 子路径）。
+### 2.1 空库 / 隔离 Vault 显示宿主机 `27,258` tokens（已根治）
 
----
+- **根因**：`tools/cv_server_common.py` 无条件直读 `_cv().ZCODE_DB`，且 `tools/ui/console_overview.js` 将宿主机 `zcode_usage` 强行叠加进概览第 3 张 KPI 卡。
+- **修复**：
+  - 后端新增 `_zcode_usage_source()`（零数据库/索引迁移）：自定义/隔离 Vault 默认不打开宿主机 `~/.zcode/cli/db/db.sqlite`（返回 `zcode_usage: {}`、`zcode_usage_scope: "disabled_isolated"`）；默认个人主库（`~/.context-vault/vault` 或仓库 `vault/`）与显式重定向路径保留读取并标注 `host_global` / `explicit_override`；缺失/损坏降级 `{}`；恒返回 `zcode_included_in_owned: false`。
+  - 前端概览 KPI 更名为 **「当前 Vault 输入」**，仅计当前 Vault 自身 `owned.input_effective`；宿主机外部 `zcode_usage` 仅在配额区底部独立展示并标注「非当前 Vault 统计」。
+  - `tools/check_console_js.py` 的 `B04`/`Q1e` 与新增 `tests/test_ledger_isolation.py`（5 项函数覆盖全部 9 个隔离场景）均通过。
+- **最终产品语义**：当前 Vault 的统计永远严格局限于本库快照；外部工具全局库仅作为默认主库配额区底部的显式参考信息。
 
-## 五、v0.18.1 发布候选评估与隔离构建
+### 2.2 官网未托管视频误导性播放按钮（已根治）
 
-### 5.1 评估结论：**建议发布 `v0.18.1`**
+- `docs/site/index.html` 中 5 个角色（`brandFilm`、`quickLook`、`demo80`、`promo30`、`tut3m`）全部改为独立 `enabled` + `hosted` 配置项。
+- **未托管视频隐藏 `#demo-poster-btn`，改为显示 `#demo-still` 实拍截图与文字说明，且零 MP4/VTT/SRT 网络请求**；字幕加载失败仅显示 `#demo-sub-note` 非阻塞提示而不中断播放；全部停用或无可用视频时自然退化为截图预览。
+- 新增真实浏览器测试 `tests/test_site_media_matrix.py` 覆盖全部 7 种矩阵（无视频 / 仅品牌片 / 仅技术演示 / 部分托管 / 全部 5 角色 / 视频 404 / 字幕 VTT 404），全部通过。
 
-- **用户可感知改进**：6 项直接 UX 优化（引导对比卡、示例词、无结果一键切回普通搜索、来源定位提示条、交接下一步引导、空库引导顺序），新手首屏理解成本明显下降。
-- **兼容性与风险**：仅改 `tools/ui/`（5 文件，零后端逻辑/数据结构/索引/配置迁移变化），**无破坏性变更、风险极低**。
-- **核心理由**：让用户下载到的 EXE/Wheel 与官网截图及演示视频保持 1:1 一致，彻底消除「下载后找不到演示中引导功能」的落差。
-- **顺带建议（可选评估）**：是否一并修复 `cv_server_common.py:155` 空库时仍展示宿主机 `ZCODE_DB` token 合计的问题。
+### 2.3 端到端发现的额外 UI 竞态缺陷（已修复）
 
-### 5.2 v0.18.1 Release Notes 草案
-
-> **Context Vault v0.18.1 — 控制台深度检索引导与交接体验优化**
-> - 深度检索空态新增「普通搜索 vs 深度检索」对比说明与示例检索词按钮；
-> - 无结果态新增「切到普通搜索试试」一键回退按钮；
-> - 来源阅读器抽屉新增高亮定位提示条，明确关闭后保留检索与勾选状态；
-> - 任务交接包预览弹窗底部补充下一步使用引导；
-> - 优化空库 3 步新手向导顺序，将深度检索与交接前置；
-> - 零数据结构变更、无需迁移，覆盖升级即用。
-
-### 5.3 隔离候选构建验证结果（未修改正式版本号、未签发）
-
-> 注：`desktop/build.py --version` 仅**校验**而非覆盖 `cv.VERSION`，因此本次候选构建内部版本号仍为 `0.18.0`，存放于独立目录 `dist\candidate-v0.18.1-preview\`，未覆盖正式产物，未结束运行中的生产 `ContextVault.exe`。
-
-- **Wheel 候选**：`context_vault-0.18.0-py3-none-any.whl`（`570,117 B`，SHA-256 `ebc426774901df677a30e64cd0b84e01ad6fd73e3ec3d374c04d4e56673db60f`）——隔离 `--target` 安装与导入冒烟通过，确认含 `ev-diff-grid` / `ev-ho-next` / `ev-src-banner` 与 9 工具 MCP。
-- **EXE 候选**：`ContextVault.exe`（`18,544,390 B` / `17.69 MiB`，SHA-256 `800bc2dfcde36fb87c8c3577e7f961f68cb6924e10f14086f18b3f015c6bb4f5`）——`--no-kill --no-regen-ico --no-icon-cache` 构建，`release.smoke_test_exe()` 通过（`--check --vault <tmp> --port 0` OK、`--mcp` 9 工具 OK、`44` 个 `py-modules` 全覆盖）。
+- 清空普通搜索框后 180ms 内切到「深度检索」时，未取消的 `snapInputTimer` 会触发 `loadSnaps()` 重置 `evMode=false` 并覆盖界面。
+- 已在 `console_evidence.js` 的 `setSnapSearchMode()` 取消 `snapInputTimer`，并在 `console_snapshots.js` 的 `snapSearch()` / `renderSnaps()` `await` 后补齐模式守卫，已通过 Chromium 端到端竞态测试并据此重建 `v0.18.1-rc2`。
 
 ---
 
-## 六、正式回归测试总表（全部实测通过）
+## 三、v0.18.1 正式构建候选产物（冻结提交 `adf7467`）
+
+输出目录：`E:\context-vault-product\dist\v0.18.1-rc2\`（已保留 `dist\v0.18.1-rc1\`、`dist\candidate-v0.18.1-preview\`、`dist\product-demo-v0.18.0\` 未动）
+
+| 产物 | 绝对路径 | 字节数 | SHA-256 |
+|---|---|---:|---|
+| **Windows EXE** | `E:\context-vault-product\dist\v0.18.1-rc2\ContextVault.exe` | `18,544,864` (`17.69 MiB`) | `6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3` |
+| **Python Wheel** | `E:\context-vault-product\dist\v0.18.1-rc2\context_vault-0.18.1-py3-none-any.whl` | `570,975` (`557.6 KiB`) | `24c8264ab0ed089dc1c8e79b7477272f5e7cb3baeea39064ca2081779a937939` |
+| **SHA256SUMS.txt** | `E:\context-vault-product\dist\v0.18.1-rc2\SHA256SUMS.txt` | Line 1 EXE / Line 2 Wheel | `cv_ops.parse_sha256sums()` 校验匹配 |
+
+- 构建参数：`--version 0.18.1 --no-kill --no-regen-ico --no-icon-cache --no-sha256`（独立 temp `workpath`/`specpath`）。
+- 版本一致性：`cv.VERSION`、`mcp_server.SERVER_VERSION`、`pyproject.toml`、`importlib.metadata`、`cv --version`、`EXE --check`、`EXE --mcp serverInfo.version` 全部为 **`0.18.1`**；注：`desktop/build.py` 当前未嵌入 Win32 `--version-file` PE 资源，版本由运行时 `cv.VERSION` 统一提供。
+
+---
+
+## 四、测试与未执行项
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest tests/ -q` | **578 passed, 1 warning** (`226.65s`, `rc=0`) |
-| `tools/check_console_js.py` (`emit`/`run`/`unit` + `node`) | **syntax/run/unit 全部 `rc=0`**（含 `E1-E5` 深度检索、`MB1-MB5`、`SM1-SM5`、`S1-S8`） |
-| `tools/check_console_overflow.py` | **50/50 零溢出**（`380/900/1000/1440/2560` × 10 视图） |
-| 44 模块纯标准库导入校验 | **OK**（零第三方依赖） |
-| 9 个 MCP 工具集合校验 | **完全匹配**（`vault_evidence` 等 9 工具） |
-| 隔离 CLI 冒烟 (`--help`/`init`/`evidence`/`handoff --query`) | **全部 `rc=0`** |
-| `scripts/verify_product_release.py`（官网 5 档 × 根/子路径 × 浅/深色） | **0 溢出、0 断图（含全部 Tab 懒加载图片）、0 JS 错误、0 4xx/5xx** |
-| 官网视频播放器实测（3 Tab 切换 + `.vtt` 字幕 + 404 降级） | **3/3 `readyState=4`, `1920×1080`, `muted=true`, 404 平滑降级** |
-| 控制台 5 档 × 浅/深色 × 7 业务状态 | **全部通过、0 JS 错误** |
-| `desktop/sync_site.py --dry-run --expect-version 0.18.0` | **通过**（15 个静态文件，不触碰 `media/`） |
-| `scripts/deploy_media.py`（dry-run + 脱敏/路径防护检查） | **通过**（12 个指纹资产，默认零远端写入） |
+| `python -m pytest tests/ -q`（Stage A `d55b9d3`） | **584 passed in 225.38s**（0 warning） |
+| `tests/test_ledger_isolation.py` + `tests/test_site_media_matrix.py` + `test_release_smoke.py` + `test_release_integrity.py` + `test_build_manifest.py` | **33 passed**（全部通过） |
+| `tools/check_console_js.py` + Node（`rc2` / `adf7467` 含防抖修复） | **syntax / run / unit 全部 `rc=0`**（含更新后的 `B04` / `Q1e` / `E1-E5`） |
+| `tools/check_console_overflow.py`（5 档视口 × 10 视图） | **50/50 零溢出** |
+| `rc2` EXE 隔离冒烟（`--check --vault <tmp> --port 0` / `--mcp` 9 工具 / 44 模块） | **PASS** |
+| `rc2` Wheel 全新隔离 `--target` 安装与版本/UI/MCP 导入 | **PASS** |
+| 自动更新 `parse_sha256sums()` + `select_release_assets()` | **PASS** |
+| 官网 5 档视口（390/768/1024/1440/1920）× 根/子路径 × 浅/深色 | **PASS（0 溢出、0 JS 错误）** |
+| 控制台 E2E（空库 KPI=0 / 快切竞态 / 示例词 / 来源提示条 / 脱敏交接 / 主题 / 重启） | **PASS（`adf7467` 实测）** |
+| `sync_site.py --dry-run --expect-version 0.18.1` / `deploy_media.py` dry-run | **PASS**（见最终提交校验） |
+
+### 明确标记 `NOT RUN` 的非阻塞项目
+
+1. **真实 Windows 托盘 GUI 交互手测（`NOT RUN`）**：`desktop/tray_app.py` 会自动扫描默认 `HOME` 并在共享桌面创建 `pystray` 图标，为严守不干扰生产实例（PID 32776 / 37776）边界，未启动第二个交互式托盘实例。建议人工在测试账号或沙箱 `HOME` 中核验：启动托盘 → 确认菜单显示 `v0.18.1` → 打开控制台 → 切换主题 → 退出托盘。
+2. **重录 `demo80` / `tut3m`（`NOT RUN` / 非阻塞）**：当前机器同时存在创意线 `node` 进程；软件 RC2 已独立完成，技术视频可在创意线空闲后按新目录 `dist/product-demo-v0.18.1/` 增量重录，不影响 `v0.18.1` 软件发布。
+3. **AML Holdout（按要求 `NOT RUN`）**：本次纯产品发布未触碰任何 AML 评测数据。
 
 ---
 
-## 七、推荐正式上线顺序与回滚方案
+## 五、发布阻塞与待最终批准操作
 
-1. **决策媒体与版本**：决定是否由创意线接手最终 `brandFilm` / `quickLook`，以及是否批准先在新目录重录 `demo-80s` / `tutorial-3m`（修复 `27,258` 空库数字、开头闪帧与抽屉遮挡）。
-2. **授权发布 `v0.18.1`（推荐）**：在独立发版步骤中对齐 `cv.py` / `mcp_server.py` / `pyproject.toml` 为 `0.18.1`、编写正式 `docs/release-notes-v0.18.1.md`、更新官网下载链接与 SHA-256、重新隔离构建 EXE + Wheel 并冒烟，再走正常 `main` 合并 + Tag + GitHub Release（先发布软件，消除「新界面未上线」空窗期）。
-3. **授权服务器 Nginx 最小配置与上传媒体**：确认 `/media/` 的 `CORS` / `text/vtt` / `Cache-Control` 就绪 → `python scripts/deploy_media.py --host <host> --apply` 上传指纹文件并确认 `verify_public_media` 全部 `all_ok: true`（零死链空窗期）。
-4. **启用官网媒体配置**：将 `docs/site/index.html` 中已核验的 `remoteMp4/Vtt/Srt` 填入对应槽位并置 `PUBLIC_MEDIA_READY=true`（品牌片交付后再置 `brandFilm.enabled=true`）。
-5. **合并推送与双站验收**：合并 `codex/product-growth` → 推 `main` → 等 GitHub Actions CI & Pages → 校验 `https://nghqqa.github.io/context-vault/` → `desktop/sync_site.py --host <host> --expect-version <ver>` 同步 `https://vault.nghqqa.cn/` → 双站点真实播放/拖动/字幕/跨域/移动端验收。
-6. **回滚方案**：媒体执行 `scripts/deploy_media.py --host <host> --rollback <backup_id> --apply`（或将 `PUBLIC_MEDIA_READY` 切回 `false` 重同步 HTML，保留截图降级）；官网回退上一提交重跑 `sync_site.py`；软件如异常则保留 `v0.18.0` Release 为 `latest` 并撤回新 Tag/Release 标记。
-
-## 八、待你最终授权事项
-
-- 是否批准发布 **`v0.18.1`**（以及是否顺带修复 `cv_server_common.py` 空库读取宿主机 `ZCODE_DB` 数字聚合）？
-- 现有 `demo-80s` / `tutorial-3m` 是否先维持不上传、等待新目录修复或品牌创意线成品？`promo-30s` 是否需随媒体试上线？
-- 生产服务器 SSH 主机、`/media/` 目录与 Nginx `CORS` / `text/vtt` / `Cache-Control` 配置变更授权。
-- `git merge main`、`git push`、打 Tag、创建 GitHub Release 与替换正式版本号授权。
+- **软件发布阻塞**：**无**（`v0.18.1-rc2` 已就绪）。
+- **需你最终批准**：
+  1. 是否按 Stage A (`adf7467`) → push `main` → 等 CI → Stage B (`v0.18.1` Tag + 上传 `rc2` 三件套) → Stage C (官网下载入口切换提交) 执行上线；
+  2. 是否在人工沙箱完成托盘 GUI 快速手测；
+  3. 品牌片交付与 `/media/` Nginx `CORS` / `text/vtt` / `Cache-Control` 就绪后再授权 `deploy_media.py --apply` 与开启对应 `hosted: true`。

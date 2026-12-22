@@ -60,9 +60,11 @@
 
 ## 🚀 快速开始
 
-> **Windows 绿色托盘版（免装 Python，17.68 MiB / 18.54 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.18.0)](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/ContextVault.exe)（`SHA-256: b71bddcdc33360eb49f9e408743d4c7615ab44951a63365c5f9218f7b0287bc3`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.18.0)），内置 Web 控制台（`127.0.0.1:8791`）、**免 Python 原生 MCP 服务（`--mcp`，9 工具）**、定时同步全端会话、每日自动备份与 SHA-256 自更新。
+> **Windows 绿色托盘版（免装 Python，17.69 MiB / 18.54 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.18.1)](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/ContextVault.exe)（`SHA-256: 6031492df392bb18046ec419aef12c93b1e6ead3ee3c83230baf777b5d2141d3`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.18.1)），内置 Web 控制台（`127.0.0.1:8791`）、**免 Python 原生 MCP 服务（`--mcp`，9 工具）**、定时同步全端会话、每日自动备份与 SHA-256 自更新。
 >
-> **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 554.6 KiB）**：从 Release 下载 [context_vault-0.18.0-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/context_vault-0.18.0-py3-none-any.whl)（`SHA-256: 54ef69e7332793f78af9e66803a53e91a5d9cc6478a7aa6267d930697aa35c32`），执行 `pip install --no-deps ./context_vault-0.18.0-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.18.0/SHA256SUMS.txt)。
+> **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 557.6 KiB）**：从 Release 下载 [context_vault-0.18.1-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/context_vault-0.18.1-py3-none-any.whl)（`SHA-256: 24c8264ab0ed089dc1c8e79b7477272f5e7cb3baeea39064ca2081779a937939`），执行 `pip install --no-deps ./context_vault-0.18.1-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.18.1/SHA256SUMS.txt)。
+
+> **v0.18.1 维护升级摘要**（[docs/release-notes-v0.18.1.md](docs/release-notes-v0.18.1.md)）：优化深度检索对比引导与示例查询、无结果一键切回普通搜索、来源定位提示条、交接下一步引导、空库向导顺序；**修复空库/隔离 Vault 混入宿主机 ZCode 全局统计**（零数据库迁移）与快切深度检索防抖竞态。
 
 ## v0.18.0 发布摘要 — 找回解决方案，而不只是找到过去的对话
 
