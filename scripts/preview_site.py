@@ -44,7 +44,11 @@ class SitePreviewHandler(BaseHTTPRequestHandler):
             path = "/"
         if path.startswith("/media/"):
             rel = path[len("/media/"):].lstrip("/")
-            for candidate_base in (MEDIA_DIR.resolve(), (ROOT / "dist" / "product-demo-v0.18.0" / "posters").resolve()):
+            for candidate_base in (
+                (SITE_DIR / "media").resolve(),
+                MEDIA_DIR.resolve(),
+                (ROOT / "dist" / "product-demo-v0.18.0" / "posters").resolve(),
+            ):
                 cand = (candidate_base / rel).resolve()
                 if str(cand).startswith(str(candidate_base)) and cand.is_file():
                     return cand

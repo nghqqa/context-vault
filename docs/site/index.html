@@ -359,6 +359,14 @@ h2{font-size:clamp(20px,3vw,25px);font-weight:700;letter-spacing:-.015em;margin-
   font-size:12.5px;color:var(--ink-2);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .demo-fallback code{font-family:var(--mono);font-size:11.5px;color:var(--ink);background:var(--bg-surface);
   border:1px solid var(--line-soft);border-radius:var(--rad-s);padding:1px 5px}
+.demo-sub-btns{display:inline-flex;gap:4px;align-items:center}
+.demo-sub-btn{min-height:26px;padding:2px 9px;border:1px solid var(--line);border-radius:var(--rad-s);
+  background:var(--bg-surface);color:var(--ink-2);font-family:var(--sans);font-size:11.5px;font-weight:600;cursor:pointer}
+.demo-sub-btn:hover{border-color:var(--line-strong);color:var(--ink)}
+.demo-sub-btn[aria-pressed="true"]{background:var(--ink);color:var(--bg-surface);border-color:var(--ink)}
+.demo-links{display:inline-flex;gap:10px;flex-wrap:wrap;align-items:center}
+.demo-links a{color:var(--link);text-decoration:none;font-weight:500}
+.demo-links a:hover{text-decoration:underline;text-underline-offset:3px}
 .demo-meta-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
   padding:10px 16px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--ink-3)}
 .dl-sub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 18px}
@@ -585,11 +593,11 @@ details.cl-item:not([open])::details-content{block-size:0}
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
           下载 Windows 版 (.exe · 17.69 MiB)
         </a>
-        <a class="btn" href="#demo">
+        <a class="btn" href="#demo" data-hero-demo="brandFilm">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5L8 5.5Z"/></svg>
-          查看产品演示
+          观看品牌短片（0:52）
         </a>
-        <a class="btn" href="#quickstart">命令行 / Wheel 安装</a>
+        <a class="btn" href="#demo" data-hero-demo="quickLook">用 15 秒了解它</a>
       </div>
       <div class="hero-facts" aria-label="使用门槛速览">
         <div class="hf-item"><b>需要 Python 吗？不需要</b><span>Windows 单文件双击即用</span></div>
@@ -639,20 +647,20 @@ details.cl-item:not([open])::details-content{block-size:0}
     </div>
   </section>
 
-  <!-- ============ 产品演示 ============ -->
+  <!-- ============ 品牌宣传片与产品演示 ============ -->
   <section id="demo">
     <div class="wrap">
       <div class="sec-head">
-        <span class="kicker">02 · 产品演示与视频槽位</span>
-        <h2>技术功能演示：从搜到证据，到交给下一个 AI</h2>
-        <p class="sub">当前提供基于隔离合成演示数据（Synthetic Demo）的实机录屏预览（不含个人对话或真实密钥），默认静音配字幕。45–60 秒品牌故事片与 15 秒宣传短片已独立排期制作，交付后将在此处直接替换上线。</p>
+        <span class="kicker">02 · 品牌短片与演示</span>
+        <h2>AI 可以换，进度不用重来。</h2>
+        <p class="sub">换一个 AI，也能从上次停下的地方继续。以下短片基于隔离合成演示情境（无个人对话或真实密钥），如实展示主动挑选、复制并手动粘贴交接的完整流程；点击播放后才加载视频。</p>
       </div>
       <div class="demo-tabs" role="tablist" aria-label="演示视频切换">
-        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="brandFilm" hidden>品牌主片 · 45–60 秒</button>
-        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="quickLook" hidden>宣传短片 · 15 秒</button>
-        <button type="button" class="demo-tab" role="tab" aria-selected="true" data-demo="demo80">技术功能演示 · 1:22（默认预览）</button>
-        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="promo30">开发者功能速览 · 0:31</button>
-        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="tut3m">开发者进阶教程 · 2:55</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="true" data-demo="brandFilm">品牌主片 · 0:52</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="quickLook">15 秒速览 · 0:15</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="demo80" hidden>技术功能演示 · 1:22</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="promo30" hidden>开发者功能速览 · 0:31</button>
+        <button type="button" class="demo-tab" role="tab" aria-selected="false" data-demo="tut3m" hidden>开发者进阶教程 · 2:55</button>
       </div>
       <div class="demo-shell">
         <div class="demo-player" id="demo-player">
@@ -663,30 +671,38 @@ details.cl-item:not([open])::details-content{block-size:0}
               <a id="demo-still-link" href="#console">查看分步高清界面 ↓</a>
             </div>
           </div>
-          <button type="button" class="demo-poster-btn" id="demo-poster-btn" aria-label="播放产品演示视频" hidden>
-            <img id="demo-poster-img" src="poster-demo-80s.webp" width="1280" height="720" alt="Context Vault 产品演示视频封面：深度检索、溯源高亮、脱敏交接包与 MCP" loading="lazy" decoding="async">
-            <span class="demo-play-badge" id="demo-play-label">▶ 播放技术功能演示（1:22）</span>
+          <button type="button" class="demo-poster-btn" id="demo-poster-btn" aria-label="播放品牌宣传片">
+            <img id="demo-poster-img" src="media/poster-brand-film.a2119172.webp" width="1280" height="720" alt="Context Vault 品牌宣传片封面：AI 可以换，进度不用重来" loading="lazy" decoding="async">
+            <span class="demo-play-badge" id="demo-play-label">▶ 播放品牌主片（0:52）</span>
           </button>
-          <video id="demo-video" controls muted playsinline preload="none" crossorigin="anonymous" poster="poster-demo-80s.webp" hidden>
-            <track id="demo-track" kind="subtitles" srclang="zh-CN" label="中文字幕" default>
+          <video id="demo-video" controls playsinline preload="none" poster="media/poster-brand-film.a2119172.webp" hidden>
+            <track id="demo-track" kind="subtitles" srclang="zh-CN" label="中文" default>
+            <track id="demo-track-en" kind="subtitles" srclang="en" label="English">
           </video>
         </div>
-        <div class="demo-sub-note" id="demo-sub-note" hidden>外挂字幕加载失败，视频画面与内置说明仍可正常观看。</div>
+        <div class="demo-sub-note" id="demo-sub-note" hidden>外挂字幕加载失败，视频画面与声音仍可正常观看。</div>
         <div class="demo-fallback" id="demo-fallback" hidden>
           <span id="demo-fallback-msg">演示视频加载失败或当前不可用，已切换为高清实拍截图预览与文字说明。</span>
           <a class="dl-sub" href="#console">查看分步高清界面 ↓</a>
         </div>
         <div class="demo-meta-bar">
-          <span id="demo-desc">会话总览 → 普通搜索对比 → 深度检索与项目过滤 → 展开长日志 → 来源定位高亮 → 脱敏交接包 → CLI / 9 工具 MCP</span>
+          <span id="demo-desc">品牌主片：AI 可以换，进度不用重来。找回决定、主动勾选、手动复制粘贴给下一个 AI 继续完成工作。</span>
+          <span class="demo-sub-btns" id="demo-sub-btns" role="group" aria-label="字幕语言" hidden>
+            <button type="button" class="demo-sub-btn" data-sub-lang="zh" aria-pressed="true">中</button>
+            <button type="button" class="demo-sub-btn" data-sub-lang="en" aria-pressed="false">EN</button>
+            <button type="button" class="demo-sub-btn" data-sub-lang="off" aria-pressed="false">关</button>
+          </span>
           <span class="demo-links" id="demo-links" hidden>
             <a id="demo-dl-mp4" href="#" download>下载 MP4</a>
-            <a id="demo-dl-vtt" href="#" download>VTT 字幕</a>
-            <a id="demo-dl-srt" href="#" download>SRT 字幕</a>
+            <a id="demo-dl-vtt" href="#" download>中文 VTT</a>
+            <a id="demo-dl-srt" href="#" download>中文 SRT</a>
+            <a id="demo-dl-en-vtt" href="#" download hidden>EN VTT</a>
+            <a id="demo-dl-en-srt" href="#" download hidden>EN SRT</a>
           </span>
-          <span id="demo-spec">1920×1080 · H.264 MP4 · 点击后才加载</span>
+          <span id="demo-spec">1920×1080 · H.264 MP4 · 5.92 MB · 点击后才加载</span>
         </div>
       </div>
-      <p class="demo-ver-note">版本说明：核心检索、溯源、交接包与 9 工具 MCP 已随正式版 <strong>v0.18.0</strong> 发布；演示画面中新增的引导对比卡、示例词、来源提示条、交接下一步提示及重排后的 3 步新手向导属于产品分支控制台 UX 优化（计划随 <strong>v0.18.1</strong> 候选版发布）。</p>
+      <p class="demo-ver-note">说明：短片中对话界面、额度提示与「白隅摄影」网站均属合成演示情境（旁白为本地开源语音模型合成），不代表后台自动同步或自动生成网站；软件核心检索、溯源、交接包与 9 工具 MCP 已随正式版 <strong>v0.18.1</strong> 发布。</p>
     </div>
   </section>
 
@@ -1710,40 +1726,48 @@ var IS_LOCAL_PREVIEW=(location.protocol==="file:"||location.hostname==="127.0.0.
 var PUBLIC_MEDIA_BASE="https://vault.nghqqa.cn/media/";
 var DEMOS=window.__CV_DEMOS_OVERRIDE||{
   brandFilm:{
-    enabled:false,
-    hosted:false,
+    enabled:true,
+    hosted:true,
     role:"brand-film",
-    localMp4:"",
-    localVtt:"",
-    localSrt:"",
-    remoteMp4:"",
-    remoteVtt:"",
-    remoteSrt:"",
-    poster:"poster-demo-80s.webp",
+    localMp4:"media/context-vault-brand-film.4a7c5688.mp4",
+    localVtt:"media/context-vault-brand-film.6388459c.zh.vtt",
+    localSrt:"media/context-vault-brand-film.8474e299.zh.srt",
+    localEnVtt:"media/context-vault-brand-film.e7b993ab.en.vtt",
+    localEnSrt:"media/context-vault-brand-film.021e39fd.en.srt",
+    remoteMp4:"media/context-vault-brand-film.4a7c5688.mp4",
+    remoteVtt:"media/context-vault-brand-film.6388459c.zh.vtt",
+    remoteSrt:"media/context-vault-brand-film.8474e299.zh.srt",
+    remoteEnVtt:"media/context-vault-brand-film.e7b993ab.en.vtt",
+    remoteEnSrt:"media/context-vault-brand-film.021e39fd.en.srt",
+    poster:"media/poster-brand-film.a2119172.webp",
     fallbackImg:"demo-evidence-expanded.webp",
     fallbackShot:"ev-exp",
-    duration:"45–60 秒",
-    label:"▶ 播放品牌主片",
-    desc:"品牌主片：AI 可以换，进度不用重来。（独立创意线制作中）",
-    spec:"1920×1080 · H.264 MP4 · 点击后才加载"
+    duration:"0:52",
+    label:"▶ 播放品牌主片（0:52）",
+    desc:"品牌主片：AI 可以换，进度不用重来。找回决定、主动勾选、手动复制粘贴给下一个 AI 继续完成工作。",
+    spec:"1920×1080 · H.264 MP4 · 5.92 MB · 点击后才加载"
   },
   quickLook:{
-    enabled:false,
-    hosted:false,
+    enabled:true,
+    hosted:true,
     role:"quick-look",
-    localMp4:"",
-    localVtt:"",
-    localSrt:"",
-    remoteMp4:"",
-    remoteVtt:"",
-    remoteSrt:"",
-    poster:"poster-promo-30s.webp",
+    localMp4:"media/context-vault-quick-look.7d6703f5.mp4",
+    localVtt:"media/context-vault-quick-look.c624b530.zh.vtt",
+    localSrt:"media/context-vault-quick-look.0496bdf4.zh.srt",
+    localEnVtt:"media/context-vault-quick-look.ba56a0e1.en.vtt",
+    localEnSrt:"",
+    remoteMp4:"media/context-vault-quick-look.7d6703f5.mp4",
+    remoteVtt:"media/context-vault-quick-look.c624b530.zh.vtt",
+    remoteSrt:"media/context-vault-quick-look.0496bdf4.zh.srt",
+    remoteEnVtt:"media/context-vault-quick-look.ba56a0e1.en.vtt",
+    remoteEnSrt:"",
+    poster:"media/poster-quick-look.2a39769a.webp",
     fallbackImg:"demo-deep-search-dark.webp",
     fallbackShot:"ev-dark",
-    duration:"15 秒",
-    label:"▶ 播放 15 秒宣传短片",
-    desc:"宣传短片：15 秒速览 Context Vault 核心价值。（独立创意线制作中）",
-    spec:"1920×1080 · H.264 MP4 · 点击后才加载"
+    duration:"0:15",
+    label:"▶ 播放 15 秒速览（0:15）",
+    desc:"15 秒速览：换 AI 不用从头讲——选好、复制、粘贴，接着把项目做完。",
+    spec:"1920×1080 · H.264 MP4 · 2.20 MB · 点击后才加载"
   },
   demo80:{
     enabled:true,
@@ -1805,6 +1829,9 @@ var demoTabsWrap=document.querySelector(".demo-tabs");
 var demoTabs=Array.prototype.slice.call(document.querySelectorAll(".demo-tab"));
 var demoVideo=document.getElementById("demo-video");
 var demoTrack=document.getElementById("demo-track");
+var demoTrackEn=document.getElementById("demo-track-en");
+var demoSubBtnsWrap=document.getElementById("demo-sub-btns");
+var demoSubBtns=Array.prototype.slice.call(document.querySelectorAll(".demo-sub-btn"));
 var demoSubNote=document.getElementById("demo-sub-note");
 var demoStill=document.getElementById("demo-still");
 var demoStillImg=document.getElementById("demo-still-img");
@@ -1820,16 +1847,34 @@ var demoLinks=document.getElementById("demo-links");
 var demoDlMp4=document.getElementById("demo-dl-mp4");
 var demoDlVtt=document.getElementById("demo-dl-vtt");
 var demoDlSrt=document.getElementById("demo-dl-srt");
+var demoDlEnVtt=document.getElementById("demo-dl-en-vtt");
+var demoDlEnSrt=document.getElementById("demo-dl-en-srt");
+var activeSubLang="zh";
 function resolveMediaUrls(d){
-  if(!d||!d.enabled){return {mp4:"",vtt:"",srt:""};}
+  if(!d||!d.enabled){return {mp4:"",vtt:"",srt:"",enVtt:"",enSrt:""};}
   if(IS_LOCAL_PREVIEW&&d.localMp4){
-    return {mp4:d.localMp4,vtt:d.localVtt||"",srt:d.localSrt||""};
+    return {mp4:d.localMp4,vtt:d.localVtt||"",srt:d.localSrt||"",enVtt:d.localEnVtt||"",enSrt:d.localEnSrt||""};
   }
   if(d.hosted&&d.remoteMp4){
-    var joinUrl=function(u){return /^https?:\/\//.test(u)?u:(PUBLIC_MEDIA_BASE+u);};
-    return {mp4:joinUrl(d.remoteMp4),vtt:d.remoteVtt?joinUrl(d.remoteVtt):"",srt:d.remoteSrt?joinUrl(d.remoteSrt):""};
+    var joinUrl=function(u){
+      if(!u)return "";
+      if(/^https?:\/\//.test(u)||u.indexOf("media/")===0||u.indexOf("./")===0)return u;
+      return PUBLIC_MEDIA_BASE+u;
+    };
+    return {mp4:joinUrl(d.remoteMp4),vtt:joinUrl(d.remoteVtt||""),srt:joinUrl(d.remoteSrt||""),enVtt:joinUrl(d.remoteEnVtt||""),enSrt:joinUrl(d.remoteEnSrt||"")};
   }
-  return {mp4:"",vtt:"",srt:""};
+  return {mp4:"",vtt:"",srt:"",enVtt:"",enSrt:""};
+}
+function applySubLang(lang){
+  activeSubLang=lang;
+  demoSubBtns.forEach(function(b){b.setAttribute("aria-pressed",String(b.dataset.subLang===lang));});
+  if(!demoVideo||!demoVideo.textTracks)return;
+  for(var i=0;i<demoVideo.textTracks.length;i++){
+    var tr=demoVideo.textTracks[i];
+    if(lang==="off")tr.mode="disabled";
+    else if(lang==="en")tr.mode=(tr.language==="en")?"showing":"disabled";
+    else tr.mode=(tr.language==="zh-CN"||tr.language==="zh")?"showing":"disabled";
+  }
 }
 function pickDefaultDemo(){
   for(var i=0;i<DEMO_ORDER.length;i++){
@@ -1860,6 +1905,8 @@ function anyPlayableDemo(){
 function showStillPreview(d,msg){
   if(demoVideo){demoVideo.pause();demoVideo.removeAttribute("src");demoVideo.load();demoVideo.hidden=true;}
   if(demoTrack){demoTrack.removeAttribute("src");}
+  if(demoTrackEn){demoTrackEn.removeAttribute("src");}
+  if(demoSubBtnsWrap)demoSubBtnsWrap.hidden=true;
   if(demoSubNote)demoSubNote.hidden=true;
   if(demoPosterBtn)demoPosterBtn.hidden=true;
   if(demoStillImg){demoStillImg.src=(d&&(d.fallbackImg||d.poster))||"demo-evidence-expanded.webp";}
@@ -1876,8 +1923,18 @@ function updateDemoLinks(urls,show){
     if(demoDlMp4){demoDlMp4.href=urls.mp4;demoDlMp4.hidden=false;}
     if(demoDlVtt){demoDlVtt.href=urls.vtt||"#";demoDlVtt.hidden=!urls.vtt;}
     if(demoDlSrt){demoDlSrt.href=urls.srt||"#";demoDlSrt.hidden=!urls.srt;}
+    if(demoDlEnVtt){demoDlEnVtt.href=urls.enVtt||"#";demoDlEnVtt.hidden=!urls.enVtt;}
+    if(demoDlEnSrt){demoDlEnSrt.href=urls.enSrt||"#";demoDlEnSrt.hidden=!urls.enSrt;}
+    if(demoSubBtnsWrap){
+      demoSubBtnsWrap.hidden=!(urls.vtt||urls.enVtt);
+      demoSubBtns.forEach(function(b){
+        if(b.dataset.subLang==="en")b.hidden=!urls.enVtt;
+        if(b.dataset.subLang==="zh")b.hidden=!urls.vtt;
+      });
+    }
     demoLinks.hidden=false;
   }else{
+    if(demoSubBtnsWrap)demoSubBtnsWrap.hidden=true;
     demoLinks.hidden=true;
   }
 }
@@ -1898,9 +1955,10 @@ function showDemoPoster(key){
   if(demoStill)demoStill.hidden=true;
   if(demoVideo){demoVideo.pause();demoVideo.removeAttribute("src");demoVideo.load();demoVideo.hidden=true;demoVideo.poster=d.poster;}
   if(demoTrack){demoTrack.removeAttribute("src");}
+  if(demoTrackEn){demoTrackEn.removeAttribute("src");}
   if(demoPosterImg){demoPosterImg.src=d.poster;}
   if(demoPlayLbl){demoPlayLbl.textContent=d.label;}
-  if(demoPosterBtn){demoPosterBtn.hidden=false;}
+  if(demoPosterBtn){demoPosterBtn.hidden=false;demoPosterBtn.setAttribute("aria-label",d.label);}
   if(demoSpec){demoSpec.textContent=d.spec;}
   updateDemoLinks(urls,true);
 }
@@ -1917,13 +1975,19 @@ function playActiveDemo(){
   if(demoStill)demoStill.hidden=true;
   if(demoPosterBtn)demoPosterBtn.hidden=true;
   demoVideo.hidden=false;
+  demoVideo.muted=false;
   demoVideo.poster=d.poster;
   if(demoTrack){
     if(urls.vtt){demoTrack.src=urls.vtt;}
     else{demoTrack.removeAttribute("src");}
   }
+  if(demoTrackEn){
+    if(urls.enVtt){demoTrackEn.src=urls.enVtt;}
+    else{demoTrackEn.removeAttribute("src");}
+  }
   demoVideo.src=urls.mp4;
   updateDemoLinks(urls,true);
+  applySubLang(activeSubLang==="en"&&!urls.enVtt?"zh":activeSubLang);
   var p=demoVideo.play();
   if(p&&typeof p.catch==="function"){p.catch(function(){/* user can click controls */});}
 }
@@ -1933,6 +1997,20 @@ if(demoTrack){
     if(demoDlVtt)demoDlVtt.hidden=true;
   });
 }
+if(demoTrackEn){
+  demoTrackEn.addEventListener("error",function(){
+    if(demoDlEnVtt)demoDlEnVtt.hidden=true;
+  });
+}
+demoSubBtns.forEach(function(b){
+  b.addEventListener("click",function(){applySubLang(b.dataset.subLang||"zh");});
+});
+Array.prototype.slice.call(document.querySelectorAll("[data-hero-demo]")).forEach(function(a){
+  a.addEventListener("click",function(){
+    var k=a.dataset.heroDemo||"brandFilm";
+    if(DEMOS[k]&&DEMOS[k].enabled&&resolveMediaUrls(DEMOS[k]).mp4){showDemoPoster(k);}
+  });
+});
 if(demoVideo){
   demoVideo.addEventListener("error",function(){
     var d=DEMOS[activeDemo]||DEMOS.demo80;

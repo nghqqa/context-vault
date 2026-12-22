@@ -28,7 +28,9 @@ DEFAULT_REMOTE_PATH = os.environ.get("CV_SITE_REMOTE_PATH", "/var/www/vault-webs
 DEFAULT_SITE_URL = os.environ.get("CV_SITE_URL", "https://vault.nghqqa.cn/")
 DEFAULT_PAGES_URL = os.environ.get("CV_PAGES_URL", "https://nghqqa.github.io/context-vault/")
 
-TEXT_SUFFIXES = {".html", ".htm", ".txt", ".xml", ".css", ".js", ".json", ".svg"}
+TEXT_SUFFIXES = {".html", ".htm", ".txt", ".xml", ".css", ".js", ".json", ".svg", ".vtt", ".srt"}
+ALLOWED_SUBDIRS = ("media",)
+MEDIA_ALLOWED_SUFFIXES = {".mp4", ".vtt", ".srt", ".webp", ".png", ".jpg", ".jpeg", ".svg", ".json", ".txt"}
 EXPECTED_MEDIA_TYPES = {
     ".html": ("text/html",),
     ".htm": ("text/html",),
@@ -43,6 +45,9 @@ EXPECTED_MEDIA_TYPES = {
     ".css": ("text/css",),
     ".js": ("application/javascript", "text/javascript"),
     ".json": ("application/json",),
+    ".mp4": ("video/mp4",),
+    ".vtt": ("text/vtt",),
+    ".srt": ("text/plain", "application/x-subrip"),
 }
 PAGES_MEDIA_TYPE_ALIASES = {
     ".xml": ("application/xml", "text/xml"),
@@ -80,12 +85,31 @@ def _fetch_url(url: str, timeout: float = 12.0) -> tuple[int, dict[str, str], by
 
 
 def _discover_site_files(entry_file: Path) -> list[Path]:
-    site_dir = entry_file.parent
+    site_dir = entry_file.parent.resolve()
     siblings = [
         p for p in sorted(site_dir.iterdir(), key=lambda x: x.name)
-        if p.is_file() and not p.name.startswith(".") and p != entry_file
+        if p.is_file() and not p.name.startswith(".") and p != entry_file and not p.is_symlink()
     ]
-    return [entry_file, *siblings]
+    sub_files: list[Path] = []
+    for sub in ALLOWED_SUBDIRS:
+        sub_dir = site_dir / sub
+        if not sub_dir.is_dir():
+            continue
+        if sub_dir.is_symlink():
+            raise ValueError(f"拒绝同步符号链接目录: {sub_dir}")
+        for p in sorted(sub_dir.iterdir(), key=lambda x: x.name):
+            if p.name.startswith(".") or not p.is_file():
+                continue
+            if p.is_symlink():
+                raise ValueError(f"拒绝同步符号链接文件: {p}")
+            rp = p.resolve()
+            if not str(rp).startswith(str(site_dir)):
+                raise ValueError(f"拒绝越界路径: {p}")
+            if p.suffix.lower() not in MEDIA_ALLOWED_SUFFIXES:
+                continue
+            sub_files.append(p)
+    # Assets & media BEFORE entry HTML so HTML never references un-uploaded assets!
+    return [*siblings, *sub_files, entry_file]
 
 
 def _check_content_type(
@@ -154,9 +178,18 @@ def sync_site(
         if fpath == src and expect_version:
             _check_version_markers(raw.decode("utf-8"), expect_version, str(fpath))
 
-        target_name = remote_entry_name if fpath == src else fpath.name
-        target_remote = posixpath.join(remote_dir, target_name)
-        tmp_remote = posixpath.join(remote_dir, f".{target_name}.tmp")
+        rel_posix = (
+            remote_entry_name
+            if fpath == src
+            else fpath.resolve().relative_to(src.parent.resolve()).as_posix()
+        )
+        if ".." in rel_posix.split("/") or rel_posix.startswith("/"):
+            raise ValueError(f"非法相对发布路径: {rel_posix}")
+        target_name = rel_posix
+        target_remote = posixpath.join(remote_dir, rel_posix)
+        tmp_parent = posixpath.dirname(target_remote)
+        tmp_base = posixpath.basename(target_remote)
+        tmp_remote = posixpath.join(tmp_parent, f".{tmp_base}.tmp")
         records.append({
             "path": fpath,
             "name": target_name,
@@ -167,6 +200,7 @@ def sync_site(
             "lf_sha": _sha256_bytes(raw.replace(b"\r\n", b"\n")) if is_text else _sha256_bytes(raw),
             "remote_path": target_remote,
             "remote_tmp": tmp_remote,
+            "remote_parent": tmp_parent,
         })
 
     host_clean = str(host or "").strip()
@@ -174,6 +208,13 @@ def sync_site(
         raise ValueError("请通过 --host 或环境变量 CV_SITE_HOST 指定目标 SSH 主机")
     target_host = host_clean or "<CV_SITE_HOST>"
 
+    # 1) Create required remote subdirs first; 2) upload temp files; 3) atomic mv (assets first, entry HTML last!)
+    mkdir_dirs = sorted({r["remote_parent"] for r in records if r["remote_parent"] != remote_dir})
+    mkdir_cmd = (
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", target_host,
+         "mkdir -p " + " ".join(shlex.quote(d) for d in mkdir_dirs)]
+        if mkdir_dirs else None
+    )
     scp_cmds = [
         ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", str(r["path"]), f"{target_host}:{r['remote_tmp']}"]
         for r in records
@@ -186,7 +227,7 @@ def sync_site(
     ssh_script = " && ".join([*move_steps, f"sha256sum {sha_targets}"])
     ssh_cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", target_host, ssh_script]
 
-    entry_rec = records[0]
+    entry_rec = next(r for r in records if r["is_entry"])
     print(
         f"[site-sync] local={src.parent} files={len(records)} "
         f"({', '.join(r['name'] for r in records)})"
@@ -194,6 +235,8 @@ def sync_site(
     if dry_run:
         if not host_clean:
             print("[site-sync] DRY-RUN note: 未指定 --host / CV_SITE_HOST，远端同步前需指定目标 SSH 主机")
+        if mkdir_cmd:
+            print("[site-sync] DRY-RUN mkdir:", " ".join(mkdir_cmd))
         for cmd in scp_cmds:
             print("[site-sync] DRY-RUN scp:", " ".join(cmd))
         print("[site-sync] DRY-RUN ssh:", " ".join(ssh_cmd))
@@ -205,6 +248,8 @@ def sync_site(
             "files": {r["name"]: {"bytes": r["bytes"], "sha256": r["raw_sha"]} for r in records},
         }
 
+    if mkdir_cmd:
+        subprocess.run(mkdir_cmd, check=True)
     for cmd in scp_cmds:
         subprocess.run(cmd, check=True)
     ssh_out = subprocess.check_output(ssh_cmd, text=True, encoding="utf-8", errors="replace").strip()
@@ -277,7 +322,9 @@ def sync_site(
             time.sleep(5)
 
         base_pages = pages_url.rstrip("/")
-        for r in records[1:]:
+        for r in records:
+            if r["is_entry"]:
+                continue
             purl = f"{base_pages}/{r['name']}"
             pst, phdrs, pbytes = _fetch_url(purl)
             got_sha = (
