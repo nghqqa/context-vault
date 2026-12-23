@@ -37,10 +37,10 @@
   "description": "AI 可以换，进度不用重来。找回之前的对话、决定和未完成的工作，换一个受支持的 AI，从上次停下的地方继续。免费开源，默认本地运行。",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Windows, Linux, macOS",
-  "softwareVersion": "0.19.1",
-  "fileSize": "18.67 MB",
+  "softwareVersion": "0.20.0",
+  "fileSize": "18.76 MB",
   "programmingLanguage": "Python",
-  "runtimePlatform": "Windows standalone EXE (no Python required) or Python 3.9+ pure stdlib (53 modules) + SQLite",
+  "runtimePlatform": "Windows standalone EXE (no Python required) or Python 3.9+ pure stdlib (57 modules) + SQLite",
   "license": "https://opensource.org/licenses/MIT",
   "isAccessibleForFree": true,
   "offers": {
@@ -49,13 +49,14 @@
     "priceCurrency": "USD"
   },
   "codeRepository": "https://github.com/nghqqa/context-vault",
-  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe",
+  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe",
   "featureList": [
+    "工作追踪与智能辅助：从不同 AI 对话中整理工作进展，可选将新增对话转为待确认建议，是否加入待办、完成或验收都由你决定",
     "继续工作首页：打开就能看到上次做到哪里、当前任务与阻塞",
     "统一项目中心：多目录与工作线归拢同一项目，同名目录严格隔离",
     "跨 AI 共享待办，区分用户要求、AI 建议、执行汇报、验证与用户验收",
     "可检查、可编辑、可控范围的项目交接包（默认规则脱敏，不自动外发）",
-    "提供 Windows 免装 Python 绿色版与纯标准库 14 工具 MCP 服务（新增写入默认关闭）"
+    "提供 Windows 免装 Python 绿色版与纯标准库 15 工具 MCP 服务（新增写入默认关闭）"
   ]
 }
 </script>
@@ -1070,11 +1071,11 @@ footer{
   <!-- ============ 01 · 品牌首屏 ============ -->
   <section class="hero sec-a" id="top" aria-label="产品简介">
     <div class="wrap">
-      <a class="hero-ver" href="#changelog"><span class="vnum">v0.19.1</span><span>更快启动，更安心地继续工作 ›</span></a>
+      <a class="hero-ver" href="#changelog"><span class="vnum">v0.20.0</span><span>工作追踪与智能辅助 ›</span></a>
       <h1>AI 可以换，<span class="line-2">进度不用重来<span class="acc-dot">。</span></span></h1>
       <p class="hero-sub">欢迎回来，你上次做到这里。<br>换一个受支持的 AI，也不必重新解释整个项目。</p>
       <div class="hero-cta">
-        <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe">
+        <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
           免费下载 Windows 版
         </a>
@@ -1218,7 +1219,7 @@ footer{
         <div class="demo-after">
           <p>让下一次对话，从上次的进度开始。</p>
           <div class="demo-after-acts">
-            <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe">免费下载 Windows 版</a>
+            <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe">免费下载 Windows 版</a>
             <a class="text-link" href="#console">查看真实界面 ↓</a>
           </div>
         </div>
@@ -1276,7 +1277,7 @@ footer{
         <article class="feat-item">
           <div class="feat-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h10A1.5 1.5 0 0 1 18.5 5v15.5L12 17l-6.5 3.5V5A1.5 1.5 0 0 1 7 3.5Z"/></svg></div>
           <h3>要求与执行分开记录</h3>
-          <p>清晰区分你提出的要求、AI 的建议、执行汇报与你的确认，不会把「AI 说做好了」当成已验收。</p>
+          <p>从不同 AI 对话中整理工作进展，把值得跟进的事情变成待确认建议。是否加入待办、是否完成、是否验收，都由你决定。</p>
         </article>
         <article class="feat-item">
           <div class="feat-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M8 15v-4M12 15V9M16 15v-2"/></svg></div>
@@ -1492,16 +1493,16 @@ footer{
       </div>
 
       <div class="dl-hero-card">
-        <h3>Windows 桌面版<span class="dl-ver">v0.19.1</span></h3>
+        <h3>Windows 桌面版<span class="dl-ver">v0.20.0</span></h3>
         <p class="dl-lead">免费开源，免装 Python，无需注册账号。启动后常驻系统托盘，双击图标即可打开界面。</p>
         <div class="dl-btns">
-          <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe">
+          <a class="btn primary" href="https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
             免费下载 Windows 版
           </a>
         </div>
         <div class="dl-sub-links">
-          <a href="https://github.com/nghqqa/context-vault/releases/tag/v0.19.1">查看 Release 页面</a>
+          <a href="https://github.com/nghqqa/context-vault/releases/tag/v0.20.0">查看 Release 页面</a>
           <a href="#dev-sha" id="jump-sha">SHA-256 校验值</a>
           <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文使用手册</a>
         </div>
@@ -1525,21 +1526,21 @@ footer{
       </div>
 
       <div class="dev-stats" aria-label="关键工程指标">
-        <span><strong>616</strong> 自动化单测通过</span>
+        <span><strong>625</strong> 自动化单测通过</span>
         <span><strong>0.93</strong> Recall@1（162 题基准）</span>
         <span><strong>-87%</strong> 千级快照索引体积</span>
-        <span><strong>0</strong> 第三方运行依赖（53 模块）</span>
+        <span><strong>0</strong> 第三方运行依赖（57 模块）</span>
       </div>
 
       <div class="acc-list">
         <details class="acc-item" id="dev-install">
           <summary>macOS / Linux / Python 安装与 Wheel 下载</summary>
           <div class="acc-body">
-            <p>需要 <strong>Python 3.9+</strong>（纯标准库 53 模块，零第三方依赖）。注意：目前尚未发布到 PyPI，请从 GitHub Release 下载 Wheel 本地安装，或从源码克隆安装。</p>
+            <p>需要 <strong>Python 3.9+</strong>（纯标准库 57 模块，零第三方依赖）。注意：目前尚未发布到 PyPI，请从 GitHub Release 下载 Wheel 本地安装，或从源码克隆安装。</p>
             <div class="acc-grid">
               <div class="acc-kv">
                 <b>Python Wheel 离线安装</b>
-                <span><a href="https://github.com/nghqqa/context-vault/releases/download/v0.19.1/context_vault-0.19.1-py3-none-any.whl">context_vault-0.19.1-py3-none-any.whl</a>（647.1 KiB / 662,672 B）<br><code>pip install --no-deps ./context_vault-0.19.1-py3-none-any.whl</code></span>
+                <span><a href="https://github.com/nghqqa/context-vault/releases/download/v0.20.0/context_vault-0.20.0-py3-none-any.whl">context_vault-0.20.0-py3-none-any.whl</a>（722.8 KiB / 740,152 B）<br><code>pip install --no-deps ./context_vault-0.20.0-py3-none-any.whl</code></span>
               </div>
               <div class="acc-kv">
                 <b>默认本地服务端口</b>
@@ -1567,10 +1568,10 @@ footer{
         <details class="acc-item" id="dev-sha">
           <summary>SHA-256 官方校验值、升级与卸载</summary>
           <div class="acc-body">
-            <p>正式发布文件：<code>ContextVault.exe</code>（17.80 MiB / 18,665,711 字节）、<code>context_vault-0.19.1-py3-none-any.whl</code>（647.1 KiB / 662,672 字节）。完整清单见 <a href="https://github.com/nghqqa/context-vault/releases/download/v0.19.1/SHA256SUMS.txt">SHA256SUMS.txt</a>。</p>
+            <p>正式发布文件：<code>ContextVault.exe</code>（17.89 MiB / 18,755,507 字节）、<code>context_vault-0.20.0-py3-none-any.whl</code>（722.8 KiB / 740,152 字节）。完整清单见 <a href="https://github.com/nghqqa/context-vault/releases/download/v0.20.0/SHA256SUMS.txt">SHA256SUMS.txt</a>。</p>
             <div class="hash-box">
-              EXE: 769b499fbc6b87a63150f5dc2f2fa5bb20dff14476f2d067206a00365753b6c8<br>
-              WHL: 56d51c2193b3ad7cfe42899227b64e9502f3ea42fac4cd6a351866c6344b2420
+              EXE: 61043376e16c9ea5ea3880fca2e1c6976628d24e576cb1178f6472c24b285e57<br>
+              WHL: 70721b75b70cc527d5bf30a6615104d30e865b3704257428a8095ab1cfb57b0d
             </div>
             <p>数据固定存放在 <code>~/.context-vault/vault/</code>（移动 exe 不丢数据）。旧版托盘用户可右键「检查更新」经 SHA-256 校验后自动替换重启，或直接覆盖启动；源码用户 <code>git pull</code> 重启即可。当历史记录较多或搜索功能升级时，Context Vault 会在后台整理搜索索引，期间你仍然可以查看项目、管理待办和阅读历史会话，整理完成后搜索自动恢复。<strong>升级前建议先备份</strong>；v0.18.1 及更早版本不识别 v0.19.x 新增连续工作数据表，如需回退请恢复升级前备份。彻底卸载：取消「开机自启」→ 退出托盘 → 删除 exe 与数据目录。</p>
           </div>
@@ -1579,8 +1580,8 @@ footer{
         <details class="acc-item">
           <summary>MCP 工具与常用 CLI 命令</summary>
           <div class="acc-body">
-            <p>内置原生免 Python 双向 MCP 服务（共 14 个工具，兼容原 9 个；<strong>新增待办写入默认关闭</strong>，可在「设置与运维」或 <code>cv mcp-policy</code> 显式开启并限定项目范围），支持按需为 Claude Code、Codex、Cursor、Antigravity、DeepSeek Harness 安装或移除（自动写 <code>.bak-cv</code> 备份）：</p>
-            <p><code>vault_project_list</code> · <code>vault_resume</code> · <code>vault_task_list</code> · <code>vault_task_create</code> · <code>vault_task_update</code> · <code>vault_evidence</code> · <code>vault_remember</code> · <code>vault_memorize</code> · <code>vault_handoff</code> · <code>vault_context</code> · <code>vault_search</code> · <code>vault_recent</code> · <code>vault_snapshot</code> · <code>vault_stats</code></p>
+            <p>内置原生免 Python 双向 MCP 服务（共 15 个工具，兼容原 14 个；<strong>新增写入与工作汇报默认关闭</strong>，可在「设置与运维」或 <code>cv mcp-policy</code> 显式开启并限定项目范围），支持按需为 Claude Code、Codex、Cursor、Antigravity、DeepSeek Harness 安装或移除（自动写 <code>.bak-cv</code> 备份）：</p>
+            <p><code>vault_project_list</code> · <code>vault_resume</code> · <code>vault_task_list</code> · <code>vault_task_create</code> · <code>vault_task_update</code> · <code>vault_work_report</code> · <code>vault_evidence</code> · <code>vault_remember</code> · <code>vault_memorize</code> · <code>vault_handoff</code> · <code>vault_context</code> · <code>vault_search</code> · <code>vault_recent</code> · <code>vault_snapshot</code> · <code>vault_stats</code></p>
             <p>常用命令行入口：<code>cv resume</code> / <code>cv project</code> / <code>cv task</code> / <code>cv mcp-policy</code>、<code>cv evidence</code>（工程证据检索）、<code>cv handoff --project-id</code> / <code>--query</code>（交接包）、<code>cv skills</code>（Skill 资产库与审计）、<code>cv ledger export</code>（CSV / Markdown 用量导出）、<code>cv backup --verify</code>（ZIP CRC 与 SQLite 校验）。控制台快捷键 <code>1–5</code> 对应继续工作 / 概览 / 快照 / 迁移 / 设置。</p>
           </div>
         </details>
@@ -1659,19 +1660,41 @@ footer{
     <div class="wrap">
       <div class="sec-head">
         <h2 id="changelog-heading">版本更新记录</h2>
-        <p>这里展示最近 3 个版本的要点，全部 29 个历史版本与搜索筛选可在下方展开查看。</p>
+        <p>这里展示最近 3 个版本的要点，全部 30 个历史版本与搜索筛选可在下方展开查看。</p>
         <div class="cl-head-links">
           <a href="https://github.com/nghqqa/context-vault/releases">GitHub Releases</a>
           <a href="https://github.com/nghqqa/context-vault/releases.atom">订阅更新 (Atom)</a>
-          <a href="https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.19.1.md">v0.19.1 发布说明</a>
+          <a href="https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.20.0.md">v0.20.0 发布说明</a>
         </div>
       </div>
 
       <div class="cl-shell">
         <div id="cl-recent" class="cl-list">
-<details class="cl-item" id="v0.19.1" data-cats="ui retrieval" open>
+<details class="cl-item" id="v0.20.0" data-cats="ui retrieval ledger" open>
           <summary>
-            <span class="cl-ver latest">v0.19.1 <b>最新</b></span>
+            <span class="cl-ver latest">v0.20.0 <b>最新</b></span>
+            <span class="cl-title">工作追踪与智能辅助：可选待确认建议、工作时间线、来源溯源与严格候选隔离（进入稳定维护期）</span>
+            <span class="cl-tags"><span class="cl-tag">界面与托盘</span><span class="cl-tag">检索与记忆</span><span class="cl-tag">账本与 MCP</span></span>
+            <time datetime="2026-12-23">2026-12-23</time>
+          </summary>
+          <div class="cl-body">
+            <ul class="cl-pts">
+              <li><span class="cl-kind k-add">新增</span><span><b>工作追踪与可选智能辅助（默认手动）</b>：升级与新装用户默认进入 <code>manual</code> 手动管理模式；如需辅助，可主动开启实验性「智能辅助」，仅在本机从新增对话整理待确认建议（识别可能不准确），不自动创建、修改、关联或验收正式待办。自动整理模式暂不开放。</span></li>
+              <li><span class="cl-kind k-add">新增</span><span><b>严格候选隔离、工作时间线与证据溯源</b>：未经确认的匹配保持为待确认建议，不写入正式任务汇报；提供服务端分页的工作时间线、重复汇报折叠、居中来源与纠偏弹窗、单事务撤销及忽略不重现保护。</span></li>
+              <li><span class="cl-kind k-fix">修复</span><span><b>完成与验收分离及 UI 细节修复</b>：修复 Codex 工具结果状态缺失默认误判为成功的问题（保留 <code>unknown</code>）；区分「确认完成」与「单独验收」；修复「继续工作」首页与 Skill 迁移页文字链接按钮出现原生灰底的问题。</span></li>
+              <li><span class="cl-kind k-add">新增</span><span><b>15 个 MCP 工具（默认关闭写入）</b>：新增 <code>vault_work_report</code>，延续按项目授权与幂等键保护，无同项目真实工具输出时强制标为未验证汇报。</span></li>
+            </ul>
+            <div class="cl-links">
+              <a href="https://github.com/nghqqa/context-vault/releases/tag/v0.20.0">GitHub Release</a>
+              <a href="https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.20.0.md">完整发布说明</a>
+              <a href="https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe">下载 .exe</a>
+            </div>
+          </div>
+        </details>
+
+<details class="cl-item" id="v0.19.1" data-cats="ui retrieval">
+          <summary>
+            <span class="cl-ver">v0.19.1</span>
             <span class="cl-title">桌面启动不再等待：单实例保护、后台整理搜索索引、实时进度与更新检查优化</span>
             <span class="cl-tags"><span class="cl-tag">界面与托盘</span><span class="cl-tag">检索与记忆</span></span>
             <time datetime="2026-12-22">2026-12-22</time>
@@ -2517,8 +2540,8 @@ footer{
       </div>
     </div>
     <div class="foot-bottom">
-      <div>Context Vault v0.19.1 · 代码遵循 MIT 协议 · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a></div>
-      <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe">下载 Windows 版</a> · <a href="#dev-sha">SHA-256 校验</a></div>
+      <div>Context Vault v0.20.0 · 代码遵循 MIT 协议 · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a></div>
+      <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe">下载 Windows 版</a> · <a href="#dev-sha">SHA-256 校验</a></div>
     </div>
   </div>
 </footer>
