@@ -8,7 +8,7 @@
 <title>Context Vault — AI 可以换，进度不用重来。</title>
 <link rel="canonical" href="https://vault.nghqqa.cn/">
 <meta name="description" content="欢迎回来，你上次做到这里。AI 可以换，进度不用重来。找回上次做到哪里、待办与决定，选择要分享的内容交给下一个受支持的 AI。免费开源，默认本地运行，核心功能无需 API Key。">
-<meta name="robots" content="index,follow">
+<meta name="robots" content="index,follow,max-image-preview:large">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#18191b" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
@@ -30,33 +30,129 @@
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": ["SoftwareApplication", "SoftwareSourceCode"],
-  "name": "Context Vault",
-  "url": "https://vault.nghqqa.cn/",
-  "image": "https://vault.nghqqa.cn/og-image.png",
-  "description": "AI 可以换，进度不用重来。找回之前的对话、决定和未完成的工作，换一个受支持的 AI，从上次停下的地方继续。免费开源，默认本地运行。",
-  "applicationCategory": "DeveloperApplication",
-  "operatingSystem": "Windows, Linux, macOS",
-  "softwareVersion": "0.20.0",
-  "fileSize": "18.76 MB",
-  "programmingLanguage": "Python",
-  "runtimePlatform": "Windows standalone EXE (no Python required) or Python 3.9+ pure stdlib (57 modules) + SQLite",
-  "license": "https://opensource.org/licenses/MIT",
-  "isAccessibleForFree": true,
-  "offers": {
-    "@type": "Offer",
-    "price": "0",
-    "priceCurrency": "USD"
-  },
-  "codeRepository": "https://github.com/nghqqa/context-vault",
-  "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe",
-  "featureList": [
-    "工作追踪与智能辅助：从不同 AI 对话中整理工作进展，可选将新增对话转为待确认建议，是否加入待办、完成或验收都由你决定",
-    "继续工作首页：打开就能看到上次做到哪里、当前任务与阻塞",
-    "统一项目中心：多目录与工作线归拢同一项目，同名目录严格隔离",
-    "跨 AI 共享待办，区分用户要求、AI 建议、执行汇报、验证与用户验收",
-    "可检查、可编辑、可控范围的项目交接包（默认规则脱敏，不自动外发）",
-    "提供 Windows 免装 Python 绿色版与纯标准库 15 工具 MCP 服务（新增写入默认关闭）"
+  "@graph": [
+    {
+      "@type": ["SoftwareApplication", "SoftwareSourceCode"],
+      "name": "Context Vault",
+      "url": "https://vault.nghqqa.cn/",
+      "image": "https://vault.nghqqa.cn/og-image.png",
+      "inLanguage": "zh-CN",
+      "description": "AI 可以换，进度不用重来。找回之前的对话、决定和未完成的工作，换一个受支持的 AI，从上次停下的地方继续。免费开源，默认本地运行。",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Windows, Linux, macOS",
+      "softwareVersion": "0.20.0",
+      "fileSize": "18.76 MB",
+      "programmingLanguage": "Python",
+      "runtimePlatform": "Windows standalone EXE (no Python required) or Python 3.9+ pure stdlib (57 modules) + SQLite",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "codeRepository": "https://github.com/nghqqa/context-vault",
+      "downloadUrl": "https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe",
+      "featureList": [
+        "工作追踪与智能辅助：从不同 AI 对话中整理工作进展，可选将新增对话转为待确认建议，是否加入待办、完成或验收都由你决定",
+        "继续工作首页：打开就能看到上次做到哪里、当前任务与阻塞",
+        "统一项目中心：多目录与工作线归拢同一项目，同名目录严格隔离",
+        "跨 AI 共享待办，区分用户要求、AI 建议、执行汇报、验证与用户验收",
+        "可检查、可编辑、可控范围的项目交接包（默认规则脱敏，不自动外发）",
+        "提供 Windows 免装 Python 绿色版与纯标准库 15 工具 MCP 服务（新增写入默认关闭）"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Context Vault 是免费的吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "是的，完全免费且开源。不需要订阅，也不需要注册账号。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "需要购买 AI API Key 吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "不需要。搜索记录、找回解决方案、整理交接信息和导出备份这些核心功能都可以直接本地使用。只有当你自己想启用可选的语义增强时，才需要连接本地 Ollama 或你自己的模型接口。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "我的聊天记录会上传吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "默认不会。你的记录和搜索索引都保存在自己的电脑上，也不会改动各 AI 工具原本的聊天文件。远程配额、外部模型和检查更新等联网功能，都只有在你主动开启或点击时才会触发。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "支持哪些 AI 工具？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "目前对 Claude Code、Codex、Antigravity、DeepSeek Harness 和 ZCode 提供原生读取与受支持范围的迁移协作；Cursor 支持按需接入本地记忆服务；ChatGPT 和 Claude 网页版可以通过导出 Markdown 文件配合使用。详见上方支持的工具。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "换一个 AI 时需要我做什么？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "打开 Context Vault，搜到你之前聊过的内容，勾选需要带走的部分，生成交接信息后复制或导出，再粘贴到下一个 AI 的新对话里即可。目前不会在后台自动把任意平台同步成同一个对话。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "能否备份已有的数据？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "可以。你可以在界面设置页或命令行中随时打包本地压缩备份，并检查备份文件是否完整可用。升级或移动软件文件时，原本的数据也不会丢失。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "是否需要安装 Python？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Windows 用户不需要。下载绿色单文件桌面版双击即可使用。如果你使用 macOS、Linux，或者偏好命令行安装，则需要 Python 3.9 及以上版本。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Windows 以外的平台如何使用？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "macOS 和 Linux 可以通过下载 Python Wheel 本地安装，或从源码克隆安装后运行。具体步骤和命令都在上方的开发者与高级能力中。"
+          }
+        }
+      ]
+    },
+    {
+      "@type": "VideoObject",
+      "name": "Context Vault 宣传片：AI 可以换，进度不用重来（52 秒）",
+      "description": "演示 Context Vault 如何找回历史 AI 对话、整理工作进度，并将选定内容安全交接给下一个受支持的 AI 工具。",
+      "thumbnailUrl": "https://vault.nghqqa.cn/media/poster-brand-film.1e7d5f90.webp",
+      "contentUrl": "https://vault.nghqqa.cn/media/context-vault-brand-film.4a7c5688.mp4",
+      "uploadDate": "2026-12-22",
+      "duration": "PT52S",
+      "encodingFormat": "video/mp4",
+      "inLanguage": "zh-CN"
+    },
+    {
+      "@type": "VideoObject",
+      "name": "Context Vault 15 秒速览：换个 AI，不必从头讲",
+      "description": "15 秒快速了解 Context Vault 的本地检索、继续工作与跨工具交接体验。",
+      "thumbnailUrl": "https://vault.nghqqa.cn/media/poster-quick-look.28a0ffd3.webp",
+      "contentUrl": "https://vault.nghqqa.cn/media/context-vault-quick-look.7d6703f5.mp4",
+      "uploadDate": "2026-12-22",
+      "duration": "PT15S",
+      "encodingFormat": "video/mp4",
+      "inLanguage": "zh-CN"
+    }
   ]
 }
 </script>
@@ -1604,7 +1700,7 @@ footer{
               <a href="https://github.com/nghqqa/context-vault/releases">全部 Releases</a>
               <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文完整手册</a>
               <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.en.md">English Guide</a>
-              <a href="https://raw.githubusercontent.com/nghqqa/context-vault/main/llms.txt">llms.txt</a>
+              <a href="llms.txt">llms.txt</a>
             </div>
           </div>
         </details>
