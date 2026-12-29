@@ -6,6 +6,8 @@
 [![Release](https://img.shields.io/github/v/release/nghqqa/context-vault)](https://github.com/nghqqa/context-vault/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-nghqqa-context-vault-63f37937/badge.svg)](https://www.tensorblock.co/mcp/servers/github-nghqqa-context-vault-63f37937)
+
 
 > **欢迎回来，你上次做到这里。AI 可以换，进度不用重来。** 找回过去的对话、决定和解决方案，带着项目进度与共享待办，在受支持的 AI 编程助手之间继续工作——默认本地运行、快照不可变、源会话只读。
 
