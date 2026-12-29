@@ -43,9 +43,10 @@ def test_build_isolated_skips_taskkill_and_uses_custom_paths(tmp_path, monkeypat
     monkeypatch.setattr(build, "_regenerate_ico", lambda: pytest.fail("should not regenerate ico"))
     monkeypatch.setattr(build, "_refresh_icon_cache", lambda p: pytest.fail("should not refresh icon cache"))
 
+    import cv as _cv
     with pytest.raises(SystemExit) as ei:
         build.main([
-            "--version", "0.20.0",
+            "--version", _cv.VERSION,
             "--distpath", str(dist_dir),
             "--workpath", str(work_dir),
             "--specpath", str(spec_dir),
@@ -146,8 +147,9 @@ def test_tray_isolated_run_check_refuses_fallback_on_busy_port(tmp_path, monkeyp
         sock.close()
 
 
-def test_release_version_alignment_0200():
+def test_release_version_alignment():
+    import cv as _cv
     rel = _load("_test_release_align", DESKTOP / "release.py")
-    notes = rel.check_version_alignment("0.20.0", check_site=False)
-    assert notes.name == "release-notes-v0.20.0.md"
+    notes = rel.check_version_alignment(_cv.VERSION, check_site=False)
+    assert notes.name == f"release-notes-v{_cv.VERSION}.md"
     assert notes.is_file()
