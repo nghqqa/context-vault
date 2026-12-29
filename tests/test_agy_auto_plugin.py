@@ -242,20 +242,24 @@ def test_policy_cold_hot_healthy_and_cooldown():
     )
     assert d["action"] == "auto_handoff" and d["triggerType"] == "cold"
 
-    # Hot limit: 280K idle 2m -> PreInvocation MUST pass, PostInvocation triggers card
+    # Hot limit: 280K idle 2m -> PreInvocation emits non-blocking hot_confirm_card (NEVER auto_handoff/terminate)
     tx_hot = _base_tx(280_000, now_ms - 2 * 60_000)
     d_pre = policy.evaluate_pre_invocation(
         {"conversationId": "c2", "invocationNum": 0}, cfg, st, tx_hot, now_ms=now_ms,
     )
-    assert d_pre["action"] == "pass" and d_pre["reason"] == "hot_limit_defer_to_post"
+    assert d_pre["action"] == "hot_confirm_card" and d_pre["bucket"] == 0
 
     d_post = policy.evaluate_post_hot_reminder(
         {"conversationId": "c2"}, cfg, st, tx_hot, now_ms=now_ms,
     )
     assert d_post["action"] == "hot_confirm_card" and d_post["bucket"] == 0
 
-    # Same bucket cooldown dedup
+    # Same bucket cooldown dedup shared by PreInvocation and PostInvocation
     st["hotRemindedBuckets"]["c2"] = {"lastBucket": 0, "lastRemindedMs": now_ms - 5 * 60_000, "lastContextTokens": 280_000}
+    d_pre_dedup = policy.evaluate_pre_invocation(
+        {"conversationId": "c2", "invocationNum": 0}, cfg, st, _base_tx(295_000, now_ms - 1 * 60_000), now_ms=now_ms,
+    )
+    assert d_pre_dedup["action"] == "pass" and d_pre_dedup["reason"] == "hot_limit_cooldown"
     d_dedup = policy.evaluate_post_hot_reminder(
         {"conversationId": "c2"}, cfg, st, _base_tx(295_000, now_ms - 1 * 60_000), now_ms=now_ms,
     )

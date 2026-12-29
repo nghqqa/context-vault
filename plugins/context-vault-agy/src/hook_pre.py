@@ -19,7 +19,7 @@ from account import normalize_account_key  # noqa: E402
 from config import load_config  # noqa: E402
 from paths import append_log, plugin_data_dir, read_json, resolve_transcript_path  # noqa: E402
 from policy import evaluate_pre_invocation  # noqa: E402
-from state import load_state, record_session_meta, update_state  # noqa: E402
+from state import load_state, now_ms, record_session_meta, update_state  # noqa: E402
 from transcript import parse_transcript  # noqa: E402
 
 
@@ -70,6 +70,19 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
     return "\n".join(lines)
 
 
+def _build_hot_card(decision: dict[str, Any]) -> str:
+    ctx_k = _format_k(int(decision.get("contextTokens") or 0))
+    hr = decision.get("latestCacheHitRate")
+    hr_txt = f"{hr * 100:.1f}%" if isinstance(hr, (int, float)) else "暂无"
+    reset_note = "（检测到缓存命中率突降）" if decision.get("latestCacheReset") else ""
+    return "\n".join([
+        f"**Context Vault · 上下文已达热上限**（当前 {ctx_k} · 实时缓存命中率 {hr_txt}{reset_note}）",
+        "",
+        "- **未自动打断，继续响应本轮请求，等待你确认**。",
+        "- 点击右上角 **Context Vault 侧边栏** 的「**确认交接并开新窗**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗并归档旧窗。",
+    ])
+
+
 def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, timeout: float = 12.0) -> dict[str, Any]:
     dd = data_dir or plugin_data_dir()
     cfg = load_config(dd)
@@ -115,7 +128,32 @@ def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, 
             account_key = "default"
 
     decision = evaluate_pre_invocation(inp, cfg, state, tx, account_key=account_key)
-    if decision.get("action") != "auto_handoff":
+    action = decision.get("action")
+    if action == "hot_confirm_card":
+        bucket = int(decision.get("bucket", 0))
+        ctx_tokens = int(decision.get("contextTokens", 0))
+        ts = now_ms()
+        if conv_id:
+            def _mark_hot(st: dict[str, Any]) -> None:
+                st["hotRemindedBuckets"][conv_id] = {
+                    "lastBucket": bucket,
+                    "lastRemindedMs": ts,
+                    "lastContextTokens": ctx_tokens,
+                }
+            update_state(_mark_hot, dd)
+        return {
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": "",
+                        "metadata": {
+                            "user_markdown": _build_hot_card(decision),
+                        },
+                    }
+                }
+            ]
+        }
+    if action != "auto_handoff":
         return {}
 
     if not bridge_url or not bridge_tok:

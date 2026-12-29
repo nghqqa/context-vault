@@ -938,14 +938,14 @@ def _norm_ws_list(raw) -> list[str]:
 
 
 def _match_project_by_workspace(vault, workspace_paths: list[str]) -> dict | None:
-    """按 workspace_paths 顺序匹配项目（优先已建档非 auto 项目，严格规范化路径）。"""
+    """按 workspace_paths 顺序匹配项目（优先已建档非 auto 项目，未命中时按精确路径回退匹配 auto 项目）。"""
     import cv_project_hub as PH
     from cv_continuity_db import normalize_path
 
     candidates = _norm_ws_list(workspace_paths)
     if not candidates:
         return None
-    projects = PH.list_projects(vault, include_archived=False, include_auto=False, read_only=True)
+    projects = PH.list_projects(vault, include_archived=False, include_auto=True, read_only=True)
     if not projects:
         return None
     norm_to_projs: dict[str, list[dict]] = {}
@@ -1223,8 +1223,9 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
         proj = _match_project_by_workspace(ctx.vault, ws_paths)
 
         summary_stats = {"memories": 0, "open_tasks": 0, "blockers": 0}
+        use_project_handoff = False
+        hp_res = None
         if proj is not None:
-            mode = "project_handoff"
             project_id = proj["project_id"]
             project_name = proj["display_name"]
             hp_res = HP.build_project_handoff(
@@ -1235,29 +1236,41 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
                 redact=True,
                 fmt="markdown",
             )
-            handoff_md = str(hp_res.get("brief") or "")
             counts = hp_res.get("counts") or {}
             sections = hp_res.get("sections") or {}
             mem_cnt = _count_active_memories(ctx.vault, project_name)
             blocker_cnt = len(sections.get("blockers_and_pending") or [])
-            summary_stats = {
-                "memories": mem_cnt or int(counts.get("constraints") or 0),
-                "open_tasks": int(counts.get("open_tasks") or 0),
-                "blockers": blocker_cnt,
-            }
-            tail: list[str] = [
-                "",
-                "## 本次续接补充",
-                f"- 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conv_id or '未知'}`",
-            ]
-            if tx_summary["files"]:
-                tail.append("- 近期关键文件：" + "、".join(f"`{_redact(fp)}`" for fp in tx_summary["files"][-10:]))
-            if current_user_input:
-                tail.append(f"- 当轮用户新问题：{_redact(current_user_input)}")
-            if attached_files:
-                tail.append("- 当轮附件：" + "、".join(f"`{_redact(af)}`" for af in attached_files))
-            handoff_md = handoff_md + "\n" + "\n".join(tail)
-        else:
+            open_cnt = int(counts.get("open_tasks") or 0)
+            has_proj_content = (
+                (not proj.get("is_auto"))
+                or mem_cnt > 0
+                or open_cnt > 0
+                or blocker_cnt > 0
+                or int(counts.get("constraints") or 0) > 0
+            )
+            if has_proj_content:
+                use_project_handoff = True
+                mode = "project_handoff"
+                handoff_md = str(hp_res.get("brief") or "")
+                summary_stats = {
+                    "memories": mem_cnt or int(counts.get("constraints") or 0),
+                    "open_tasks": open_cnt,
+                    "blockers": blocker_cnt,
+                }
+                tail: list[str] = [
+                    "",
+                    "## 本次续接补充",
+                    f"- 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conv_id or '未知'}`",
+                ]
+                if tx_summary["files"]:
+                    tail.append("- 近期关键文件：" + "、".join(f"`{_redact(fp)}`" for fp in tx_summary["files"][-10:]))
+                if current_user_input:
+                    tail.append(f"- 当轮用户新问题：{_redact(current_user_input)}")
+                if attached_files:
+                    tail.append("- 当轮附件：" + "、".join(f"`{_redact(af)}`" for af in attached_files))
+                handoff_md = handoff_md + "\n" + "\n".join(tail)
+
+        if not use_project_handoff:
             mode = "session_fallback"
             project_id = None
             project_name = None
@@ -1331,22 +1344,24 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                     [*blocked_tasks, *open_tasks],
                     key=lambda t: (priority_order.get(t.get("status") or "", 9), t.get("task_id") or ""),
                 )
-                proj_out = {
-                    "project_id": pid,
-                    "name": pname,
-                    "open_tasks_count": len(open_tasks),
-                    "blockers_count": len(blocked_tasks),
-                    "active_memories_count": _count_active_memories(ctx.vault, pname),
-                    "top_tasks": [
-                        {
-                            "task_id": t["task_id"],
-                            "title": t["title"],
-                            "status": t["status"],
-                            "priority": t.get("priority") or "normal",
-                        }
-                        for t in top_sorted[:3]
-                    ],
-                }
+                mem_cnt = _count_active_memories(ctx.vault, pname)
+                if (not proj.get("is_auto")) or mem_cnt > 0 or len(open_tasks) > 0 or len(blocked_tasks) > 0:
+                    proj_out = {
+                        "project_id": pid,
+                        "name": pname,
+                        "open_tasks_count": len(open_tasks),
+                        "blockers_count": len(blocked_tasks),
+                        "active_memories_count": mem_cnt,
+                        "top_tasks": [
+                            {
+                                "task_id": t["task_id"],
+                                "title": t["title"],
+                                "status": t["status"],
+                                "priority": t.get("priority") or "normal",
+                            }
+                            for t in top_sorted[:3]
+                        ],
+                    }
         quota_5h = None
         try:
             u = ctx.get_usage_base_cached("5h", None)

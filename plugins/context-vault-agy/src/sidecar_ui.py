@@ -131,13 +131,19 @@ body {{
   align-items: center;
 }}
 input[type="number"], select {{
-  width: 78px;
   padding: 3px 6px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--fg);
   font-size: 12px;
+}}
+input[type="number"] {{
+  width: 82px;
+}}
+select {{
+  min-width: 118px;
+  width: auto;
 }}
 .msg {{ font-size: 11.5px; color: var(--muted); margin-top: 6px; min-height: 16px; word-break: break-all; }}
 </style>
@@ -225,6 +231,7 @@ function headers(isPost) {{
 
 function fmtK(n) {{
   if (!n && n !== 0) return '—';
+  if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M';
   return (n >= 1000) ? (n / 1000).toFixed(1) + 'K' : String(n);
 }}
 
