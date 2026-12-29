@@ -495,3 +495,32 @@ def test_mcp_tool_contract_matches_release_py():
     assert set(names_list) == EXPECTED_MCP_TOOLS
     assert rel_mod.EXPECTED_MCP_TOOLS == EXPECTED_MCP_TOOLS
 
+
+def test_mcp_schema_quality_and_initialize_instructions(tmp_path):
+    """确保 initialize 返回 instructions，且 15 个工具的 annotations 与每个参数描述完整（面向 Glama TDQS / MCP 规范）。"""
+    vault, _ = mk_vault(tmp_path)
+    init_res = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, vault)["result"]
+    assert isinstance(init_res.get("instructions"), str) and len(init_res["instructions"]) >= 100
+
+    tools = mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, vault)["result"]["tools"]
+    assert len(tools) == 15
+    write_tools = {"vault_memorize", "vault_task_create", "vault_task_update", "vault_work_report"}
+    for tool in tools:
+        assert len(tool["description"]) >= 60, f"{tool['name']} description too short"
+        ann = tool.get("annotations")
+        assert isinstance(ann, dict), f"{tool['name']} missing annotations"
+        for k in ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+            assert k in ann, f"{tool['name']} missing annotation {k}"
+        assert ann["readOnlyHint"] is (tool["name"] not in write_tools)
+        assert ann["openWorldHint"] is False
+
+        schema = tool["inputSchema"]
+        assert schema.get("type") == "object"
+        assert schema.get("additionalProperties") is False
+        for prop_name, prop_def in schema.get("properties", {}).items():
+            assert prop_def.get("description"), f"{tool['name']}.{prop_name} missing description"
+            if prop_def.get("type") == "array" and isinstance(prop_def.get("items"), dict):
+                for sub_name, sub_def in prop_def["items"].get("properties", {}).items():
+                    assert sub_def.get("description"), f"{tool['name']}.{prop_name}[].{sub_name} missing description"
+
+

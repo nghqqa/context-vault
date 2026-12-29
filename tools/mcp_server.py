@@ -3,14 +3,14 @@
 
 零第三方依赖 (Python 3.9+ stdlib only), stdio transport, 换行分隔 JSON-RPC 2.0 (MCP 规范)。
 
-工具 (14 个):
+工具 (15 个):
     vault_recent(limit)          最近快照列表 (id/agent/token/完整性)
     vault_search(query, limit)   全库文本搜索, 词频评分 (支持 project/agent/since 过滤)
     vault_context(query, limit)  记忆检索: 命中块 + 前后文摘录 (支持 project/agent/since 过滤)
     vault_snapshot(id)           单快照详情 (capture/stats/块分布/活上下文)
     vault_remember(query, limit) 跨会话长期记忆检索 (含演变链, 支持 project/since/kind 过滤)
     vault_memorize(content, ...) Agent 直接写入长期记忆 (支持置顶与 supersedes 推翻链)
-    vault_handoff(id|query|...) 生成带预算的跨工具交接简报 (id 五槽位 / query 任务交接 / project_id 项目交接)
+    vault_handoff(id|query|...)  生成带预算的跨工具交接简报 (id 五槽位 / query 任务交接 / project_id 项目交接)
     vault_evidence(query, ...)   跨会话多条可溯源工程证据检索 (Bug 排障/方案复用/根因与验证过程)
     vault_stats()                token 账本汇总 (本地多端直采)
     vault_project_list(...)      列出受管与自动识别的项目及工作线 (只读，受 allowed_projects 限制)
@@ -18,6 +18,7 @@
     vault_task_list(...)         按项目、工作线与状态查询跨 AI 共享待办 (只读)
     vault_task_create(...)       创建共享待办 (默认受本地策略禁用，需显式开启 tasks_only)
     vault_task_update(...)       更新共享待办状态与进展 (默认禁用，乐观锁与用户确认保护)
+    vault_work_report(...)       提交结构化工作事件汇报 (默认受本地策略禁用，需显式开启 tasks_only)
 
 接入 (任一 MCP 客户端):
     claude mcp add context-vault -s user -- python /path/to/mcp_server.py --vault /path/to/vault
@@ -40,6 +41,23 @@ from pathlib import Path
 SERVER_NAME = "context-vault"
 SERVER_VERSION = "0.20.0"
 PROTO = "2025-06-18"
+SERVER_INSTRUCTIONS = (
+    "Context Vault is a local-first, privacy-preserving cross-agent memory, session history, "
+    "and project continuity backend for coding agents (Claude Code, Codex, Cursor, Windsurf, Antigravity, etc.).\n\n"
+    "Recommended workflow:\n"
+    "1. Starting a task: call `vault_remember` to check prior decisions, constraints, pitfalls, and user preferences, "
+    "or call `vault_resume` (discover projects via `vault_project_list`) to restore active project progress and open tasks.\n"
+    "2. Searching past sessions: use `vault_search` to locate matching session snapshots, `vault_context` for short matched excerpts, "
+    "`vault_evidence` for multi-source cited engineering evidence (debugging, root-cause analysis, past verifications), "
+    "`vault_recent` to browse the latest snapshots, and `vault_snapshot` to inspect a specific snapshot ID.\n"
+    "3. Cross-agent handoff: call `vault_handoff` using `id` (single snapshot), `query` (task-level synthesis; mutually exclusive with `id`), "
+    "or `project_id` (trusted project handoff).\n"
+    "4. Persisting durable knowledge: call `vault_memorize` when a high-value decision, constraint, preference, or pitfall is agreed upon "
+    "(use `supersedes` to replace outdated memories rather than duplicating).\n"
+    "5. Shared tasks & reporting: `vault_task_list` is read-only; write tools (`vault_task_create`, `vault_task_update`, `vault_work_report`) "
+    "are disabled by default unless explicitly enabled by the user via local `tasks_only` policy. Never fabricate user acceptance, "
+    "overwrite user-confirmed tasks, or restart paused workstreams without explicit user instruction."
+)
 SEARCH_CONTEXT_CHARS = 400  # vault_context 每个命中块返回的摘录长度
 MAX_TEXT_LEN = 2000
 
@@ -764,141 +782,732 @@ def _via_service(name: str, args_dict: dict):
     return None  # vault_snapshot 等复杂工具直接走本地, 避免双实现漂移
 
 
+_RO_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+
+_WRITE_ANNOTATIONS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+
 TOOLS = [
-    {"name": "vault_search", "description": "查找相关历史会话和快照 (在 context-vault 全部历史会话快照中按关键词搜索, 返回快照列表; 支持 project/agent/since 范围过滤)",
-     "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string", "description": "搜索词 (空格分多个词)"},
-         "limit": {"type": "integer", "default": 5},
-         "project": {"type": "string", "description": "可选项目名或路径过滤 (如 context-vault)"},
-         "agent": {"type": "string", "description": "可选来源客户端过滤 (如 codex/claude/zcode/antigravity/dsh, 逗号可多选)"},
-         "since": {"type": "string", "description": "可选起始时间下界 (如 2026-11-01 / 7d / 24h)"},
-         "no_decay": {"type": "boolean", "default": False, "description": "true = 关闭时间衰减，按纯相关性检索远期历史"},
-         "budget_tokens": {"type": "integer", "description": "可选 token 预算上限; 超出部分从尾部裁剪"}},
-         "required": ["query"]}},
-    {"name": "vault_context", "description": "快速获取命中位置的简短摘录 (跨快照检索最相关的上下文片段; 支持 project/agent/since 过滤)",
-     "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string", "description": "当前任务/问题关键词"},
-         "limit": {"type": "integer", "default": 3},
-         "project": {"type": "string", "description": "可选项目名或路径过滤"},
-         "agent": {"type": "string", "description": "可选来源客户端过滤 (支持 claude 等标准别名)"},
-         "since": {"type": "string", "description": "可选起始时间下界 (如 2026-11-01 / 7d / 24h)"},
-         "no_decay": {"type": "boolean", "default": False, "description": "true = 关闭时间衰减，按纯相关性检索远期历史"},
-         "budget_tokens": {"type": "integer", "description": "可选 token 预算上限 (如 2000/4000); 超出部分从尾部裁剪"}},
-         "required": ["query"]}},
-    {"name": "vault_recent", "description": "列出 vault 中最近的会话快照",
-     "inputSchema": {"type": "object", "properties": {
-         "limit": {"type": "integer", "default": 5}}}},
-    {"name": "vault_snapshot", "description": "查看单个快照的详情 (来源/token/块分布/活上下文开头)",
-     "inputSchema": {"type": "object", "properties": {
-         "id": {"type": "string", "description": "快照 id (cv_ 开头)"}},
-         "required": ["id"]}},
-    {"name": "vault_remember", "description": "检索明确保存的长期决策和记忆 (历史决策/项目结论/用户偏好/踩坑/架构红线; 默认只返回当前有效记忆; 支持 project/since/kind 过滤) — 新任务开始时先问一句'关于 X 我们之前定过什么'",
-     "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string", "description": "主题关键词 (如 'RBAC 方案' / 'dataset1 调参'; 空串返回最新)"},
-         "limit": {"type": "integer", "default": 6},
-         "kind": {"type": "string", "enum": ["decision", "preference", "pitfall", "constraint", "summary"],
-                  "description": "可选按记忆类型过滤"},
-         "project": {"type": "string", "description": "可选按归属项目名或路径过滤"},
-         "since": {"type": "string", "description": "可选起始时间下界 (如 2026-11-01 / 7d / 24h)"},
-         "include_history": {"type": "boolean", "default": False,
-                             "description": "true = 追溯决策演变链 (含已 superseded 的旧记忆及其指向)"},
-         "budget_tokens": {"type": "integer", "description": "可选 token 预算上限; 超出部分从尾部裁剪"}},
-         "required": ["query"]}},
-    {"name": "vault_memorize", "description": "将当前对话达成的高价值决策/架构红线/踩坑教训/用户偏好直接持久化到长期记忆库 (支持置顶与 supersedes 显式推翻旧记忆; 永不修改原快照)",
-     "inputSchema": {"type": "object", "properties": {
-         "content": {"type": "string", "description": "记忆正文结论 (简明清晰, 不超过 2000 字符)"},
-         "kind": {"type": "string", "enum": ["decision", "preference", "pitfall", "constraint", "summary"],
-                  "default": "decision", "description": "记忆类型 (默认 decision)"},
-         "project": {"type": "string", "default": "manual", "description": "归属项目名 (如 context-vault)"},
-         "pinned": {"type": "boolean", "default": False, "description": "true = 置顶优先返回并编入规则编译器"},
-         "supersedes": {"type": "integer", "description": "可选被本条推翻的旧记忆 #id (标记其为 superseded)"}},
-         "required": ["content"]}},
-    {"name": "vault_evidence", "description": "在处理 Bug、复用历史方案、追查根因、分析过去尝试及验证过程时，获取多条具有出处的工程证据 (含快照/块/时间出处与预算裁剪)",
-     "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string", "description": "任务/问题/排障关键词"},
-         "project": {"type": "string", "description": "可选项目名或路径过滤"},
-         "agent": {"type": "string", "description": "可选来源客户端过滤 (如 codex/claude/zcode/antigravity/dsh, 逗号可多选)"},
-         "since": {"type": "string", "description": "如 2026-11-01 / 7d / 24h"},
-         "limit": {"type": "integer", "default": 8, "description": "返回证据条数上限 (默认 8)"},
-         "budget_tokens": {"type": "integer", "default": 2048, "description": "证据上下文 token 预算 (默认 2048)"},
-         "include_memories": {"type": "boolean", "default": False, "description": "是否同时附带相关活跃长期记忆"},
-         "include_history": {"type": "boolean", "default": False, "description": "是否包含历史版本或已推翻项"},
-         "redact": {"type": "boolean", "default": False, "description": "是否自动脱敏常见 API Key/Token/私钥"}},
-         "required": ["query"]}},
-    {"name": "vault_handoff", "description": "将当前任务上下文交接给其他会话或 Agent (传 id 按快照五槽位交接，传 query 按任务跨会话组装交接包，id 与 query 互斥；传 project_id 生成项目级可信交接包)",
-     "inputSchema": {"type": "object", "properties": {
-         "id": {"type": "string", "description": "可选快照 id (cv_ 开头; 与 query 互斥; 省略时自动选项目最新主对话)"},
-         "query": {"type": "string", "description": "可选任务描述 (按任务跨会话组装交接包; 与 id 互斥)"},
-         "project": {"type": "string", "description": "可选项目名或路径 (用于定位会话或过滤证据与项目记忆)"},
-         "project_id": {"type": "string", "description": "可选稳定项目 ID (启用项目级可信工作交接包)"},
-         "workstream": {"type": "string", "description": "可选工作线名称或 ID (仅 project_id 模式生效)"},
-         "task_id": {"type": "string", "description": "可选指定单个任务 ID (仅 project_id 模式生效)"},
-         "confirmed_only": {"type": "boolean", "default": False, "description": "true = 仅含用户已确认记录 (仅 project_id 模式生效)"},
-         "agent": {"type": "string", "description": "可选来源客户端过滤 (仅 query 模式生效)"},
-         "since": {"type": "string", "description": "可选起始时间下界 (如 2026-11-01 / 7d / 24h; 仅 query 模式生效)"},
-         "limit": {"type": "integer", "default": 8, "description": "可选证据上限 (默认 8; 仅 query 模式生效)"},
-         "budget_tokens": {"type": "integer", "default": 4000, "description": "简报 token 预算 (200..32000, 默认 4000)"},
-         "include_memories": {"type": "boolean", "default": True, "description": "是否在末尾附带当前项目活跃记忆"},
-         "redact": {"type": "boolean", "default": False, "description": "是否自动脱敏常见 API Key/Token/私钥 (query/project_id 模式生效)"}}}},
-    {"name": "vault_stats", "description": "token 账本汇总 (本地多端直采: 5h/24h 窗口/缓存命中率/快照数)",
-     "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vault_project_list", "description": "列出本地受管项目与自动识别的项目及工作线 (只读，受本地 MCP 允许项目范围限制)",
-     "inputSchema": {"type": "object", "properties": {
-         "include_archived": {"type": "boolean", "default": False},
-         "limit": {"type": "integer", "default": 20, "description": "返回项目数上限 (1..50)"}}}},
-    {"name": "vault_resume", "description": "读取指定项目（及可选工作线）的最近进度、用户要求、待办、阻塞与上次对话来源 (只读，不将历史汇报当作验收或新授权)",
-     "inputSchema": {"type": "object", "properties": {
-         "project": {"type": "string", "description": "项目 ID、已确认别名、唯一项目名或完整目录"},
-         "workstream": {"type": "string", "description": "可选工作线名称或 ID"},
-         "budget_tokens": {"type": "integer", "default": 2500, "description": "可选 token 预算上限"}},
-         "required": ["project"]}},
-    {"name": "vault_task_list", "description": "按项目、工作线和状态查询跨 AI 共享待办 (只读)",
-     "inputSchema": {"type": "object", "properties": {
-         "project": {"type": "string", "description": "项目 ID、已确认别名、唯一项目名或完整目录"},
-         "workstream": {"type": "string", "description": "可选工作线名称或 ID"},
-         "status": {"type": "string", "description": "可选状态过滤 (todo/in_progress/blocked/paused/done/cancelled，逗号可多选)"},
-         "limit": {"type": "integer", "default": 20, "description": "返回任务上限 (1..100)"},
-         "budget_tokens": {"type": "integer", "default": 2000}}}},
-    {"name": "vault_task_create", "description": "在指定项目下创建共享待办 (默认受本地权限策略禁用，需用户显式开启 tasks_only；支持幂等键；不能伪造用户确认或验收)",
-     "inputSchema": {"type": "object", "properties": {
-         "project": {"type": "string", "description": "项目 ID、已确认别名、唯一项目名或完整目录"},
-         "title": {"type": "string", "description": "任务标题"},
-         "workstream": {"type": "string", "description": "可选工作线名称或 ID"},
-         "description": {"type": "string", "description": "可选详细说明"},
-         "priority": {"type": "string", "enum": ["low", "normal", "high", "critical"], "default": "normal"},
-         "source_agent": {"type": "string", "default": "mcp"},
-         "source_snapshot": {"type": "string", "description": "可选来源快照 ID"},
-         "source_block": {"type": "integer", "description": "可选来源消息块号 (0 起)"},
-         "idempotency_key": {"type": "string", "description": "可选幂等键，重试不会重复创建"}},
-         "required": ["project", "title"]}},
-    {"name": "vault_task_update", "description": "更新指定共享待办状态与进展 (默认受本地权限策略禁用；支持 expected_revision 乐观锁；禁止覆盖用户已确认任务或伪造验收)",
-     "inputSchema": {"type": "object", "properties": {
-         "task_id": {"type": "string", "description": "任务 ID (tsk_ 开头)"},
-         "expected_revision": {"type": "integer", "description": "可选乐观锁版本号"},
-         "status": {"type": "string", "enum": ["todo", "in_progress", "blocked", "paused", "done", "cancelled"]},
-         "title": {"type": "string"},
-         "description": {"type": "string"},
-         "blocked_reason": {"type": "string"},
-         "note": {"type": "string", "description": "本次变更说明"},
-         "source_agent": {"type": "string", "default": "mcp"},
-         "source_snapshot": {"type": "string"},
-         "source_block": {"type": "integer"}},
-         "required": ["task_id"]}},
-    {"name": "vault_work_report", "description": "主动提交结构化工作事件汇报 (默认受本地权限策略禁用，需用户显式开启 tasks_only；支持按项目授权与幂等键；无真实工具输出证据时记为未验证汇报；禁止伪造用户验收或重启已暂停工作线)",
-     "inputSchema": {"type": "object", "properties": {
-         "project": {"type": "string", "description": "项目 ID、已确认别名、唯一项目名或完整目录"},
-         "workstream": {"type": "string", "description": "可选工作线名称或 ID"},
-         "task": {"type": "string", "description": "可选任务 ID (tsk_ 开头) 或任务标题"},
-         "event": {"type": "string", "enum": ["task_started", "task_progressed", "partial_completion", "completion_reported", "task_blocked", "task_paused", "decision_made", "failure_reported", "next_step_suggested", "verification_passed", "verification_failed"],
-                   "description": "工作事件类型（严禁伪造用户验收）"},
-         "summary": {"type": "string", "description": "简明工作进展摘要"},
-         "evidence": {"type": "array", "items": {"type": "object", "properties": {
-             "snapshot_id": {"type": "string"},
-             "block": {"type": "integer"}}}, "description": "可选证据引用列表（仅真实 tool_result 块可构成结构化验证）"},
-         "next_step": {"type": "string", "description": "可选下一步建议"},
-         "source_agent": {"type": "string", "default": "mcp"},
-         "idempotency_key": {"type": "string", "description": "可选幂等键，重试不会重复写入"}},
-         "required": ["project", "event", "summary"]}},
+    {
+        "name": "vault_search",
+        "description": (
+            "Search all locally archived session snapshots by keyword and return a ranked list of matching snapshots "
+            "(ID, source agent, timestamp, token stats, and snippet). Use this to locate relevant past sessions before "
+            "calling `vault_snapshot` or `vault_handoff`; for short inline excerpts use `vault_context`, and for curated "
+            "long-term decisions use `vault_remember`. Read-only; supports filtering by project, agent, and time window. "
+            "(查找相关历史会话和快照，返回排序后的快照列表；支持 project/agent/since 范围过滤)"
+        ),
+        "annotations": {"title": "Search Session Snapshots", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Search keywords separated by spaces (搜索词，空格分隔多个关键词).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "Maximum number of matching snapshots to return, from 1 to 50 (默认 5，返回快照数量上限).",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Optional project name or working directory filter, e.g. 'context-vault' (可选项目名或路径过滤).",
+                },
+                "agent": {
+                    "type": "string",
+                    "description": "Optional source agent filter, comma-separated, e.g. 'codex,claude,zcode,antigravity,dsh' (可选来源客户端过滤，逗号多选).",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Optional lower time bound such as '2026-11-01', '7d', or '24h' (可选起始时间下界).",
+                },
+                "no_decay": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, disables recency decay and ranks older history purely by lexical relevance (true = 关闭时间衰减，按纯相关性检索远期历史).",
+                },
+                "budget_tokens": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 32000,
+                    "description": "Optional output token budget cap; results exceeding the budget are trimmed from the tail (可选输出 token 预算上限，超出部分尾部裁剪).",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "vault_context",
+        "description": (
+            "Retrieve short, high-signal contextual excerpts around keyword hits across archived sessions without loading "
+            "full transcripts. Use this when you need quick snippets of what was discussed about a topic; use `vault_evidence` "
+            "when you need multi-source cited engineering evidence with provenance for debugging or verification. Read-only. "
+            "(快速获取命中位置的简短摘录，跨快照检索最相关的上下文片段；支持 project/agent/since 过滤)"
+        ),
+        "annotations": {"title": "Retrieve Contextual Excerpts", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Task, symbol, or topic keywords to match across session blocks (当前任务/问题关键词).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 3,
+                    "minimum": 1,
+                    "maximum": 30,
+                    "description": "Maximum number of matched contextual excerpts to return, from 1 to 30 (默认 3，返回上下文摘录条数上限).",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Optional project name or working directory filter (可选项目名或路径过滤).",
+                },
+                "agent": {
+                    "type": "string",
+                    "description": "Optional source agent filter; supports standard aliases such as 'claude', 'codex', 'cursor' (可选来源客户端过滤，支持标准别名).",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Optional lower time bound such as '2026-11-01', '7d', or '24h' (可选起始时间下界).",
+                },
+                "no_decay": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, disables recency decay to retrieve older history purely by relevance (true = 关闭时间衰减，按纯相关性检索远期历史).",
+                },
+                "budget_tokens": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 32000,
+                    "description": "Optional token budget cap, e.g. 2000 or 4000; excess excerpts are trimmed from the tail (可选 token 预算上限，超出部分尾部裁剪).",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "vault_recent",
+        "description": (
+            "List the most recently captured session snapshots in the local Context Vault in reverse chronological order, "
+            "including snapshot ID, source agent, timestamp, block count, token totals, completeness status, and working directory. "
+            "Use this to discover recent sessions when you do not have a keyword or snapshot ID yet. Read-only. "
+            "(按时间倒序列出 vault 中最近的会话快照，包含 ID、来源客户端、时间、token 与工作目录)"
+        ),
+        "annotations": {"title": "List Recent Snapshots", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "Maximum number of recent snapshots to list, from 1 to 50 (默认 5，返回最近快照条数上限).",
+                },
+            },
+        },
+    },
+    {
+        "name": "vault_snapshot",
+        "description": (
+            "Inspect detailed metadata and opening live-context blocks for a single session snapshot by its snapshot ID "
+            "(source agent, capture completeness, token/cache breakdown, block distribution, and live context preview). "
+            "Obtain valid `cv_`-prefixed IDs from `vault_recent` or `vault_search`. Read-only. "
+            "(查看单个快照的详情：来源、token、块分布与活上下文开头)"
+        ),
+        "annotations": {"title": "Inspect Snapshot Details", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Exact snapshot ID starting with 'cv_' obtained from vault_recent or vault_search (快照 ID，cv_ 开头).",
+                },
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "vault_remember",
+        "description": (
+            "Query explicitly stored long-term memories (architectural decisions, project conclusions, user preferences, "
+            "known pitfalls, and hard constraints). Call this at the start of a new task to check prior agreements before "
+            "re-deciding. Returns active memories by default; set `include_history=true` to inspect superseded decision chains. Read-only. "
+            "(检索明确保存的长期决策和记忆；默认只返回当前有效记忆，支持 project/since/kind 过滤)"
+        ),
+        "annotations": {"title": "Recall Long-Term Memories", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Topic keywords such as 'RBAC design' or 'deploy target'; pass an empty string '' to list the latest active memories (主题关键词，空串返回最新有效记忆).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 6,
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Maximum number of long-term memories to return, from 1 to 200 (默认 6，返回长期记忆条数上限).",
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": ["decision", "preference", "pitfall", "constraint", "summary"],
+                    "description": "Optional memory category filter: decision, preference, pitfall, constraint, or summary (可选按记忆类型过滤).",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Optional project name or path filter (可选按归属项目名或路径过滤).",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Optional lower time bound such as '2026-11-01', '7d', or '24h' (可选起始时间下界).",
+                },
+                "include_history": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, includes superseded older memories and their replacement links to trace decision evolution (true = 追溯决策演变链，含已推翻旧记忆).",
+                },
+                "budget_tokens": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 32000,
+                    "description": "Optional output token budget cap; entries beyond the cap are trimmed from the tail (可选 token 预算上限，超出部分尾部裁剪).",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "vault_memorize",
+        "description": (
+            "Persist a high-value decision, architectural constraint, pitfall lesson, user preference, or summary into the "
+            "long-term local memory store. Append-only with explicit supersession (`supersedes`) to mark outdated memories "
+            "without mutating original session snapshots. Use this only for durable conclusions worth recalling in future sessions. "
+            "(将当前对话达成的高价值决策/架构红线/踩坑教训/用户偏好持久化到长期记忆库，支持置顶与 supersedes 显式推翻旧记忆，永不修改原快照)"
+        ),
+        "annotations": {"title": "Save Long-Term Memory", **_WRITE_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "description": "Concise, self-contained memory statement of up to 2000 characters (记忆正文结论，简明清晰，不超过 2000 字符).",
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": ["decision", "preference", "pitfall", "constraint", "summary"],
+                    "default": "decision",
+                    "description": "Memory category: decision, preference, pitfall, constraint, or summary (记忆类型，默认 decision).",
+                },
+                "project": {
+                    "type": "string",
+                    "default": "manual",
+                    "description": "Project scope name that owns this memory, e.g. 'context-vault' (归属项目名，默认 manual).",
+                },
+                "pinned": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, pins this memory so it is prioritized in recall and rule compilation (true = 置顶优先返回并编入规则编译器).",
+                },
+                "supersedes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional integer memory #id that this new entry supersedes; marks the old entry as superseded (可选被本条推翻的旧记忆 #id).",
+                },
+            },
+            "required": ["content"],
+        },
+    },
+    {
+        "name": "vault_evidence",
+        "description": (
+            "Gather multiple provenance-cited engineering evidence items across past sessions when debugging bugs, "
+            "reusing prior solutions, investigating root causes, or auditing previous verification runs. Each item includes "
+            "snapshot ID, block index, timestamp provenance, and token-budget trimming. Read-only. "
+            "(在处理 Bug、复用历史方案、追查根因、分析过去尝试及验证过程时，获取多条具有出处的工程证据，含快照/块/时间出处与预算裁剪)"
+        ),
+        "annotations": {"title": "Gather Cited Engineering Evidence", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Bug symptom, error message, subsystem, or engineering question to investigate (任务/问题/排障关键词).",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Optional project name or directory filter (可选项目名或路径过滤).",
+                },
+                "agent": {
+                    "type": "string",
+                    "description": "Optional comma-separated source agent filter, e.g. 'codex,claude,zcode,antigravity,dsh' (可选来源客户端过滤，逗号多选).",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Optional lower time bound such as '2026-11-01', '7d', or '24h' (可选起始时间下界).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 8,
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "Maximum number of cited evidence items to return, from 1 to 50 (返回证据条数上限，默认 8).",
+                },
+                "budget_tokens": {
+                    "type": "integer",
+                    "default": 2048,
+                    "minimum": 200,
+                    "maximum": 32000,
+                    "description": "Token budget for the assembled evidence bundle, 200..32000 (证据上下文 token 预算，默认 2048).",
+                },
+                "include_memories": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, appends relevant active long-term memories alongside session evidence (是否同时附带相关活跃长期记忆).",
+                },
+                "include_history": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, includes superseded or historical versions in memory/evidence results (是否包含历史版本或已推翻项).",
+                },
+                "redact": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, redacts common API keys, bearer tokens, and private keys before returning text (是否自动脱敏常见 API Key/Token/私钥).",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "vault_handoff",
+        "description": (
+            "Generate a token-budgeted context handoff brief for another session or AI agent. Supports three modes: "
+            "(1) pass `id` for a 5-slot snapshot handoff, (2) pass `query` for cross-session task handoff synthesis "
+            "(`id` and `query` are mutually exclusive / id 与 query 互斥), or (3) pass `project_id` for a trusted "
+            "project-level continuity handoff. Read-only. "
+            "(将当前任务上下文交接给其他会话或 Agent：传 id 按快照五槽位交接，传 query 按任务跨会话组装交接包，id 与 query 互斥；传 project_id 生成项目级可信交接包)"
+        ),
+        "annotations": {"title": "Build Cross-Agent Handoff Brief", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Optional snapshot ID (starts with 'cv_') for single-snapshot handoff; mutually exclusive with 'query'; if omitted, selects the latest main session for the project (可选快照 ID，cv_ 开头，与 query 互斥).",
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Optional task description to synthesize a cross-session handoff bundle; mutually exclusive with 'id' (可选任务描述，按任务跨会话组装交接包，与 id 互斥).",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Optional project name or path used to locate the latest session or scope evidence and memories (可选项目名或路径).",
+                },
+                "project_id": {
+                    "type": "string",
+                    "description": "Optional stable managed project ID to generate a trusted project-level handoff package (可选稳定项目 ID，启用项目级可信交接包).",
+                },
+                "workstream": {
+                    "type": "string",
+                    "description": "Optional workstream name or ID; applies only in project_id mode (可选工作线名称或 ID，仅 project_id 模式生效).",
+                },
+                "task_id": {
+                    "type": "string",
+                    "description": "Optional single task ID (starts with 'tsk_') to focus the handoff; applies only in project_id mode (可选指定单个任务 ID，仅 project_id 模式生效).",
+                },
+                "confirmed_only": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, includes only user-confirmed records; applies only in project_id mode (true = 仅含用户已确认记录，仅 project_id 模式生效).",
+                },
+                "agent": {
+                    "type": "string",
+                    "description": "Optional source agent filter; applies only in query mode (可选来源客户端过滤，仅 query 模式生效).",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Optional lower time bound such as '2026-11-01', '7d', or '24h'; applies only in query mode (可选起始时间下界，仅 query 模式生效).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 8,
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "Optional maximum evidence items to synthesize in query mode, 1..50 (可选证据上限，默认 8，仅 query 模式生效).",
+                },
+                "budget_tokens": {
+                    "type": "integer",
+                    "default": 4000,
+                    "minimum": 200,
+                    "maximum": 32000,
+                    "description": "Token budget for the generated handoff brief, 200..32000 (简报 token 预算，200..32000，默认 4000).",
+                },
+                "include_memories": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "When true, appends active project long-term memories to the handoff brief (是否在末尾附带当前项目活跃记忆，默认 true).",
+                },
+                "redact": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, redacts common API keys, tokens, and private keys; applies in query and project_id modes (是否自动脱敏常见敏感凭据).",
+                },
+            },
+        },
+    },
+    {
+        "name": "vault_stats",
+        "description": (
+            "Return a local multi-agent token ledger and vault summary, including 5-hour and 24-hour usage windows, "
+            "prompt cache hit rates, lifetime savings, and archived snapshot counts. Takes no parameters. Read-only. "
+            "(token 账本与快照库汇总：本地多端直采 5h/24h 窗口、缓存命中率与快照数)"
+        ),
+        "annotations": {"title": "Get Vault & Token Ledger Stats", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {},
+        },
+    },
+    {
+        "name": "vault_project_list",
+        "description": (
+            "List locally managed and auto-detected projects along with their workstreams, aliases, and recent activity. "
+            "Use this to discover valid `project` or `project_id` identifiers before calling `vault_resume` or `vault_task_list`. "
+            "Read-only and scoped by the user's local MCP `allowed_projects` policy. "
+            "(列出本地受管项目与自动识别的项目及工作线，只读，受本地 MCP 允许项目范围限制)"
+        ),
+        "annotations": {"title": "List Projects & Workstreams", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "include_archived": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, includes archived or inactive projects in the returned list (true = 包含已归档项目，默认 false).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 20,
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "Maximum number of projects to return, from 1 to 50 (返回项目数上限，1..50，默认 20).",
+                },
+            },
+        },
+    },
+    {
+        "name": "vault_resume",
+        "description": (
+            "Restore continuity context for a specific project (and optional workstream): latest progress, confirmed user "
+            "requirements, open tasks, active blockers, and last conversation source. Call this when resuming work in a "
+            "new chat or switching AI tools. Read-only; historical reports are informational and never count as fresh user acceptance. "
+            "(读取指定项目及可选工作线的最近进度、用户要求、待办、阻塞与上次对话来源；只读，不将历史汇报当作验收或新授权)"
+        ),
+        "annotations": {"title": "Resume Project Continuity", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Project ID, confirmed alias, unique project name, or full local directory path (项目 ID、已确认别名、唯一项目名或完整目录).",
+                },
+                "workstream": {
+                    "type": "string",
+                    "description": "Optional workstream name or ID to narrow the resumed context (可选工作线名称或 ID).",
+                },
+                "budget_tokens": {
+                    "type": "integer",
+                    "default": 2500,
+                    "minimum": 200,
+                    "maximum": 32000,
+                    "description": "Optional token budget cap for the resumed brief, 200..32000 (可选 token 预算上限，默认 2500).",
+                },
+            },
+            "required": ["project"],
+        },
+    },
+    {
+        "name": "vault_task_list",
+        "description": (
+            "List cross-agent shared tasks filtered by project, workstream, and task status (todo, in_progress, blocked, "
+            "paused, done, cancelled). Returns task IDs (`tsk_...`), revision numbers, priorities, and status notes for "
+            "coordination across AI coding tools. Read-only. "
+            "(按项目、工作线和状态查询跨 AI 共享待办，返回任务 ID、版本号与进展，只读)"
+        ),
+        "annotations": {"title": "List Shared Tasks", **_RO_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "description": "Optional project ID, confirmed alias, unique project name, or full directory path (可选项目 ID、已确认别名、唯一项目名或完整目录).",
+                },
+                "workstream": {
+                    "type": "string",
+                    "description": "Optional workstream name or ID filter (可选工作线名称或 ID).",
+                },
+                "status": {
+                    "type": "string",
+                    "description": "Optional comma-separated status filter: todo, in_progress, blocked, paused, done, cancelled (可选状态过滤，逗号多选).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 20,
+                    "minimum": 1,
+                    "maximum": 100,
+                    "description": "Maximum number of tasks to return, from 1 to 100 (返回任务上限，1..100，默认 20).",
+                },
+                "budget_tokens": {
+                    "type": "integer",
+                    "default": 2000,
+                    "minimum": 200,
+                    "maximum": 32000,
+                    "description": "Optional output token budget cap for the formatted task list, 200..32000 (可选输出 token 预算上限，默认 2000).",
+                },
+            },
+        },
+    },
+    {
+        "name": "vault_task_create",
+        "description": (
+            "Create a new cross-agent shared task under a managed project. Disabled by default by local permission policy "
+            "unless the user explicitly enables `tasks_only` mode. Supports `idempotency_key` to prevent duplicate creation "
+            "on retries; never fabricates user confirmation or acceptance. "
+            "(在指定项目下创建共享待办；默认受本地权限策略禁用，需用户显式开启 tasks_only；支持幂等键，不能伪造用户确认或验收)"
+        ),
+        "annotations": {"title": "Create Shared Task", **_WRITE_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Project ID, confirmed alias, unique project name, or full local directory path (项目 ID、已确认别名、唯一项目名或完整目录).",
+                },
+                "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Concise action-oriented task title (任务标题).",
+                },
+                "workstream": {
+                    "type": "string",
+                    "description": "Optional workstream name or ID to attach the task to (可选工作线名称或 ID).",
+                },
+                "description": {
+                    "type": "string",
+                    "description": "Optional detailed task description, acceptance criteria, or context (可选详细说明).",
+                },
+                "priority": {
+                    "type": "string",
+                    "enum": ["low", "normal", "high", "critical"],
+                    "default": "normal",
+                    "description": "Task priority level: low, normal, high, or critical (任务优先级，默认 normal).",
+                },
+                "source_agent": {
+                    "type": "string",
+                    "default": "mcp",
+                    "description": "Identifier of the calling agent creating this task, e.g. 'claude', 'codex', or 'mcp' (发起创建的客户端标识，默认 mcp).",
+                },
+                "source_snapshot": {
+                    "type": "string",
+                    "description": "Optional source snapshot ID (cv_...) for provenance tracking (可选来源快照 ID).",
+                },
+                "source_block": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional 0-based message block index inside source_snapshot (可选来源消息块号，0 起).",
+                },
+                "idempotency_key": {
+                    "type": "string",
+                    "description": "Optional caller-supplied deduplication key so retries do not create duplicate tasks (可选幂等键，重试不会重复创建).",
+                },
+            },
+            "required": ["project", "title"],
+        },
+    },
+    {
+        "name": "vault_task_update",
+        "description": (
+            "Update an existing shared task's status, title, description, blocker reason, or progress note. Disabled by "
+            "default unless the user enables local `tasks_only` policy. Supports `expected_revision` optimistic locking "
+            "and strictly refuses to overwrite user-confirmed tasks or fabricate acceptance. "
+            "(更新指定共享待办状态与进展；默认受本地权限策略禁用；支持 expected_revision 乐观锁；禁止覆盖用户已确认任务或伪造验收)"
+        ),
+        "annotations": {"title": "Update Shared Task", **_WRITE_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "task_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Target task ID starting with 'tsk_' obtained from vault_task_list or vault_task_create (任务 ID，tsk_ 开头).",
+                },
+                "expected_revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional optimistic-concurrency revision number to guard against stale overwrites (可选乐观锁版本号).",
+                },
+                "status": {
+                    "type": "string",
+                    "enum": ["todo", "in_progress", "blocked", "paused", "done", "cancelled"],
+                    "description": "Updated task lifecycle status: todo, in_progress, blocked, paused, done, or cancelled (更新后的任务状态).",
+                },
+                "title": {
+                    "type": "string",
+                    "description": "Optional revised task title (可选修改后的任务标题).",
+                },
+                "description": {
+                    "type": "string",
+                    "description": "Optional revised task description (可选修改后的详细说明).",
+                },
+                "blocked_reason": {
+                    "type": "string",
+                    "description": "Optional explanation of what is blocking the task, typically set when status is 'blocked' (可选阻塞原因说明).",
+                },
+                "note": {
+                    "type": "string",
+                    "description": "Optional changelog or progress note recorded with this update (本次变更说明).",
+                },
+                "source_agent": {
+                    "type": "string",
+                    "default": "mcp",
+                    "description": "Identifier of the calling agent performing the update, e.g. 'claude', 'codex', or 'mcp' (发起变更的客户端标识，默认 mcp).",
+                },
+                "source_snapshot": {
+                    "type": "string",
+                    "description": "Optional source snapshot ID (cv_...) linking this update to a conversation (可选来源快照 ID).",
+                },
+                "source_block": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional 0-based message block index inside source_snapshot (可选来源消息块号，0 起).",
+                },
+            },
+            "required": ["task_id"],
+        },
+    },
+    {
+        "name": "vault_work_report",
+        "description": (
+            "Submit a structured work-progress or verification event for a project/task to keep cross-agent continuity "
+            "accurate. Disabled by default unless the user explicitly enables local `tasks_only` policy. Supports "
+            "per-project authorization and `idempotency_key`; reports without real tool_result evidence are marked "
+            "unverified, and fabricating user acceptance or restarting paused workstreams is forbidden. "
+            "(主动提交结构化工作事件汇报；默认受本地权限策略禁用，需显式开启 tasks_only；无真实工具输出证据时记为未验证汇报；禁止伪造验收或重启已暂停工作线)"
+        ),
+        "annotations": {"title": "Submit Structured Work Report", **_WRITE_ANNOTATIONS},
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Project ID, confirmed alias, unique project name, or full local directory path (项目 ID、已确认别名、唯一项目名或完整目录).",
+                },
+                "workstream": {
+                    "type": "string",
+                    "description": "Optional workstream name or ID (可选工作线名称或 ID).",
+                },
+                "task": {
+                    "type": "string",
+                    "description": "Optional task ID ('tsk_...') or exact task title associated with this report (可选任务 ID 或任务标题).",
+                },
+                "event": {
+                    "type": "string",
+                    "enum": [
+                        "task_started",
+                        "task_progressed",
+                        "partial_completion",
+                        "completion_reported",
+                        "task_blocked",
+                        "task_paused",
+                        "decision_made",
+                        "failure_reported",
+                        "next_step_suggested",
+                        "verification_passed",
+                        "verification_failed",
+                    ],
+                    "description": "Structured work event type; never use this to fabricate user acceptance (工作事件类型，严禁伪造用户验收).",
+                },
+                "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Concise factual summary of work performed, findings, or verification outcome (简明工作进展摘要).",
+                },
+                "evidence": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "snapshot_id": {
+                                "type": "string",
+                                "description": "Snapshot ID (cv_...) containing the referenced tool output block (引用证据所在的快照 ID).",
+                            },
+                            "block": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "0-based index of the tool_result block within snapshot_id (快照内 tool_result 块号，0 起).",
+                            },
+                        },
+                        "required": ["snapshot_id", "block"],
+                    },
+                    "description": "Optional list of provenance citations; only genuine tool_result blocks qualify as structured verification evidence (可选证据引用列表，仅真实 tool_result 块可构成结构化验证).",
+                },
+                "next_step": {
+                    "type": "string",
+                    "description": "Optional recommended next action for the next session or agent (可选下一步建议).",
+                },
+                "source_agent": {
+                    "type": "string",
+                    "default": "mcp",
+                    "description": "Identifier of the calling agent submitting the report, e.g. 'claude', 'codex', or 'mcp' (发起汇报的客户端标识，默认 mcp).",
+                },
+                "idempotency_key": {
+                    "type": "string",
+                    "description": "Optional caller-supplied deduplication key so retries do not write duplicate events (可选幂等键，重试不会重复写入).",
+                },
+            },
+            "required": ["project", "event", "summary"],
+        },
+    },
 ]
 
 
@@ -1371,7 +1980,8 @@ def handle(msg: dict, vault: Path) -> dict | None:
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": PROTO,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}}}
+            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            "instructions": SERVER_INSTRUCTIONS}}
     if method == "notifications/initialized" or method.startswith("notifications/"):
         return None
     if method == "tools/list":
