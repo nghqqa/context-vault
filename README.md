@@ -242,6 +242,14 @@ Porters are upstream adapters, not competitors — `cv ingest` and `cv export-ha
 
 Issues and PRs welcome. Format-spec discussions are the highest-value contributions — [snapshot-format.md](docs/snapshot-format.md) is the product.
 
+## Glama MCP Registry
+
+<a href="https://glama.ai/mcp/servers/nghqqa/context-vault">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/nghqqa/context-vault/badge" alt="Context Vault MCP server" />
+</a>
+
+Browse Context Vault's MCP tools, quality score, and test it interactively on [Glama MCP Registry](https://glama.ai/mcp/servers/nghqqa/context-vault) or [MCP Inspector](https://glama.ai/mcp/inspector).
+
 ## License
 
 Code **MIT** · format spec **CC-BY** ([snapshot-format.md](docs/snapshot-format.md)). All features and the Windows tray release are free to use.
