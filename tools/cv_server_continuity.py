@@ -922,6 +922,458 @@ def _post_autotrack_process_now(h, ctx: _ServerCtx, body: dict):
         _handle_err(h, exc)
 
 
+# ---------------- v0.20.x Antigravity 自动续接 / 侧边栏聚合路由 ----------------
+
+def _norm_ws_list(raw) -> list[str]:
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        s = str(item or "").strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def _match_project_by_workspace(vault, workspace_paths: list[str]) -> dict | None:
+    """按 workspace_paths 顺序匹配项目（优先已建档非 auto 项目，严格规范化路径）。"""
+    import cv_project_hub as PH
+    from cv_continuity_db import normalize_path
+
+    candidates = _norm_ws_list(workspace_paths)
+    if not candidates:
+        return None
+    projects = PH.list_projects(vault, include_archived=False, include_auto=False, read_only=True)
+    if not projects:
+        return None
+    norm_to_projs: dict[str, list[dict]] = {}
+    for proj in projects:
+        for np in PH.project_norm_paths(proj):
+            if np:
+                norm_to_projs.setdefault(np, []).append(proj)
+    for ws in candidates:
+        q_norm = normalize_path(ws)
+        hits = norm_to_projs.get(q_norm) or []
+        if hits:
+            # 优先已持久化管理的项目（is_auto=False）
+            hits_sorted = sorted(hits, key=lambda p: (1 if p.get("is_auto") else 0, p.get("display_name") or ""))
+            return hits_sorted[0]
+    return None
+
+
+def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
+    """轻量读取传入的 transcript.jsonl，提取近期对话块与涉及文件（零外部依赖，失败容错）。"""
+    import json
+    from pathlib import Path
+
+    res: dict = {"turns": [], "files": [], "blocks": []}
+    tp = str(transcript_path or "").strip()
+    if not tp:
+        return res
+    p = Path(tp)
+    if not p.is_file():
+        return res
+    files: list[str] = []
+    seen_files: set[str] = set()
+    turns: list[dict] = []
+    blocks: list[dict] = []
+
+    def _add_file(val):
+        s = str(val or "").strip()
+        if not s or len(s) > 400 or "\n" in s:
+            return
+        if s not in seen_files:
+            seen_files.add(s)
+            files.append(s)
+
+    try:
+        with p.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                stype = str(obj.get("type") or "").upper()
+                ts = str(obj.get("created_at") or obj.get("timestamp") or "")
+                content = obj.get("content")
+                if isinstance(content, list):
+                    parts = [
+                        str(x.get("text") or "") if isinstance(x, dict) else str(x)
+                        for x in content
+                    ]
+                    text = "\n".join(pt for pt in parts if pt).strip()
+                else:
+                    text = str(content or "").strip()
+                if stype == "USER_INPUT" and text:
+                    blocks.append({"type": "text", "role": "user", "content": text[:8000], "ts": ts})
+                    turns.append({"role": "user", "text": text[:600], "ts": ts})
+                elif stype == "PLANNER_RESPONSE":
+                    if text:
+                        blocks.append({"type": "text", "role": "assistant", "content": text[:8000], "ts": ts})
+                        turns.append({"role": "assistant", "text": text[:600], "ts": ts})
+                    tcs = obj.get("tool_calls") or []
+                    if isinstance(tcs, list):
+                        for tc in tcs:
+                            if not isinstance(tc, dict):
+                                continue
+                            args = tc.get("arguments") or tc.get("args") or tc.get("input") or {}
+                            if isinstance(args, str):
+                                try:
+                                    args = json.loads(args)
+                                except ValueError:
+                                    args = {}
+                            if isinstance(args, dict):
+                                for k in ("Path", "path", "TargetFile", "file_path", "file", "AbsolutePath"):
+                                    if args.get(k):
+                                        _add_file(args.get(k))
+    except OSError:
+        return res
+    res["turns"] = turns[-8:]
+    res["files"] = files[-20:]
+    res["blocks"] = blocks
+    return res
+
+
+def _session_already_ingested(vault, conversation_id: str) -> bool:
+    import sqlite3
+    from cv_continuity_db import open_ro
+
+    cid = str(conversation_id or "").strip().lower()
+    if not cid:
+        return False
+    conn = open_ro(vault)
+    if conn is None:
+        return False
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM snapshots WHERE lower(session_ref)=? LIMIT 1",
+            (cid,),
+        ).fetchone()
+        return row is not None
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        conn.close()
+
+
+def _sync_agy_conversation_light(ctx: _ServerCtx, conversation_id: str, workspace_paths: list[str], transcript_path: str) -> tuple[bool, str | None]:
+    """轻量增量入库单个 Antigravity 会话（优先本地 DB，其次 transcript.jsonl，绝不拖慢主流程）。"""
+    import json
+    from pathlib import Path
+    from cv_core import cv_mod as _cv
+
+    cid = str(conversation_id or "").strip()
+    if not cid:
+        return False, "缺少 conversation_id"
+    c = _cv()
+    vault = ctx.vault
+    exported = None
+    src_format = "antigravity-transcript"
+    # 1. 若存在原生 Antigravity DB，复用现有零依赖 PB 解析器
+    try:
+        agy_dir = getattr(c, "ANTIGRAVITY_CONV_DIR", None)
+        if agy_dir is not None:
+            dbp = Path(agy_dir) / f"{cid}.db"
+            if dbp.is_file():
+                exported = c.export_antigravity_db(dbp, False)
+                if exported and exported.get("stats", {}).get("blocks_total", 0) > 0:
+                    src_format = "antigravity-db"
+    except Exception:
+        exported = None
+
+    # 2. 回退：直接从传入的 transcript.jsonl 生成快照（支持隔离测试与即时增量同步）
+    if not exported or exported.get("stats", {}).get("blocks_total", 0) == 0:
+        parsed = _parse_agy_transcript_summary(transcript_path)
+        blocks = parsed["blocks"]
+        if not blocks:
+            # 若 vault 中已有历史快照则视为已入库
+            if _session_already_ingested(vault, cid):
+                return True, None
+            return False, "未找到可入库的会话内容（DB 与 transcript 均不可用或为空）"
+        stats = c.zero_stats()
+        stats["blocks_total"] = len(blocks)
+        exported = {
+            "capture": {
+                "agent": "antigravity",
+                "source_format": src_format,
+                "session_ref": cid,
+                "cwd": workspace_paths[0] if workspace_paths else "",
+                "completeness": "partial",
+            },
+            "conversation": blocks,
+            "stats": stats,
+        }
+    else:
+        exported["capture"]["agent"] = "antigravity"
+        exported["capture"]["source_format"] = src_format
+        exported["capture"].setdefault("session_ref", cid)
+        if workspace_paths and not exported["capture"].get("cwd"):
+            exported["capture"]["cwd"] = workspace_paths[0]
+
+    with ctx._write_lock:
+        (vault / "snapshots").mkdir(parents=True, exist_ok=True)
+        conn = c.db(vault)
+        try:
+            conn.executescript(c.SCHEMA)
+            envelope = c.build_envelope(exported)
+            if exported.get("created_at"):
+                envelope["created_at"] = exported["created_at"]
+            sid = c.snapshot_id(envelope)
+            out = vault / "snapshots" / f"{sid}.json"
+            if not out.exists():
+                c.atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
+            c.register_snapshot(conn, envelope, sid, out)
+            conn.commit()
+        finally:
+            conn.close()
+        ctx.cache.clear()
+    return True, None
+
+
+def _count_active_memories(vault, project_name: str) -> int:
+    try:
+        import cv_memory
+        mems = cv_memory.memory_search_api(vault, "", limit=100, project=project_name)
+        return len(mems) if isinstance(mems, list) else 0
+    except Exception:
+        return 0
+
+
+def _build_session_fallback_md(
+    conversation_id: str,
+    workspace_paths: list[str],
+    tx_summary: dict,
+    *,
+    trigger_type: str,
+    context_tokens: int,
+    idle_minutes: float,
+    current_user_input: str,
+    attached_files: list[str],
+    redact_fn,
+) -> str:
+    lines = [
+        "# 会话续接摘要（未匹配到已建项目）",
+        "",
+        f"> 触发类型：`{trigger_type}` · 上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conversation_id or '未知'}`",
+    ]
+    if workspace_paths:
+        lines.append(f"> 工作目录：`{redact_fn(workspace_paths[0])}`")
+    if tx_summary["files"]:
+        lines.append("\n## 近期关键文件")
+        for fp in tx_summary["files"][-12:]:
+            lines.append(f"- `{redact_fn(fp)}`")
+    if tx_summary["turns"]:
+        lines.append("\n## 近期对话进展")
+        for tr in tx_summary["turns"][-6:]:
+            role = "用户" if tr["role"] == "user" else "助手"
+            snippet = redact_fn(tr["text"].replace("\n", " ")[:280])
+            lines.append(f"- **{role}**：{snippet}")
+    if current_user_input:
+        lines.append("\n## 当轮用户新诉求")
+        lines.append(redact_fn(current_user_input))
+    if attached_files:
+        lines.append("\n## 附件路径")
+        for af in attached_files:
+            lines.append(f"- `{redact_fn(af)}`")
+    return "\n".join(lines)
+
+
+def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
+    """POST /handoff/agy-auto — 增量入库 + 按 workspace 自动匹配项目生成交接包。"""
+    import cv_handoff_project as HP
+    from cv_export import redact_secrets
+
+    def _redact(s: str) -> str:
+        out, _ = redact_secrets(str(s or ""))
+        return out
+
+    try:
+        conv_id = str(body.get("conversation_id") or "").strip()
+        ws_paths = _norm_ws_list(body.get("workspace_paths"))
+        transcript_path = str(body.get("transcript_path") or "").strip()
+        trigger_type = str(body.get("trigger_type") or "cold").strip().lower()
+        if trigger_type not in ("cold", "hot_confirmed", "manual"):
+            trigger_type = "manual"
+        context_tokens = int(body.get("context_tokens") or 0)
+        idle_minutes = float(body.get("idle_minutes") or 0.0)
+        current_user_input = str(body.get("current_user_input") or "").strip()
+        attached_files = [str(x).strip() for x in (body.get("attached_files") or []) if str(x).strip()]
+        bt = _parse_int_arg(body.get("budget_tokens", 4000) or 4000, "budget_tokens", lo=200, hi=32000)
+        sync_before = bool(body.get("sync_before_handoff", True))
+
+        ingested = False
+        ingest_error: str | None = None
+        if sync_before:
+            try:
+                ingested, ingest_error = _sync_agy_conversation_light(ctx, conv_id, ws_paths, transcript_path)
+            except Exception as exc:
+                ingested = False
+                ingest_error = str(exc)
+        else:
+            ingested = _session_already_ingested(ctx.vault, conv_id)
+
+        tx_summary = _parse_agy_transcript_summary(transcript_path)
+        proj = _match_project_by_workspace(ctx.vault, ws_paths)
+
+        summary_stats = {"memories": 0, "open_tasks": 0, "blockers": 0}
+        if proj is not None:
+            mode = "project_handoff"
+            project_id = proj["project_id"]
+            project_name = proj["display_name"]
+            hp_res = HP.build_project_handoff(
+                ctx.vault,
+                project_id,
+                include_memories=True,
+                budget_tokens=bt,
+                redact=True,
+                fmt="markdown",
+            )
+            handoff_md = str(hp_res.get("brief") or "")
+            counts = hp_res.get("counts") or {}
+            sections = hp_res.get("sections") or {}
+            mem_cnt = _count_active_memories(ctx.vault, project_name)
+            blocker_cnt = len(sections.get("blockers_and_pending") or [])
+            summary_stats = {
+                "memories": mem_cnt or int(counts.get("constraints") or 0),
+                "open_tasks": int(counts.get("open_tasks") or 0),
+                "blockers": blocker_cnt,
+            }
+            tail: list[str] = [
+                "",
+                "## 本次续接补充",
+                f"- 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conv_id or '未知'}`",
+            ]
+            if tx_summary["files"]:
+                tail.append("- 近期关键文件：" + "、".join(f"`{_redact(fp)}`" for fp in tx_summary["files"][-10:]))
+            if current_user_input:
+                tail.append(f"- 当轮用户新问题：{_redact(current_user_input)}")
+            if attached_files:
+                tail.append("- 当轮附件：" + "、".join(f"`{_redact(af)}`" for af in attached_files))
+            handoff_md = handoff_md + "\n" + "\n".join(tail)
+        else:
+            mode = "session_fallback"
+            project_id = None
+            project_name = None
+            handoff_md = _build_session_fallback_md(
+                conv_id,
+                ws_paths,
+                tx_summary,
+                trigger_type=trigger_type,
+                context_tokens=context_tokens,
+                idle_minutes=idle_minutes,
+                current_user_input=current_user_input,
+                attached_files=attached_files,
+                redact_fn=_redact,
+            )
+
+        prompt_parts = [
+            "以下是来自 Context Vault 的自动续接交接包（旧会话已完成保存或摘要提取，请直接基于此无缝继续，不要重复询问已记录的背景）：",
+            "",
+            handoff_md,
+        ]
+        if current_user_input:
+            prompt_parts.extend([
+                "",
+                "---",
+                "请直接回应用户本轮最新请求：",
+                _redact(current_user_input),
+            ])
+        if attached_files:
+            prompt_parts.extend([
+                "",
+                "（请先读取上述附件路径以获取完整上下文。）",
+            ])
+        continuation_prompt = "\n".join(prompt_parts)
+
+        payload: dict = {
+            "ok": True,
+            "mode": mode,
+            "project_id": project_id,
+            "project_name": project_name,
+            "ingested": bool(ingested),
+            "handoff_markdown": handoff_md,
+            "continuation_prompt": continuation_prompt,
+            "summary_stats": summary_stats,
+        }
+        if ingest_error:
+            payload["ingest_error"] = ingest_error
+        h._json(payload)
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
+def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
+    """GET /agy/pane-state?cwd=...&conversation_id=... — 侧边栏单次聚合查询。"""
+    import cv_tasks as T
+
+    try:
+        port = h.server.server_address[1]
+        vault_url = f"http://127.0.0.1:{port}/"
+        cwd = str(q.get("cwd") or "").strip()
+        proj_out = None
+        if cwd:
+            proj = _match_project_by_workspace(ctx.vault, [cwd])
+            if proj is not None:
+                pid = proj["project_id"]
+                pname = proj["display_name"]
+                tasks = T.list_tasks(ctx.vault, project_ref=pid, limit=120)
+                open_tasks = [t for t in tasks if t.get("status") in ("in_progress", "todo", "paused")]
+                blocked_tasks = [t for t in tasks if t.get("status") == "blocked"]
+                priority_order = {"blocked": 0, "in_progress": 1, "todo": 2, "paused": 3}
+                top_sorted = sorted(
+                    [*blocked_tasks, *open_tasks],
+                    key=lambda t: (priority_order.get(t.get("status") or "", 9), t.get("task_id") or ""),
+                )
+                proj_out = {
+                    "project_id": pid,
+                    "name": pname,
+                    "open_tasks_count": len(open_tasks),
+                    "blockers_count": len(blocked_tasks),
+                    "active_memories_count": _count_active_memories(ctx.vault, pname),
+                    "top_tasks": [
+                        {
+                            "task_id": t["task_id"],
+                            "title": t["title"],
+                            "status": t["status"],
+                            "priority": t.get("priority") or "normal",
+                        }
+                        for t in top_sorted[:3]
+                    ],
+                }
+        quota_5h = None
+        try:
+            u = ctx.get_usage_base_cached("5h", None)
+            if isinstance(u, dict):
+                fiveh_tot = ((u.get("fiveh") or {}).get("totals") or u.get("totals") or {})
+                quota_5h = {
+                    "window": "5h",
+                    "events": int(fiveh_tot.get("events") or 0),
+                    "total_input": int(fiveh_tot.get("total_input") or 0),
+                    "total_output": int(fiveh_tot.get("total_output") or 0),
+                    "cache_read": int(fiveh_tot.get("cache_read") or 0),
+                    "total_tokens": int(fiveh_tot.get("total_input") or 0) + int(fiveh_tot.get("total_output") or 0),
+                    "cache_hit_rate": u.get("cache_hit_rate"),
+                    "cost_est_usd": fiveh_tot.get("cost_est_usd"),
+                }
+        except Exception:
+            quota_5h = None
+
+        h._json({
+            "vault_url": vault_url,
+            "project": proj_out,
+            "quota_5h": quota_5h,
+        })
+    except Exception as exc:
+        _handle_err(h, exc)
+
+
 GET_ROUTES = {
     "/continue/projects": _get_continue_projects,
     "/continue/resume": _get_continue_resume,
@@ -943,6 +1395,7 @@ GET_ROUTES = {
     "/autotrack/undo-log": _get_autotrack_undo_log,
     "/autotrack/corrections": _get_autotrack_corrections,
     "/autotrack/backfill/estimate": _get_autotrack_backfill_estimate,
+    "/agy/pane-state": _get_agy_pane_state,
 }
 
 POST_ROUTES = {
@@ -968,6 +1421,7 @@ POST_ROUTES = {
     "/progress/review": _post_progress_review,
     "/progress/extract": _post_progress_extract,
     "/handoff/project": _post_handoff_project,
+    "/handoff/agy-auto": _post_handoff_agy_auto,
     "/ops/mcp-policy": _post_ops_mcp_policy,
     "/autotrack/settings": _post_autotrack_settings,
     "/autotrack/pause": _post_autotrack_pause,

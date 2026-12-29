@@ -1152,6 +1152,7 @@ def cmd_prune(args):
         print(ln)
 
 
+
 def _backup_dir(vault: Path, out_dir: Path | None = None) -> Path:
     return Path(out_dir).expanduser() if out_dir is not None else (vault / "backups")
 
@@ -1553,4 +1554,257 @@ def cmd_backup(args):
         raise SystemExit(str(e))
     for ln in res["logs"]:
         print(ln)
+
+
+# ---------------- Antigravity 薄插件安装 / 状态 / 卸载 ----------------
+
+def _agy_plugin_source_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / "plugins" / "context-vault-agy"
+
+
+def _agy_plugin_default_target() -> Path:
+    return Path(_cv().HOME) / ".gemini" / "config" / "plugins" / "context-vault-agy"
+
+
+def _agy_plugin_data_dir() -> Path:
+    raw = os.environ.get("PLUGIN_DATA") or os.environ.get("CONTEXT_VAULT_AGY_DATA") or ""
+    if raw.strip():
+        return Path(raw.strip()).expanduser()
+    return Path(_cv().HOME) / ".gemini" / "plugin-data" / "context-vault-agy"
+
+
+def _probe_healthz_url(url: str, timeout: float = 2.0) -> bool:
+    import urllib.request
+    if not url:
+        return False
+    try:
+        req = urllib.request.Request(f"{url.rstrip('/')}/healthz", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def _replace_plugin_placeholders(file_path: Path, python_exe: str, plugin_root: str) -> None:
+    if not file_path.is_file():
+        return
+    raw = file_path.read_text(encoding="utf-8")
+    py_norm = python_exe.replace("\\", "/")
+    root_norm = plugin_root.replace("\\", "/")
+    updated = raw.replace("__PYTHON__", py_norm).replace("__PLUGIN_ROOT__", root_norm)
+    # 校验替换后仍为合法 JSON
+    json.loads(updated)
+    _cv().atomic_write_text(file_path, updated)
+
+
+def agy_plugin_install_api(
+    *,
+    source: Path | None = None,
+    target: Path | None = None,
+    python_path: str | None = None,
+) -> dict:
+    """安装或更新 context-vault-agy 薄插件并固化 Python 解释器绝对路径（不改动 config.json）。"""
+    src_dir = (Path(source) if source is not None else _agy_plugin_source_dir()).resolve()
+    if not src_dir.is_dir() or not (src_dir / "plugin.json").is_file():
+        raise FileNotFoundError(f"未找到插件源码目录: {src_dir}")
+    dst_dir = (Path(target) if target is not None else _agy_plugin_default_target()).expanduser().resolve()
+    py_raw = str(python_path or sys.executable).strip()
+    py_resolved = str(Path(py_raw).expanduser().resolve()) if py_raw else sys.executable
+    if not Path(py_resolved).is_file():
+        raise FileNotFoundError(f"指定的 Python 解释器不存在: {py_resolved}")
+
+    ignore_names = {"__pycache__", ".pytest_cache", ".git", "data"}
+    # 收集源端相对文件清单，清理目标目录中的陈旧文件
+    src_files: dict[Path, Path] = {}
+    for item in src_dir.rglob("*"):
+        if any(part in ignore_names for part in item.relative_to(src_dir).parts):
+            continue
+        if item.is_file() and item.suffix != ".pyc":
+            src_files[item.relative_to(src_dir)] = item
+
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    removed_stale = 0
+    for existing in sorted(dst_dir.rglob("*"), reverse=True):
+        rel = existing.relative_to(dst_dir)
+        if any(part in ignore_names for part in rel.parts):
+            continue
+        if existing.is_file() and rel not in src_files:
+            existing.unlink(missing_ok=True)
+            removed_stale += 1
+        elif existing.is_dir():
+            try:
+                if not any(existing.iterdir()):
+                    existing.rmdir()
+            except OSError:
+                pass
+
+    copied = 0
+    for rel, sp in src_files.items():
+        dp = dst_dir / rel
+        dp.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sp, dp)
+        copied += 1
+
+    # 固化 Python 绝对路径与插件根目录（解决 Windows GUI 子进程 PATH 缺失问题）
+    hooks_json = dst_dir / "hooks.json"
+    sidecar_json = dst_dir / "sidecars" / "bridge" / "sidecar.json"
+    _replace_plugin_placeholders(hooks_json, py_resolved, str(dst_dir))
+    _replace_plugin_placeholders(sidecar_json, py_resolved, str(dst_dir))
+
+    return {
+        "ok": True,
+        "source": str(src_dir),
+        "target": str(dst_dir),
+        "python": py_resolved,
+        "copied_files": copied,
+        "removed_stale": removed_stale,
+        "hooks_json": str(hooks_json),
+        "sidecar_json": str(sidecar_json),
+    }
+
+
+def _agy_plugin_bridge_candidates() -> list[Path]:
+    cands: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(p: Path) -> None:
+        key = str(p).casefold()
+        if key not in seen:
+            seen.add(key)
+            cands.append(p)
+
+    for env_key in ("PLUGIN_DATA", "CONTEXT_VAULT_AGY_DATA"):
+        raw = (os.environ.get(env_key) or "").strip()
+        if raw:
+            _add(Path(raw).expanduser() / "bridge.json")
+    home = Path(_cv().HOME)
+    _add(home / ".gemini" / "antigravity" / "plugin_data" / "context-vault-agy" / "bridge.json")
+    _add(home / ".gemini" / "plugin-data" / "context-vault-agy" / "bridge.json")
+    return cands
+
+
+def agy_plugin_status_api(
+    vault: Path | None = None,
+    *,
+    target: Path | None = None,
+) -> dict:
+    """检查插件安装状态、Python 解释器有效性、Sidecar 与 Vault 连通性。"""
+    dst_dir = (Path(target) if target is not None else _agy_plugin_default_target()).expanduser().resolve()
+    installed = (dst_dir / "plugin.json").is_file()
+    python_path = ""
+    python_ok = False
+    if installed:
+        try:
+            sc = json.loads((dst_dir / "sidecars" / "bridge" / "sidecar.json").read_text(encoding="utf-8"))
+            python_path = str(sc.get("command") or "")
+            python_ok = bool(python_path and python_path != "__PYTHON__" and Path(python_path).is_file())
+        except (OSError, ValueError):
+            python_ok = False
+
+    bridge_path = _agy_plugin_data_dir() / "bridge.json"
+    bridge_url = ""
+    bridge_alive = False
+    for cand in _agy_plugin_bridge_candidates():
+        if not cand.is_file():
+            continue
+        try:
+            bd = json.loads(cand.read_text(encoding="utf-8"))
+            cand_url = str(bd.get("url") or "")
+            cand_alive = _probe_healthz_url(cand_url)
+            if not bridge_url:
+                bridge_path, bridge_url, bridge_alive = cand, cand_url, cand_alive
+            if cand_alive:
+                bridge_path, bridge_url, bridge_alive = cand, cand_url, True
+                break
+        except (OSError, ValueError):
+            continue
+
+    serve_candidates = []
+    if vault is not None:
+        serve_candidates.append(Path(vault) / "serve.json")
+    vdir_env = os.environ.get("CV_VAULT_DIR") or ""
+    if vdir_env.strip():
+        serve_candidates.append(Path(vdir_env.strip()).expanduser() / "serve.json")
+    serve_candidates.extend([
+        Path(_cv().HOME) / ".context-vault" / "serve.json",
+        Path(_cv().HOME) / ".context-vault" / "vault" / "serve.json",
+        Path.cwd() / "vault" / "serve.json",
+    ])
+    vault_url = ""
+    vault_alive = False
+    for sf in serve_candidates:
+        if not sf.is_file():
+            continue
+        try:
+            sd = json.loads(sf.read_text(encoding="utf-8"))
+            cand = str(sd.get("url") or "").strip()
+            if not cand and sd.get("port"):
+                cand = f"http://127.0.0.1:{int(sd['port'])}"
+            if cand:
+                vault_url = cand
+                vault_alive = _probe_healthz_url(cand)
+                if vault_alive:
+                    break
+        except (OSError, ValueError):
+            continue
+
+    return {
+        "installed": installed,
+        "target": str(dst_dir),
+        "python": python_path,
+        "python_ok": python_ok,
+        "bridge_json": str(bridge_path),
+        "bridge_url": bridge_url,
+        "bridge_alive": bridge_alive,
+        "vault_url": vault_url,
+        "vault_alive": vault_alive,
+    }
+
+
+def agy_plugin_uninstall_api(*, target: Path | None = None) -> dict:
+    """安全卸载已安装插件目录（默认保留 PLUGIN_DATA 用户配置与状态）。"""
+    dst_dir = (Path(target) if target is not None else _agy_plugin_default_target()).expanduser().resolve()
+    existed = dst_dir.exists()
+    if existed:
+        if not (dst_dir / "plugin.json").is_file() and dst_dir.name != "context-vault-agy":
+            raise ValueError(f"拒绝删除非 context-vault-agy 插件目录: {dst_dir}")
+        shutil.rmtree(dst_dir)
+    return {
+        "ok": True,
+        "removed": existed,
+        "target": str(dst_dir),
+        "data_dir_preserved": str(_agy_plugin_data_dir()),
+    }
+
+
+def cmd_agy_plugin(args):
+    """CLI 入口: cv agy-plugin install|status|uninstall。"""
+    sub = getattr(args, "agy_plugin_cmd", "")
+    target = Path(args.target) if getattr(args, "target", None) else None
+    if sub == "install":
+        res = agy_plugin_install_api(target=target, python_path=getattr(args, "python", None))
+        print(f"已安装 Context Vault Antigravity 插件: {res['target']}")
+        print(f"  复制文件: {res['copied_files']} 个 · 清理陈旧: {res['removed_stale']} 个")
+        print(f"  固化 Python: {res['python']}")
+        print("  未修改 ~/.gemini/config/config.json")
+        print("下一步: 在 Antigravity 插件管理页重新加载 / 启用 `Context Vault` (context-vault-agy)。")
+        return
+    if sub == "status":
+        vault = _cv().vault_dir(args)
+        st = agy_plugin_status_api(vault, target=target)
+        print(f"插件目录: {st['target']} ({'已安装' if st['installed'] else '未安装'})")
+        print(f"  Python 路径: {st['python'] or '—'} ({'有效' if st['python_ok'] else '无效或缺失'})")
+        print(f"  Sidecar Bridge: {st['bridge_url'] or '未启动'} ({'在线' if st['bridge_alive'] else '离线'})")
+        print(f"  Context Vault 服务: {st['vault_url'] or '未发现 serve.json'} ({'在线' if st['vault_alive'] else '离线'})")
+        return
+    if sub == "uninstall":
+        res = agy_plugin_uninstall_api(target=target)
+        if res["removed"]:
+            print(f"已卸载插件目录: {res['target']}")
+        else:
+            print(f"插件目录不存在，无需卸载: {res['target']}")
+        print(f"已保留用户配置与状态目录: {res['data_dir_preserved']}")
+        return
+    raise SystemExit(f"未知子命令: {sub}")
+
 

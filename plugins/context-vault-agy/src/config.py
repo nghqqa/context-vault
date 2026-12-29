@@ -1,0 +1,89 @@
+"""Plugin configuration load, validation, and atomic persistence."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from paths import atomic_write_json, plugin_data_dir, read_json
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "enabled": True,
+    "coldAutoEnabled": True,
+    "coldIdleMinutes": 45,
+    "coldMinContextK": 100,
+    "hotReminderEnabled": True,
+    "hotMaxContextK": 260,
+    "hotMode": "confirm_card",
+    "hotReminderBucketK": 40,
+    "hotReminderCooldownMinutes": 15,
+    "oldSessionAction": "archive",
+    "handoffBudgetTokens": 4000,
+}
+
+_ALLOWED_OLD_ACTIONS = ("archive", "keep")
+_ALLOWED_HOT_MODES = ("confirm_card", "off")
+
+
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    if isinstance(val, bool):
+        return default
+    try:
+        n = int(float(val))
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def _clamp_float(val: Any, default: float, lo: float, hi: float) -> float:
+    if isinstance(val, bool):
+        return default
+    try:
+        n = float(val)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    out = dict(DEFAULT_CONFIG)
+    for bkey in ("enabled", "coldAutoEnabled", "hotReminderEnabled"):
+        if bkey in src and isinstance(src[bkey], bool):
+            out[bkey] = src[bkey]
+    out["coldIdleMinutes"] = _clamp_float(src.get("coldIdleMinutes"), 45.0, 1.0, 1440.0)
+    out["coldMinContextK"] = _clamp_int(src.get("coldMinContextK"), 100, 10, 2000)
+    out["hotMaxContextK"] = _clamp_int(src.get("hotMaxContextK"), 260, 20, 4000)
+    out["hotReminderBucketK"] = _clamp_int(src.get("hotReminderBucketK"), 40, 10, 500)
+    out["hotReminderCooldownMinutes"] = _clamp_float(src.get("hotReminderCooldownMinutes"), 15.0, 1.0, 240.0)
+    out["handoffBudgetTokens"] = _clamp_int(src.get("handoffBudgetTokens"), 4000, 500, 32000)
+
+    hot_mode = str(src.get("hotMode") or out["hotMode"]).strip().lower()
+    out["hotMode"] = hot_mode if hot_mode in _ALLOWED_HOT_MODES else "confirm_card"
+
+    action = str(src.get("oldSessionAction") or out["oldSessionAction"]).strip().lower()
+    # Safety gate: never allow "delete"
+    out["oldSessionAction"] = action if action in _ALLOWED_OLD_ACTIONS else "archive"
+    return out
+
+
+def config_path(data_dir: Path | None = None) -> Path:
+    return (data_dir or plugin_data_dir()) / "config.json"
+
+
+def load_config(data_dir: Path | None = None) -> dict[str, Any]:
+    raw = read_json(config_path(data_dir), default={})
+    return validate_config(raw if isinstance(raw, dict) else {})
+
+
+def save_config(updates: dict[str, Any], data_dir: Path | None = None) -> dict[str, Any]:
+    if not isinstance(updates, dict):
+        raise ValueError("config updates must be an object")
+    if "oldSessionAction" in updates:
+        act = str(updates["oldSessionAction"] or "").strip().lower()
+        if act not in _ALLOWED_OLD_ACTIONS:
+            raise ValueError("oldSessionAction only supports 'archive' or 'keep' (delete is forbidden)")
+    merged = load_config(data_dir)
+    merged.update(updates)
+    validated = validate_config(merged)
+    atomic_write_json(config_path(data_dir), validated)
+    return validated

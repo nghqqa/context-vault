@@ -1,0 +1,25 @@
+{
+  "context-vault-agy": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "\"__PYTHON__\" \"__PLUGIN_ROOT__/src/hook_pre.py\"",
+        "timeout": 15
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "\"__PYTHON__\" \"__PLUGIN_ROOT__/src/hook_post.py\"",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "\"__PYTHON__\" \"__PLUGIN_ROOT__/src/hook_stop.py\"",
+        "timeout": 10
+      }
+    ]
+  }
+}

@@ -1,0 +1,689 @@
+"""Isolated tests for Context Vault Antigravity auto-handoff plugin and server endpoints.
+
+All tests operate strictly in temporary directories (`tmp_path`); never touch real
+`~/.gemini` or the user's real Vault.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS_DIR = ROOT / "tools"
+PLUGIN_DIR = ROOT / "plugins" / "context-vault-agy"
+PLUGIN_SRC = PLUGIN_DIR / "src"
+
+for _p in (str(TOOLS_DIR), str(PLUGIN_SRC)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import cv  # noqa: E402
+import cv_memory  # noqa: E402
+import cv_ops  # noqa: E402
+import cv_project_hub as PH  # noqa: E402
+import cv_server  # noqa: E402
+import cv_tasks as TSK  # noqa: E402
+
+import account  # noqa: E402
+import config as agy_config  # noqa: E402
+import hook_post  # noqa: E402
+import hook_pre  # noqa: E402
+import hook_stop  # noqa: E402
+import ls_client  # noqa: E402
+import policy  # noqa: E402
+import sidecar_server  # noqa: E402
+import sidecar_ui  # noqa: E402
+import state as agy_state  # noqa: E402
+import transcript as agy_tx  # noqa: E402
+import vault_client  # noqa: E402
+
+
+def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    return path
+
+
+def _http_json(url: str, *, method: str = "GET", body: dict | None = None, headers: dict | None = None, timeout: float = 5.0) -> tuple[int, dict]:
+    hdrs = dict(headers or {})
+    data = None
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        hdrs.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            return exc.code, json.loads(raw)
+        except ValueError:
+            return exc.code, {"raw": raw}
+
+
+def _make_mock_ls(meta: dict[str, Any] | None = None, *, include_steps_in_get: bool = False):
+    """Spin up a mock Antigravity Connect-RPC server matching real Antigravity 2.0 protocol."""
+    state: dict[str, Any] = {
+        "meta": dict(meta or {
+            "metadata": {"projectId": "proj-123", "environmentId": "env-456"},
+            "model": "gemini-pro",
+            "annotations": {
+                "title": "登录态修复",
+                "pinned": True,
+                "starred": True,
+                "conversationGroupId": "grp-789",
+            },
+            "state": {"summary": "备用摘要标题"},
+        }),
+        "new_conv_steps": 0,
+        "created_calls": [],
+        "update_calls": [],
+        "archived_calls": [],
+        "csrf_headers": [],
+        "auth_email": "dev@example.com",
+    }
+
+    class MockLSHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            state["csrf_headers"].append(self.headers.get("x-antigravity-csrf-token") or "")
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            body = json.loads(self.rfile.read(length).decode("utf-8") or "{}") if length else {}
+            resp: dict[str, Any] = {}
+            if self.path.endswith("/GetConversation"):
+                cid = body.get("conversationId", "")
+                if cid == "new-conv-001":
+                    if include_steps_in_get:
+                        resp = {"conversation": {"id": cid, "plannerStepCount": state["new_conv_steps"]}}
+                    else:
+                        # Real Antigravity GetConversation does NOT return steps / plannerStepCount
+                        resp = {"conversation": {"id": cid, "metadata": {"projectId": "proj-123"}}}
+                else:
+                    resp = {"conversation": {"id": cid, **state["meta"]}}
+            elif self.path.endswith("/CreateConversation"):
+                state["created_calls"].append(body)
+                resp = {"conversationId": "new-conv-001"}
+            elif self.path.endswith("/UpdateConversation"):
+                state["update_calls"].append(body)
+                if (body.get("annotations") or {}).get("archived") is True:
+                    state["archived_calls"].append(body.get("conversationId"))
+                resp = {"ok": True}
+            elif self.path.endswith("/GetAuthStatus"):
+                resp = {"email": state["auth_email"]}
+            raw = json.dumps(resp, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockLSHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    addr = f"http://127.0.0.1:{srv.server_address[1]}"
+    return srv, addr, state
+
+
+# ------------------------------------------------------------------ 1. Transcript parsing
+
+def test_transcript_parsing_tokens_reset_checkpoint_and_media(tmp_path: Path):
+    tx_file = _write_jsonl(tmp_path / "transcript.jsonl", [
+        {
+            "step_index": 0,
+            "type": "USER_INPUT",
+            "content": "看看这张截图",
+            "media": [{"path": r"C:\tmp\.user_uploaded\shot.png"}],
+            "created_at": "2026-12-29T10:00:00Z",
+        },
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "input_tokens": 20000,
+            "cache_read_tokens": 80000,
+            "output_tokens": 500,
+            "model": "gemini-test",
+            "tool_calls": [{"name": "read_file", "arguments": {"Path": "e:/context-vault/tools/cv.py"}}],
+            "created_at": "2026-12-29T10:01:00Z",
+        },
+        {
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "input_tokens": 115000,
+            "cache_read_tokens": 5000,
+            "output_tokens": 600,
+            "model": "gemini-test",
+            "status": "DONE",
+            "created_at": "2026-12-29T10:02:00Z",
+        },
+    ])
+    tx = agy_tx.parse_transcript(tx_file)
+    assert tx["plannerStepCount"] == 2
+    assert tx["contextTokens"] == 120000  # 115000 + 5000
+    assert tx["latestCacheHitRate"] == pytest.approx(5000 / 120000, rel=1e-3)
+    assert tx["cacheHitRate"] == pytest.approx(85000 / 220000, rel=1e-3)
+    assert tx["latestCacheReset"] is True
+    assert tx["hasFreshCheckpoint"] is False
+    assert tx["latestUserInput"]["attachedPaths"] == [r"C:\tmp\.user_uploaded\shot.png"]
+    assert tx["latestUserInput"]["hasUnresolvedAttachment"] is False
+    assert "e:/context-vault/tools/cv.py" in tx["recentFiles"]
+    assert tx["lastModel"] == "gemini-test"
+
+    # Append CHECKPOINT -> hasFreshCheckpoint == True
+    with tx_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"step_index": 3, "type": "CHECKPOINT", "created_at": "2026-12-29T10:03:00Z"}) + "\n")
+    tx2 = agy_tx.parse_transcript(tx_file)
+    assert tx2["hasFreshCheckpoint"] is True
+
+
+def test_transcript_unresolved_attachment(tmp_path: Path):
+    tx_file = _write_jsonl(tmp_path / "unresolved.jsonl", [
+        {"step_index": 0, "type": "USER_INPUT", "content": "看图", "media": [{"mimeType": "image/png"}]},
+        {"step_index": 1, "type": "PLANNER_RESPONSE", "input_tokens": 120000, "cache_read_tokens": 0, "created_at": "2026-12-29T08:00:00Z"},
+    ])
+    tx = agy_tx.parse_transcript(tx_file)
+    assert tx["latestUserInput"]["hasUnresolvedAttachment"] is True
+
+
+# ------------------------------------------------------------------ 2. Policy guardrails
+
+def _base_tx(context_tokens: int, last_ms: int, **overrides) -> dict[str, Any]:
+    d = agy_tx.empty_transcript_summary()
+    d.update({
+        "exists": True,
+        "plannerStepCount": 3,
+        "contextTokens": context_tokens,
+        "latestCacheHitRate": 0.88,
+        "cacheHitRate": 0.85,
+        "lastModel": "gemini-test",
+        "lastAssistantTimestampMs": last_ms,
+        "lastUserInput": "继续修登录态",
+    })
+    d.update(overrides)
+    return d
+
+
+def test_policy_cold_hot_healthy_and_cooldown():
+    now_ms = int(time.time() * 1000)
+    cfg = agy_config.validate_config({})
+    st = agy_state.empty_state()
+
+    # Healthy: 80K even if idle 60m
+    d = policy.evaluate_pre_invocation(
+        {"conversationId": "c1", "invocationNum": 0}, cfg, st,
+        _base_tx(80_000, now_ms - 60 * 60_000), now_ms=now_ms,
+    )
+    assert d["action"] == "pass" and d["reason"] == "healthy"
+
+    # Healthy: 150K idle 10m
+    d = policy.evaluate_pre_invocation(
+        {"conversationId": "c1", "invocationNum": 0}, cfg, st,
+        _base_tx(150_000, now_ms - 10 * 60_000), now_ms=now_ms,
+    )
+    assert d["action"] == "pass"
+
+    # Cold cache: 145K idle 50m -> auto_handoff
+    d = policy.evaluate_pre_invocation(
+        {"conversationId": "c1", "invocationNum": 0}, cfg, st,
+        _base_tx(145_000, now_ms - 50 * 60_000), now_ms=now_ms,
+    )
+    assert d["action"] == "auto_handoff" and d["triggerType"] == "cold"
+
+    # Hot limit: 280K idle 2m -> PreInvocation MUST pass, PostInvocation triggers card
+    tx_hot = _base_tx(280_000, now_ms - 2 * 60_000)
+    d_pre = policy.evaluate_pre_invocation(
+        {"conversationId": "c2", "invocationNum": 0}, cfg, st, tx_hot, now_ms=now_ms,
+    )
+    assert d_pre["action"] == "pass" and d_pre["reason"] == "hot_limit_defer_to_post"
+
+    d_post = policy.evaluate_post_hot_reminder(
+        {"conversationId": "c2"}, cfg, st, tx_hot, now_ms=now_ms,
+    )
+    assert d_post["action"] == "hot_confirm_card" and d_post["bucket"] == 0
+
+    # Same bucket cooldown dedup
+    st["hotRemindedBuckets"]["c2"] = {"lastBucket": 0, "lastRemindedMs": now_ms - 5 * 60_000, "lastContextTokens": 280_000}
+    d_dedup = policy.evaluate_post_hot_reminder(
+        {"conversationId": "c2"}, cfg, st, _base_tx(295_000, now_ms - 1 * 60_000), now_ms=now_ms,
+    )
+    assert d_dedup["action"] == "skip" and d_dedup["reason"] == "cooldown_same_bucket"
+
+    # Next bucket (+40K -> 305K -> bucket 1) triggers again
+    d_next = policy.evaluate_post_hot_reminder(
+        {"conversationId": "c2"}, cfg, st, _base_tx(305_000, now_ms - 1 * 60_000), now_ms=now_ms,
+    )
+    assert d_next["action"] == "hot_confirm_card" and d_next["bucket"] == 1
+
+
+def test_policy_all_exemptions():
+    now_ms = int(time.time() * 1000)
+    cfg = agy_config.validate_config({})
+    cold_tx = _base_tx(180_000, now_ms - 60 * 60_000)
+
+    # Disabled
+    assert policy.evaluate_pre_invocation({"conversationId": "c1"}, {**cfg, "enabled": False}, agy_state.empty_state(), cold_tx, now_ms=now_ms)["reason"] == "disabled"
+    # Subagent
+    assert policy.evaluate_pre_invocation({"conversationId": "sub", "rootConversationId": "root"}, cfg, agy_state.empty_state(), cold_tx, now_ms=now_ms)["reason"] == "subagent"
+    # Mid-turn
+    assert policy.evaluate_pre_invocation({"conversationId": "c1", "invocationNum": 2}, cfg, agy_state.empty_state(), cold_tx, now_ms=now_ms)["reason"] == "mid_turn"
+    # Slash command
+    assert policy.evaluate_pre_invocation({"conversationId": "c1", "lastUserInput": "/compact"}, cfg, agy_state.empty_state(), cold_tx, now_ms=now_ms)["reason"] == "slash_command"
+    # Handoff target first turn
+    st_tgt = agy_state.empty_state()
+    st_tgt["handoffTargets"]["new1"] = {"fromConvId": "old1"}
+    assert policy.evaluate_pre_invocation({"conversationId": "new1"}, cfg, st_tgt, _base_tx(180_000, now_ms - 60 * 60_000, plannerStepCount=0), now_ms=now_ms)["reason"] == "handoff_target_first_turn"
+    # Fresh checkpoint
+    assert policy.evaluate_pre_invocation({"conversationId": "c1"}, cfg, agy_state.empty_state(), _base_tx(180_000, now_ms - 60 * 60_000, hasFreshCheckpoint=True), now_ms=now_ms)["reason"] == "fresh_checkpoint"
+    # Unresolved attachment
+    tx_bad_att = _base_tx(180_000, now_ms - 60 * 60_000, latestUserInput={"text": "img", "media": [{}], "attachedPaths": [], "hasUnresolvedAttachment": True})
+    assert policy.evaluate_pre_invocation({"conversationId": "c1"}, cfg, agy_state.empty_state(), tx_bad_att, now_ms=now_ms)["reason"] == "unresolved_attachment"
+    # PostInvocation skipped when tool calls or running steps exist
+    hot_tc = _base_tx(280_000, now_ms - 60_000, latestPlannerHasToolCalls=True)
+    assert policy.evaluate_post_hot_reminder({"conversationId": "c1"}, cfg, agy_state.empty_state(), hot_tc, now_ms=now_ms)["reason"] == "planner_has_tool_calls"
+    hot_run = _base_tx(280_000, now_ms - 60_000, hasRunningSteps=True)
+    assert policy.evaluate_post_hot_reminder({"conversationId": "c1"}, cfg, agy_state.empty_state(), hot_run, now_ms=now_ms)["reason"] == "has_running_steps"
+
+
+def test_config_forbids_delete(tmp_path: Path):
+    with pytest.raises(ValueError):
+        agy_config.save_config({"oldSessionAction": "delete"}, tmp_path)
+    cfg = agy_config.validate_config({"oldSessionAction": "delete"})
+    assert cfg["oldSessionAction"] == "archive"
+
+
+# ------------------------------------------------------------------ 3. Hook protocol & Fail-Open
+
+def test_hooks_fail_open_on_malformed_stdin_and_unreachable_bridge(tmp_path: Path):
+    env = {**os.environ, "PLUGIN_DATA": str(tmp_path)}
+    for script in ("hook_pre.py", "hook_post.py", "hook_stop.py"):
+        proc = subprocess.run(
+            [sys.executable, str(PLUGIN_SRC / script)],
+            input="{not valid json",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=10,
+        )
+        assert proc.returncode == 0
+        assert json.loads(proc.stdout.strip()) == {}
+    assert (tmp_path / "hook.log").is_file()
+
+    # PreInvocation with cold transcript but unreachable bridge -> {}
+    old_ts = "2020-01-01T00:00:00Z"
+    tx = _write_jsonl(tmp_path / "cold.jsonl", [
+        {"step_index": 0, "type": "USER_INPUT", "content": "hi"},
+        {"step_index": 1, "type": "PLANNER_RESPONSE", "input_tokens": 150000, "cache_read_tokens": 0, "created_at": old_ts},
+    ])
+    (tmp_path / "bridge.json").write_text(json.dumps({"url": "http://127.0.0.1:1", "bridgeToken": "tok"}), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(PLUGIN_SRC / "hook_pre.py")],
+        input=json.dumps({"conversationId": "c1", "transcriptPath": str(tx)}),
+        text=True,
+        capture_output=True,
+        env=env,
+        timeout=10,
+    )
+    assert proc.returncode == 0
+    assert json.loads(proc.stdout.strip()) == {}
+
+
+def test_hook_post_and_stop_protojson_compliance(tmp_path: Path):
+    # PostInvocation emits only `injectSteps`
+    hot_tx = _write_jsonl(tmp_path / "hot.jsonl", [
+        {"step_index": 0, "type": "USER_INPUT", "content": "继续"},
+        {"step_index": 1, "type": "PLANNER_RESPONSE", "input_tokens": 20000, "cache_read_tokens": 260000, "status": "DONE",
+         "created_at": "2026-12-29T12:00:00Z"},
+    ])
+    import datetime as dt
+    cur_ms = int(dt.datetime.fromisoformat("2026-12-29T12:02:00+00:00").timestamp() * 1000)
+    out_post = hook_post.handle_post_invocation(
+        {"conversationId": "hot-1", "transcriptPath": str(hot_tx)},
+        data_dir=tmp_path,
+        cur_ms=cur_ms,
+    )
+    assert set(out_post.keys()) == {"injectSteps"}
+    md = out_post["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+    assert "未自动打断" in md
+    assert "确认交接" in md
+
+    # Stop always returns {} and updates account×model clock
+    out_stop = hook_stop.handle_stop(
+        {"conversationId": "hot-1", "transcriptPath": str(hot_tx), "model": "gemini-test"},
+        data_dir=tmp_path,
+    )
+    assert out_stop == {}
+    st = agy_state.load_state(tmp_path)
+    assert "default|gemini-test" in st["accountClocks"]
+
+
+# ------------------------------------------------------------------ 4. End-to-end Sidecar + Real Vault + Mock LS
+
+def test_sidecar_vault_e2e_cold_archive_gate_manual_and_offline(tmp_path: Path, monkeypatch):
+    vault_dir = tmp_path / "vault"
+    vault_dir.mkdir()
+    data_dir = tmp_path / "plugin-data"
+    data_dir.mkdir()
+    ws_dir = tmp_path / "my-proj"
+    ws_dir.mkdir()
+    fake_agy_data = tmp_path / "agy-data"
+    fake_agy_data.mkdir()
+    monkeypatch.setenv("ANTIGRAVITY_DATA_DIR", str(fake_agy_data))
+
+    # Seed a real Vault project with task, blocker, and memory
+    proj = PH.create_project(vault_dir, "MyProj", description="核心项目", paths=[str(ws_dir)])
+    TSK.create_task(vault_dir, proj["project_id"], "修复登录态", status="in_progress")
+    TSK.create_task(vault_dir, proj["project_id"], "等待测试账号", status="blocked", blocked_reason="测试账号未发放")
+    conn = cv.db(vault_dir)
+    conn.executescript(cv.SCHEMA)
+    conn.commit()
+    conn.close()
+
+    # Start real temporary Vault HTTP server
+    vault_srv, vault_idx = cv_server.build_vault_server(vault_dir, 0, token="secret-vault-tok", strict_port=True)
+    vault_url = f"http://127.0.0.1:{vault_srv.server_address[1]}"
+    vault_thread = threading.Thread(target=vault_srv.serve_forever, daemon=True)
+    vault_thread.start()
+
+    # Start Mock Antigravity LS (GetConversation does NOT return steps!)
+    ls_srv, ls_addr, ls_state = _make_mock_ls(include_steps_in_get=False)
+
+    # Start real Sidecar bridge server
+    sc_srv, sc_ctx = sidecar_server.build_sidecar_server(
+        data_dir=data_dir,
+        ui_token="ui-tok-xyz",
+        bridge_token="bridge-tok-abc",
+        ls_client=ls_client.LSClient(ls_addr, "csrf-1"),
+        vault_client=vault_client.VaultClient(vault_url, "secret-vault-tok"),
+    )
+    sc_url = f"http://127.0.0.1:{sc_srv.server_address[1]}"
+    sc_thread = threading.Thread(target=sc_srv.serve_forever, daemon=True)
+    sc_thread.start()
+
+    try:
+        # 4a. Check UI does NOT leak CV_SERVE_TOKEN or ui_token, has no iframe, and supports host config/theme
+        with urllib.request.urlopen(f"{sc_url}/", timeout=5) as r:
+            html_body = r.read().decode("utf-8")
+        assert "secret-vault-tok" not in html_body
+        assert "ui-tok-xyz" not in html_body
+        assert "<iframe" not in html_body.lower()
+        assert "__ANTIGRAVITY_SIDECAR_CONFIG__" in html_body
+        assert "__ANTIGRAVITY_SIDECAR_SEARCH__" in html_body
+        assert "conversationId" in html_body
+        assert "theme-change" in html_body
+
+        # 4b. Check pane-state aggregation via Sidecar (supports camelCase conversationId)
+        code, ps = _http_json(
+            f"{sc_url}/api/state?cwd={urllib.parse.quote(str(ws_dir))}&conversationId=old-1",
+            headers={"X-Sidecar-Token": "ui-tok-xyz"},
+        )
+        assert code == 200 and ps["vaultOnline"] is True
+        assert ps["vault"]["project"]["name"] == "MyProj"
+        assert ps["vault"]["project"]["open_tasks_count"] == 1
+        assert ps["vault"]["project"]["blockers_count"] == 1
+
+        # 4c. Cold-cache auto handoff via PreInvocation hook
+        tx_cold = _write_jsonl(tmp_path / "cold_e2e.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "继续修一下登录态问题"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "input_tokens": 150000, "cache_read_tokens": 0,
+             "model": "gemini-pro", "created_at": "2020-01-01T00:00:00Z"},
+        ])
+        out_pre = hook_pre.handle_pre_invocation(
+            {"conversationId": "old-1", "workspacePaths": [str(ws_dir)], "transcriptPath": str(tx_cold)},
+            data_dir=data_dir,
+        )
+        assert set(out_pre.keys()) == {"injectSteps", "terminationBehavior"}
+        assert out_pre["terminationBehavior"] == "terminate"
+        card = out_pre["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+        assert "MyProj" in card and "conversation://new-conv-001" in card
+
+        # Verify sessionMeta recorded
+        st_after_pre = agy_state.load_state(data_dir)
+        assert st_after_pre["sessionMeta"]["old-1"]["workspacePaths"] == [str(ws_dir)]
+        assert st_after_pre["sessionMeta"]["old-1"]["transcriptPath"] == str(tx_cold)
+
+        # Verify LSClient sent real Antigravity 2.0 CSRF header & CreateConversation schema
+        assert all(h == "csrf-1" for h in ls_state["csrf_headers"])
+        assert len(ls_state["created_calls"]) == 1
+        cc = ls_state["created_calls"][0]
+        assert cc["projectId"] == "proj-123"
+        assert cc["environmentId"] == "env-456"
+        assert cc["model"] == "gemini-pro"
+        assert cc["tags"] == ["context-vault-handoff"]
+        assert isinstance(cc["prompt"], list) and len(cc["prompt"]) == 1 and isinstance(cc["prompt"][0], dict)
+        assert "修复登录态" in cc["prompt"][0]["text"]
+        for forbidden in ("initialMessage", "workspacePaths", "pinned", "starred", "conversationGroupId"):
+            assert forbidden not in cc
+
+        # Verify pinned/starred/conversationGroupId inherited via UpdateConversation
+        inherit_calls = [u for u in ls_state["update_calls"] if u.get("conversationId") == "new-conv-001"]
+        assert len(inherit_calls) == 1
+        assert inherit_calls[0]["annotations"] == {
+            "pinned": True,
+            "starred": True,
+            "conversationGroupId": "grp-789",
+        }
+
+        # 4d. Archive safety gate: no transcript.jsonl yet & GetConversation has no steps -> must NOT archive!
+        code, arch1 = _http_json(
+            f"{sc_url}/_internal/archive",
+            method="POST", body={}, headers={"X-Bridge-Token": "bridge-tok-abc"},
+        )
+        assert code == 200 and arch1["archived"] == []
+        assert ls_state["archived_calls"] == []
+
+        # Create new conversation's local transcript.jsonl with a PLANNER_RESPONSE -> now ArchiveConversation fires!
+        new_tx = fake_agy_data / "brain" / "new-conv-001" / ".system_generated" / "logs" / "transcript.jsonl"
+        _write_jsonl(new_tx, [
+            {"step_index": 0, "type": "USER_INPUT", "content": "handoff"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已收到交接", "input_tokens": 5000, "cache_read_tokens": 0},
+        ])
+        code, arch2 = _http_json(
+            f"{sc_url}/_internal/archive",
+            method="POST", body={}, headers={"X-Bridge-Token": "bridge-tok-abc"},
+        )
+        assert code == 200 and arch2["archived"] == ["old-1"]
+        assert ls_state["archived_calls"] == ["old-1"]
+
+        # 4e. Manual confirm handoff via /api/handoff (hot_confirmed) relying on sessionMeta lookup for old-1
+        code, man = _http_json(
+            f"{sc_url}/api/handoff",
+            method="POST",
+            body={"conversationId": "hot-2", "workspacePaths": [str(ws_dir)], "transcriptPath": str(tx_cold), "triggerType": "hot_confirmed"},
+            headers={"X-Sidecar-Token": "ui-tok-xyz"},
+        )
+        assert code == 200 and man["ok"] is True and man["mode"] == "project_handoff" and man["ingested"] is True
+
+        # Verify /api/state resolves workspacePaths & transcriptPath via sessionMeta when omitted
+        code, ps_meta = _http_json(
+            f"{sc_url}/api/state?conversationId=hot-2",
+            headers={"X-Sidecar-Token": "ui-tok-xyz"},
+        )
+        assert code == 200 and ps_meta["transcript"]["contextTokens"] == 150000
+        assert ps_meta["vault"]["project"]["name"] == "MyProj"
+
+        # 4f. Gate check: if pendingArchive has ingested=False, never archive even if new transcript has replies
+        def _inject_un_ingested(st):
+            st["pendingArchive"]["unsafe-old"] = {"newConvId": "new-conv-001", "ingested": False, "createdAtMs": 1}
+        agy_state.update_state(_inject_un_ingested, data_dir)
+        ls_state["archived_calls"].clear()
+        code, arch3 = _http_json(
+            f"{sc_url}/_internal/archive",
+            method="POST", body={}, headers={"X-Bridge-Token": "bridge-tok-abc"},
+        )
+        assert code == 200 and "unsafe-old" not in arch3["archived"]
+        assert "unsafe-old" not in ls_state["archived_calls"]
+        assert "hot-2" in arch3["archived"]
+
+        # 4g. Vault offline fallback + .user_uploaded attachment rescue + keep downgrade
+        vault_srv.shutdown()
+        vault_srv.server_close()
+        vault_idx._close()
+
+        upload_dir = tmp_path / ".user_uploaded"
+        upload_dir.mkdir()
+        shot = upload_dir / "diag.png"
+        shot.write_bytes(b"PNGDATA")
+        tx_att = _write_jsonl(tmp_path / "offline.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "参考截图", "media": [{"path": str(shot)}]},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "input_tokens": 130000, "cache_read_tokens": 0,
+             "model": "gemini-pro", "created_at": "2020-01-01T00:00:00Z"},
+        ])
+        code, off_res = _http_json(
+            f"{sc_url}/api/handoff",
+            method="POST",
+            body={"conversationId": "off-1", "workspacePaths": [str(tmp_path / "unmanaged")], "transcriptPath": str(tx_att)},
+            headers={"X-Sidecar-Token": "ui-tok-xyz"},
+        )
+        assert code == 200 and off_res["ok"] is True
+        assert off_res["mode"] == "offline_fallback"
+        assert off_res["ingested"] is False
+        assert off_res["oldSessionAction"] == "keep"
+        assert (data_dir / "assets" / "off-1" / "diag.png").is_file()
+        assert "off-1" not in agy_state.load_state(data_dir)["pendingArchive"]
+    finally:
+        sc_srv.shutdown()
+        sc_srv.server_close()
+        ls_srv.shutdown()
+        ls_srv.server_close()
+        try:
+            vault_srv.shutdown()
+            vault_srv.server_close()
+        except Exception:
+            pass
+
+
+def test_vault_handoff_agy_auto_unmatched_session_fallback(tmp_path: Path):
+    vault_dir = tmp_path / "vault2"
+    vault_dir.mkdir()
+    srv, idx = cv_server.build_vault_server(vault_dir, 0, strict_port=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        tx = _write_jsonl(tmp_path / "unmatched.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "帮我重构脚本"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已完成第一步", "input_tokens": 50000, "cache_read_tokens": 60000},
+        ])
+        code, res = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "unm-1",
+                "workspace_paths": [str(tmp_path / "brand-new-dir")],
+                "transcript_path": str(tx),
+                "trigger_type": "cold",
+                "context_tokens": 110000,
+                "idle_minutes": 48.0,
+                "current_user_input": "继续第二步",
+                "attached_files": [],
+                "budget_tokens": 4000,
+                "sync_before_handoff": True,
+            },
+        )
+        assert code == 200 and res["ok"] is True
+        assert res["mode"] == "session_fallback"
+        assert res["ingested"] is True
+        assert "继续第二步" in res["continuation_prompt"]
+
+        # pane-state returns project=null cleanly
+        code, ps = _http_json(f"{url}/agy/pane-state?cwd={urllib.parse.quote(str(tmp_path / 'brand-new-dir'))}")
+        assert code == 200 and ps["project"] is None and ps["vault_url"].startswith("http://127.0.0.1:")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        idx._close()
+
+
+# ------------------------------------------------------------------ 5. CLI install / status / uninstall
+
+def test_cli_agy_plugin_install_status_uninstall(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "home"
+    cfg_file = fake_home / ".gemini" / "config" / "config.json"
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg_file.write_text('{"keepMe": true}\n', encoding="utf-8")
+    monkeypatch.setattr(cv, "HOME", fake_home)
+
+    target = tmp_path / "installed-plugin"
+    target.mkdir()
+    stale = target / "stale_old_file.txt"
+    stale.write_text("old", encoding="utf-8")
+
+    res_i = cv_ops.agy_plugin_install_api(target=target, python_path=sys.executable)
+    assert res_i["ok"] is True and res_i["removed_stale"] == 1
+    assert not stale.exists()
+    assert cfg_file.read_text(encoding="utf-8") == '{"keepMe": true}\n'
+
+    hooks_text = (target / "hooks.json").read_text(encoding="utf-8")
+    sidecar_text = (target / "sidecars" / "bridge" / "sidecar.json").read_text(encoding="utf-8")
+    assert "__PYTHON__" not in hooks_text and "__PLUGIN_ROOT__" not in hooks_text
+    assert "__PYTHON__" not in sidecar_text and "__PLUGIN_ROOT__" not in sidecar_text
+    hooks_json = json.loads(hooks_text)
+    assert "context-vault-agy" in hooks_json and "hooks" not in hooks_json
+    sc_json = json.loads(sidecar_text)
+    assert Path(sc_json["command"]).is_file()
+    assert sc_json["has_web_ui"] is True
+    assert sc_json["restart_policy"] == "always"
+    assert sc_json["ui_config"]["views"][0]["entrypoint"] == "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+    assert sc_json["ui_config"]["views"][0]["show_in_toolbar"] is True
+
+    # Status discovers bridge.json under ~/.gemini/antigravity/plugin_data/context-vault-agy
+    alt_bridge = fake_home / ".gemini" / "antigravity" / "plugin_data" / "context-vault-agy" / "bridge.json"
+    alt_bridge.parent.mkdir(parents=True, exist_ok=True)
+    alt_bridge.write_text(json.dumps({"url": "http://127.0.0.1:1"}), encoding="utf-8")
+
+    st = cv_ops.agy_plugin_status_api(tmp_path / "no-vault", target=target)
+    assert st["installed"] is True and st["python_ok"] is True
+    assert st["bridge_url"] == "http://127.0.0.1:1"
+    assert Path(st["bridge_json"]) == alt_bridge
+
+    res_u = cv_ops.agy_plugin_uninstall_api(target=target)
+    assert res_u["removed"] is True and not target.exists()
+
+
+def test_ls_client_omits_auto_model_and_orphan_env_id():
+    ls_srv, ls_addr, ls_state = _make_mock_ls()
+    try:
+        cli = ls_client.LSClient(ls_addr, "csrf-check")
+        cli.create_conversation(
+            initial_prompt="hello",
+            title="t",
+            project_id="",
+            environment_id="env-should-omit",
+            model="auto",
+        )
+        assert len(ls_state["created_calls"]) == 1
+        cc = ls_state["created_calls"][0]
+        assert cc["prompt"] == [{"text": "hello"}]
+        assert cc["tags"] == ["context-vault-handoff"]
+        assert "environmentId" not in cc
+        assert "model" not in cc
+        assert ls_state["csrf_headers"] == ["csrf-check"]
+        # Metadata extraction prefers metadata/annotations/state.summary
+        meta = ls_client.extract_conversation_meta({
+            "conversation": {
+                "metadata": {"projectId": "p1", "environmentId": "e1"},
+                "state": {"summary": "来自 state 的标题"},
+            }
+        })
+        assert meta["projectId"] == "p1"
+        assert meta["environmentId"] == "e1"
+        assert meta["title"] == "来自 state 的标题"
+    finally:
+        ls_srv.shutdown()
+        ls_srv.server_close()
+
+
+import urllib.parse  # noqa: E402

@@ -232,9 +232,13 @@ from cv_migrate import (  # noqa: F401,E402
 from cv_ops import (  # noqa: F401,E402
     DASH_TMPL,
     active_sessions,
+    agy_plugin_install_api,
+    agy_plugin_status_api,
+    agy_plugin_uninstall_api,
     audit_summary_and_timeline,
     backup_vault_api,
     chat_url,
+    cmd_agy_plugin,
     cmd_audit,
     cmd_backup,
     cmd_dashboard,
@@ -1196,6 +1200,19 @@ def main(argv=None):
     mu.add_argument("--all", action="store_true", help="从全部客户端配置中移除 context-vault")
     mu.set_defaults(func=cmd_mcp)
     msub.add_parser("status").set_defaults(func=cmd_mcp)
+
+    agp = sub.add_parser("agy-plugin", help="Antigravity 自动续接与侧边栏薄插件安装管理")
+    agpsub = agp.add_subparsers(dest="agy_plugin_cmd", required=True)
+    agp_i = agpsub.add_parser("install", help="安装/更新插件并固化 Python 解释器绝对路径")
+    agp_i.add_argument("--target", default=None, help="目标插件目录 (默认 ~/.gemini/config/plugins/context-vault-agy)")
+    agp_i.add_argument("--python", default=None, help="显式指定 Python 解释器路径 (默认当前 sys.executable)")
+    agp_i.set_defaults(func=cmd_agy_plugin)
+    agp_s = agpsub.add_parser("status", help="检查插件安装、Python 路径、Sidecar 与 Vault 连通性")
+    agp_s.add_argument("--target", default=None, help="目标插件目录 (默认 ~/.gemini/config/plugins/context-vault-agy)")
+    agp_s.set_defaults(func=cmd_agy_plugin)
+    agp_u = agpsub.add_parser("uninstall", help="安全卸载已安装插件目录 (保留用户配置与状态)")
+    agp_u.add_argument("--target", default=None, help="目标插件目录 (默认 ~/.gemini/config/plugins/context-vault-agy)")
+    agp_u.set_defaults(func=cmd_agy_plugin)
 
     ig = sub.add_parser("ingest", help="接入任意 harness 会话 (经 smigrate, 17+ 种)")
     ig.add_argument("source", help="会话文件 / 导出 bundle (opencode/cursor/qwen/kimi/grok/...)")

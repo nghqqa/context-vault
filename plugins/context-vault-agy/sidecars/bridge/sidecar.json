@@ -1,0 +1,19 @@
+{
+  "command": "__PYTHON__",
+  "args": ["__PLUGIN_ROOT__/sidecars/bridge/run.py"],
+  "restart_policy": "always",
+  "display_name": "Context Vault",
+  "description": "Manages Context Vault handoffs and serves the live cache/quota aux pane.",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Context Vault",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Context Vault",
+        "show_in_toolbar": true
+      }
+    ]
+  }
+}
