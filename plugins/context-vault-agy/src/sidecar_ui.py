@@ -890,7 +890,7 @@ async function refresh() {{
     const ctx = Number(tx.contextTokens || 0);
     const hotK = Number(cfg.hotMaxContextK || 260);
     const coldMinK = Number(cfg.coldMinContextK || 100);
-    const coldIdleM = Number(cfg.coldIdleMinutes || 45);
+    const coldIdleM = Number(cfg.coldIdleMinutes || 90);
     const hotLim = hotK * 1000;
     const idleMin = Number(data.idleMinutes ?? 0);
     const winMax = chooseWindowMax(ctx, hotLim);

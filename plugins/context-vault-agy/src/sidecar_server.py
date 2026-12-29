@@ -146,7 +146,7 @@ class SidecarContext:
             vault_res: dict[str, Any] | None = None
             vault_error: str | None = None
             try:
-                vault_res = self.vault.auto_handoff(vault_payload, timeout=15.0)
+                vault_res = self.vault.auto_handoff(vault_payload, timeout=10.0)
                 if not isinstance(vault_res, dict) or not vault_res.get("ok"):
                     vault_error = str((vault_res or {}).get("error") or "Vault returned non-ok")
                     vault_res = None

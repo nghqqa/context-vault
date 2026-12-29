@@ -235,12 +235,26 @@ def test_policy_cold_hot_healthy_and_cooldown():
     )
     assert d["action"] == "pass"
 
-    # Cold cache: 145K idle 50m -> auto_handoff
+    # Still warm at 50m under 90m default (avoids misfiring while Gemini server cache is still hot)
     d = policy.evaluate_pre_invocation(
         {"conversationId": "c1", "invocationNum": 0}, cfg, st,
         _base_tx(145_000, now_ms - 50 * 60_000), now_ms=now_ms,
     )
+    assert d["action"] == "pass" and d["reason"] == "healthy"
+
+    # Cold cache: 145K idle 95m -> auto_handoff
+    d = policy.evaluate_pre_invocation(
+        {"conversationId": "c1", "invocationNum": 0}, cfg, st,
+        _base_tx(145_000, now_ms - 95 * 60_000), now_ms=now_ms,
+    )
     assert d["action"] == "auto_handoff" and d["triggerType"] == "cold"
+
+    # Real cache reset at 140K (below 260K hot limit) -> PostInvocation emits confirm card
+    tx_reset = _base_tx(140_000, now_ms - 5 * 60_000, latestCacheHitRate=0.05, latestCacheReset=True)
+    d_reset = policy.evaluate_post_hot_reminder(
+        {"conversationId": "c-reset"}, cfg, st, tx_reset, now_ms=now_ms,
+    )
+    assert d_reset["action"] == "hot_confirm_card" and d_reset["reason"] == "cache_reset_confirmed"
 
     # Hot limit: 280K idle 2m -> PreInvocation emits non-blocking hot_confirm_card (NEVER auto_handoff/terminate)
     tx_hot = _base_tx(280_000, now_ms - 2 * 60_000)
@@ -275,7 +289,7 @@ def test_policy_cold_hot_healthy_and_cooldown():
 def test_policy_all_exemptions():
     now_ms = int(time.time() * 1000)
     cfg = agy_config.validate_config({})
-    cold_tx = _base_tx(180_000, now_ms - 60 * 60_000)
+    cold_tx = _base_tx(180_000, now_ms - 100 * 60_000)
 
     # Disabled
     assert policy.evaluate_pre_invocation({"conversationId": "c1"}, {**cfg, "enabled": False}, agy_state.empty_state(), cold_tx, now_ms=now_ms)["reason"] == "disabled"
@@ -288,11 +302,11 @@ def test_policy_all_exemptions():
     # Handoff target first turn
     st_tgt = agy_state.empty_state()
     st_tgt["handoffTargets"]["new1"] = {"fromConvId": "old1"}
-    assert policy.evaluate_pre_invocation({"conversationId": "new1"}, cfg, st_tgt, _base_tx(180_000, now_ms - 60 * 60_000, plannerStepCount=0), now_ms=now_ms)["reason"] == "handoff_target_first_turn"
+    assert policy.evaluate_pre_invocation({"conversationId": "new1"}, cfg, st_tgt, _base_tx(180_000, now_ms - 100 * 60_000, plannerStepCount=0), now_ms=now_ms)["reason"] == "handoff_target_first_turn"
     # Fresh checkpoint
-    assert policy.evaluate_pre_invocation({"conversationId": "c1"}, cfg, agy_state.empty_state(), _base_tx(180_000, now_ms - 60 * 60_000, hasFreshCheckpoint=True), now_ms=now_ms)["reason"] == "fresh_checkpoint"
+    assert policy.evaluate_pre_invocation({"conversationId": "c1"}, cfg, agy_state.empty_state(), _base_tx(180_000, now_ms - 100 * 60_000, hasFreshCheckpoint=True), now_ms=now_ms)["reason"] == "fresh_checkpoint"
     # Unresolved attachment
-    tx_bad_att = _base_tx(180_000, now_ms - 60 * 60_000, latestUserInput={"text": "img", "media": [{}], "attachedPaths": [], "hasUnresolvedAttachment": True})
+    tx_bad_att = _base_tx(180_000, now_ms - 100 * 60_000, latestUserInput={"text": "img", "media": [{}], "attachedPaths": [], "hasUnresolvedAttachment": True})
     assert policy.evaluate_pre_invocation({"conversationId": "c1"}, cfg, agy_state.empty_state(), tx_bad_att, now_ms=now_ms)["reason"] == "unresolved_attachment"
     # PostInvocation skipped when tool calls or running steps exist
     hot_tc = _base_tx(280_000, now_ms - 60_000, latestPlannerHasToolCalls=True)
@@ -342,6 +356,39 @@ def test_hooks_fail_open_on_malformed_stdin_and_unreachable_bridge(tmp_path: Pat
     )
     assert proc.returncode == 0
     assert json.loads(proc.stdout.strip()) == {}
+
+
+def test_hook_windows_gbk_locale_emits_valid_utf8_ascii_json(tmp_path: Path):
+    """Regression: Antigravity spawns hooks without PYTHONUTF8=1 on Windows (CP936/GBK).
+    Hook stdout MUST remain pure UTF-8/ASCII JSON so Go protojson honors terminationBehavior and injectSteps.
+    """
+    import datetime as dt
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    hot_tx = _write_jsonl(tmp_path / "gbk_hot.jsonl", [
+        {"step_index": 0, "type": "USER_INPUT", "content": "去优化吧"},
+        {"step_index": 1, "type": "PLANNER_RESPONSE", "input_tokens": 20000, "cache_read_tokens": 265000,
+         "status": "DONE", "created_at": now_iso},
+    ])
+    env = {**os.environ, "PLUGIN_DATA": str(tmp_path), "PYTHONUTF8": "0", "PYTHONIOENCODING": "gbk"}
+    payload = json.dumps(
+        {"conversationId": "gbk-conv-1", "invocationNum": 0, "lastUserInput": "去优化吧 · 测试中文", "transcriptPath": str(hot_tx)},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(PLUGIN_SRC / "hook_pre.py")],
+        input=payload,
+        capture_output=True,
+        env=env,
+        timeout=10,
+    )
+    assert proc.returncode == 0
+    # Raw stdout bytes MUST decode strictly as ASCII/UTF-8 (never raw GBK bytes)
+    raw_text = proc.stdout.decode("ascii")
+    parsed = json.loads(raw_text)
+    assert "injectSteps" in parsed
+    md = parsed["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+    assert "Context Vault · 上下文已达热上限" in md
+    assert "带着进度开新对话" in md
 
 
 def test_hook_post_and_stop_protojson_compliance(tmp_path: Path):

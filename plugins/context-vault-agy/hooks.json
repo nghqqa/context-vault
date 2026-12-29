@@ -4,7 +4,7 @@
       {
         "type": "command",
         "command": "\"__PYTHON__\" \"__PLUGIN_ROOT__/src/hook_pre.py\"",
-        "timeout": 15
+        "timeout": 35
       }
     ],
     "PostInvocation": [

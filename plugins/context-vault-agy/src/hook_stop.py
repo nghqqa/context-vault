@@ -15,14 +15,22 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from account import normalize_account_key, record_account_clock  # noqa: E402
-from paths import append_log, plugin_data_dir, read_json, resolve_transcript_path  # noqa: E402
+from paths import (  # noqa: E402
+    append_log,
+    plugin_data_dir,
+    read_json,
+    read_stdin_json,
+    resolve_transcript_path,
+    sanitize_utf8,
+    write_stdout_json,
+)
 from state import now_ms, record_session_meta, update_state  # noqa: E402
 from transcript import parse_transcript  # noqa: E402
 
 
 def _call_bridge(url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 5.0) -> dict[str, Any]:
     full = f"{url.rstrip('/')}{path}"
-    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    data = json.dumps(sanitize_utf8(body), ensure_ascii=False).encode("utf-8") if body is not None else None
     headers = {"X-Bridge-Token": token}
     if data is not None:
         headers["Content-Type"] = "application/json"
@@ -76,15 +84,11 @@ def handle_stop(inp: dict[str, Any], *, data_dir: Path | None = None, timeout: f
 def main() -> None:
     dd = plugin_data_dir()
     try:
-        raw = sys.stdin.read()
-        inp = json.loads(raw) if raw.strip() else {}
-        if not isinstance(inp, dict):
-            raise ValueError("stdin JSON is not an object")
+        inp = read_stdin_json()
         handle_stop(inp, data_dir=dd)
     except Exception as exc:
         append_log("hook.log", f"Stop fail-open: {exc}", dd)
-    sys.stdout.write("{}\n")
-    sys.stdout.flush()
+    write_stdout_json({})
 
 
 if __name__ == "__main__":

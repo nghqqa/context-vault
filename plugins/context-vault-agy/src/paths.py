@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -114,6 +115,46 @@ def antigravity_data_roots() -> list[Path]:
     for name in ("antigravity", "antigravity-ide", "antigravity-cli"):
         _add(gemini_dir / name)
     return roots
+
+
+def sanitize_utf8(obj: Any) -> Any:
+    """Recursively strip lone UTF-16 surrogates so UTF-8 encoding never fails."""
+    if isinstance(obj, str):
+        return obj.encode("utf-8", errors="replace").decode("utf-8")
+    if isinstance(obj, dict):
+        return {sanitize_utf8(k): sanitize_utf8(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [sanitize_utf8(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [sanitize_utf8(v) for v in obj]
+    return obj
+
+
+def read_stdin_json() -> dict[str, Any]:
+    """Read UTF-8 JSON object from stdin safely regardless of Windows CP936/GBK locale."""
+    buf = getattr(sys.stdin, "buffer", None)
+    if buf is not None:
+        raw = buf.read().decode("utf-8", errors="replace")
+    else:
+        raw = sanitize_utf8(sys.stdin.read())
+    if not raw.strip():
+        return {}
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("stdin JSON is not an object")
+    return sanitize_utf8(parsed)
+
+
+def write_stdout_json(obj: Any) -> None:
+    """Write strict ASCII-escaped UTF-8 JSON to stdout so Go protojson never fails on GBK."""
+    payload = (json.dumps(sanitize_utf8(obj), ensure_ascii=True) + "\n").encode("utf-8")
+    buf = getattr(sys.stdout, "buffer", None)
+    if buf is not None:
+        buf.write(payload)
+        buf.flush()
+    else:
+        sys.stdout.write(payload.decode("ascii"))
+        sys.stdout.flush()
 
 
 def resolve_transcript_path(conv_id: str, explicit_path: str | Path | None = "") -> str:

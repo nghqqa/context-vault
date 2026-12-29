@@ -523,8 +523,10 @@ function renderSnapTable(rows,opt){
         ?["快照","会话摘要","来源","相关度","时间","目录",""]
         :["快照","会话摘要","来源","块数","时间","目录",""],
         rows.map(r=>{
-          const srcHtml=agentCell(r.agent)+(r.completeness&&r.completeness!=="full"
-            ?' <span class="chip warn" title="转录不完整: '+esc(r.completeness)+'" aria-label="转录不完整">! 缺损</span>':"");
+          const compTag=(!r.completeness||r.completeness==="full")?"":(r.completeness==="no_assistant_text"
+            ?' <span class="chip" title="同步时尚无助手文本回复（可能仍在调用工具）" aria-label="尚无回复">无回复</span>'
+            :' <span class="chip warn" title="转录不完整: '+esc(r.completeness)+'" aria-label="转录不完整">! 缺损</span>');
+          const srcHtml=agentCell(r.agent)+compTag;
           const verHtml=r.versions>1?'<span class="mini-tag" title="共 '+num(r.versions)+' 个版本">×'+num(r.versions)+'</span>':"";
           const scPct=opt.search?Math.max(12,Math.min(100,Math.round((+(r.score)||1)/maxSc*100))):0;
           const numCol=opt.search

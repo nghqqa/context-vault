@@ -11,7 +11,13 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from config import load_config  # noqa: E402
-from paths import append_log, plugin_data_dir, resolve_transcript_path  # noqa: E402
+from paths import (  # noqa: E402
+    append_log,
+    plugin_data_dir,
+    read_stdin_json,
+    resolve_transcript_path,
+    write_stdout_json,
+)
 from policy import evaluate_post_hot_reminder  # noqa: E402
 from state import load_state, now_ms, record_session_meta, update_state  # noqa: E402
 from transcript import parse_transcript  # noqa: E402
@@ -25,12 +31,19 @@ def _build_hot_card(decision: dict[str, Any]) -> str:
     ctx_k = _format_k(int(decision.get("contextTokens") or 0))
     hr = decision.get("latestCacheHitRate")
     hr_txt = f"{hr * 100:.1f}%" if isinstance(hr, (int, float)) else "暂无"
+    if decision.get("reason") == "cache_reset_confirmed":
+        return "\n".join([
+            f"**Context Vault · 检测到服务端缓存重置**（当前 {ctx_k} · 本步命中率 {hr_txt}）",
+            "",
+            "- **未自动打断，等待你确认**。",
+            "- 当前上下文缓存已回落，继续在旧对话聊容易重复计费；点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或回复「**确认交接**」，即可保留项目记忆无缝换新。",
+        ])
     reset_note = "（检测到缓存命中率突降）" if decision.get("latestCacheReset") else ""
     return "\n".join([
         f"**Context Vault · 上下文已达热上限**（当前 {ctx_k} · 实时缓存命中率 {hr_txt}{reset_note}）",
         "",
         "- **未自动打断，等待你确认**。",
-        "- 点击右上角 **Context Vault 侧边栏** 的「**确认交接并开新窗**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗并归档旧窗。",
+        "- 点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗并归档旧窗。",
     ])
 
 
@@ -85,16 +98,12 @@ def handle_post_invocation(inp: dict[str, Any], *, data_dir: Path | None = None,
 def main() -> None:
     dd = plugin_data_dir()
     try:
-        raw = sys.stdin.read()
-        inp = json.loads(raw) if raw.strip() else {}
-        if not isinstance(inp, dict):
-            raise ValueError("stdin JSON is not an object")
+        inp = read_stdin_json()
         out = handle_post_invocation(inp, data_dir=dd)
     except Exception as exc:
         append_log("hook.log", f"PostInvocation fail-open: {exc}", dd)
         out = {}
-    sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    write_stdout_json(out)
 
 
 if __name__ == "__main__":

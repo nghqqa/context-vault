@@ -130,7 +130,7 @@ def evaluate_pre_invocation(
 
     context_tokens = int(tx.get("contextTokens") or 0)
     cold_min_tokens = int(cfg.get("coldMinContextK", 100)) * 1000
-    cold_idle_min = float(cfg.get("coldIdleMinutes", 45))
+    cold_idle_min = float(cfg.get("coldIdleMinutes", 90))
     hot_max_tokens = int(cfg.get("hotMaxContextK", 260)) * 1000
     model = str(tx.get("lastModel") or inp.get("model") or "unknown")
     idle_min = effective_idle_minutes(
@@ -226,7 +226,9 @@ def evaluate_post_hot_reminder(
 
     context_tokens = int(tx.get("contextTokens") or 0)
     hot_max_tokens = int(cfg.get("hotMaxContextK", 260)) * 1000
-    if context_tokens < hot_max_tokens:
+    cold_min_tokens = int(cfg.get("coldMinContextK", 100)) * 1000
+    cache_reset_triggered = bool(tx.get("latestCacheReset")) and context_tokens >= cold_min_tokens
+    if context_tokens < hot_max_tokens and not cache_reset_triggered:
         return {"action": "skip", "reason": "below_hot_limit", "contextTokens": context_tokens}
 
     # Skip if already cold (next PreInvocation will handle cold auto-handoff)
@@ -238,11 +240,12 @@ def evaluate_post_hot_reminder(
         tx.get("lastAssistantTimestampMs"),
         now_ms=now_ms,
     )
-    if cfg.get("coldAutoEnabled", True) and idle_min >= float(cfg.get("coldIdleMinutes", 45)):
+    if cfg.get("coldAutoEnabled", True) and idle_min >= float(cfg.get("coldIdleMinutes", 90)):
         return {"action": "skip", "reason": "already_cold", "contextTokens": context_tokens, "idleMinutes": idle_min}
 
+    effective_base = hot_max_tokens if context_tokens >= hot_max_tokens else cold_min_tokens
     should_remind, bucket = _evaluate_hot_bucket(
-        conv_id, context_tokens, hot_max_tokens, cfg, state, now_ms=now_ms
+        conv_id, context_tokens, effective_base, cfg, state, now_ms=now_ms
     )
     if not should_remind:
         return {
@@ -254,7 +257,7 @@ def evaluate_post_hot_reminder(
 
     return {
         "action": "hot_confirm_card",
-        "reason": "hot_limit_reached",
+        "reason": "hot_limit_reached" if context_tokens >= hot_max_tokens else "cache_reset_confirmed",
         "bucket": bucket,
         "contextTokens": context_tokens,
         "idleMinutes": idle_min,

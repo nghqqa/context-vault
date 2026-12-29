@@ -17,15 +17,23 @@ if str(SRC_DIR) not in sys.path:
 
 from account import normalize_account_key  # noqa: E402
 from config import load_config  # noqa: E402
-from paths import append_log, plugin_data_dir, read_json, resolve_transcript_path  # noqa: E402
+from paths import (  # noqa: E402
+    append_log,
+    plugin_data_dir,
+    read_json,
+    read_stdin_json,
+    resolve_transcript_path,
+    sanitize_utf8,
+    write_stdout_json,
+)
 from policy import evaluate_pre_invocation  # noqa: E402
 from state import load_state, now_ms, record_session_meta, update_state  # noqa: E402
 from transcript import parse_transcript  # noqa: E402
 
 
-def _call_bridge(url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 12.0) -> dict[str, Any]:
+def _call_bridge(url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 28.0) -> dict[str, Any]:
     full = f"{url.rstrip('/')}{path}"
-    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    data = json.dumps(sanitize_utf8(body), ensure_ascii=False).encode("utf-8") if body is not None else None
     headers = {"X-Bridge-Token": token}
     if data is not None:
         headers["Content-Type"] = "application/json"
@@ -79,11 +87,11 @@ def _build_hot_card(decision: dict[str, Any]) -> str:
         f"**Context Vault · 上下文已达热上限**（当前 {ctx_k} · 实时缓存命中率 {hr_txt}{reset_note}）",
         "",
         "- **未自动打断，继续响应本轮请求，等待你确认**。",
-        "- 点击右上角 **Context Vault 侧边栏** 的「**确认交接并开新窗**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗并归档旧窗。",
+        "- 点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗并归档旧窗。",
     ])
 
 
-def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, timeout: float = 12.0) -> dict[str, Any]:
+def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, timeout: float = 28.0) -> dict[str, Any]:
     dd = data_dir or plugin_data_dir()
     cfg = load_config(dd)
     conv_id = str(inp.get("conversationId") or inp.get("conversation_id") or "").strip()
@@ -198,16 +206,12 @@ def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, 
 def main() -> None:
     dd = plugin_data_dir()
     try:
-        raw = sys.stdin.read()
-        inp = json.loads(raw) if raw.strip() else {}
-        if not isinstance(inp, dict):
-            raise ValueError("stdin JSON is not an object")
+        inp = read_stdin_json()
         out = handle_pre_invocation(inp, data_dir=dd)
     except Exception as exc:
         append_log("hook.log", f"PreInvocation fail-open: {exc}", dd)
         out = {}
-    sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    write_stdout_json(out)
 
 
 if __name__ == "__main__":
