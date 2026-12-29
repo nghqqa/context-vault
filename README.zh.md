@@ -61,9 +61,9 @@
 
 ## 🚀 快速开始
 
-> **Windows 绿色托盘版（免装 Python，17.89 MiB / 18.76 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.20.0)](https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe)（`SHA-256: 61043376e16c9ea5ea3880fca2e1c6976628d24e576cb1178f6472c24b285e57`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.20.0)），内置 Web 控制台（`127.0.0.1:8791`）、**免 Python 原生 MCP 服务（`--mcp`，15 工具，新增写入与工作汇报默认关闭）**、单实例保护与后台索引整理、可选纯本地智能辅助建议（默认 `manual` 手动模式，暂不开放自动整理）、定时同步全端会话、每日自动备份与 SHA-256 自更新。
+> **Windows 绿色托盘版（免装 Python，17.90 MiB / 18.77 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.21.0)](https://github.com/nghqqa/context-vault/releases/download/v0.21.0/ContextVault.exe)（`SHA-256: a504c1e4c0ab75d9800c624b0c237455beee293da5104cf7f6768e926ebd9ad4`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.21.0)），内置 Web 控制台（`127.0.0.1:8791`）、**Antigravity 自动续接与实时侧边栏插件（`cv agy-plugin install`）**、**免 Python 原生 MCP 服务（`--mcp`，15 工具，新增写入与工作汇报默认关闭）**、单实例保护与后台索引整理、可选纯本地智能辅助建议（默认 `manual` 手动模式）、定时同步全端会话、每日自动备份与 SHA-256 自更新。
 >
-> **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 722.8 KiB）**：从 Release 下载 [context_vault-0.20.0-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.20.0/context_vault-0.20.0-py3-none-any.whl)（`SHA-256: 70721b75b70cc527d5bf30a6615104d30e865b3704257428a8095ab1cfb57b0d`），执行 `pip install --no-deps ./context_vault-0.20.0-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.20.0/SHA256SUMS.txt)。
+> **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 736.0 KiB）**：从 Release 下载 [context_vault-0.21.0-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.21.0/context_vault-0.21.0-py3-none-any.whl)（`SHA-256: 9bc0fb0f0089e46974648a001ec261579dce25abc7b4f06192dfb9e95ff3f2d3`），执行 `pip install --no-deps ./context_vault-0.21.0-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.21.0/SHA256SUMS.txt)。
 
 > **v0.18.1 维护升级摘要**（[docs/release-notes-v0.18.1.md](docs/release-notes-v0.18.1.md)）：优化深度检索对比引导与示例查询、无结果一键切回普通搜索、来源定位提示条、交接下一步引导、空库向导顺序；**修复空库/隔离 Vault 混入宿主机 ZCode 全局统计**（零数据库迁移）与快切深度检索防抖竞态。
 

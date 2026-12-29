@@ -1,7 +1,7 @@
 {
   "name": "context-vault-agy",
   "displayName": "Context Vault",
-  "version": "0.1.0",
+  "version": "0.21.0",
   "description": "Antigravity automatic cold-cache handoff, hot-context confirmation cards, and live cache/quota aux pane integrated with Context Vault (pure Python stdlib, zero external dependencies).",
   "suggestedPrompts": [
     "查看当前会话的 Context Vault 缓存命中率与上下文水位",

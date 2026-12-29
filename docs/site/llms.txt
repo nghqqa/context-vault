@@ -1,6 +1,6 @@
 # Context Vault
 
-> Local-first AI engineering memory vault, Continue Work hub, and Work Tracking & Assisted Organization workspace (v0.20.0 — final feature release, now in stable maintenance mode): Switch AI. Keep your progress. Includes unified Project Hub (stable `project_id`, multi-dir/worktree binding, workstreams), Continue Work home, cross-AI shared tasks (idempotency, `revision` optimistic locking, user-confirmation protection), opt-in local assisted suggestions (strict `candidate_link` isolation; default `manual` mode; `auto_organize` disabled in v0.20.0), separated completion/verification/acceptance tracking, trusted editable project handoffs (default regex redaction), immutable content-addressed snapshots, universal message-level evidence retrieval (`cv evidence` / Web Deep Search / MCP `vault_evidence`), honest bidirectional migration (native 5 + bridged 18), cross-agent Skill asset library & audit, token ledger & real-time quota monitor, code-aware weighted BM25 + optional dense RRF retrieval with lineage folding (`INDEX_VER 7`), temporal memory with conflict superseding, **15-tool MCP backend** (new task/report writes disabled by default), AML Add/Search adapter, and optional Ollama/OpenAI-compatible semantic layer. Pure Python 3.9+ stdlib (57 modules, zero third-party runtime deps), all data stays on the machine.
+> Local-first AI engineering memory vault, Continue Work hub, Work Tracking & Assisted Organization workspace, and Antigravity auto-handoff plugin (v0.21.0): Switch AI. Keep your progress. Includes pure-Python Antigravity auto-handoff & live cache/quota side-pane plugin (`plugins/context-vault-agy/`, `cv agy-plugin install`: zero-token cold-cache auto-handoff, non-disruptive hot-limit confirmation card, safe sync-then-archive gate), unified Project Hub (stable `project_id`, multi-dir/worktree binding, workstreams), Continue Work home, cross-AI shared tasks (idempotency, `revision` optimistic locking, user-confirmation protection), opt-in local assisted suggestions (strict `candidate_link` isolation; default `manual` mode; `auto_organize` disabled), separated completion/verification/acceptance tracking, trusted editable project handoffs (default regex redaction), immutable content-addressed snapshots, universal message-level evidence retrieval (`cv evidence` / Web Deep Search / MCP `vault_evidence`), honest bidirectional migration (native 5 + bridged 18), cross-agent Skill asset library & audit, token ledger & real-time quota monitor, code-aware weighted BM25 + optional dense RRF retrieval with lineage folding (`INDEX_VER 7`), temporal memory with conflict superseding, **15-tool MCP backend** (new task/report writes disabled by default), AML Add/Search adapter, and optional Ollama/OpenAI-compatible semantic layer. Pure Python 3.9+ stdlib (57 modules, zero third-party runtime deps), all data stays on the machine.
 
 Rules for agents using this tool: never modify source session files (read-only); migration is dry-run by default — write to real session dirs only with explicit `--apply` after showing the user the diff; every memory cites its source snapshot — verify important decisions by re-reading the snapshot; the resident service on `127.0.0.1:8791` is an accelerator only and file-scan fallback returns identical results; never fabricate user acceptance or resume paused workstreams via MCP; `vault_task_create`, `vault_task_update`, and `vault_work_report` are disabled by default unless the user explicitly enables `tasks_only` and authorizes the target project.
 
@@ -9,10 +9,10 @@ Rules for agents using this tool: never modify source session files (read-only);
 - Website: https://vault.nghqqa.cn/
 - GitHub Pages Mirror: https://nghqqa.github.io/context-vault/
 - Repository: https://github.com/nghqqa/context-vault
-- Releases (v0.20.0): https://github.com/nghqqa/context-vault/releases/tag/v0.20.0
-  - Windows standalone EXE (no Python required, 17.89 MiB / 18,755,507 B / 18.76 MB): https://github.com/nghqqa/context-vault/releases/download/v0.20.0/ContextVault.exe
-  - Python Wheel (local install only, not on PyPI, 722.8 KiB / 740,152 B): https://github.com/nghqqa/context-vault/releases/download/v0.20.0/context_vault-0.20.0-py3-none-any.whl
-  - Checksums: https://github.com/nghqqa/context-vault/releases/download/v0.20.0/SHA256SUMS.txt
+- Releases (v0.21.0): https://github.com/nghqqa/context-vault/releases/tag/v0.21.0
+  - Windows standalone EXE (no Python required, 17.90 MiB / 18,773,250 B / 18.77 MB): https://github.com/nghqqa/context-vault/releases/download/v0.21.0/ContextVault.exe
+  - Python Wheel (local install only, not on PyPI, 736.0 KiB / 753,714 B): https://github.com/nghqqa/context-vault/releases/download/v0.21.0/context_vault-0.21.0-py3-none-any.whl
+  - Checksums: https://github.com/nghqqa/context-vault/releases/download/v0.21.0/SHA256SUMS.txt
 
 ## Work Tracking Modes (v0.20.0)
 
@@ -23,7 +23,7 @@ Rules for agents using this tool: never modify source session files (read-only);
 
 ## Quick Start
 
-- `pip install --no-deps ./context_vault-0.20.0-py3-none-any.whl` (or `pip install -e .`) — zero-dep install registering `cv`, `cv-mcp`, `cv-aml` (or run `python tools/cv.py ...` directly)
+- `pip install --no-deps ./context_vault-0.21.0-py3-none-any.whl` (or `pip install -e .`) — zero-dep install registering `cv`, `cv-mcp`, `cv-aml` (or run `python tools/cv.py ...` directly)
 - `cv setup --mcp [--mcp-clients a,b]` — one-shot onboarding: init vault → sync local agents → sync ledger → extract memories → register MCP clients
 - `cv serve --open` — start local web console + hot-index HTTP API + unified `/aml/add`, `/aml/search` at `http://127.0.0.1:8791`
 - `ContextVault.exe --mcp` — zero-Python MCP stdio server on Windows
@@ -41,6 +41,7 @@ Rules for agents using this tool: never modify source session files (read-only);
 - `cv semantic status|setup|refine|titles` — optional Ollama / OpenAI-compatible embeddings, LLM refinement & title cleanup (`vault/ai_config.json`)
 - `cv ledger sync [--recompute]` / `cv ledger quota [--window 5h|24h|7d|30d]` / `cv ledger export --format csv|markdown --window all` / `cv ledger stats` — local multi-client token ledger, cooldown ETA & quota monitor
 - `cv backup [--out DIR] [--keep N] [--list] [--verify [FILE]]` / `cv prune [--apply]` / `cv audit [--kind all|error|abnormal|switch|ok]` — consistent DB/config/snapshot backups, CRC+SQLite verification & audit filtering
+- `cv agy-plugin install|status|uninstall` — install/manage pure-Python Antigravity auto-handoff & live cache/quota side-pane plugin
 - `cv mcp install [--all|--client X|--clients a,b]` / `cv mcp uninstall [--client X|--clients a,b]` / `cv mcp status` — selective MCP management with `.bak-cv` backups
 - `cv-aml --serve` — standalone AML Add/Search HTTP server (or `Dockerfile.aml`)
 
@@ -62,6 +63,7 @@ Rules for agents using this tool: never modify source session files (read-only);
 
 ## Docs
 
+- [Release Notes v0.21.0](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.21.0.md): Antigravity auto-handoff & live side-pane plugin (pure Python stdlib), `POST /handoff/agy-auto`, `GET /agy/pane-state`, `cv agy-plugin`
 - [Release Notes v0.20.0](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.20.0.md): Work Tracking & Assisted Organization, 15 MCP tools, strict candidate isolation, maintenance freeze
 - [Maintenance Handoff v0.20.0](https://github.com/nghqqa/context-vault/blob/main/docs/maintenance/v0.20.0-handoff.md): architecture map, build/release verification, backup & rollback, freeze policy
 - [User Manual (ZH)](https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md): full Chinese guide
