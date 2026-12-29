@@ -145,6 +145,23 @@ def _make_handler(ctx: _ServerCtx):
             def _reject(msg: str, code: int) -> bool:
                 if post:
                     self.close_connection = True
+                    try:
+                        cl = int(self.headers.get("Content-Length") or 0)
+                    except ValueError:
+                        cl = 0
+                    if 0 < cl <= 65536:
+                        prev_to = None
+                        try:
+                            prev_to = self.connection.gettimeout()
+                            self.connection.settimeout(0.5)
+                            self.rfile.read(cl)
+                        except OSError:
+                            pass
+                        finally:
+                            try:
+                                self.connection.settimeout(prev_to)
+                            except OSError:
+                                pass
                 self._json({"error": msg}, code)
                 return False
 
