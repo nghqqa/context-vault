@@ -695,7 +695,11 @@ select.sel {{
         </div>
 
         <div class="quota-line">
-          <span>近 5 小时总用量</span>
+          <span>Antigravity 近 5 小时</span>
+          <strong id="agvQuotaVal">—</strong>
+        </div>
+        <div class="quota-line" style="margin-top:6px;padding-top:6px;border-top:none;font-size:11.5px">
+          <span>全端近 5 小时合计</span>
           <strong id="quotaVal">—</strong>
         </div>
       </section>
@@ -954,6 +958,10 @@ async function refresh() {{
       openLink.setAttribute('aria-disabled', 'true');
     }}
 
+    const aq = vp.agv_5h;
+    document.getElementById('agvQuotaVal').textContent = aq
+      ? `${{fmtTokens(aq.total_tokens)}} · 输出 ${{fmtTokens(aq.total_output)}} · 命中 ${{fmtPct(aq.cache_hit_rate)}}`
+      : '—';
     const q = vp.quota_5h;
     document.getElementById('quotaVal').textContent = q
       ? `${{fmtTokens(q.total_tokens)}} · 命中 ${{fmtPct(q.cache_hit_rate)}}`

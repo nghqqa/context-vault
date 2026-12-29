@@ -1471,3 +1471,51 @@ def test_agv_gen_metadata_migration(env, monkeypatch, capsys):
     n = conn.execute("SELECT COUNT(*) FROM usage_events WHERE source='antigravity'").fetchone()[0]
     conn.close()
     assert n == 1  # 二跑幂等 (旗标已置, 水位不再变更)
+
+
+def test_agv_transcript_jsonl_exact_and_cache_hit_rate(env):
+    """Antigravity 2.0 brain/<id>/.system_generated/logs/transcript.jsonl 精确直采:
+    提取真实 input/output/cache_read/model (is_estimated=0), 并且 cache_hit_rate 不被估算行拉低。"""
+    home, vault = env
+    agv_root = home / ".gemini" / "antigravity"
+    conv_dir = agv_root / "conversations"
+    conv_dir.mkdir(parents=True)
+    # convTx 同时存在 .db (无 gen_metadata) 与 transcript.jsonl -> 必须优先走 transcript.jsonl 精确记账
+    agv_db(conv_dir / "convTx.db", with_ts=True)
+    tx_file = agv_root / "brain" / "convTx" / ".system_generated" / "logs" / "transcript.jsonl"
+    tx_file.parent.mkdir(parents=True)
+    tx_file.write_text(
+        "\n".join([
+            json.dumps({
+                "step_index": 10, "type": "PLANNER_RESPONSE", "status": "DONE",
+                "created_at": "2026-11-20T08:10:00Z", "model": "gemini-4-neon-high",
+                "input_tokens": 2000, "cache_read_tokens": 98000, "output_tokens": 640,
+            }),
+            json.dumps({
+                "step_index": 15, "type": "PLANNER_RESPONSE", "status": "DONE",
+                "created_at": "2026-11-20T08:15:00Z", "model": "gemini-4-neon-high",
+                "input_tokens": 1000, "cache_read_tokens": 99000, "output_tokens": 360,
+            }),
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    # 另有老估算库 convLegacy (无 transcript.jsonl)
+    agv_db(conv_dir / "convLegacy.db", with_ts=True)
+
+    events, _marks = cl.collect_antigravity()
+    tx_evs = [e for e in events if e["session_ref"] == "convTx"]
+    assert len(tx_evs) == 2
+    assert all(e["is_estimated"] == 0 for e in tx_evs)
+    assert all(e["model"] == "gemini-4-neon-high" for e in tx_evs)
+    assert sum(e["tokens_out"] for e in tx_evs) == 1000
+    assert sum(e["cache_read"] for e in tx_evs) == 197000
+
+    # 入库并校验 cache_hit_rate 仅以精确事件计算 (197000 / 200000 = 0.985), 不受 convLegacy 估算行干扰
+    conn = cv.db(vault)
+    cl.ensure_schema(conn)
+    cl._insert_events(conn, events, cl.load_pricing(vault), cl.load_accounts(vault))
+    conn.commit()
+    conn.close()
+    p = cl.usage_payload(vault, window="5h", now=cl.ts_to_epoch("2026-11-20T09:00:00Z"))
+    assert p["totals"]["total_output"] == 1000
+    assert p["cache_hit_rate"] == pytest.approx(197000 / 200000, abs=1e-4)

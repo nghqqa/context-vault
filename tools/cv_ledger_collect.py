@@ -531,167 +531,277 @@ def agv_workspaces():
     return out
 
 
+def _collect_agv_transcript_events(tx_path: Path, conv_id: str, project, fallback_epoch: float) -> list:
+    """从 Antigravity 2.0 `brain/<conv_id>/.system_generated/logs/transcript.jsonl`
+    直采官方逐调用精确 token (input_tokens / output_tokens / cache_read_tokens / model)。"""
+    l = _cl()
+    out = []
+    try:
+        raw_lines = tx_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return out
+    last_model = None
+    for line_idx, raw_line in enumerate(raw_lines):
+        s = raw_line.strip()
+        if not s or not s.startswith("{"):
+            continue
+        try:
+            obj = json.loads(s)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        etype = str(obj.get("type") or "").upper()
+        is_planner = (
+            etype == "PLANNER_RESPONSE"
+            or (str(obj.get("source") or "").upper() == "MODEL"
+                and ("input_tokens" in obj or "cache_read_tokens" in obj or "output_tokens" in obj))
+        )
+        is_done_cp = etype == "CHECKPOINT" and str(obj.get("status") or "").upper() == "DONE"
+        if not (is_planner or is_done_cp):
+            continue
+        tin = int(obj.get("input_tokens") or 0)
+        tout = int(obj.get("output_tokens") or 0)
+        cr = int(obj.get("cache_read_tokens") or 0)
+        cw = int(obj.get("cache_write_tokens") or 0)
+        if tin + tout + cr + cw <= 0:
+            continue
+        model = str(obj.get("model") or "").strip() or None
+        if model:
+            last_model = model
+        elif last_model:
+            model = last_model
+        sidx = obj.get("step_index")
+        step_key = str(sidx) if sidx is not None else f"L{line_idx}"
+        ep = l.ts_to_epoch(obj.get("created_at") or obj.get("timestamp")) or fallback_epoch
+        out.append({
+            "event_key": l._sha(f"agv|{conv_id}|tx|{step_key}"),
+            "source": "antigravity",
+            "client": "antigravity",
+            "model": model,
+            "project": project,
+            "session_ref": conv_id,
+            "occurred_at": ep,
+            "tokens_in": max(0, tin),
+            "tokens_out": max(0, tout),
+            "reasoning_tokens": max(0, int(obj.get("thinking_tokens") or 0)),
+            "cache_read": max(0, cr),
+            "cache_write": max(0, cw),
+            "is_estimated": 0,
+            "upsert": True,
+            "raw": json.dumps({
+                "step_idx": step_key,
+                "entry_type": etype or "MODEL",
+                "estimate_basis": "transcript_jsonl_exact",
+            }, ensure_ascii=False),
+        })
+    return out
+
+
 def collect_antigravity(base_dir=None, skip_fn=None, agv_state=None):
-    """~/.gemini/antigravity/conversations/<uuid>.db (SQLite, 内容为 protobuf blob)。
-    记账主路径 (2026-11 真机逆向): gen_metadata.data 官方精确 token
-    (tokens_in/tokens_out/cache_read + 可读模型名 + last_step_index 关联 steps 时间戳),
-    is_estimated=0 — 字节估算在此类库上整体让位 (否则双重计费)。
-    回退路径 (gen_metadata 缺失/零有效行, 如 smigrate 导出库):
+    """Antigravity 精确+兼容采集器:
+    主路径 1 (Antigravity 2.0 精确直采): `brain/<uuid>/.system_generated/logs/transcript.jsonl`
+      官方逐调用 input_tokens / output_tokens / cache_read_tokens / model / created_at (is_estimated=0);
+    主路径 2 (传统精确直采): `conversations/<uuid>.db` 内 `gen_metadata.data` 官方精确 token (is_estimated=0);
+    回退路径 (无精确日志的老库 / smigrate 导出库):
       1) steps.metadata 步级时间戳 → 每步字节估算事件 (is_estimated=1);
-      2) 无任何步级时间戳的老库 → 差量记账: 存量基准事件 agv|<conv>|base 锚在最早已知
-         时间 (agv_state 提供快照/基准锚点, 兜底文件创建时间), 体积增长只对滚动增量事件
-         agv|<conv>|delta 按 mtime 记账, 存量不再重复入窗口。
-    agv_state: {conv_id: {"base_bytes": 已入库基准 blob 字节, "anchor": 最早锚点 epoch}}
-    (由 sync 层从 usage_events 基准行 + snapshots 快照时间合成); 缺省 = 首次观测。
-    项目归因: agv_workspaces() (conversation_summaries workspace_uris)。
-    水位含 .db-wal; skip_fn(path, sig) 为真时不读盘跳过。"""
+      2) 无任何步级时间戳的老库 → 存量基准 + 滚动增量差量记账。"""
     l = _cl()
     root = Path(base_dir) if base_dir else Path(_cv().HOME) / ".gemini" / "antigravity" / "conversations"
-    if not root.is_dir():
+    brain_root = root.parent / "brain"
+    if not root.is_dir() and not brain_root.is_dir():
         return [], []
     ws_map = l.agv_workspaces()
     events, marks = [], []
-    for f in sorted(root.glob("*.db")):
-        try:
-            sig = _file_sig(f, with_wal=True)
-        except OSError:
-            continue
-        if skip_fn and skip_fn(f, sig):
-            marks.append((f, sig))
-            continue
-        conv_id = f.stem
-        project = ws_map.get(conv_id)
-        try:
-            adb = sqlite3.connect(f"file:{f.as_posix()}?mode=ro", uri=True, timeout=5)
-            try:
-                cols = [r[1] for r in adb.execute("PRAGMA table_info(steps)").fetchall()]
-                content_col = next((c for c in _AGV_CONTENT_COLS if c in cols), None)
-                if not cols or content_col is None:
-                    continue  # 无 steps 内容列: 非会话库, 跳过 (finally 兜底关连接)
-                ts_col = next((c for c in _AGV_TS_COLS if c in cols), None)
-                meta_expr = "metadata" if "metadata" in cols else "NULL"
-                sel = f"SELECT idx, {meta_expr}, COALESCE(LENGTH({content_col}),0)"
-                if ts_col:
-                    sel += f", {ts_col}"
-                step_rows = adb.execute(sel + " FROM steps ORDER BY idx").fetchall()
-                gen_rows = []
-                try:  # gen_metadata 精确记账主路径 (官方逐调用 token)
-                    gen_rows = adb.execute("SELECT idx, data FROM gen_metadata").fetchall()
-                except sqlite3.Error:
-                    gen_rows = []
-            finally:
-                adb.close()
-        except sqlite3.Error:
-            continue  # 活跃库锁/损坏: 跳过, 水位未推下轮重试
-        blob_total = 0
-        step_evs = []  # (idx, epoch, bytes) 有步级时间戳的步骤
-        step_ts = {}   # {int(idx): epoch} — gen_metadata 事件时间关联用
-        leftover = 0
-        for row in step_rows:
-            idx, meta, blob_n = row[0], row[1], int(row[2] or 0)
-            ts_col_v = row[3] if len(row) > 3 else None
-            blob_total += blob_n
-            # 时间戳优先级: metadata protobuf (原生同构) > 显式时间戳列 (旧布局)
-            ts = _meta_step_ts(meta) or l.ts_to_epoch(ts_col_v)
-            if ts:
-                step_evs.append((idx, ts, blob_n))
-                step_ts[int(idx) if str(idx).lstrip("-").isdigit() else -1] = ts
-            else:
-                leftover += blob_n
-        gen_events = []
-        if gen_rows:
-            ts_keys = sorted(step_ts)
-            for gidx, gdata in gen_rows:
-                parsed = _parse_gen_metadata_row(bytes(gdata) if gdata else None)
-                if not parsed:
-                    continue  # 个别行解析不出 (0.7% 长尾) — 诚实跳过该行
-                tin, tout, cr, model, sidx = parsed
-                ep = sig[0]
-                if sidx is not None and ts_keys:
-                    k = bisect.bisect_right(ts_keys, sidx)
-                    if k:  # 该步无时间戳时取 <= last_step_index 的最近一步
-                        ep = step_ts[ts_keys[k - 1]]
-                gen_events.append({
-                    "event_key": l._sha(f"agv|{conv_id}|gm|{gidx}"),
-                    "source": "antigravity", "client": "antigravity",
-                    "model": model, "project": project,
-                    "session_ref": conv_id, "occurred_at": ep,
-                    "tokens_in": max(0, tin), "tokens_out": max(0, tout),
-                    "reasoning_tokens": 0, "cache_read": max(0, cr), "cache_write": 0,
-                    "is_estimated": 0,
-                    "raw": json.dumps({"gen_meta_idx": str(gidx),
-                                       "step_idx": str(sidx) if sidx is not None else None,
-                                       "estimate_basis": "gen_metadata_exact"},
-                                      ensure_ascii=False)})
-        if gen_events:
-            events.extend(gen_events)  # 精确记账: 字节估算整体让位 (否则双重计费)
-            marks.append((f, sig))
-            continue
-        if step_evs:
-            for idx, ep, blob_n in step_evs:
-                events.append({
-                    "event_key": l._sha(f"agv|{conv_id}|{idx}"),
-                    "source": "antigravity", "client": "antigravity",
-                    "model": AGV_EST_MODEL, "project": project,
-                    "session_ref": conv_id, "occurred_at": ep,
-                    "tokens_in": max(1, blob_n // 4), "tokens_out": 0,
-                    "reasoning_tokens": 0, "cache_read": 0, "cache_write": 0,
-                    "is_estimated": 1,
-                    "raw": json.dumps({"step_idx": str(idx),
-                                       "content_col": content_col,
-                                       "estimate_basis": "blob_bytes/4"},
-                                      ensure_ascii=False)})
-            if leftover:  # 无时间戳步骤的字节并一条补遗, 锚在会话最早步 (历史性, 不进当前窗口)
-                events.append({
-                    "event_key": l._sha(f"agv|{conv_id}|base"),
-                    "source": "antigravity", "client": "antigravity",
-                    "model": AGV_EST_MODEL, "project": project,
-                    "session_ref": conv_id, "occurred_at": step_evs[0][1],
-                    "tokens_in": max(1, leftover // 4), "tokens_out": 0,
-                    "reasoning_tokens": 0, "cache_read": 0, "cache_write": 0,
-                    "is_estimated": 1, "upsert": True,
-                    "raw": json.dumps({"step_idx": "base", "content_col": content_col,
-                                       "estimate_basis": "blob_bytes/4"},
-                                      ensure_ascii=False)})
-        elif blob_total:
-            # 老库兜底: 差量记账 (存量基准 + 滚动增量), 绝不把全量按 mtime 灌入当前窗口
-            st = (agv_state or {}).get(conv_id) or {}
-            base_bytes = int(st.get("base_bytes") or 0)
-            anchor = st.get("anchor")
-            if not anchor:
+    seen_convs: set[str] = set()
+
+    if root.is_dir():
+        for f in sorted(root.glob("*.db")):
+            conv_id = f.stem
+            project = ws_map.get(conv_id)
+            # 优先级 1: Antigravity 2.0 transcript.jsonl 精确逐调用日志
+            tx_path = brain_root / conv_id / ".system_generated" / "logs" / "transcript.jsonl"
+            if tx_path.is_file():
                 try:
-                    anchor = f.stat().st_ctime  # Windows=创建时间; POSIX=变更时间, 皆早于 now
+                    tx_sig = _file_sig(tx_path, with_wal=False)
                 except OSError:
-                    anchor = sig[0]
-            if base_bytes and base_bytes <= blob_total:
-                delta = blob_total - base_bytes
-                if delta > 0:
+                    tx_sig = None
+                if tx_sig is not None:
+                    seen_convs.add(conv_id)
+                    if skip_fn and skip_fn(tx_path, tx_sig):
+                        marks.append((tx_path, tx_sig))
+                        continue
+                    tx_events = _collect_agv_transcript_events(tx_path, conv_id, project, tx_sig[0])
+                    if tx_events:
+                        events.extend(tx_events)
+                        marks.append((tx_path, tx_sig))
+                        continue
+            try:
+                sig = _file_sig(f, with_wal=True)
+            except OSError:
+                continue
+            if skip_fn and skip_fn(f, sig):
+                marks.append((f, sig))
+                continue
+            seen_convs.add(conv_id)
+            try:
+                adb = sqlite3.connect(f"file:{f.as_posix()}?mode=ro", uri=True, timeout=5)
+                try:
+                    cols = [r[1] for r in adb.execute("PRAGMA table_info(steps)").fetchall()]
+                    content_col = next((c for c in _AGV_CONTENT_COLS if c in cols), None)
+                    if not cols or content_col is None:
+                        continue  # 无 steps 内容列: 非会话库, 跳过 (finally 兜底关连接)
+                    ts_col = next((c for c in _AGV_TS_COLS if c in cols), None)
+                    meta_expr = "metadata" if "metadata" in cols else "NULL"
+                    sel = f"SELECT idx, {meta_expr}, COALESCE(LENGTH({content_col}),0)"
+                    if ts_col:
+                        sel += f", {ts_col}"
+                    step_rows = adb.execute(sel + " FROM steps ORDER BY idx").fetchall()
+                    gen_rows = []
+                    try:  # gen_metadata 精确记账主路径 (官方逐调用 token)
+                        gen_rows = adb.execute("SELECT idx, data FROM gen_metadata").fetchall()
+                    except sqlite3.Error:
+                        gen_rows = []
+                finally:
+                    adb.close()
+            except sqlite3.Error:
+                continue  # 活跃库锁/损坏: 跳过, 水位未推下轮重试
+            blob_total = 0
+            step_evs = []  # (idx, epoch, bytes) 有步级时间戳的步骤
+            step_ts = {}   # {int(idx): epoch} — gen_metadata 事件时间关联用
+            leftover = 0
+            for row in step_rows:
+                idx, meta, blob_n = row[0], row[1], int(row[2] or 0)
+                ts_col_v = row[3] if len(row) > 3 else None
+                blob_total += blob_n
+                # 时间戳优先级: metadata protobuf (原生同构) > 显式时间戳列 (旧布局)
+                ts = _meta_step_ts(meta) or l.ts_to_epoch(ts_col_v)
+                if ts:
+                    step_evs.append((idx, ts, blob_n))
+                    step_ts[int(idx) if str(idx).lstrip("-").isdigit() else -1] = ts
+                else:
+                    leftover += blob_n
+            gen_events = []
+            if gen_rows:
+                ts_keys = sorted(step_ts)
+                for gidx, gdata in gen_rows:
+                    parsed = _parse_gen_metadata_row(bytes(gdata) if gdata else None)
+                    if not parsed:
+                        continue  # 个别行解析不出 (0.7% 长尾) — 诚实跳过该行
+                    tin, tout, cr, model, sidx = parsed
+                    ep = sig[0]
+                    if sidx is not None and ts_keys:
+                        k = bisect.bisect_right(ts_keys, sidx)
+                        if k:  # 该步无时间戳时取 <= last_step_index 的最近一步
+                            ep = step_ts[ts_keys[k - 1]]
+                    gen_events.append({
+                        "event_key": l._sha(f"agv|{conv_id}|gm|{gidx}"),
+                        "source": "antigravity", "client": "antigravity",
+                        "model": model, "project": project,
+                        "session_ref": conv_id, "occurred_at": ep,
+                        "tokens_in": max(0, tin), "tokens_out": max(0, tout),
+                        "reasoning_tokens": 0, "cache_read": max(0, cr), "cache_write": 0,
+                        "is_estimated": 0,
+                        "raw": json.dumps({"gen_meta_idx": str(gidx),
+                                           "step_idx": str(sidx) if sidx is not None else None,
+                                           "estimate_basis": "gen_metadata_exact"},
+                                          ensure_ascii=False)})
+            if gen_events:
+                events.extend(gen_events)  # 精确记账: 字节估算整体让位 (否则双重计费)
+                marks.append((f, sig))
+                continue
+            if step_evs:
+                for idx, ep, blob_n in step_evs:
                     events.append({
-                        "event_key": l._sha(f"agv|{conv_id}|delta"),
+                        "event_key": l._sha(f"agv|{conv_id}|{idx}"),
                         "source": "antigravity", "client": "antigravity",
                         "model": AGV_EST_MODEL, "project": project,
-                        "session_ref": conv_id, "occurred_at": sig[0],
-                        "tokens_in": max(1, delta // 4), "tokens_out": 0,
+                        "session_ref": conv_id, "occurred_at": ep,
+                        "tokens_in": max(1, blob_n // 4), "tokens_out": 0,
                         "reasoning_tokens": 0, "cache_read": 0, "cache_write": 0,
-                        "is_estimated": 1, "upsert": True,
-                        "raw": json.dumps({"step_idx": "delta",
+                        "is_estimated": 1,
+                        "raw": json.dumps({"step_idx": str(idx),
                                            "content_col": content_col,
                                            "estimate_basis": "blob_bytes/4"},
                                           ensure_ascii=False)})
-            else:  # 首次观测: 全量作为存量基准, 锚在最早已知时间 (快照/创建时间)
-                events.append({
-                    "event_key": l._sha(f"agv|{conv_id}|base"),
-                    "source": "antigravity", "client": "antigravity",
-                    "model": AGV_EST_MODEL, "project": project,
-                    "session_ref": conv_id,
-                    "occurred_at": min(anchor, sig[0]) if anchor else sig[0],
-                    "tokens_in": max(1, blob_total // 4), "tokens_out": 0,
-                    "reasoning_tokens": 0, "cache_read": 0, "cache_write": 0,
-                    "is_estimated": 1,
-                    "raw": json.dumps({"step_idx": "base", "content_col": content_col,
-                                       "estimate_basis": "blob_bytes/4"},
-                                      ensure_ascii=False)})
-        marks.append((f, sig))
+                if leftover:  # 无时间戳步骤的字节并一条补遗, 锚在会话最早步 (历史性, 不进当前窗口)
+                    events.append({
+                        "event_key": l._sha(f"agv|{conv_id}|base"),
+                        "source": "antigravity", "client": "antigravity",
+                        "model": AGV_EST_MODEL, "project": project,
+                        "session_ref": conv_id, "occurred_at": step_evs[0][1],
+                        "tokens_in": max(1, leftover // 4), "tokens_out": 0,
+                        "reasoning_tokens": 0, "cache_read": 0, "cache_write": 0,
+                        "is_estimated": 1, "upsert": True,
+                        "raw": json.dumps({"step_idx": "base", "content_col": content_col,
+                                           "estimate_basis": "blob_bytes/4"},
+                                          ensure_ascii=False)})
+            elif blob_total:
+                # 老库兜底: 差量记账 (存量基准 + 滚动增量), 绝不把全量按 mtime 灌入当前窗口
+                st = (agv_state or {}).get(conv_id) or {}
+                base_bytes = int(st.get("base_bytes") or 0)
+                anchor = st.get("anchor")
+                if not anchor:
+                    try:
+                        anchor = f.stat().st_ctime  # Windows=创建时间; POSIX=变更时间, 皆早于 now
+                    except OSError:
+                        anchor = sig[0]
+                if base_bytes and base_bytes <= blob_total:
+                    delta = blob_total - base_bytes
+                    if delta > 0:
+                        events.append({
+                            "event_key": l._sha(f"agv|{conv_id}|delta"),
+                            "source": "antigravity", "client": "antigravity",
+                            "model": AGV_EST_MODEL, "project": project,
+                            "session_ref": conv_id, "occurred_at": sig[0],
+                            "tokens_in": max(1, delta // 4), "tokens_out": 0,
+                            "reasoning_tokens": 0, "cache_read": 0, "cache_write": 0,
+                            "is_estimated": 1, "upsert": True,
+                            "raw": json.dumps({"step_idx": "delta",
+                                               "content_col": content_col,
+                                               "estimate_basis": "blob_bytes/4"},
+                                              ensure_ascii=False)})
+                else:  # 首次观测: 全量作为存量基准, 锚在最早已知时间 (快照/创建时间)
+                    events.append({
+                        "event_key": l._sha(f"agv|{conv_id}|base"),
+                        "source": "antigravity", "client": "antigravity",
+                        "model": AGV_EST_MODEL, "project": project,
+                        "session_ref": conv_id,
+                        "occurred_at": min(anchor, sig[0]) if anchor else sig[0],
+                        "tokens_in": max(1, blob_total // 4), "tokens_out": 0,
+                        "reasoning_tokens": 0, "cache_read": 0, "cache_write": 0,
+                        "is_estimated": 1,
+                        "raw": json.dumps({"step_idx": "base", "content_col": content_col,
+                                           "estimate_basis": "blob_bytes/4"},
+                                          ensure_ascii=False)})
+            marks.append((f, sig))
+
+    # 扫描仅有 brain/<conv_id>/.system_generated/logs/transcript.jsonl 而无 .db 的会话
+    if brain_root.is_dir():
+        try:
+            brain_dirs = sorted(brain_root.iterdir())
+        except OSError:
+            brain_dirs = []
+        for bdir in brain_dirs:
+            if not bdir.is_dir():
+                continue
+            conv_id = bdir.name
+            if conv_id in seen_convs:
+                continue
+            tx_path = bdir / ".system_generated" / "logs" / "transcript.jsonl"
+            if not tx_path.is_file():
+                continue
+            try:
+                tx_sig = _file_sig(tx_path, with_wal=False)
+            except OSError:
+                continue
+            if skip_fn and skip_fn(tx_path, tx_sig):
+                marks.append((tx_path, tx_sig))
+                continue
+            tx_events = _collect_agv_transcript_events(tx_path, conv_id, ws_map.get(conv_id), tx_sig[0])
+            if tx_events:
+                events.extend(tx_events)
+            marks.append((tx_path, tx_sig))
     return events, marks
 
 
@@ -966,6 +1076,18 @@ def agv_gen_metadata_migration(conn) -> int:
     return n
 
 
+def agv_transcript_exact_migration(conn) -> int:
+    """一次性: Antigravity 2.0 记账升级为 brain/*/transcript.jsonl 官方精确逐调用 token
+    (含真实 output_tokens / cache_read_tokens / model, 消除旧 blob_bytes/4 估算中输出=0与缓存=0)。
+    仅清理旧估算行 (is_estimated=1) 与 antigravity 水位，保留已入库的精确事件。"""
+    if _meta_flag(conn, "agv_transcript_exact_v1"):
+        return 0
+    n = conn.execute("DELETE FROM usage_events WHERE source='antigravity' AND is_estimated=1").rowcount
+    conn.execute("DELETE FROM usage_sync_state WHERE source='antigravity'")
+    _set_meta_flag(conn, "agv_transcript_exact_v1")
+    return n
+
+
 def zcode_project_backfill(conn, vault: Path) -> int:
     """一次性: 存量 zcode 事件 project 回填 — 主库 session.directory 主源,
     vault snapshots (最新 cwd 优先) 兜底; 消除满屏 (未标注)。"""
@@ -1104,6 +1226,10 @@ def sync_usage_events(vault: Path, *, sources=None, from_agm: str | None = None,
             if n_gm:
                 logs.append(f"  迁移: AGV 记账升级为 gen_metadata 官方精确 token, 清旧估算事件 {n_gm} 条"
                             " (含缓存读全量重采)")
+            n_tx = agv_transcript_exact_migration(conn)
+            if n_tx:
+                logs.append(f"  迁移: AGV 2.0 记账升级为 transcript.jsonl 官方精确 token, 清旧估算事件 {n_tx} 条"
+                            " (补齐真实输出与缓存读)")
         if "zcode" in srcs:
             n_proj = zcode_project_backfill(conn, vault)
             if n_proj:

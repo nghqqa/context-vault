@@ -1363,6 +1363,7 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                         ],
                     }
         quota_5h = None
+        agv_5h = None
         try:
             u = ctx.get_usage_base_cached("5h", None)
             if isinstance(u, dict):
@@ -1377,13 +1378,32 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                     "cache_hit_rate": u.get("cache_hit_rate"),
                     "cost_est_usd": fiveh_tot.get("cost_est_usd"),
                 }
+                for c_row in (u.get("by_client") or []):
+                    if str(c_row.get("name") or "").lower() == "antigravity":
+                        c_in = int(c_row.get("total_input") or 0)
+                        c_out = int(c_row.get("total_output") or 0)
+                        c_cr = int(c_row.get("cache_read") or 0)
+                        agv_5h = {
+                            "window": "5h",
+                            "events": int(c_row.get("events") or 0),
+                            "total_input": c_in,
+                            "total_output": c_out,
+                            "cache_read": c_cr,
+                            "total_tokens": c_in + c_out,
+                            "cache_hit_rate": round(c_cr / c_in, 4) if c_in > 0 else None,
+                            "estimated_events": int(c_row.get("estimated_events") or 0),
+                            "cost_est_usd": c_row.get("cost_est_usd"),
+                        }
+                        break
         except Exception:
             quota_5h = None
+            agv_5h = None
 
         h._json({
             "vault_url": vault_url,
             "project": proj_out,
             "quota_5h": quota_5h,
+            "agv_5h": agv_5h,
         })
     except Exception as exc:
         _handle_err(h, exc)

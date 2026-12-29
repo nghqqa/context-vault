@@ -1205,12 +1205,20 @@ def usage_payload(vault: Path, window: str = "5h", account: str = None, now: flo
             f" FROM usage_events WHERE occurred_at > ?{cond}", (since,) + cargs).fetchall()
         totals = _zero_totals()
         est_ev = 0
+        exact_in = 0
+        exact_cr = 0
         cache_save = 0.0
         pricing = load_pricing(vault)
         for r in win:
             _add_total(totals, r)
             if r["is_estimated"]:
                 est_ev += 1
+            else:
+                tin_r = int(r["tokens_in"] or 0)
+                cr_r = int(r["cache_read"] or 0)
+                cw_r = int(r["cache_write"] or 0)
+                exact_in += tin_r + cr_r + cw_r
+                exact_cr += cr_r
             # 缓存节省 = 读×(in价−读价) + 写×(in价−写价), 仅已知单价模型参与
             rule, _ = price_for(pricing, r["model"])
             if rule:
@@ -1224,7 +1232,11 @@ def usage_payload(vault: Path, window: str = "5h", account: str = None, now: flo
             wsrc[r["source"]] = wsrc.get(r["source"], 0) + 1
         payload["window_sources"] = wsrc  # 窗口内来源分解 (sources 为全量口径)
         denom = totals["total_input"]
-        payload["cache_hit_rate"] = round(totals["cache_read"] / denom, 4) if denom else None
+        # 优先使用精确事件计算缓存命中率，避免无 cache_read 字段的旧估算事件把分母拉大、拉低命中率
+        if exact_in > 0:
+            payload["cache_hit_rate"] = round(exact_cr / exact_in, 4)
+        else:
+            payload["cache_hit_rate"] = round(totals["cache_read"] / denom, 4) if denom else None
         payload["cache_save_est_usd"] = round(cache_save, 4)
         payload["precision"] = {
             "exact_events": len(win) - est_ev, "estimated_events": est_ev,
