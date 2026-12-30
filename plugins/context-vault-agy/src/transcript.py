@@ -6,9 +6,12 @@ and common nested `usage` / `media` / `CHECKPOINT` variants.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
+import copy
 import datetime as dt
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +19,9 @@ _FILE_ARG_KEYS = ("Path", "path", "TargetFile", "file_path", "file", "AbsolutePa
 _PATH_IN_TEXT_RE = re.compile(
     r"(?:[A-Za-z]:[/\\][^\s\"'<>|]+|/[^\s\"'<>|]+\.user_uploaded/[^\s\"'<>|]+)"
 )
+_TX_CACHE_LOCK = threading.Lock()
+_TX_CACHE: "OrderedDict[tuple[str, int, int], dict[str, Any]]" = OrderedDict()
+_TX_CACHE_MAX = 32
 
 
 def parse_timestamp_ms(raw: Any) -> int | None:
@@ -241,7 +247,7 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
     recent_files: list[str] = []
     seen_files: set[str] = set()
     recent_turns: list[dict[str, str]] = []
-    has_running = False
+    step_latest_status: dict[int, tuple[str, str]] = {}
     last_planner_idx = -1
     last_checkpoint_idx = -1
     latest_user: dict[str, Any] = {
@@ -277,8 +283,7 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
                 ts_ms = parse_timestamp_ms(
                     obj.get("created_at") or obj.get("createdAt") or obj.get("timestamp")
                 )
-                if status == "RUNNING":
-                    has_running = True
+                step_latest_status[eff_idx] = (stype, status)
 
                 if stype in ("CHECKPOINT", "COMPACTED", "COMPACTION"):
                     last_checkpoint_idx = eff_idx
@@ -358,6 +363,14 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
             elif (prev_hr - cur_hr) >= 0.45 and prev_s["cacheRead"] > 0 and cur_s["cacheRead"] <= prev_s["cacheRead"] * 0.30:
                 latest_cache_reset = True
 
+    # Only treat active tail non-GENERIC steps (at/after latest planner step) as truly running.
+    # Antigravity transcripts frequently retain historical `type="GENERIC", status="RUNNING"` rows.
+    has_running = any(
+        (st_type != "GENERIC" and st_status == "RUNNING")
+        for s_idx, (st_type, st_status) in step_latest_status.items()
+        if (last_planner_idx < 0 or s_idx >= last_planner_idx)
+    )
+
     has_fresh_checkpoint = False
     if last_checkpoint_idx >= 0:
         if last_planner_idx < last_checkpoint_idx:
@@ -389,3 +402,27 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
         "recentTurns": recent_turns[-8:],
     })
     return summary
+
+
+def parse_transcript_cached(transcript_path: str | Path | None) -> dict[str, Any]:
+    """Cached wrapper keyed by (resolved path, mtime_ns, size) for repeated polling."""
+    if not transcript_path:
+        return empty_transcript_summary()
+    p = Path(transcript_path)
+    try:
+        st = p.stat()
+    except OSError:
+        return empty_transcript_summary()
+    key = (str(p.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    with _TX_CACHE_LOCK:
+        hit = _TX_CACHE.get(key)
+        if hit is not None:
+            _TX_CACHE.move_to_end(key)
+            return copy.deepcopy(hit)
+    parsed = parse_transcript(p)
+    with _TX_CACHE_LOCK:
+        _TX_CACHE[key] = copy.deepcopy(parsed)
+        _TX_CACHE.move_to_end(key)
+        while len(_TX_CACHE) > _TX_CACHE_MAX:
+            _TX_CACHE.popitem(last=False)
+    return parsed

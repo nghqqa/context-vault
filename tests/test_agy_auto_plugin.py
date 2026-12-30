@@ -1325,4 +1325,259 @@ def test_ls_client_omits_auto_model_and_orphan_env_id():
         ls_srv.server_close()
 
 
+def test_transcript_ignores_historical_generic_running_and_caches(tmp_path: Path):
+    """历史 GENERIC/RUNNING 行与已被覆盖的 RUNNING 步骤不得把 hasRunningSteps 永久锁死为 True。"""
+    import transcript as tx_mod
+
+    tx_file = _write_jsonl(tmp_path / "dirty_running.jsonl", [
+        {"step_index": 0, "type": "USER_INPUT", "content": "开始分析"},
+        {"step_index": 1, "type": "GENERIC", "status": "RUNNING", "source": "MODEL", "created_at": "2026-12-21T01:36:12Z"},
+        {"step_index": 2, "type": "TOOL_CALL", "status": "RUNNING", "created_at": "2026-12-30T10:00:00Z"},
+        {"step_index": 2, "type": "TOOL_CALL", "status": "DONE", "created_at": "2026-12-30T10:00:01Z"},
+        {
+            "step_index": 5, "type": "PLANNER_RESPONSE", "status": "DONE",
+            "model": "gemini-4-neon-high", "input_tokens": 130000, "cache_read_tokens": 0,
+            "created_at": "2026-12-30T10:01:00Z",
+        },
+    ])
+    parsed = tx_mod.parse_transcript(tx_file)
+    assert parsed["hasRunningSteps"] is False
+
+    # Cached wrapper returns equal result and invalidates when file changes
+    c1 = tx_mod.parse_transcript_cached(tx_file)
+    c2 = tx_mod.parse_transcript_cached(tx_file)
+    assert c1 == parsed and c2 == parsed
+    c1["recentFiles"].append("mutated-locally")
+    assert "mutated-locally" not in tx_mod.parse_transcript_cached(tx_file)["recentFiles"]
+
+    # Real active tail TOOL_CALL RUNNING after latest planner step must still be detected
+    with tx_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"step_index": 6, "type": "TOOL_CALL", "status": "RUNNING"}) + "\n")
+    c3 = tx_mod.parse_transcript_cached(tx_file)
+    assert c3["hasRunningSteps"] is True
+
+
+def test_hot_bucket_isolated_from_cache_reset_and_pre_cache_reset_symmetric(tmp_path: Path):
+    """240K 触发缓存重置(bucket=3)后，涨到 270K 跨过 260K 热上限不得被冷却吞掉；
+    PreInvocation 也应对称支持 cache_reset_confirmed 提醒，且卡片文案尊重 keep/archive 设置。"""
+    now_ms = int(time.time() * 1000)
+    cfg = agy_config.validate_config({"oldSessionAction": "keep"})
+    st = agy_state.empty_state()
+
+    tx_reset_240k = _base_tx(240_000, now_ms - 60_000, latestCacheHitRate=0.05, latestCacheReset=True)
+    d_pre_reset = policy.evaluate_pre_invocation(
+        {"conversationId": "c-iso", "invocationNum": 0}, cfg, st, tx_reset_240k, now_ms=now_ms,
+    )
+    assert d_pre_reset["action"] == "hot_confirm_card"
+    assert d_pre_reset["reason"] == "cache_reset_confirmed"
+    assert d_pre_reset["bucketKind"] == "cache_reset"
+    assert d_pre_reset["bucket"] == 3
+
+    # Record cache_reset bucket (3) into state
+    st["hotRemindedBuckets"]["c-iso"] = {
+        "lastResetBucket": 3,
+        "lastResetRemindedMs": now_ms - 2 * 60_000,
+        "lastContextTokens": 240_000,
+    }
+    # 5 minutes later context crosses 260K -> 270K (hot bucket=0): MUST NOT be suppressed!
+    tx_hot_270k = _base_tx(270_000, now_ms - 30_000, latestCacheHitRate=0.95, latestCacheReset=False)
+    d_post_hot = policy.evaluate_post_hot_reminder(
+        {"conversationId": "c-iso"}, cfg, st, tx_hot_270k, now_ms=now_ms,
+    )
+    assert d_post_hot["action"] == "hot_confirm_card"
+    assert d_post_hot["reason"] == "hot_limit_reached"
+    assert d_post_hot["bucketKind"] == "hot" and d_post_hot["bucket"] == 0
+
+    # Card copy must match keep vs archive
+    card_keep_pre = hook_pre._build_hot_card(d_post_hot, old_session_action="keep")
+    card_keep_post = hook_post._build_hot_card(d_post_hot, old_session_action="keep")
+    assert "归档旧窗" not in card_keep_pre and "保留在列表中" in card_keep_pre
+    assert "归档旧窗" not in card_keep_post and "保留在列表中" in card_keep_post
+    card_arch = hook_pre._build_hot_card(d_post_hot, old_session_action="archive")
+    assert "归档旧窗" in card_arch
+
+
+def test_pre_hook_prompt_and_media_and_stale_unresolved_attachment(tmp_path: Path):
+    """历史旧轮次的 hasUnresolvedAttachment 不得阻塞本轮纯文本冷交接；hook_pre 须读取 prompt 与 inp.media。"""
+    now_ms = int(time.time() * 1000)
+    cfg = agy_config.validate_config({})
+    st = agy_state.empty_state()
+    tx_stale_bad = _base_tx(
+        160_000,
+        now_ms - 90 * 60_000,
+        latestUserInput={
+            "text": "60分钟前发了一张损坏附件",
+            "media": [{}],
+            "attachedPaths": [],
+            "hasUnresolvedAttachment": True,
+        },
+    )
+    # New turn sends plain text via `prompt` -> should NOT be blocked by previous turn's unresolved attachment
+    d = policy.evaluate_pre_invocation(
+        {"conversationId": "c-att", "invocationNum": 0, "prompt": "现在直接继续写代码"},
+        cfg, st, tx_stale_bad, now_ms=now_ms,
+    )
+    assert d["action"] == "auto_handoff" and d["triggerType"] == "cold"
+
+    # Extract media paths from PreInvocation input payload
+    att = hook_pre._extract_inp_attachments({
+        "media": [{"filePath": "C:/tmp/a.png"}, {"uri": "file:///C:/tmp/b.pdf"}],
+        "attachments": ["C:/tmp/a.png"],
+    })
+    assert att == ["C:/tmp/a.png", "C:/tmp/b.pdf"]
+
+
+def test_state_multiprocess_file_lock_no_lost_updates(tmp_path: Path):
+    """多进程并发执行 update_state 不得丢失任何进程写入的 key，也不得在 Windows 触发 WinError 5/32。"""
+    worker_code = "\n".join([
+        "import sys",
+        "from pathlib import Path",
+        f"sys.path.insert(0, {str(PLUGIN_SRC)!r})",
+        "import state as st",
+        "dd = Path(sys.argv[1])",
+        "wid = sys.argv[2]",
+        "for i in range(6):",
+        "    st.update_state(lambda s, k=f'{wid}_{i}': s['sessionMeta'].__setitem__(k, {'updatedAtMs': i + 1}), dd)",
+    ])
+    procs = [
+        subprocess.Popen([sys.executable, "-c", worker_code, str(tmp_path), f"p{w}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for w in range(4)
+    ]
+    for p in procs:
+        _out, err = p.communicate(timeout=20)
+        assert p.returncode == 0, err.decode("utf-8", errors="replace")
+    final_st = agy_state.load_state(tmp_path)
+    expected = {f"p{w}_{i}" for w in range(4) for i in range(6)}
+    assert expected.issubset(set(final_st["sessionMeta"].keys()))
+
+
+def test_sidecar_tracks_latest_active_session_and_ui_copy(tmp_path: Path):
+    """无 query conversationId 时 /api/state 与 execute_handoff 自动跟随 sessionMeta 最新未交接会话，
+    交接后 active_context 切换到新会话；UI 区分 is_auto 与 keep/archive 文案。"""
+    import sidecar_ui
+
+    ui_src = Path(sidecar_ui.__file__).read_text(encoding="utf-8")
+    assert "proj.is_auto ? '按目录匹配（未建档）' : '已命中项目'" in ui_src
+    assert "updateCtaDesc" in ui_src
+    assert "resolvedConvId" in ui_src
+
+    data_dir = tmp_path / "data"
+    ws_old = tmp_path / "ws_old"
+    ws_new = tmp_path / "ws_new"
+    ws_old.mkdir()
+    ws_new.mkdir()
+    tx_new = _write_jsonl(tmp_path / "tx_new.jsonl", [
+        {"step_index": 0, "type": "USER_INPUT", "content": "新会话任务"},
+        {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "处理中", "input_tokens": 25000, "cache_read_tokens": 0},
+    ])
+    agy_state.update_state(lambda s: (
+        agy_state.record_session_meta(s, "conv-old", workspace_paths=[str(ws_old)], ts_ms=1000),
+        agy_state.record_session_meta(s, "conv-active", workspace_paths=[str(ws_new)], transcript_path=str(tx_new), ts_ms=2000),
+        s["handedOff"].__setitem__("conv-old", {"newConvId": "conv-old-2"}),
+    ), data_dir)
+
+    ls_srv, ls_addr, _ls_state = _make_mock_ls()
+    srv, ctx = sidecar_server.build_sidecar_server(
+        port=0,
+        data_dir=data_dir,
+        ui_token="ui-tok",
+        bridge_token="br-tok",
+        ls_client=ls_client.LSClient(ls_addr, "csrf"),
+        vault_client=vault_client.VaultClient(base_url="http://127.0.0.1:1"),
+    )
+    sc_url = f"http://127.0.0.1:{srv.server_address[1]}"
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        code, st_resp = _http_json(f"{sc_url}/api/state", headers={"X-Sidecar-Token": "ui-tok"})
+        assert code == 200 and st_resp["ok"] is True
+        assert st_resp["conversationId"] == "conv-active"
+        assert st_resp["workspacePath"] == str(ws_new)
+        assert st_resp["transcript"]["contextTokens"] == 25000
+
+        # Manual handoff without explicit conversationId picks conv-active and advances active_context to new conv
+        code_h, h_resp = _http_json(
+            f"{sc_url}/api/handoff",
+            method="POST",
+            body={"triggerType": "hot_confirmed"},
+            headers={"X-Sidecar-Token": "ui-tok"},
+        )
+        assert code_h == 200 and h_resp["ok"] is True
+        new_id = h_resp["newConversationId"]
+        assert new_id and ctx.active_context["conversationId"] == new_id
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        ls_srv.shutdown()
+        ls_srv.server_close()
+
+
+def test_vault_client_skips_dead_serve_json_and_subdir_matches_parent_project(tmp_path: Path, monkeypatch):
+    """vault_client.discover_vault_url 跳过已死亡的旧 serve.json；
+    已建档项目支持子目录回退匹配；截断后的任务计数不虚报；空自动项目不输出空壳参考节。"""
+    import cv_server_continuity
+
+    vault_dir = tmp_path / "vault_sub"
+    vault_dir.mkdir()
+    parent_dir = tmp_path / "real-repo"
+    sub_dir = parent_dir / "packages" / "subpkg"
+    sub_dir.mkdir(parents=True)
+
+    proj = PH.create_project(vault_dir, "RealRepo", description="主仓库", paths=[str(parent_dir)])
+    for i in range(6):
+        TSK.create_task(
+            vault_dir,
+            proj["project_id"],
+            f"子任务 {i} " + ("详细说明" * 12),
+            status="todo",
+            priority="normal",
+        )
+
+    srv, idx = cv_server.build_vault_server(vault_dir, 0, strict_port=True)
+    live_url = f"http://127.0.0.1:{srv.server_address[1]}"
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        # 1. discover_vault_url skips dead serve.json and picks live serve.json
+        dead_sf = tmp_path / "dead" / "serve.json"
+        live_sf = tmp_path / "live" / "serve.json"
+        dead_sf.parent.mkdir()
+        live_sf.parent.mkdir()
+        dead_sf.write_text(json.dumps({"url": "http://127.0.0.1:1"}), encoding="utf-8")
+        live_sf.write_text(json.dumps({"url": live_url}), encoding="utf-8")
+        monkeypatch.delenv("CV_VAULT_SVC", raising=False)
+        monkeypatch.setattr(vault_client, "_candidate_serve_files", lambda: [dead_sf, live_sf])
+        assert vault_client.discover_vault_url() == live_url
+
+        # 2. Subdirectory workspace matches registered parent project, and tight budget counts only surviving bullets
+        tx_sub = _write_jsonl(tmp_path / "tx_sub.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "修改子包逻辑"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "正在处理", "input_tokens": 130000, "cache_read_tokens": 0},
+        ])
+        code, res = _http_json(
+            f"{live_url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-sub-1",
+                "workspace_paths": [str(sub_dir)],
+                "transcript_path": str(tx_sub),
+                "trigger_type": "cold",
+                "context_tokens": 130000,
+                "idle_minutes": 80.0,
+                "budget_tokens": 360,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code == 200 and res["ok"] is True
+        assert res["mode"] == "project_handoff" and res["project_name"] == "RealRepo"
+        assert res["project_is_auto"] is False
+        # Verify open_tasks count never exceeds actual task bullets present in handoff_markdown
+        actual_bullets = cv_server_continuity._count_section_bullets(res["handoff_markdown"], "尚未完成的任务")
+        assert res["summary_stats"]["open_tasks"] == actual_bullets
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        idx._close()
+
+
 import urllib.parse  # noqa: E402

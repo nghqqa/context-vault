@@ -37,20 +37,39 @@ def _candidate_serve_files() -> list[Path]:
     return cands
 
 
+def _probe_vault_healthz(base_url: str, timeout: float = 0.8) -> bool:
+    try:
+        req = urllib.request.Request(f"{base_url.rstrip('/')}/healthz", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
 def discover_vault_url() -> str | None:
     explicit = str(os.environ.get("CV_VAULT_SVC") or "").strip().rstrip("/")
     if explicit:
         return explicit
+    urls: list[str] = []
+    seen: set[str] = set()
     for sf in _candidate_serve_files():
         data = read_json(sf, default=None)
-        if isinstance(data, dict):
-            url = str(data.get("url") or "").strip().rstrip("/")
-            if url:
-                return url
-            port = data.get("port")
-            if port:
-                return f"http://127.0.0.1:{int(port)}"
-    return None
+        if not isinstance(data, dict):
+            continue
+        url = str(data.get("url") or "").strip().rstrip("/")
+        if not url and data.get("port"):
+            url = f"http://127.0.0.1:{int(data['port'])}"
+        if url and url not in seen:
+            seen.add(url)
+            urls.append(url)
+    if not urls:
+        return None
+    if len(urls) == 1:
+        return urls[0]
+    for cand in urls:
+        if _probe_vault_healthz(cand):
+            return cand
+    return urls[0]
 
 
 def _vault_token() -> str:

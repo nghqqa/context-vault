@@ -1025,6 +1025,26 @@ def _match_project_by_workspace(vault, workspace_paths: list[str]) -> dict | Non
         if eligible:
             hits_sorted = sorted(eligible, key=lambda p: (1 if p.get("is_auto") else 0, p.get("display_name") or ""))
             return hits_sorted[0]
+
+    # 二次兜底：若在已建档项目的子目录打开工作区，按最长父路径前缀匹配已建档非 auto 项目（绝不对 auto 项目扩散）
+    for ws in candidates:
+        if _is_generic_workspace_path(ws):
+            continue
+        q_norm = normalize_path(ws).rstrip("/")
+        if not q_norm:
+            continue
+        parent_hits: list[tuple[int, str, dict]] = []
+        for np, projs in norm_to_projs.items():
+            base = np.rstrip("/")
+            if not base or _is_generic_workspace_path(base):
+                continue
+            if q_norm.startswith(base + "/"):
+                for p in projs:
+                    if not p.get("is_auto"):
+                        parent_hits.append((len(base), p.get("display_name") or "", p))
+        if parent_hits:
+            parent_hits.sort(key=lambda item: (-item[0], item[1]))
+            return parent_hits[0][2]
     return None
 
 
@@ -1181,48 +1201,56 @@ def _sync_agy_conversation_light(ctx: _ServerCtx, conversation_id: str, workspac
         return False, "缺少 conversation_id"
     c = _cv()
     vault = ctx.vault
-    exported = None
-    src_format = "antigravity-transcript"
-    # 1. 若存在原生 Antigravity DB，复用现有零依赖 PB 解析器
+    exported_db = None
+    exported_tx = None
+    # 1. 若传入了实时 transcript.jsonl，先提取其对话块（Antigravity 2.0 实时真相源）
+    parsed_tx = _parse_agy_transcript_summary(transcript_path)
+    tx_blocks = parsed_tx["blocks"]
+    if tx_blocks:
+        tx_stats = c.zero_stats()
+        tx_stats["blocks_total"] = len(tx_blocks)
+        exported_tx = {
+            "capture": {
+                "agent": "antigravity",
+                "source_format": "antigravity-transcript",
+                "session_ref": cid,
+                "cwd": workspace_paths[0] if workspace_paths else "",
+                "completeness": "partial",
+            },
+            "conversation": tx_blocks,
+            "stats": tx_stats,
+        }
+
+    # 2. 若存在原生 Antigravity DB，也尝试解析并在内容更完整时选用
     try:
         agy_dir = getattr(c, "ANTIGRAVITY_CONV_DIR", None)
         if agy_dir is not None:
             dbp = Path(agy_dir) / f"{cid}.db"
             if dbp.is_file():
-                exported = c.export_antigravity_db(dbp, False)
-                if exported and exported.get("stats", {}).get("blocks_total", 0) > 0:
-                    src_format = "antigravity-db"
+                cand = c.export_antigravity_db(dbp, False)
+                if cand and cand.get("stats", {}).get("blocks_total", 0) > 0:
+                    exported_db = cand
     except Exception:
-        exported = None
+        exported_db = None
 
-    # 2. 回退：直接从传入的 transcript.jsonl 生成快照（支持隔离测试与即时增量同步）
-    if not exported or exported.get("stats", {}).get("blocks_total", 0) == 0:
-        parsed = _parse_agy_transcript_summary(transcript_path)
-        blocks = parsed["blocks"]
-        if not blocks:
-            # 若 vault 中已有历史快照则视为已入库
-            if _session_already_ingested(vault, cid):
-                return True, None
-            return False, "未找到可入库的会话内容（DB 与 transcript 均不可用或为空）"
-        stats = c.zero_stats()
-        stats["blocks_total"] = len(blocks)
-        exported = {
-            "capture": {
-                "agent": "antigravity",
-                "source_format": src_format,
-                "session_ref": cid,
-                "cwd": workspace_paths[0] if workspace_paths else "",
-                "completeness": "partial",
-            },
-            "conversation": blocks,
-            "stats": stats,
-        }
+    tx_cnt = int((exported_tx or {}).get("stats", {}).get("blocks_total", 0))
+    db_cnt = int((exported_db or {}).get("stats", {}).get("blocks_total", 0))
+    if exported_tx and tx_cnt >= db_cnt:
+        exported = exported_tx
+        src_format = "antigravity-transcript"
+    elif exported_db:
+        exported = exported_db
+        src_format = "antigravity-db"
     else:
-        exported["capture"]["agent"] = "antigravity"
-        exported["capture"]["source_format"] = src_format
-        exported["capture"].setdefault("session_ref", cid)
-        if workspace_paths and not exported["capture"].get("cwd"):
-            exported["capture"]["cwd"] = workspace_paths[0]
+        if _session_already_ingested(vault, cid):
+            return True, None
+        return False, "未找到可入库的会话内容（DB 与 transcript 均不可用或为空）"
+
+    exported["capture"]["agent"] = "antigravity"
+    exported["capture"]["source_format"] = src_format
+    exported["capture"].setdefault("session_ref", cid)
+    if workspace_paths and not exported["capture"].get("cwd"):
+        exported["capture"]["cwd"] = workspace_paths[0]
 
     with ctx._write_lock:
         (vault / "snapshots").mkdir(parents=True, exist_ok=True)
@@ -1329,6 +1357,26 @@ def _auto_project_constraints_relevant(
     return False
 
 
+def _count_section_bullets(md_text: str, heading: str) -> int:
+    """统计指定二级标题下实际保留的有效列表项数量（排除占位行与截断提示）。"""
+    marker = f"## {heading}"
+    idx = md_text.find(marker)
+    if idx < 0:
+        return 0
+    rest = md_text[idx + len(marker):]
+    lines = rest.splitlines()[1:]
+    cnt = 0
+    for ln in lines:
+        s = ln.strip()
+        if s.startswith("## ") or s == "---":
+            break
+        if s.startswith("- "):
+            body = s[2:].strip()
+            if body and body not in ("暂未记录", "暂无未验证汇报", "已按设置隐藏未验证汇报", "尚无明确下一步"):
+                cnt += 1
+    return cnt
+
+
 def _count_injected_project_stats(injected_proj_md: str, counts: dict, sections: dict) -> dict:
     """严格按最终写入 handoff_md 的项目参考文本统计记忆/待办/阻塞数，避免虚报或截断后多报。"""
     import re
@@ -1337,8 +1385,8 @@ def _count_injected_project_stats(injected_proj_md: str, counts: dict, sections:
     if not txt.strip():
         return {"memories": 0, "open_tasks": 0, "blockers": 0}
     mem_injected = len(re.findall(r"\[来源:\s*记忆\s*#", txt))
-    open_cnt = int(counts.get("open_tasks") or 0) if "## 尚未完成的任务" in txt else 0
-    blocker_cnt = len(sections.get("blockers_and_pending") or []) if "## 当前阻塞与待确认事项" in txt else 0
+    open_cnt = _count_section_bullets(txt, "尚未完成的任务")
+    blocker_cnt = _count_section_bullets(txt, "当前阻塞与待确认事项")
     return {
         "memories": mem_injected,
         "open_tasks": open_cnt,
@@ -1575,6 +1623,15 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
                     )
                     counts = hp_res.get("counts") or {}
                     sections = hp_res.get("sections") or {}
+                    remaining_useful = (
+                        int(counts.get("constraints") or 0)
+                        + int(counts.get("decisions") or 0)
+                        + int(counts.get("open_tasks") or 0)
+                        + len(sections.get("blockers_and_pending") or [])
+                    )
+                    if remaining_useful == 0:
+                        # 保留按目录匹配（未建档 · 未注入记忆）的元信息，但不把空项目外壳塞进 handoff_md 浪费 token
+                        hp_res["brief"] = ""
                 proj_brief = str(hp_res.get("brief") or "").strip()
                 injected_proj_md = ""
                 if has_session_ctx:

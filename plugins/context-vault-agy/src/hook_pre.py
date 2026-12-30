@@ -89,16 +89,57 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
     return "\n".join(lines)
 
 
-def _build_hot_card(decision: dict[str, Any]) -> str:
+def _extract_inp_attachments(inp: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for field in ("media", "attachments", "files", "images"):
+        items = inp.get(field)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            raw = ""
+            if isinstance(item, str):
+                raw = item.strip()
+            elif isinstance(item, dict):
+                raw = str(
+                    item.get("path")
+                    or item.get("file_path")
+                    or item.get("filePath")
+                    or item.get("uri")
+                    or item.get("local_path")
+                    or item.get("localPath")
+                    or ""
+                ).strip()
+            if not raw or raw.startswith("data:"):
+                continue
+            if raw.startswith("file:///"):
+                raw = raw[8:]
+            elif raw.startswith("file://"):
+                raw = raw[7:]
+            if raw and raw not in seen:
+                seen.add(raw)
+                out.append(raw)
+    return out
+
+
+def _build_hot_card(decision: dict[str, Any], old_session_action: str = "keep") -> str:
     ctx_k = _format_k(int(decision.get("contextTokens") or 0))
     hr = decision.get("latestCacheHitRate")
     hr_txt = f"{hr * 100:.1f}%" if isinstance(hr, (int, float)) else "暂无"
+    old_tail = "并按设置归档旧窗" if old_session_action == "archive" else "（旧对话按设置保留在列表中）"
+    if decision.get("reason") == "cache_reset_confirmed":
+        return "\n".join([
+            f"**Context Vault · 检测到服务端缓存重置**（当前 {ctx_k} · 本步命中率 {hr_txt}）",
+            "",
+            "- **未自动打断，继续响应本轮请求，等待你确认**。",
+            f"- 当前上下文缓存已回落，继续在旧对话聊容易重复计费；点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或回复「**确认交接**」，即可保留项目记忆无缝换新{old_tail}。",
+        ])
     reset_note = "（检测到缓存命中率突降）" if decision.get("latestCacheReset") else ""
     return "\n".join([
         f"**Context Vault · 上下文已达热上限**（当前 {ctx_k} · 实时缓存命中率 {hr_txt}{reset_note}）",
         "",
         "- **未自动打断，继续响应本轮请求，等待你确认**。",
-        "- 点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗并归档旧窗。",
+        f"- 点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗{old_tail}。",
     ])
 
 
@@ -150,23 +191,31 @@ def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, 
     action = decision.get("action")
     if action == "hot_confirm_card":
         bucket = int(decision.get("bucket", 0))
+        bucket_kind = str(decision.get("bucketKind") or "hot")
         ctx_tokens = int(decision.get("contextTokens", 0))
         ts = now_ms()
         if conv_id:
             def _mark_hot(st: dict[str, Any]) -> None:
-                st["hotRemindedBuckets"][conv_id] = {
-                    "lastBucket": bucket,
-                    "lastRemindedMs": ts,
-                    "lastContextTokens": ctx_tokens,
-                }
+                prev = st["hotRemindedBuckets"].get(conv_id)
+                rec = dict(prev) if isinstance(prev, dict) else {}
+                if bucket_kind == "cache_reset":
+                    rec["lastResetBucket"] = bucket
+                    rec["lastResetRemindedMs"] = ts
+                else:
+                    rec["lastBucket"] = bucket
+                    rec["lastRemindedMs"] = ts
+                rec["lastContextTokens"] = ctx_tokens
+                rec["updatedAtMs"] = ts
+                st["hotRemindedBuckets"][conv_id] = rec
             update_state(_mark_hot, dd)
+        old_act = str(cfg.get("oldSessionAction") or "keep")
         return {
             "injectSteps": [
                 {
                     "systemMessage": {
                         "systemMessage": "",
                         "metadata": {
-                            "user_markdown": _build_hot_card(decision),
+                            "user_markdown": _build_hot_card(decision, old_session_action=old_act),
                         },
                     }
                 }
@@ -180,8 +229,13 @@ def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, 
         return {}
 
     latest_user = tx.get("latestUserInput") or {}
-    current_input = str(inp.get("lastUserInput") or inp.get("userInput") or latest_user.get("text") or "").strip()
-    attached = list(latest_user.get("attachedPaths") or [])
+    current_input = str(
+        inp.get("lastUserInput") or inp.get("userInput") or inp.get("prompt") or latest_user.get("text") or ""
+    ).strip()
+    attached = _extract_inp_attachments(inp)
+    for fp in (latest_user.get("attachedPaths") or []):
+        if fp and fp not in attached:
+            attached.append(fp)
 
     payload = {
         "conversationId": conv_id,

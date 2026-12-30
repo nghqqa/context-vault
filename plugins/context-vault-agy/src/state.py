@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from paths import atomic_write_json, plugin_data_dir, read_json
+from paths import atomic_write_json, file_lock, plugin_data_dir, read_json
 
 _STATE_LOCK = threading.Lock()
 _MAX_CLEANED_UP = 500
@@ -98,11 +98,39 @@ def record_session_meta(
     }
 
 
+def latest_active_session(state: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """Return the most recently updated session from sessionMeta, preferring non-handed-off conversations."""
+    meta_map = state.get("sessionMeta")
+    if not isinstance(meta_map, dict) or not meta_map:
+        return None
+    handed_off = state.get("handedOff") if isinstance(state.get("handedOff"), dict) else {}
+    entries: list[tuple[int, str, dict[str, Any]]] = []
+    for cid, meta in meta_map.items():
+        if not cid or not isinstance(meta, dict):
+            continue
+        try:
+            ts = int(meta.get("updatedAtMs") or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        entries.append((ts, str(cid), meta))
+    if not entries:
+        return None
+    entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    for _ts, cid, meta in entries:
+        if cid not in handed_off:
+            return cid, meta
+    _ts, cid, meta = entries[0]
+    return cid, meta
+
+
 def update_state(mutator: Callable[[dict[str, Any]], Any], data_dir: Path | None = None) -> dict[str, Any]:
+    sp = state_path(data_dir)
+    lock_path = sp.with_suffix(".lock")
     with _STATE_LOCK:
-        st = load_state(data_dir)
-        mutator(st)
-        return save_state(st, data_dir)
+        with file_lock(lock_path, timeout=5.0):
+            st = load_state(data_dir)
+            mutator(st)
+            return save_state(st, data_dir)
 
 
 def now_ms() -> int:

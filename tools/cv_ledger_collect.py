@@ -634,8 +634,9 @@ def collect_antigravity(base_dir=None, skip_fn=None, agv_state=None):
                     tx_events = _collect_agv_transcript_events(tx_path, conv_id, project, tx_sig[0])
                     if tx_events:
                         events.extend(tx_events)
-                        marks.append((tx_path, tx_sig))
-                        continue
+                    # transcript.jsonl 已存在即归属 Antigravity 2.0 精确路径，绝不降级扫 .db 产生估算行防后续双计
+                    marks.append((tx_path, tx_sig))
+                    continue
             try:
                 sig = _file_sig(f, with_wal=True)
             except OSError:
@@ -968,9 +969,12 @@ def _insert_events(conn, events: list, pricing: dict, accounts: dict) -> tuple:
                 "session_ref,occurred_at,tokens_in,tokens_out,reasoning_tokens,cache_read,"
                 "cache_write,cost_est_usd,is_estimated,price_known,raw)"
                 " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-                " ON CONFLICT(event_key) DO UPDATE SET occurred_at=excluded.occurred_at,"
-                " tokens_in=excluded.tokens_in, tokens_out=excluded.tokens_out,"
-                " cost_est_usd=excluded.cost_est_usd, raw=excluded.raw", args)
+                " ON CONFLICT(event_key) DO UPDATE SET model=excluded.model,"
+                " occurred_at=excluded.occurred_at, tokens_in=excluded.tokens_in,"
+                " tokens_out=excluded.tokens_out, reasoning_tokens=excluded.reasoning_tokens,"
+                " cache_read=excluded.cache_read, cache_write=excluded.cache_write,"
+                " cost_est_usd=excluded.cost_est_usd, is_estimated=excluded.is_estimated,"
+                " price_known=excluded.price_known, raw=excluded.raw", args)
         else:
             cur = conn.execute(
                 "INSERT OR IGNORE INTO usage_events(event_key,source,client,account,model,project,"
@@ -1248,6 +1252,16 @@ def sync_usage_events(vault: Path, *, sources=None, from_agm: str | None = None,
 
             if src == "antigravity":
                 events, marks = collectors["antigravity"](skip_fn=_skip, agv_state=agv_state)
+                exact_sessions = sorted({
+                    str(e.get("session_ref") or "").strip()
+                    for e in events
+                    if not e.get("is_estimated") and str(e.get("session_ref") or "").strip()
+                })
+                for sref in exact_sessions:
+                    conn.execute(
+                        "DELETE FROM usage_events WHERE source='antigravity' AND is_estimated=1 AND session_ref=?",
+                        (sref,),
+                    )
             elif src == "zcode":
                 events, marks = collectors["zcode"](skip_fn=_skip, proj_map=proj_map)
             else:

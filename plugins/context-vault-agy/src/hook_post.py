@@ -27,23 +27,24 @@ def _format_k(tokens: int) -> str:
     return f"{tokens / 1000.0:.0f}K" if tokens >= 1000 else str(tokens)
 
 
-def _build_hot_card(decision: dict[str, Any]) -> str:
+def _build_hot_card(decision: dict[str, Any], old_session_action: str = "keep") -> str:
     ctx_k = _format_k(int(decision.get("contextTokens") or 0))
     hr = decision.get("latestCacheHitRate")
     hr_txt = f"{hr * 100:.1f}%" if isinstance(hr, (int, float)) else "暂无"
+    old_tail = "并按设置归档旧窗" if old_session_action == "archive" else "（旧对话按设置保留在列表中）"
     if decision.get("reason") == "cache_reset_confirmed":
         return "\n".join([
             f"**Context Vault · 检测到服务端缓存重置**（当前 {ctx_k} · 本步命中率 {hr_txt}）",
             "",
             "- **未自动打断，等待你确认**。",
-            "- 当前上下文缓存已回落，继续在旧对话聊容易重复计费；点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或回复「**确认交接**」，即可保留项目记忆无缝换新。",
+            f"- 当前上下文缓存已回落，继续在旧对话聊容易重复计费；点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或回复「**确认交接**」，即可保留项目记忆无缝换新{old_tail}。",
         ])
     reset_note = "（检测到缓存命中率突降）" if decision.get("latestCacheReset") else ""
     return "\n".join([
         f"**Context Vault · 上下文已达热上限**（当前 {ctx_k} · 实时缓存命中率 {hr_txt}{reset_note}）",
         "",
         "- **未自动打断，等待你确认**。",
-        "- 点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗并归档旧窗。",
+        f"- 点击右上角 **Context Vault 侧边栏** 的「**带着进度开新对话**」，或在对话中回复「**确认交接**」，即可保留项目记忆无缝换窗{old_tail}。",
     ])
 
 
@@ -70,16 +71,24 @@ def handle_post_invocation(inp: dict[str, Any], *, data_dir: Path | None = None,
         return {}
 
     bucket = int(decision.get("bucket", 0))
+    bucket_kind = str(decision.get("bucketKind") or "hot")
     ctx_tokens = int(decision.get("contextTokens", 0))
 
     def _mut(st: dict[str, Any]) -> None:
-        st["hotRemindedBuckets"][conv_id] = {
-            "lastBucket": bucket,
-            "lastRemindedMs": ts,
-            "lastContextTokens": ctx_tokens,
-        }
+        prev = st["hotRemindedBuckets"].get(conv_id)
+        rec = dict(prev) if isinstance(prev, dict) else {}
+        if bucket_kind == "cache_reset":
+            rec["lastResetBucket"] = bucket
+            rec["lastResetRemindedMs"] = ts
+        else:
+            rec["lastBucket"] = bucket
+            rec["lastRemindedMs"] = ts
+        rec["lastContextTokens"] = ctx_tokens
+        rec["updatedAtMs"] = ts
+        st["hotRemindedBuckets"][conv_id] = rec
 
     update_state(_mut, dd)
+    old_act = str(cfg.get("oldSessionAction") or "keep")
 
     return {
         "injectSteps": [
@@ -87,7 +96,7 @@ def handle_post_invocation(inp: dict[str, Any], *, data_dir: Path | None = None,
                 "systemMessage": {
                     "systemMessage": "",
                     "metadata": {
-                        "user_markdown": _build_hot_card(decision),
+                        "user_markdown": _build_hot_card(decision, old_session_action=old_act),
                     },
                 }
             }

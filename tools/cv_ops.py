@@ -1570,7 +1570,9 @@ def _agy_plugin_data_dir() -> Path:
     raw = os.environ.get("PLUGIN_DATA") or os.environ.get("CONTEXT_VAULT_AGY_DATA") or ""
     if raw.strip():
         return Path(raw.strip()).expanduser()
-    return Path(_cv().HOME) / ".gemini" / "plugin-data" / "context-vault-agy"
+    ag_dir = Path(_cv().HOME) / ".gemini" / "antigravity" / "plugin_data" / "context-vault-agy"
+    legacy_dir = Path(_cv().HOME) / ".gemini" / "plugin-data" / "context-vault-agy"
+    return ag_dir if (ag_dir.exists() or not legacy_dir.exists()) else legacy_dir
 
 
 def _probe_healthz_url(url: str, timeout: float = 2.0) -> bool:
@@ -1719,17 +1721,34 @@ def agy_plugin_status_api(
         except (OSError, ValueError):
             continue
 
-    serve_candidates = []
+    serve_candidates: list[Path] = []
+    seen_sf: set[str] = set()
+
+    def _add_sf(p: Path) -> None:
+        key = str(p).casefold()
+        if key not in seen_sf:
+            seen_sf.add(key)
+            serve_candidates.append(p)
+
     if vault is not None:
-        serve_candidates.append(Path(vault) / "serve.json")
+        _add_sf(Path(vault) / "serve.json")
     vdir_env = os.environ.get("CV_VAULT_DIR") or ""
     if vdir_env.strip():
-        serve_candidates.append(Path(vdir_env.strip()).expanduser() / "serve.json")
-    serve_candidates.extend([
+        _add_sf(Path(vdir_env.strip()).expanduser() / "serve.json")
+    ptr_file = Path(_cv().HOME) / ".context-vault" / "config.json"
+    if ptr_file.is_file():
+        try:
+            ptr_cfg = json.loads(ptr_file.read_text(encoding="utf-8"))
+            if isinstance(ptr_cfg, dict) and str(ptr_cfg.get("vault") or "").strip():
+                _add_sf(Path(str(ptr_cfg["vault"]).strip()).expanduser() / "serve.json")
+        except (OSError, ValueError):
+            pass
+    for sf_def in (
         Path(_cv().HOME) / ".context-vault" / "serve.json",
         Path(_cv().HOME) / ".context-vault" / "vault" / "serve.json",
         Path.cwd() / "vault" / "serve.json",
-    ])
+    ):
+        _add_sf(sf_def)
     vault_url = ""
     vault_alive = False
     for sf in serve_candidates:

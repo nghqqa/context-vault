@@ -22,8 +22,8 @@ from handoff_fallback import build_offline_handoff, rescue_attachments
 from ls_client import LSClient, LSRPCError, extract_conversation_meta, extract_planner_step_count
 from paths import append_log, atomic_write_json, plugin_data_dir, resolve_transcript_path
 from sidecar_ui import render_aux_pane_html
-from state import load_state, now_ms, record_session_meta, update_state
-from transcript import parse_transcript
+from state import latest_active_session, load_state, now_ms, record_session_meta, update_state
+from transcript import parse_transcript, parse_transcript_cached
 from vault_client import VaultClient
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -48,16 +48,34 @@ class SidecarContext:
         self.ls = ls_client if ls_client is not None else LSClient()
         self.vault = vault_client if vault_client is not None else VaultClient()
         self._handoff_lock = threading.Lock()
+        self._account_cache: tuple[float, dict[str, Any]] | None = None
         self.active_context: dict[str, Any] = {}
 
     def get_account_info(self) -> dict[str, Any]:
         if not self.ls.configured:
             return {"accountKey": "default", "authStatus": None}
+        now_mono = time.monotonic()
+        cached = self._account_cache
+        if cached is not None and now_mono < cached[0]:
+            return dict(cached[1])
         try:
             auth = self.ls.get_auth_status()
-            return {"accountKey": normalize_account_key(auth), "authStatus": auth}
+            info = {"accountKey": normalize_account_key(auth), "authStatus": auth}
+            self._account_cache = (now_mono + 60.0, info)
+            return dict(info)
         except Exception:
-            return {"accountKey": "default", "authStatus": None}
+            fallback = {"accountKey": "default", "authStatus": None}
+            self._account_cache = (now_mono + 10.0, fallback)
+            return fallback
+
+    def _resolve_active_conv_id(self, explicit_conv_id: str, state: dict[str, Any]) -> str:
+        cid = str(explicit_conv_id or "").strip()
+        if cid:
+            return cid
+        latest = latest_active_session(state)
+        if latest:
+            return latest[0]
+        return str(self.active_context.get("conversationId") or "").strip()
 
     def _resolve_session_inputs(
         self,
@@ -90,6 +108,8 @@ class SidecarContext:
 
             cfg = load_config(self.data_dir)
             st = load_state(self.data_dir)
+            if not conv_id:
+                conv_id = self._resolve_active_conv_id("", st)
             ws_paths, transcript_path = self._resolve_session_inputs(
                 conv_id=conv_id, ws_paths=ws_paths, transcript_path=raw_tx, state=st
             )
@@ -172,7 +192,7 @@ class SidecarContext:
             vault_res: dict[str, Any] | None = None
             vault_error: str | None = None
             try:
-                vault_res = self.vault.auto_handoff(vault_payload, timeout=10.0)
+                vault_res = self.vault.auto_handoff(vault_payload, timeout=18.0)
                 if not isinstance(vault_res, dict) or not vault_res.get("ok"):
                     vault_error = str((vault_res or {}).get("error") or "Vault returned non-ok")
                     vault_res = None
@@ -276,6 +296,11 @@ class SidecarContext:
                         state["pendingArchive"].pop(conv_id, None)
 
             update_state(_mut, self.data_dir)
+            self.active_context = {
+                "conversationId": new_conv_id,
+                "workspacePaths": ws_paths,
+                "transcriptPath": "",
+            }
             out: dict[str, Any] = {
                 "ok": True,
                 "newConversationId": new_conv_id,
@@ -454,12 +479,8 @@ def _make_handler(ctx: SidecarContext):
                     return self._json({"error": "unauthorized"}, 401)
                 cfg = load_config(ctx.data_dir)
                 st = load_state(ctx.data_dir)
-                conv_id = str(
-                    q.get("conversationId")
-                    or q.get("conversation_id")
-                    or ctx.active_context.get("conversationId")
-                    or ""
-                ).strip()
+                explicit_conv_id = str(q.get("conversationId") or q.get("conversation_id") or "").strip()
+                conv_id = ctx._resolve_active_conv_id(explicit_conv_id, st)
                 raw_cwd = str(q.get("cwd") or q.get("workspacePath") or "").strip()
                 raw_tx = str(q.get("transcriptPath") or q.get("transcript_path") or "").strip()
                 eff_ws, tx_path = ctx._resolve_session_inputs(
@@ -469,7 +490,7 @@ def _make_handler(ctx: SidecarContext):
                     state=st,
                 )
                 cwd = eff_ws[0] if eff_ws else ""
-                tx = parse_transcript(tx_path) if tx_path else {}
+                tx = parse_transcript_cached(tx_path) if tx_path else {}
                 idle_min = 0.0
                 if tx.get("lastAssistantTimestampMs"):
                     acct = ctx.get_account_info()["accountKey"]
@@ -485,6 +506,8 @@ def _make_handler(ctx: SidecarContext):
                     vault_online = False
                 return self._json({
                     "ok": True,
+                    "conversationId": conv_id,
+                    "workspacePath": cwd,
                     "vaultOnline": vault_online,
                     "vault": vault_state,
                     "config": cfg,

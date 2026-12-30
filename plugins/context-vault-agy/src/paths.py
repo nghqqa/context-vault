@@ -1,6 +1,7 @@
 """Safe path resolution, atomic JSON/text IO, and bounded logging (stdlib only)."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import datetime as dt
 import json
 import os
@@ -8,8 +9,9 @@ import re
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _LOG_LOCK = threading.Lock()
@@ -49,6 +51,56 @@ def safe_child_path(base: Path, *parts: str) -> Path:
     return target
 
 
+@contextmanager
+def file_lock(lock_path: Path, timeout: float = 5.0) -> Iterator[None]:
+    """Cross-process advisory file lock using Python stdlib (msvcrt on Windows, fcntl on POSIX)."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "a+b")
+    acquired = False
+    deadline = time.monotonic() + max(0.2, float(timeout))
+    try:
+        if os.name == "nt":
+            import msvcrt
+            while True:
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"timed out waiting for lock: {lock_path}")
+                    time.sleep(0.015)
+        else:
+            import fcntl
+            while True:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"timed out waiting for lock: {lock_path}")
+                    time.sleep(0.015)
+        yield
+    finally:
+        if acquired:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        try:
+            fh.close()
+        except OSError:
+            pass
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
@@ -56,7 +108,23 @@ def atomic_write_text(path: Path, text: str) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
             fh.flush()
-        os.replace(tmp_name, path)
+        last_err: OSError | None = None
+        for attempt in range(8):
+            try:
+                os.replace(tmp_name, path)
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                time.sleep(0.01 * (attempt + 1))
+            except OSError as exc:
+                if getattr(exc, "winerror", None) in (5, 32):
+                    last_err = exc
+                    time.sleep(0.01 * (attempt + 1))
+                else:
+                    raise
+        if last_err is not None:
+            raise last_err
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -70,12 +138,19 @@ def atomic_write_json(path: Path, data: Any) -> None:
 
 
 def read_json(path: Path, default: Any = None) -> Any:
-    try:
-        if not path.is_file():
+    for attempt in range(4):
+        try:
+            if not path.is_file():
+                return default
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if attempt < 3:
+                time.sleep(0.01 * (attempt + 1))
+                continue
             return default
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
+        except (OSError, ValueError):
+            return default
+    return default
 
 
 def append_log(log_name: str, message: str, data_dir: Path | None = None) -> None:

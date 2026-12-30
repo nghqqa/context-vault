@@ -663,7 +663,7 @@ select.sel {{
 
       <section class="card" aria-label="交接与控制台操作">
         <button id="handoffBtn" class="cta-btn" type="button">带着进度开新对话</button>
-        <p class="cta-desc">把当前项目的记忆、待办和刚才的进展打包带进一个干净的新对话，旧对话会在新对话跑通后自动收进归档（绝不删除）。</p>
+        <p id="ctaDesc" class="cta-desc">把当前项目的记忆、待办和刚才的进展打包带进一个干净的新对话，旧对话按当前设置保留在列表中（绝不删除）。</p>
         <div class="sub-actions">
           <a id="openConsoleLink" class="ghost-btn" href="http://127.0.0.1:8791/" target="_blank" rel="noopener noreferrer" aria-disabled="true">打开完整控制台 ↗</a>
           <button id="copyConsoleBtn" class="ghost-btn compact" type="button">复制地址</button>
@@ -777,6 +777,8 @@ const UI_TOKEN = hostCfg.token || params.get('token') || '';
 const CONV_ID = getParam('conversationId', 'conversation_id');
 const CWD_PARAM = getParam('cwd', 'workspace');
 const TX_PARAM = getParam('transcriptPath', 'transcript_path');
+let resolvedConvId = CONV_ID;
+let resolvedCwd = CWD_PARAM;
 let lastVaultUrl = '';
 
 // Open settings automatically in wide split-pane so right column feels balanced
@@ -840,6 +842,16 @@ function setFeedback(txt, kind, convIdLink) {{
   }}
 }}
 
+function updateCtaDesc(action) {{
+  const el = document.getElementById('ctaDesc');
+  if (!el) return;
+  if (action === 'archive') {{
+    el.textContent = '把当前项目的记忆、待办和刚才的进展打包带进一个干净的新对话，旧对话会在新对话跑通后自动收进归档（绝不删除）。';
+  }} else {{
+    el.textContent = '把当前项目的记忆、待办和刚才的进展打包带进一个干净的新对话，旧对话按当前设置保留在列表中（绝不删除）。';
+  }}
+}}
+
 function fillConfig(cfg) {{
   if (!cfg) return;
   document.getElementById('cfgEnabled').checked = !!cfg.enabled;
@@ -848,7 +860,9 @@ function fillConfig(cfg) {{
   document.getElementById('cfgColdIdle').value = cfg.coldIdleMinutes ?? 60;
   document.getElementById('cfgColdMin').value = cfg.coldMinContextK ?? 120;
   document.getElementById('cfgHotMax').value = cfg.hotMaxContextK ?? 260;
-  document.getElementById('cfgAction').value = (cfg.oldSessionAction === 'archive') ? 'archive' : 'keep';
+  const act = (cfg.oldSessionAction === 'archive') ? 'archive' : 'keep';
+  document.getElementById('cfgAction').value = act;
+  updateCtaDesc(act);
 }}
 
 function chooseWindowMax(ctx, hotLim) {{
@@ -879,6 +893,9 @@ async function refresh() {{
 
     const tx = data.transcript || {{}};
     const cfg = data.config || {{}};
+    if (!CONV_ID && data.conversationId) resolvedConvId = data.conversationId;
+    if (!CWD_PARAM && data.workspacePath) resolvedCwd = data.workspacePath;
+    updateCtaDesc((cfg.oldSessionAction === 'archive') ? 'archive' : 'keep');
     const modelEl = document.getElementById('modelPill');
     if (tx.lastModel) {{
       modelEl.textContent = tx.lastModel;
@@ -972,7 +989,7 @@ async function refresh() {{
     tl.innerHTML = '';
     if (proj) {{
       document.getElementById('projName').textContent = proj.name || proj.project_id;
-      document.getElementById('projTag').textContent = '已关联';
+      document.getElementById('projTag').textContent = proj.is_auto ? '按目录匹配（未建档）' : '已命中项目';
       document.getElementById('memCnt').textContent = String(proj.active_memories_count ?? 0);
       document.getElementById('taskCnt').textContent = String(proj.open_tasks_count ?? 0);
       document.getElementById('blkCnt').textContent = String(proj.blockers_count ?? 0);
@@ -1048,9 +1065,11 @@ document.getElementById('handoffBtn').addEventListener('click', async () => {{
   btn.disabled = true;
   setFeedback('正在打包当前项目记忆并创建新对话…', '');
   try {{
+    const effConvId = CONV_ID || resolvedConvId || '';
+    const effCwd = CWD_PARAM || resolvedCwd || '';
     const body = {{
-      conversationId: CONV_ID,
-      workspacePaths: CWD_PARAM ? [CWD_PARAM] : [],
+      conversationId: effConvId,
+      workspacePaths: effCwd ? [effCwd] : [],
       transcriptPath: TX_PARAM,
       triggerType: 'hot_confirmed',
     }};

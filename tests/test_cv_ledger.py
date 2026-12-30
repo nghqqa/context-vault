@@ -1519,3 +1519,53 @@ def test_agv_transcript_jsonl_exact_and_cache_hit_rate(env):
     p = cl.usage_payload(vault, window="5h", now=cl.ts_to_epoch("2026-11-20T09:00:00Z"))
     assert p["totals"]["total_output"] == 1000
     assert p["cache_hit_rate"] == pytest.approx(197000 / 200000, abs=1e-4)
+
+
+def test_agv_empty_transcript_does_not_fallback_to_db_and_exact_clears_estimated(env):
+    """Antigravity 2.0 新建会话 transcript.jsonl 尚无模型回复时不回退扫 .db 产生估算行；
+    且一旦精确事件入账，同 session_ref 历史遗留的估算行必须被自动清理，绝不双计。"""
+    home, vault = env
+    agv_root = home / ".gemini" / "antigravity"
+    conv_dir = agv_root / "conversations"
+    conv_dir.mkdir(parents=True)
+    agv_db(conv_dir / "convFresh.db", with_ts=True)
+
+    # 1. transcript.jsonl 已存在但仅有 USER_INPUT（尚无 PLANNER_RESPONSE）-> 不得回退扫 .db 写入估算事件
+    tx_file = agv_root / "brain" / "convFresh" / ".system_generated" / "logs" / "transcript.jsonl"
+    tx_file.parent.mkdir(parents=True)
+    tx_file.write_text(json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "hi"}) + "\n", encoding="utf-8")
+
+    events_empty, _marks = cl.collect_antigravity()
+    assert [e for e in events_empty if e["session_ref"] == "convFresh"] == []
+
+    # 2. 模拟库中已存在该会话的历史估算行，随后 transcript.jsonl 产生真实精确事件 -> sync 后必须清除估算行不双计
+    conn = cv.db(vault)
+    cl.ensure_schema(conn)
+    cl._insert_events(
+        conn,
+        [ev("old-est", 1000, 5000, client="antigravity", source="antigravity", est=1) | {"session_ref": "convFresh"}],
+        cl.load_pricing(vault),
+        cl.load_accounts(vault),
+    )
+    conn.commit()
+    conn.close()
+
+    tx_file.write_text(
+        json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "hi"}) + "\n"
+        + json.dumps({
+            "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-11-20T08:20:00Z", "model": "gemini-4-neon-high",
+            "input_tokens": 1200, "cache_read_tokens": 8800, "output_tokens": 300,
+        }) + "\n",
+        encoding="utf-8",
+    )
+    cl.sync_usage_events(vault, sources=["antigravity"])
+    conn = cv.db(vault)
+    rows = conn.execute(
+        "SELECT is_estimated, tokens_in, cache_read, tokens_out FROM usage_events "
+        "WHERE source='antigravity' AND session_ref='convFresh'"
+    ).fetchall()
+    conn.close()
+    assert len(rows) == 1
+    assert rows[0]["is_estimated"] == 0
+    assert rows[0]["tokens_in"] == 1200 and rows[0]["cache_read"] == 8800 and rows[0]["tokens_out"] == 300

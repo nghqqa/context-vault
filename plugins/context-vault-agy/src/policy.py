@@ -79,16 +79,21 @@ def _evaluate_hot_bucket(
     state: dict[str, Any],
     *,
     now_ms: int | None = None,
+    kind: str = "hot",
 ) -> tuple[bool, int]:
     now = int(now_ms if now_ms is not None else time.time() * 1000)
     bucket_size = max(10000, int(cfg.get("hotReminderBucketK", 40)) * 1000)
     cooldown_ms = int(float(cfg.get("hotReminderCooldownMinutes", 15)) * 60000)
-    bucket = (context_tokens - hot_max_tokens) // bucket_size
+    bucket = max(0, (context_tokens - hot_max_tokens) // bucket_size)
     reminded = (state.get("hotRemindedBuckets") or {}).get(conv_id)
     if isinstance(reminded, dict):
-        last_bucket = int(reminded.get("lastBucket", -1))
-        last_ms = int(reminded.get("lastRemindedMs", 0))
-        if bucket <= last_bucket and (now - last_ms) < cooldown_ms:
+        if kind == "cache_reset":
+            last_bucket = int(reminded.get("lastResetBucket", -1))
+            last_ms = int(reminded.get("lastResetRemindedMs", 0))
+        else:
+            last_bucket = int(reminded.get("lastBucket", -1))
+            last_ms = int(reminded.get("lastRemindedMs", 0))
+        if last_ms > 0 and bucket <= last_bucket and (now - last_ms) < cooldown_ms:
             return False, bucket
     return True, bucket
 
@@ -116,17 +121,28 @@ def evaluate_pre_invocation(
         return {"action": "skip", "reason": "already_handed_off", "contextTokens": int(tx.get("contextTokens") or 0), "idleMinutes": 0.0}
 
     latest_user = tx.get("latestUserInput") or {}
-    if latest_user.get("hasUnresolvedAttachment"):
-        return {"action": "skip", "reason": "unresolved_attachment", "contextTokens": int(tx.get("contextTokens") or 0), "idleMinutes": 0.0}
+    inp_text = ""
+    for k in ("lastUserInput", "userInput", "prompt"):
+        v = inp.get(k)
+        if isinstance(v, str) and v.strip():
+            inp_text = v.strip()
+            break
+    tx_user_text = str(latest_user.get("text") or "").strip()
+    is_fresh_unflushed_turn = bool(inp_text and tx_user_text and inp_text != tx_user_text)
+
     inp_media = inp.get("media") or inp.get("attachments") or []
     if isinstance(inp_media, list) and inp_media:
         has_missing = False
         for item in inp_media:
-            if isinstance(item, dict) and not (item.get("path") or item.get("file_path") or item.get("uri")):
+            if isinstance(item, dict) and not (
+                item.get("path") or item.get("file_path") or item.get("filePath") or item.get("uri") or item.get("local_path") or item.get("localPath")
+            ):
                 has_missing = True
                 break
         if has_missing and not latest_user.get("attachedPaths"):
             return {"action": "skip", "reason": "unresolved_attachment", "contextTokens": int(tx.get("contextTokens") or 0), "idleMinutes": 0.0}
+    elif latest_user.get("hasUnresolvedAttachment") and not is_fresh_unflushed_turn:
+        return {"action": "skip", "reason": "unresolved_attachment", "contextTokens": int(tx.get("contextTokens") or 0), "idleMinutes": 0.0}
 
     context_tokens = int(tx.get("contextTokens") or 0)
     cold_min_tokens = int(cfg.get("coldMinContextK", 120)) * 1000
@@ -157,12 +173,13 @@ def evaluate_pre_invocation(
     if context_tokens >= hot_max_tokens:
         if cfg.get("hotReminderEnabled", True) and str(cfg.get("hotMode") or "confirm_card") == "confirm_card":
             should_remind, bucket = _evaluate_hot_bucket(
-                conv_id, context_tokens, hot_max_tokens, cfg, state, now_ms=now_ms
+                conv_id, context_tokens, hot_max_tokens, cfg, state, now_ms=now_ms, kind="hot"
             )
             if should_remind:
                 return {
                     "action": "hot_confirm_card",
                     "reason": "hot_limit_remind_nonblocking",
+                    "bucketKind": "hot",
                     "bucket": bucket,
                     "contextTokens": context_tokens,
                     "idleMinutes": idle_min,
@@ -173,6 +190,7 @@ def evaluate_pre_invocation(
             return {
                 "action": "pass",
                 "reason": "hot_limit_cooldown",
+                "bucketKind": "hot",
                 "bucket": bucket,
                 "contextTokens": context_tokens,
                 "idleMinutes": idle_min,
@@ -183,6 +201,25 @@ def evaluate_pre_invocation(
             "contextTokens": context_tokens,
             "idleMinutes": idle_min,
         }
+
+    # Symmetric cache-reset confirm card on PreInvocation (covers text-only turns that skip PostInvocation)
+    if bool(tx.get("latestCacheReset")) and context_tokens >= cold_min_tokens:
+        if cfg.get("hotReminderEnabled", True) and str(cfg.get("hotMode") or "confirm_card") == "confirm_card":
+            should_remind, bucket = _evaluate_hot_bucket(
+                conv_id, context_tokens, cold_min_tokens, cfg, state, now_ms=now_ms, kind="cache_reset"
+            )
+            if should_remind:
+                return {
+                    "action": "hot_confirm_card",
+                    "reason": "cache_reset_confirmed",
+                    "bucketKind": "cache_reset",
+                    "bucket": bucket,
+                    "contextTokens": context_tokens,
+                    "idleMinutes": idle_min,
+                    "latestCacheHitRate": tx.get("latestCacheHitRate"),
+                    "cacheHitRate": tx.get("cacheHitRate"),
+                    "latestCacheReset": True,
+                }
 
     return {
         "action": "pass",
@@ -243,21 +280,25 @@ def evaluate_post_hot_reminder(
     if cfg.get("coldAutoEnabled", True) and idle_min >= float(cfg.get("coldIdleMinutes", 60)):
         return {"action": "skip", "reason": "already_cold", "contextTokens": context_tokens, "idleMinutes": idle_min}
 
-    effective_base = hot_max_tokens if context_tokens >= hot_max_tokens else cold_min_tokens
+    is_hot_limit = context_tokens >= hot_max_tokens
+    bucket_kind = "hot" if is_hot_limit else "cache_reset"
+    effective_base = hot_max_tokens if is_hot_limit else cold_min_tokens
     should_remind, bucket = _evaluate_hot_bucket(
-        conv_id, context_tokens, effective_base, cfg, state, now_ms=now_ms
+        conv_id, context_tokens, effective_base, cfg, state, now_ms=now_ms, kind=bucket_kind
     )
     if not should_remind:
         return {
             "action": "skip",
             "reason": "cooldown_same_bucket",
+            "bucketKind": bucket_kind,
             "bucket": bucket,
             "contextTokens": context_tokens,
         }
 
     return {
         "action": "hot_confirm_card",
-        "reason": "hot_limit_reached" if context_tokens >= hot_max_tokens else "cache_reset_confirmed",
+        "reason": "hot_limit_reached" if is_hot_limit else "cache_reset_confirmed",
+        "bucketKind": bucket_kind,
         "bucket": bucket,
         "contextTokens": context_tokens,
         "idleMinutes": idle_min,
