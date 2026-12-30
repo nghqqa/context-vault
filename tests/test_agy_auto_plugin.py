@@ -1580,4 +1580,171 @@ def test_vault_client_skips_dead_serve_json_and_subdir_matches_parent_project(tm
         idx._close()
 
 
+def test_auto_handoff_echo_dedup_per_item_filter_and_external_file_guard(tmp_path: Path):
+    """验证 3 项回归修复：
+    1) extract_memories_v2 剥离自动续接交接包外壳与 [来源: 记忆 #] 回声行，只保留本轮真实用户约束；
+    2) build_project_handoff 清洗旧库残留尾部来源标签并去重，_count_injected_project_stats 按行计数；
+    3) 未建档 auto_* 项目支持外部文件借壳屏蔽、中文泛词防误碰、以及单条级相关性过滤。"""
+    import cv_handoff_project as HP
+    import cv_memory
+    import cv_server_continuity
+
+    # 1. 回声记忆阻断：自动续接首条 USER_INPUT 不得把历史约束再抽一遍，但新请求里的约束应正常提取
+    echo_env = {
+        "_sid": "cv_echo_001",
+        "created_at": "2026-12-31T00:10:00+08:00",
+        "capture": {"cwd": r"e:\COLING"},
+        "conversation": [
+            {
+                "type": "text",
+                "role": "user",
+                "content": (
+                    "以下是来自 Context Vault 的自动续接交接包（旧会话已完成保存或摘要提取）：\n\n"
+                    "## 项目背景参考（COLING）\n\n"
+                    "## 必须遵守的约束\n"
+                    "- 绝不公开非匿名 arXiv 预印本，违者直接 desk reject [来源: 记忆 #101 cv_aaa11111]\n"
+                    "- 禁止使用预计算汇总结果倒推逐句数据 [来源: 记忆 #102 cv_aaa11111]\n\n"
+                    "---\n"
+                    "请直接回应用户本轮最新请求：\n"
+                    "禁止在导出脚本中硬编码绝对路径，必须通过参数传入。\n"
+                ),
+            }
+        ],
+    }
+    extracted = cv_memory.extract_memories_v2(echo_env)
+    texts = [m["content"] for m in extracted]
+    assert not any("arXiv" in t or "预计算" in t or "[来源: 记忆 #" in t for t in texts)
+    assert any("硬编码绝对路径" in t for t in texts)
+
+    # 2 & 3. 构造含重复回声记忆 + 多条无关/相关约束的未建档项目
+    vault_dir = tmp_path / "vault_echo"
+    vault_dir.mkdir()
+    auto_dir = r"E:\COLING_ECHO"
+    conn = cv.db(vault_dir)
+    conn.executescript(cv.SCHEMA)
+    cv_memory.ensure_memory_schema(conn)
+    conn.execute(
+        "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+        "VALUES ('cv_ce_001', '2026-12-30T10:00:00+08:00', 'antigravity', 'antigravity-db', 'sess-ce-0', ?, 'c.json', 'full')",
+        (auto_dir,),
+    )
+    # 原记忆 + 旧库已产生的带尾部 [来源: 记忆 #...] 的回声拷贝
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T10:01:00+08:00', 'cv_ce_001', 'constraint', '明确使用真实标签，仅用于事后机制分析，不允许部署阶段读取测试 Gold。', 'COLING_ECHO', 'active')",
+    )
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T10:02:00+08:00', 'cv_ce_001', 'constraint', '以上数字只能作为比对参考，不得写入计算逻辑作为结果来源。', 'COLING_ECHO', 'active')",
+    )
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T10:03:00+08:00', 'cv_ce_001', 'constraint', '审稿期间绝不公开非匿名 arXiv 预印本，避免 desk reject', 'COLING_ECHO', 'active')",
+    )
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T10:04:00+08:00', 'cv_ce_001', 'constraint', '审稿期间绝不公开非匿名 arXiv 预印本，避免 desk reject [来源: 记忆 #99 cv_old12345]', 'COLING_ECHO', 'active')",
+    )
+    conn.commit()
+    conn.close()
+
+    # 验证 _count_injected_project_stats 对单行多来源标签也只计 1 条
+    multi_src_md = "## 必须遵守的约束\n- 某条旧约束 [来源: 记忆 #1 cv_a] [来源: 记忆 #2 cv_b]\n"
+    assert cv_server_continuity._count_injected_project_stats(multi_src_md, {}, {})["memories"] == 1
+
+    # 验证 build_project_handoff 去重且剥离尾部残留来源标签
+    proj = PH.list_projects(vault_dir, include_archived=False, include_auto=True, read_only=True)[0]
+    ho = HP.build_project_handoff(
+        vault_dir,
+        proj["project_id"],
+        include_memories=True,
+        include_sections=["constraints"],
+        budget_tokens=2000,
+    )
+    arxiv_lines = [ln for ln in ho["brief"].splitlines() if "arXiv" in ln]
+    assert len(arxiv_lines) == 1
+    assert arxiv_lines[0].count("[来源: 记忆 #") == 1
+
+    srv, idx = cv_server.build_vault_server(vault_dir, 0, strict_port=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        # 3a. 泛词测试：大论文里含「多标签」「明确」「参考」「逻辑」，且引用外部微信目录文件，绝不注入任何 COLING 记忆
+        tx_thesis = _write_jsonl(tmp_path / "tx_thesis.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "@[d:\\wx_files\\temp\\基于大语言模型的多标签文本分类方法研究_盲审版.docx] 帮我检查参考文献交叉引用和逻辑，先给明确结论"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已完成 74 篇参考文献和逻辑核查，整体合规性良好。", "input_tokens": 156000, "cache_read_tokens": 0},
+        ])
+        code_t, res_t = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-ce-thesis",
+                "workspace_paths": [auto_dir],
+                "transcript_path": str(tx_thesis),
+                "trigger_type": "cold",
+                "context_tokens": 156000,
+                "idle_minutes": 776.0,
+                "current_user_input": "@[d:\\wx_files\\temp\\基于大语言模型的多标签文本分类方法研究_盲审版.docx] 去修改这个保证文献交叉引用和合规性",
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_t == 200 and res_t["ok"] is True
+        assert res_t["project_is_auto"] is True
+        assert res_t["summary_stats"]["memories"] == 0
+        assert "arXiv" not in res_t["handoff_markdown"]
+        assert "Gold" not in res_t["handoff_markdown"]
+
+        # 3b. 即使没有外部路径（纯文本聊大论文泛词），同样不得因「标签/明确/参考/逻辑」误触发
+        tx_generic_zh = _write_jsonl(tmp_path / "tx_generic_zh.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "多标签分类章节的参考文献和写作逻辑需要明确修改"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已整理明确修改建议", "input_tokens": 140000, "cache_read_tokens": 0},
+        ])
+        code_g, res_g = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-ce-generic",
+                "workspace_paths": [auto_dir],
+                "transcript_path": str(tx_generic_zh),
+                "trigger_type": "cold",
+                "context_tokens": 140000,
+                "idle_minutes": 90.0,
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_g == 200 and res_g["summary_stats"]["memories"] == 0
+
+        # 3c. 逐条相关性过滤：同目录聊 arXiv 投稿时，只注入去重后的 1 条 arXiv 约束，绝不把 Gold / 预计算约束一并塞进来
+        tx_arxiv = _write_jsonl(tmp_path / "tx_arxiv.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "COLING 匿名投稿期间能不能先挂 arXiv 预印本？"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "正在核对匿名评审政策", "input_tokens": 150000, "cache_read_tokens": 0},
+        ])
+        code_a, res_a = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-ce-arxiv",
+                "workspace_paths": [auto_dir],
+                "transcript_path": str(tx_arxiv),
+                "trigger_type": "cold",
+                "context_tokens": 150000,
+                "idle_minutes": 90.0,
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_a == 200 and res_a["ok"] is True
+        assert res_a["summary_stats"]["memories"] == 1
+        assert "arXiv" in res_a["handoff_markdown"]
+        assert "Gold" not in res_a["handoff_markdown"]
+        assert "比对参考" not in res_a["handoff_markdown"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        idx._close()
+
+
 import urllib.parse  # noqa: E402

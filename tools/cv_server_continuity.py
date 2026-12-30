@@ -1302,17 +1302,46 @@ _AGY_REL_STOP_ZH = frozenset({
     "禁止", "允许", "确保", "避免", "保持", "一个", "一些", "所有", "全部",
     "其他", "方式", "部分", "记录", "显示", "提示", "说明", "数据", "文件",
     "项目", "目录", "会话", "怎么", "为什么", "这里", "那里", "还是", "觉得",
+    "标签", "明确", "参考", "逻辑", "研究", "方法", "模型", "分析", "验证",
+    "评估", "计算", "数字", "数量", "范围", "历史", "对照", "汇总", "来源",
+    "真实", "测试", "阶段", "增加", "提高", "此前", "作为", "参与", "写入",
+    "为了", "消除", "潜在", "不断", "仍只", "一旦", "声明", "严格", "遵循",
+    "规范", "完整", "论文", "文本", "分类", "引用", "导师", "合规", "工作",
+    "续接", "交接", "上下文", "背景", "摘要", "约束", "记忆", "任务",
 })
+
+
+def _strip_agy_handoff_wrapper(text: str) -> str:
+    """从对话轮次文本中剥离自动续接交接包外壳与项目背景参考区，避免历史项目词自举污染相关性校验。"""
+    import re
+
+    s = str(text or "")
+    s = re.sub(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", " ", s, flags=re.S | re.I)
+    s = re.sub(r"<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>", " ", s, flags=re.S | re.I)
+    if "以下是来自 Context Vault 的自动续接交接包" in s:
+        marker = "请直接回应用户本轮最新请求："
+        idx = s.rfind(marker)
+        if idx >= 0:
+            s = s[idx + len(marker):]
+            s = re.sub(r"（请先读取上述附件路径以获取完整上下文。）\s*$", "", s)
+        else:
+            # 截断后的历史续接首轮：移除工作目录元信息与项目背景参考区，仅保留近期对话摘要
+            s = re.sub(r"##\s*项目背景参考.*", " ", s, flags=re.S)
+            s = re.sub(r"^>.*$", " ", s, flags=re.M)
+            s = re.sub(r"##\s*近期关键文件.*?(?=##\s*近期对话摘要|\Z)", " ", s, flags=re.S)
+    return s.strip()
 
 
 def _extract_relevance_tokens(text: str) -> tuple[set[str], set[str]]:
     """提取用于未建档项目记忆相关性校验的 (英文/标识符长词>=4, 全部关键词) 集合。"""
     import re
 
-    cleaned = re.sub(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", " ", str(text or ""), flags=re.S | re.I)
-    cleaned = re.sub(r"<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>", " ", cleaned, flags=re.S | re.I)
+    cleaned = _strip_agy_handoff_wrapper(text)
     cleaned = re.sub(r"</?[A-Z_]+>", " ", cleaned)
     cleaned = re.sub(r"\[来源:[^\]]*\]", " ", cleaned)
+    # 移除绝对文件路径与 file:// URL，避免盘符/目录名误当作语义词匹配
+    cleaned = re.sub(r"file:///\S+", " ", cleaned, flags=re.I)
+    cleaned = re.sub(r"@?\[?[a-zA-Z]:[\\/][^\s\]）)]+\]?", " ", cleaned)
 
     en_long: set[str] = set()
     all_toks: set[str] = set()
@@ -1332,29 +1361,118 @@ def _extract_relevance_tokens(text: str) -> tuple[set[str], set[str]]:
     return en_long, all_toks
 
 
+def _is_internal_agent_file(norm_path: str) -> bool:
+    low = norm_path.lower()
+    return any(
+        seg in low
+        for seg in (
+            "/.gemini/antigravity/",
+            "/.system_generated/",
+            "/builtin/skills/",
+            "/plugin_data/",
+            "/appdata/local/temp/",
+            "/context-vault-agy/",
+        )
+    )
+
+
+def _session_files_outside_workspace(
+    tx_summary: dict,
+    current_user_input: str,
+    attached_files: list[str],
+    workspace_paths: list[str],
+) -> bool:
+    """若会话中操作/提及的业务文件全部位于当前 workspace_paths 之外，返回 True（借壳处理外部文档场景）。"""
+    import re
+    from cv_continuity_db import normalize_path
+
+    ws_norms = [normalize_path(w).rstrip("/").lower() for w in _norm_ws_list(workspace_paths) if w]
+    if not ws_norms:
+        return False
+
+    raw_paths: list[str] = []
+    for fp in (tx_summary.get("files") or []):
+        if fp:
+            raw_paths.append(str(fp))
+    for af in (attached_files or []):
+        if af:
+            raw_paths.append(str(af))
+
+    text_pool = [str(current_user_input or "")]
+    for tr in (tx_summary.get("turns") or [])[-8:]:
+        if tr.get("role") == "user":
+            text_pool.append(_strip_agy_handoff_wrapper(str(tr.get("text") or "")))
+    for blob in text_pool:
+        for m in re.findall(r"@\[([^\]]+)\]", blob):
+            raw_paths.append(m.strip())
+        for m in re.findall(r"file:///([^\s)\"'>]+)", blob, flags=re.I):
+            raw_paths.append(m.strip())
+
+    business_files: list[str] = []
+    for rp in raw_paths:
+        np = normalize_path(rp).rstrip("/")
+        if not np:
+            continue
+        # 仅考察带盘符或绝对根路径的真实文件路径
+        if not (re.match(r"^[a-zA-Z]:/", np) or np.startswith("/")):
+            continue
+        if _is_internal_agent_file(np):
+            continue
+        business_files.append(np.lower())
+
+    if not business_files:
+        return False
+    for bf in business_files:
+        for ws in ws_norms:
+            if bf == ws or bf.startswith(ws + "/"):
+                return False
+    return True
+
+
+def _build_session_relevance_tokens(tx_summary: dict, current_user_input: str) -> tuple[set[str], set[str]]:
+    session_parts = [
+        _strip_agy_handoff_wrapper(str(tr.get("text") or ""))
+        for tr in (tx_summary.get("turns") or [])[-8:]
+    ]
+    if current_user_input:
+        session_parts.append(_strip_agy_handoff_wrapper(current_user_input))
+    sess_text = "\n".join(p for p in session_parts if p).strip()
+    if not sess_text:
+        return set(), set()
+    return _extract_relevance_tokens(sess_text)
+
+
+def _constraint_is_relevant(sess_en_long: set[str], sess_all: set[str], c_text: str) -> bool:
+    if not sess_all:
+        return False
+    c_en_long, c_all = _extract_relevance_tokens(c_text)
+    if sess_en_long & c_en_long:
+        return True
+    return len(sess_all & c_all) >= 3
+
+
 def _auto_project_constraints_relevant(
     tx_summary: dict,
     current_user_input: str,
     constraints: list[dict],
 ) -> bool:
-    """判断未建档 auto_* 项目的记忆约束是否与当前会话存在主题相关性。"""
+    """判断未建档 auto_* 项目的记忆约束中是否存在与当前会话主题相关的条目。"""
     if not constraints:
         return False
-    session_parts = [str(tr.get("text") or "") for tr in (tx_summary.get("turns") or [])[-8:]]
-    if current_user_input:
-        session_parts.append(current_user_input)
-    sess_text = "\n".join(session_parts).strip()
-    if not sess_text:
-        return False
-    sess_en_long, sess_all = _extract_relevance_tokens(sess_text)
+    sess_en_long, sess_all = _build_session_relevance_tokens(tx_summary, current_user_input)
     if not sess_all:
         return False
-    for c in constraints:
-        c_text = str(c.get("text") or "")
-        c_en_long, c_all = _extract_relevance_tokens(c_text)
-        if (sess_en_long & c_en_long) or len(sess_all & c_all) >= 2:
-            return True
-    return False
+    return any(_constraint_is_relevant(sess_en_long, sess_all, str(c.get("text") or "")) for c in constraints)
+
+
+def _build_auto_constraint_filter(tx_summary: dict, current_user_input: str):
+    """构造未建档 auto_* 项目的逐条约束相关性过滤器，仅放行与当前会话主题相关的单条约束。"""
+    sess_en_long, sess_all = _build_session_relevance_tokens(tx_summary, current_user_input)
+
+    def _keep(item: dict) -> bool:
+        return _constraint_is_relevant(sess_en_long, sess_all, str((item or {}).get("text") or ""))
+
+    return _keep
 
 
 def _count_section_bullets(md_text: str, heading: str) -> int:
@@ -1384,7 +1502,11 @@ def _count_injected_project_stats(injected_proj_md: str, counts: dict, sections:
     txt = str(injected_proj_md or "")
     if not txt.strip():
         return {"memories": 0, "open_tasks": 0, "blockers": 0}
-    mem_injected = len(re.findall(r"\[来源:\s*记忆\s*#", txt))
+    mem_injected = sum(
+        1
+        for ln in txt.splitlines()
+        if ln.lstrip().startswith("- ") and re.search(r"\[来源:\s*记忆\s*#", ln)
+    )
     open_cnt = _count_section_bullets(txt, "尚未完成的任务")
     blocker_cnt = _count_section_bullets(txt, "当前阻塞与待确认事项")
     return {
@@ -1570,15 +1692,23 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             project_is_auto = bool(proj.get("is_auto"))
             if has_session_ctx:
                 proj_bt = max(200, min(bt, int(bt * 0.30)))
+                auto_include_memories = True
+                auto_c_filter = None
+                if project_is_auto:
+                    if _session_files_outside_workspace(tx_summary, current_user_input, attached_files, ws_paths):
+                        auto_include_memories = False
+                    else:
+                        auto_c_filter = _build_auto_constraint_filter(tx_summary, current_user_input)
                 hp_res = HP.build_project_handoff(
                     ctx.vault,
                     project_id,
-                    include_memories=True,
+                    include_memories=auto_include_memories,
                     include_unverified=False,
                     include_sections=_AGY_PROJECT_HANDOFF_SECTIONS,
                     budget_tokens=proj_bt,
                     redact=True,
                     fmt="markdown",
+                    constraint_filter=auto_c_filter,
                 )
             else:
                 hp_res = HP.build_project_handoff(
@@ -1604,25 +1734,7 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             if has_proj_content:
                 use_project_handoff = True
                 mode = "project_handoff"
-                # 未建档 auto_* 项目且存在当前会话时：仅在记忆约束与当前会话主题相关时才注入，避免同目录无关话题污染
-                if (
-                    project_is_auto
-                    and has_session_ctx
-                    and (sections.get("constraints") or [])
-                    and not _auto_project_constraints_relevant(tx_summary, current_user_input, sections.get("constraints") or [])
-                ):
-                    hp_res = HP.build_project_handoff(
-                        ctx.vault,
-                        project_id,
-                        include_memories=False,
-                        include_unverified=False,
-                        include_sections=_AGY_PROJECT_HANDOFF_SECTIONS,
-                        budget_tokens=proj_bt,
-                        redact=True,
-                        fmt="markdown",
-                    )
-                    counts = hp_res.get("counts") or {}
-                    sections = hp_res.get("sections") or {}
+                if project_is_auto and has_session_ctx:
                     remaining_useful = (
                         int(counts.get("constraints") or 0)
                         + int(counts.get("decisions") or 0)

@@ -107,6 +107,28 @@ _TOPIC_STOP = frozenset(
 
 _LIST_PREFIX_RE = re.compile(r"^([-*+>]+|#+|\d+[.、)）])\s*")
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}")
+_ECHO_SOURCE_RE = re.compile(r"\[来源:\s*(?:记忆\s*#|任务\s+|快照\s+|cv_[0-9a-f]{6,})")
+_META_TAG_RE = re.compile(r"<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>", re.S | re.I)
+
+
+def _strip_injected_handoff_prefix(text: str) -> str:
+    """剥离 Context Vault 自动续接交接包外壳与系统元数据，防止历史约束被二次抽取形成回声拷贝。"""
+    s = _META_TAG_RE.sub(" ", str(text or "")).strip()
+    if not s:
+        return ""
+    if (
+        "以下是来自 Context Vault 的自动续接交接包" in s
+        or ("# 当前会话续接上下文" in s and "## 项目背景参考" in s)
+        or "# 项目工作交接 —" in s
+    ):
+        marker = "请直接回应用户本轮最新请求："
+        idx = s.rfind(marker)
+        if idx >= 0:
+            s = s[idx + len(marker):].strip()
+            s = re.sub(r"（请先读取上述附件路径以获取完整上下文。）\s*$", "", s).strip()
+            return s
+        return ""
+    return s
 
 
 def _memory_line_noise_v01(s: str) -> bool:
@@ -131,6 +153,8 @@ def _memory_line_noise(s: str) -> bool:
     if s.count("`") >= 4:
         return True
     if s[:3] in ("---", "===") or s.startswith("```"):
+        return True
+    if _ECHO_SOURCE_RE.search(s):
         return True
     return False
 
@@ -319,7 +343,7 @@ def extract_memories_v2(env: dict) -> list:
             elif any(m in low_all for m in DECISION_MARKERS):
                 kind = "decision"
         elif b.get("type") == "text" and b.get("role") == "user":
-            text = b.get("content", "")
+            text = _strip_injected_handoff_prefix(b.get("content", ""))
             low_all = text.lower()
             if any(m in low_all for m in CONSTRAINT_MARKERS):
                 kind = "constraint"

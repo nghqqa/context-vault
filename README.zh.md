@@ -61,9 +61,9 @@
 
 ## 🚀 快速开始
 
-> **Windows 绿色托盘版（免装 Python，17.91 MiB / 18.78 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.21.5)](https://github.com/nghqqa/context-vault/releases/download/v0.21.5/ContextVault.exe)（`SHA-256: 9cc6d98eec1ce97f1b4a99670b68ab35b58007e45bbef337f39d337eab19a10f`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.21.5)），内置 Web 控制台（`127.0.0.1:8791`）、**Antigravity 2.0 精确账本直采与自动续接实时侧边栏插件（`cv agy-plugin install`）**、**免 Python 原生 MCP 服务（`--mcp`，15 工具，新增写入与工作汇报默认关闭）**、单实例保护与后台索引整理、可选纯本地智能辅助建议（默认 `manual` 手动模式）、定时同步全端会话、每日自动备份与 SHA-256 自更新。
+> **Windows 绿色托盘版（免装 Python，17.91 MiB / 18.78 MB 单文件双击即用）**：直接下载 [ContextVault.exe (v0.21.6)](https://github.com/nghqqa/context-vault/releases/download/v0.21.6/ContextVault.exe)（`SHA-256: 4e88ab1c776ec3cb5d5d9bfd917a63b88d2fe361b51f36f763491c94e426758d`，校验见 [Release 页](https://github.com/nghqqa/context-vault/releases/tag/v0.21.6)），内置 Web 控制台（`127.0.0.1:8791`）、**Antigravity 2.0 精确账本直采与自动续接实时侧边栏插件（`cv agy-plugin install`）**、**免 Python 原生 MCP 服务（`--mcp`，15 工具，新增写入与工作汇报默认关闭）**、单实例保护与后台索引整理、可选纯本地智能辅助建议（默认 `manual` 手动模式）、定时同步全端会话、每日自动备份与 SHA-256 自更新。
 >
-> **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 743.5 KiB）**：从 Release 下载 [context_vault-0.21.5-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.21.5/context_vault-0.21.5-py3-none-any.whl)（`SHA-256: acf8ee54dec6dee5366ce1a164c390f10e3f960df3fd776dc2487c12a928676c`），执行 `pip install --no-deps ./context_vault-0.21.5-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.21.5/SHA256SUMS.txt)。
+> **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 745.5 KiB）**：从 Release 下载 [context_vault-0.21.6-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.21.6/context_vault-0.21.6-py3-none-any.whl)（`SHA-256: 68848683d789409432ee8ba2501e4223d28af1123b82fc077bb6e636d504d1d5`），执行 `pip install --no-deps ./context_vault-0.21.6-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.21.6/SHA256SUMS.txt)。
 
 > **v0.18.1 维护升级摘要**（[docs/release-notes-v0.18.1.md](docs/release-notes-v0.18.1.md)）：优化深度检索对比引导与示例查询、无结果一键切回普通搜索、来源定位提示条、交接下一步引导、空库向导顺序；**修复空库/隔离 Vault 混入宿主机 ZCode 全局统计**（零数据库迁移）与快切深度检索防抖竞态。
 

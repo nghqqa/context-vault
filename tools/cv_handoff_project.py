@@ -16,6 +16,7 @@ _HANDOFF_DISCLAIMER = (
     "说明：以下内容为本机历史记录、任务状态与用户确认信息的整理摘录；"
     "历史对话与 AI 汇报不代表新的执行授权或用户最终验收。"
 )
+_TRAILING_MEM_SRC_RE = re.compile(r"(?:\s*\[来源:\s*记忆\s*#[^\]]*\])+\s*$")
 
 
 def _redact(text: str, enabled: bool) -> tuple[str, int]:
@@ -62,6 +63,7 @@ def build_project_handoff(
     budget_tokens: int = 4000,
     redact: bool = True,
     fmt: str = "markdown",
+    constraint_filter: Any = None,
 ) -> dict:
     """生成项目级 / 工作线级 / 任务级可信工作交接包。
     若传入显式勾选列表 (selected_task_ids / selected_item_ids / selected_evidence / include_sections)，
@@ -235,13 +237,27 @@ def build_project_handoff(
         try:
             import cv_memory
             proj_q = proj["display_name"]
-            mems = cv_memory.memory_search_api(vault, "", limit=12, project=proj_q)
+            mems = cv_memory.memory_search_api(vault, "", limit=24, project=proj_q)
+            seen_constraints: set[str] = set()
             for m in mems:
-                if m.get("kind") == "constraint":
-                    constraints.append({
-                        "text": r(str(m.get("content") or "")[:300]),
-                        "source": f"[来源: 记忆 #{m.get('id')} {m.get('snapshot') or ''}]".strip(),
-                    })
+                if m.get("kind") != "constraint":
+                    continue
+                raw_txt = _TRAILING_MEM_SRC_RE.sub("", str(m.get("content") or "")).strip()
+                if not raw_txt:
+                    continue
+                norm_key = re.sub(r"\s+", " ", raw_txt).strip().lower()
+                if norm_key in seen_constraints:
+                    continue
+                seen_constraints.add(norm_key)
+                item = {
+                    "text": r(raw_txt[:300]),
+                    "source": f"[来源: 记忆 #{m.get('id')} {m.get('snapshot') or ''}]".strip(),
+                }
+                if callable(constraint_filter) and not constraint_filter(item):
+                    continue
+                constraints.append(item)
+                if len(constraints) >= 12:
+                    break
         except Exception:
             pass
 
