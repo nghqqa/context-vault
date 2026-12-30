@@ -55,7 +55,7 @@ def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> Path:
     return path
 
 
-def _http_json(url: str, *, method: str = "GET", body: dict | None = None, headers: dict | None = None, timeout: float = 5.0) -> tuple[int, dict]:
+def _http_json(url: str, *, method: str = "GET", body: dict | None = None, headers: dict | None = None, timeout: float = 20.0) -> tuple[int, dict]:
     hdrs = dict(headers or {})
     data = None
     if body is not None:
