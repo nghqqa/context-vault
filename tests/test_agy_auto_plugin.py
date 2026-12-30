@@ -316,10 +316,12 @@ def test_policy_all_exemptions():
 
 
 def test_config_forbids_delete(tmp_path: Path):
+    assert agy_config.DEFAULT_CONFIG["oldSessionAction"] == "keep"
+    assert agy_config.load_config(tmp_path)["oldSessionAction"] == "keep"
     with pytest.raises(ValueError):
         agy_config.save_config({"oldSessionAction": "delete"}, tmp_path)
     cfg = agy_config.validate_config({"oldSessionAction": "delete"})
-    assert cfg["oldSessionAction"] == "archive"
+    assert cfg["oldSessionAction"] == "keep"
 
 
 # ------------------------------------------------------------------ 3. Hook protocol & Fail-Open
@@ -464,6 +466,10 @@ def test_sidecar_vault_e2e_cold_archive_gate_manual_and_offline(tmp_path: Path, 
     sc_thread.start()
 
     try:
+        # Enable auto-archive explicitly to verify the delayed safe archive gate (default is keep)
+        assert agy_config.load_config(data_dir)["oldSessionAction"] == "keep"
+        agy_config.save_config({"oldSessionAction": "archive"}, data_dir)
+
         # 4a. Check UI does NOT leak CV_SERVE_TOKEN or ui_token, has no iframe, and supports host config/theme
         with urllib.request.urlopen(f"{sc_url}/", timeout=5) as r:
             html_body = r.read().decode("utf-8")
@@ -905,6 +911,172 @@ def test_project_handoff_prioritizes_current_session_budget_and_dedup(tmp_path: 
         idx._close()
 
 
+def test_handoff_constraints_injection_real_counts_and_auto_relevance(tmp_path: Path):
+    """验证：1) include_sections 含 constraints 时实际渲染长期记忆约束；
+    2) summary_stats.memories 统计实际注入条数（而非 limit=100 总数）；
+    3) 未建档 auto_* 项目记忆与当前会话无关时不注入，相关时正常注入。"""
+    import cv_handoff_project as HP
+    import cv_memory
+
+    vault_dir = tmp_path / "vault_constraints"
+    vault_dir.mkdir()
+    reg_dir = tmp_path / "reg-proj"
+    reg_dir.mkdir()
+    auto_dir = r"E:\COLING_MOCK"
+
+    proj = PH.create_project(vault_dir, "RegProj", description="已建档项目", paths=[str(reg_dir)])
+    conn = cv.db(vault_dir)
+    conn.executescript(cv.SCHEMA)
+    cv_memory.ensure_memory_schema(conn)
+    conn.execute(
+        "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+        "VALUES ('cv_reg_001', '2026-12-29T10:00:00+08:00', 'antigravity', 'antigravity-db', 'sess-reg-0', ?, 'r.json', 'full')",
+        (str(reg_dir),),
+    )
+    conn.execute(
+        "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+        "VALUES ('cv_col_001', '2026-12-29T10:00:00+08:00', 'antigravity', 'antigravity-db', 'sess-col-0', ?, 'c.json', 'full')",
+        (auto_dir,),
+    )
+    # 已建档项目写入 15 条 constraint，验证不会报总数 15 或 100
+    for i in range(15):
+        conn.execute(
+            "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+            "VALUES (?, 'cv_reg_001', 'constraint', ?, 'RegProj', 'active')",
+            (f"2026-12-29T10:{i:02d}:00+08:00", f"REG_CONSTRAINT_{i:02d} 必须遵循安全审计规范"),
+        )
+    # 未建档项目写入 COLING 风格约束
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-29T11:00:00+08:00', 'cv_col_001', 'constraint', '审稿期间绝不公开非匿名 arXiv 预印本，避免 desk reject', 'COLING_MOCK', 'active')",
+    )
+    conn.commit()
+    conn.close()
+
+    # 1. 直接验证 build_project_handoff: include_sections 含 constraints 正常渲染；scope_mode="custom" 仍严格屏蔽记忆
+    ho_sec = HP.build_project_handoff(
+        vault_dir, proj["project_id"],
+        include_memories=True,
+        include_sections=["goal", "constraints"],
+        budget_tokens=1500,
+        redact=True,
+    )
+    assert "## 必须遵守的约束" in ho_sec["brief"]
+    assert "REG_CONSTRAINT_" in ho_sec["brief"]
+    assert ho_sec["counts"]["constraints"] > 0
+
+    ho_custom = HP.build_project_handoff(
+        vault_dir, proj["project_id"],
+        scope_mode="custom",
+        include_memories=True,
+        include_sections=["goal", "constraints"],
+        budget_tokens=1500,
+        redact=True,
+    )
+    assert "REG_CONSTRAINT_" not in ho_custom["brief"]
+    assert ho_custom["counts"]["constraints"] == 0
+
+    srv, idx = cv_server.build_vault_server(vault_dir, 0, strict_port=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        # 2. 已建档项目: 即使会话未提约束词也正常注入，summary_stats.memories == 实际渲染条数
+        tx_reg = _write_jsonl(tmp_path / "tx_reg.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "帮我重构登录界面样式"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已查看登录组件", "input_tokens": 130000, "cache_read_tokens": 0},
+        ])
+        code, res_reg = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-reg-1",
+                "workspace_paths": [str(reg_dir)],
+                "transcript_path": str(tx_reg),
+                "trigger_type": "cold",
+                "context_tokens": 130000,
+                "idle_minutes": 90.0,
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code == 200 and res_reg["ok"] is True
+        assert res_reg["project_is_auto"] is False
+        assert "REG_CONSTRAINT_" in res_reg["handoff_markdown"]
+        import re as _re
+        actual_in_md = len(_re.findall(r"\[来源:\s*记忆\s*#", res_reg["handoff_markdown"]))
+        assert actual_in_md > 0
+        assert res_reg["summary_stats"]["memories"] == actual_in_md
+        assert actual_in_md <= 12
+
+        # 3. 未建档 auto_* 项目: 无关会话（多标签专硕论文评审）不得注入 arXiv 约束
+        tx_unrel = _write_jsonl(tmp_path / "tx_unrel.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "当前是研究生专硕论文《多标签文本分类方法研究》，帮我看盲审逻辑"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "图 3-5 与表 3-4 存在数值不一致", "input_tokens": 235000, "cache_read_tokens": 0},
+        ])
+        code_u, res_u = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-col-unrel",
+                "workspace_paths": [auto_dir],
+                "transcript_path": str(tx_unrel),
+                "trigger_type": "cold",
+                "context_tokens": 235000,
+                "idle_minutes": 4500.0,
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_u == 200 and res_u["ok"] is True
+        assert res_u["mode"] == "project_handoff" and res_u["project_is_auto"] is True
+        assert "arXiv" not in res_u["handoff_markdown"]
+        assert res_u["summary_stats"]["memories"] == 0
+
+        card_zero = hook_pre._build_handoff_card(
+            {
+                "newConversationId": "nc-z",
+                "newTitle": "续接",
+                "mode": "project_handoff",
+                "projectName": "COLING_MOCK",
+                "projectIsAuto": True,
+                "summaryStats": res_u["summary_stats"],
+                "ingested": True,
+                "oldSessionAction": "archive",
+            },
+            idle_min=4500.0,
+            context_tokens=235000,
+        )
+        assert "未建档 · 未注入记忆" in card_zero
+
+        # 4. 未建档 auto_* 项目: 相关会话（聊 arXiv / desk reject）正常注入并准确计数
+        tx_rel = _write_jsonl(tmp_path / "tx_rel.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "投稿期间能不能先挂 arXiv 预印本？"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "需要核对匿名评审声明", "input_tokens": 150000, "cache_read_tokens": 0},
+        ])
+        code_r, res_r = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-col-rel",
+                "workspace_paths": [auto_dir],
+                "transcript_path": str(tx_rel),
+                "trigger_type": "cold",
+                "context_tokens": 150000,
+                "idle_minutes": 100.0,
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_r == 200 and res_r["ok"] is True
+        assert "arXiv" in res_r["handoff_markdown"]
+        assert res_r["summary_stats"]["memories"] == 1
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        idx._close()
+
+
 def test_cold_defaults_aligned_across_config_policy_and_ui():
     """确保 config.py、policy.py 与 sidecar_ui.py 的冷缓存默认值完全一致。"""
     import re
@@ -987,6 +1159,137 @@ def test_cli_agy_plugin_install_status_uninstall(tmp_path: Path, monkeypatch):
 
     res_u = cv_ops.agy_plugin_uninstall_api(target=target)
     assert res_u["removed"] is True and not target.exists()
+
+
+def test_sidecar_concurrent_cold_handoff_is_idempotent(tmp_path: Path):
+    """并发或重复的 cold 自动交接在锁内必须复用已有新会话，禁止创建两个续接窗口。"""
+    data_dir = tmp_path / "plugin_data"
+    data_dir.mkdir(parents=True)
+    ws_dir = tmp_path / "proj"
+    ws_dir.mkdir()
+    tx_path = _write_jsonl(tmp_path / "src.jsonl", [
+        {"step_index": 0, "type": "USER_INPUT", "content": "继续审查"},
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "input_tokens": 130000,
+            "cache_read_tokens": 0,
+            "model": "gemini-4-neon-high",
+            "created_at": "2020-01-01T00:00:00Z",
+        },
+    ])
+
+    class _FakeLS:
+        configured = True
+
+        def __init__(self):
+            self._lock = threading.Lock()
+            self.created_calls = 0
+
+        def get_auth_status(self):
+            return {"email": "test@example.com"}
+
+        def get_conversation(self, conv_id: str):
+            return {"conversation": {"state": {"summary": "When More Calls Hurt投稿"}}}
+
+        def create_conversation(self, **kwargs):
+            time.sleep(0.15)
+            with self._lock:
+                self.created_calls += 1
+                idx = self.created_calls
+            return {"conversationId": f"new-conv-{idx}"}
+
+        def update_conversation(self, conv_id: str, annotations: dict[str, Any]):
+            return {"ok": True}
+
+    class _FakeVault:
+        def __init__(self):
+            self.handoff_calls = 0
+
+        def auto_handoff(self, payload: dict[str, Any], timeout: float = 10.0):
+            self.handoff_calls += 1
+            return {
+                "ok": True,
+                "ingested": True,
+                "mode": "project_handoff",
+                "project_id": "proj-1",
+                "project_name": "COLING",
+                "project_is_auto": True,
+                "summary_stats": {"memories": 10, "open_tasks": 0, "blockers": 0},
+                "continuation_prompt": "handoff prompt",
+            }
+
+    fake_ls = _FakeLS()
+    fake_vault = _FakeVault()
+    ctx = sidecar_server.SidecarContext(
+        data_dir=data_dir,
+        ui_token="u",
+        bridge_token="b",
+        ls_client=fake_ls,
+        vault_client=fake_vault,
+    )
+
+    barrier = threading.Barrier(2)
+    results: list[dict[str, Any]] = []
+    errors: list[Exception] = []
+
+    def _worker(user_text: str):
+        try:
+            barrier.wait(timeout=5)
+            res = ctx.execute_handoff({
+                "conversationId": "src-conv-1",
+                "workspacePaths": [str(ws_dir)],
+                "transcriptPath": str(tx_path),
+                "triggerType": "cold",
+                "contextTokens": 130000,
+                "idleMinutes": 120.0,
+                "currentUserInput": user_text,
+            })
+            results.append(res)
+        except Exception as exc:
+            errors.append(exc)
+
+    t1 = threading.Thread(target=_worker, args=("当前审查已经",))
+    t2 = threading.Thread(target=_worker, args=("当前审查意见",))
+    t1.start()
+    t2.start()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+
+    assert not errors
+    assert len(results) == 2
+    assert all(r["ok"] is True for r in results)
+    assert {r["newConversationId"] for r in results} == {"new-conv-1"}
+    assert sum(1 for r in results if r.get("reused")) == 1
+    assert fake_ls.created_calls == 1
+    assert fake_vault.handoff_calls == 1
+
+    st = agy_state.load_state(data_dir)
+    matching_targets = [
+        tid for tid, info in st["handoffTargets"].items()
+        if info.get("fromConvId") == "src-conv-1"
+    ]
+    assert matching_targets == ["new-conv-1"]
+    assert st["handedOff"]["src-conv-1"]["newConvId"] == "new-conv-1"
+    assert st["handedOff"]["src-conv-1"]["projectId"] == "proj-1"
+    assert st["handedOff"]["src-conv-1"]["projectIsAuto"] is True
+
+    # 卡片对 reused=True 应给出明确提示
+    reused_res = next(r for r in results if r.get("reused"))
+    card = hook_pre._build_handoff_card(reused_res, 120.0, 130000)
+    assert "复用已有续接会话" in card
+    assert "按目录匹配：**COLING**" in card
+
+    # 手动再次交接（manual）仍应允许用户主动开新窗
+    man = ctx.execute_handoff({
+        "conversationId": "src-conv-1",
+        "workspacePaths": [str(ws_dir)],
+        "transcriptPath": str(tx_path),
+        "triggerType": "manual",
+    })
+    assert man["ok"] is True and not man.get("reused")
+    assert man["newConversationId"] == "new-conv-2"
+    assert fake_ls.created_calls == 2
 
 
 def test_ls_client_omits_auto_model_and_orphan_env_id():

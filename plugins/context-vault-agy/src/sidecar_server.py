@@ -96,6 +96,32 @@ class SidecarContext:
             trigger_type = str(body.get("triggerType") or body.get("trigger_type") or "cold").strip().lower()
             if trigger_type not in ("cold", "hot_confirmed", "manual"):
                 trigger_type = "manual"
+            if trigger_type == "cold" and conv_id:
+                existing = (st.get("handedOff") or {}).get(conv_id)
+                existing_new_id = str((existing or {}).get("newConvId") or "").strip() if isinstance(existing, dict) else ""
+                if existing_new_id:
+                    append_log(
+                        "sidecar.log",
+                        f"Reusing existing cold handoff {conv_id} -> {existing_new_id}",
+                        self.data_dir,
+                    )
+                    return {
+                        "ok": True,
+                        "reused": True,
+                        "newConversationId": existing_new_id,
+                        "newTitle": str(existing.get("title") or "续接会话"),
+                        "mode": str(existing.get("mode") or "session_fallback"),
+                        "projectId": existing.get("projectId"),
+                        "projectName": existing.get("projectName"),
+                        "projectIsAuto": bool(existing.get("projectIsAuto")),
+                        "ingested": bool(existing.get("ingested")),
+                        "oldSessionAction": str(existing.get("action") or "keep"),
+                        "summaryStats": existing.get("summaryStats") or {"memories": 0, "open_tasks": 0, "blockers": 0},
+                        "contextTokens": int(body.get("contextTokens") or 0),
+                        "idleMinutes": float(body.get("idleMinutes") or 0.0),
+                        "triggerType": trigger_type,
+                        "rescuedFiles": [],
+                    }
             current_user_input = str(body.get("currentUserInput") or body.get("current_user_input") or "").strip()
             attached_files = [
                 str(x).strip() for x in (body.get("attachedFiles") or body.get("attached_files") or []) if str(x).strip()
@@ -175,7 +201,7 @@ class SidecarContext:
             continuation_prompt = str(vault_res.get("continuation_prompt") or vault_res.get("handoff_markdown") or "")
 
             # Safety gate: downgrade to "keep" whenever not ingested or user configured "keep"
-            configured_action = str(cfg.get("oldSessionAction") or "archive")
+            configured_action = str(cfg.get("oldSessionAction") or "keep")
             effective_action = "archive" if (configured_action == "archive" and ingested) else "keep"
 
             # 3. Create new conversation via Antigravity LS RPC (real Connect-RPC schema)
@@ -233,7 +259,9 @@ class SidecarContext:
                         "action": effective_action,
                         "title": new_title,
                         "mode": mode,
+                        "projectId": vault_res.get("project_id"),
                         "projectName": proj_name,
+                        "projectIsAuto": bool(vault_res.get("project_is_auto")),
                         "summaryStats": summary_stats,
                         "createdAtMs": ts,
                     }

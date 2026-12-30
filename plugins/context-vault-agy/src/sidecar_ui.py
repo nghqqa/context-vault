@@ -734,8 +734,8 @@ select.sel {{
               <div class="set-hint">归档仅收纳列表，历史记录永不删除</div>
             </div>
             <select id="cfgAction" class="sel">
+              <option value="keep" selected>留在列表</option>
               <option value="archive">自动归档</option>
-              <option value="keep">留在列表</option>
             </select>
           </div>
 
@@ -848,7 +848,7 @@ function fillConfig(cfg) {{
   document.getElementById('cfgColdIdle').value = cfg.coldIdleMinutes ?? 60;
   document.getElementById('cfgColdMin').value = cfg.coldMinContextK ?? 120;
   document.getElementById('cfgHotMax').value = cfg.hotMaxContextK ?? 260;
-  document.getElementById('cfgAction').value = (cfg.oldSessionAction === 'keep') ? 'keep' : 'archive';
+  document.getElementById('cfgAction').value = (cfg.oldSessionAction === 'archive') ? 'archive' : 'keep';
 }}
 
 function chooseWindowMax(ctx, hotLim) {{

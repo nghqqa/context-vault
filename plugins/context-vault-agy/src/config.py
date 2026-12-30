@@ -16,7 +16,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "hotMode": "confirm_card",
     "hotReminderBucketK": 40,
     "hotReminderCooldownMinutes": 15,
-    "oldSessionAction": "archive",
+    "oldSessionAction": "keep",
     "handoffBudgetTokens": 4000,
 }
 
@@ -62,7 +62,7 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
 
     action = str(src.get("oldSessionAction") or out["oldSessionAction"]).strip().lower()
     # Safety gate: never allow "delete"
-    out["oldSessionAction"] = action if action in _ALLOWED_OLD_ACTIONS else "archive"
+    out["oldSessionAction"] = action if action in _ALLOWED_OLD_ACTIONS else "keep"
     return out
 
 

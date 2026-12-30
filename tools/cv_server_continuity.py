@@ -1253,6 +1253,99 @@ def _count_active_memories(vault, project_name: str) -> int:
         return 0
 
 
+_AGY_REL_STOP_EN = frozenset({
+    "the", "and", "for", "with", "this", "that", "from", "not", "are", "was",
+    "but", "you", "your", "can", "will", "has", "have", "user", "request",
+    "please", "help", "file", "files", "path", "code", "true", "false", "none",
+    "null", "json", "markdown", "docx", "pdf", "png", "jpg", "http", "https",
+    "com", "www", "users", "windows", "system", "generated", "logs", "scratch",
+    "transcript", "jsonl", "brain", "temp", "current", "local", "time", "model",
+    "selection", "high", "low", "medium", "step", "index", "additional",
+    "metadata", "settings", "change", "need", "should", "must", "only", "also",
+    "into", "when", "what", "which", "where", "there", "their", "them", "then",
+})
+
+_AGY_REL_STOP_ZH = frozenset({
+    "我们", "你们", "他们", "可以", "是否", "需要", "什么", "这个", "那个",
+    "一下", "已经", "进行", "使用", "通过", "没有", "不是", "问题", "当前",
+    "现在", "查看", "帮我", "请问", "直接", "如果", "然后", "因为", "所以",
+    "但是", "或者", "以及", "相关", "内容", "信息", "结果", "情况", "修改",
+    "继续", "开始", "完成", "注意", "只能", "不要", "不得", "必须", "应该",
+    "禁止", "允许", "确保", "避免", "保持", "一个", "一些", "所有", "全部",
+    "其他", "方式", "部分", "记录", "显示", "提示", "说明", "数据", "文件",
+    "项目", "目录", "会话", "怎么", "为什么", "这里", "那里", "还是", "觉得",
+})
+
+
+def _extract_relevance_tokens(text: str) -> tuple[set[str], set[str]]:
+    """提取用于未建档项目记忆相关性校验的 (英文/标识符长词>=4, 全部关键词) 集合。"""
+    import re
+
+    cleaned = re.sub(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", " ", str(text or ""), flags=re.S | re.I)
+    cleaned = re.sub(r"<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>", " ", cleaned, flags=re.S | re.I)
+    cleaned = re.sub(r"</?[A-Z_]+>", " ", cleaned)
+    cleaned = re.sub(r"\[来源:[^\]]*\]", " ", cleaned)
+
+    en_long: set[str] = set()
+    all_toks: set[str] = set()
+    for w in re.findall(r"[a-zA-Z][a-zA-Z0-9_.-]{2,}", cleaned.lower()):
+        w_norm = w.strip("._-")
+        if len(w_norm) < 3 or w_norm in _AGY_REL_STOP_EN:
+            continue
+        all_toks.add(w_norm)
+        if len(w_norm) >= 4:
+            en_long.add(w_norm)
+
+    for seg in re.findall(r"[\u4e00-\u9fff]{2,}", cleaned):
+        for i in range(len(seg) - 1):
+            bg = seg[i : i + 2]
+            if bg not in _AGY_REL_STOP_ZH:
+                all_toks.add(bg)
+    return en_long, all_toks
+
+
+def _auto_project_constraints_relevant(
+    tx_summary: dict,
+    current_user_input: str,
+    constraints: list[dict],
+) -> bool:
+    """判断未建档 auto_* 项目的记忆约束是否与当前会话存在主题相关性。"""
+    if not constraints:
+        return False
+    session_parts = [str(tr.get("text") or "") for tr in (tx_summary.get("turns") or [])[-8:]]
+    if current_user_input:
+        session_parts.append(current_user_input)
+    sess_text = "\n".join(session_parts).strip()
+    if not sess_text:
+        return False
+    sess_en_long, sess_all = _extract_relevance_tokens(sess_text)
+    if not sess_all:
+        return False
+    for c in constraints:
+        c_text = str(c.get("text") or "")
+        c_en_long, c_all = _extract_relevance_tokens(c_text)
+        if (sess_en_long & c_en_long) or len(sess_all & c_all) >= 2:
+            return True
+    return False
+
+
+def _count_injected_project_stats(injected_proj_md: str, counts: dict, sections: dict) -> dict:
+    """严格按最终写入 handoff_md 的项目参考文本统计记忆/待办/阻塞数，避免虚报或截断后多报。"""
+    import re
+
+    txt = str(injected_proj_md or "")
+    if not txt.strip():
+        return {"memories": 0, "open_tasks": 0, "blockers": 0}
+    mem_injected = len(re.findall(r"\[来源:\s*记忆\s*#", txt))
+    open_cnt = int(counts.get("open_tasks") or 0) if "## 尚未完成的任务" in txt else 0
+    blocker_cnt = len(sections.get("blockers_and_pending") or []) if "## 当前阻塞与待确认事项" in txt else 0
+    return {
+        "memories": mem_injected,
+        "open_tasks": open_cnt,
+        "blockers": blocker_cnt,
+    }
+
+
 def _build_session_fallback_md(
     conversation_id: str,
     workspace_paths: list[str],
@@ -1463,12 +1556,27 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             if has_proj_content:
                 use_project_handoff = True
                 mode = "project_handoff"
-                summary_stats = {
-                    "memories": mem_cnt or int(counts.get("constraints") or 0),
-                    "open_tasks": open_cnt,
-                    "blockers": blocker_cnt,
-                }
+                # 未建档 auto_* 项目且存在当前会话时：仅在记忆约束与当前会话主题相关时才注入，避免同目录无关话题污染
+                if (
+                    project_is_auto
+                    and has_session_ctx
+                    and (sections.get("constraints") or [])
+                    and not _auto_project_constraints_relevant(tx_summary, current_user_input, sections.get("constraints") or [])
+                ):
+                    hp_res = HP.build_project_handoff(
+                        ctx.vault,
+                        project_id,
+                        include_memories=False,
+                        include_unverified=False,
+                        include_sections=_AGY_PROJECT_HANDOFF_SECTIONS,
+                        budget_tokens=proj_bt,
+                        redact=True,
+                        fmt="markdown",
+                    )
+                    counts = hp_res.get("counts") or {}
+                    sections = hp_res.get("sections") or {}
                 proj_brief = str(hp_res.get("brief") or "").strip()
+                injected_proj_md = ""
                 if has_session_ctx:
                     # 主槽（~70% 预算）：当前会话上下文放在最前；辅槽（~30% 预算）：精简项目硬信息参考
                     session_bt = max(80, bt - proj_bt) if bt > 300 else max(80, int(bt * 0.70))
@@ -1488,12 +1596,14 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
                         aux_md = f"## 项目背景参考（{project_name}）\n\n{proj_brief}"
                         if estimate_text_tokens(aux_md) > rem_proj_bt:
                             aux_md = truncate_to_tokens(aux_md, rem_proj_bt)
+                        injected_proj_md = aux_md
                         handoff_md = f"{primary_md}\n\n---\n\n{aux_md}"
                     else:
                         handoff_md = primary_md
                     if estimate_text_tokens(handoff_md) > bt:
                         handoff_md = truncate_to_tokens(handoff_md, bt)
                 else:
+                    injected_proj_md = proj_brief
                     tail: list[str] = [
                         "",
                         "## 本次续接补充",
@@ -1502,6 +1612,7 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
                     if attached_files:
                         tail.append("- 当轮附件：" + "、".join(f"`{_redact(af)}`" for af in attached_files))
                     handoff_md = proj_brief + "\n" + "\n".join(tail)
+                summary_stats = _count_injected_project_stats(injected_proj_md, counts, sections)
 
         if not use_project_handoff:
             mode = "session_fallback"

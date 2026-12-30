@@ -117,7 +117,8 @@ def build_project_handoff(
     ws_id = ws["workstream_id"] if ws else ""
     pid = proj["project_id"]
 
-    explicit_mode = (mode_name == "custom") or any(
+    raw_custom_mode = (mode_name == "custom")
+    explicit_mode = raw_custom_mode or any(
         x is not None for x in (selected_task_ids, selected_item_ids, selected_evidence, include_sections)
     )
     if not mode_name:
@@ -219,9 +220,18 @@ def build_project_handoff(
         red_total += n
         return out
 
-    # 收集长期记忆里的约束 (非显式勾选模式且区块允许时才附加)
+    # 收集长期记忆里的约束 (自定义/条目级显式勾选时严禁静默混入；仅按 include_sections 筛选区块且允许 constraints 时正常附加)
     constraints: list[dict] = []
-    if include_memories and not explicit_mode and not confirmed_only and _sec_on("constraints"):
+    allow_memory_constraints = (
+        include_memories
+        and not confirmed_only
+        and _sec_on("constraints")
+        and not raw_custom_mode
+        and selected_task_ids is None
+        and selected_item_ids is None
+        and selected_evidence is None
+    )
+    if allow_memory_constraints:
         try:
             import cv_memory
             proj_q = proj["display_name"]
@@ -405,6 +415,11 @@ def build_project_handoff(
                 blocks_md.append(("requirements", "用户当前明确要求", [
                     (f"- [{'已确认' if x['review_status']=='confirmed' else '候选·待确认'}] {x['text']} {x['source']}", x)
                     for x in sections_data["requirements"]
+                ]))
+            if sections_data["constraints"]:
+                blocks_md.append(("constraints", "必须遵守的约束", [
+                    (f"- {x['text']} {x['source']}", x)
+                    for x in sections_data["constraints"]
                 ]))
             if sections_data["decisions"]:
                 blocks_md.append(("decisions", "已确认的重要决定", [
