@@ -221,10 +221,10 @@ def test_policy_cold_hot_healthy_and_cooldown():
     cfg = agy_config.validate_config({})
     st = agy_state.empty_state()
 
-    # Healthy: 80K even if idle 60m
+    # Healthy: 100K even if idle 90m (below 120K default)
     d = policy.evaluate_pre_invocation(
         {"conversationId": "c1", "invocationNum": 0}, cfg, st,
-        _base_tx(80_000, now_ms - 60 * 60_000), now_ms=now_ms,
+        _base_tx(100_000, now_ms - 90 * 60_000), now_ms=now_ms,
     )
     assert d["action"] == "pass" and d["reason"] == "healthy"
 
@@ -235,17 +235,17 @@ def test_policy_cold_hot_healthy_and_cooldown():
     )
     assert d["action"] == "pass"
 
-    # Still warm at 50m under 90m default (avoids misfiring while Gemini server cache is still hot)
+    # Still warm at 50m under 60m empirical default
     d = policy.evaluate_pre_invocation(
         {"conversationId": "c1", "invocationNum": 0}, cfg, st,
         _base_tx(145_000, now_ms - 50 * 60_000), now_ms=now_ms,
     )
     assert d["action"] == "pass" and d["reason"] == "healthy"
 
-    # Cold cache: 145K idle 95m -> auto_handoff
+    # Cold cache: 145K idle 65m -> auto_handoff
     d = policy.evaluate_pre_invocation(
         {"conversationId": "c1", "invocationNum": 0}, cfg, st,
-        _base_tx(145_000, now_ms - 95 * 60_000), now_ms=now_ms,
+        _base_tx(145_000, now_ms - 65 * 60_000), now_ms=now_ms,
     )
     assert d["action"] == "auto_handoff" and d["triggerType"] == "cold"
 
@@ -656,6 +656,291 @@ def test_vault_handoff_agy_auto_unmatched_session_fallback(tmp_path: Path):
         srv.shutdown()
         srv.server_close()
         idx._close()
+
+
+def test_generic_downloads_dir_does_not_auto_match_project(tmp_path: Path):
+    """Downloads/Desktop 等通用目录不得作为 auto_cwd 虚拟项目串注其他会话的记忆。"""
+    vault_dir = tmp_path / "vault_generic"
+    vault_dir.mkdir()
+    srv, idx = cv_server.build_vault_server(vault_dir, 0, strict_port=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        dl_dir = r"C:\Users\demo_user\Downloads"
+        # Seed a historical snapshot + active memory under Downloads
+        import cv_memory
+        conn = cv.db(vault_dir)
+        conn.executescript(cv.SCHEMA)
+        cv_memory.ensure_memory_schema(conn)
+        conn.execute(
+            "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+            "VALUES ('cv_dl_001', '2026-12-29T10:00:00+08:00', 'antigravity', 'antigravity-db', 'sess-dl-old', ?, 'dl.json', 'full')",
+            (dl_dir,),
+        )
+        conn.execute(
+            "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+            "VALUES ('2026-12-29T10:05:00+08:00', 'cv_dl_001', 'constraint', '禁止裸机直连跑任务', 'Downloads', 'active')",
+        )
+        conn.commit()
+        conn.close()
+
+        tx = _write_jsonl(tmp_path / "quota_chat.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "排查 API 额度消耗过快"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "开始排查日志", "input_tokens": 180000, "cache_read_tokens": 0},
+        ])
+        code, res = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-quota-new",
+                "workspace_paths": [dl_dir],
+                "transcript_path": str(tx),
+                "trigger_type": "cold",
+                "context_tokens": 180000,
+                "idle_minutes": 120.0,
+                "current_user_input": "继续看",
+                "sync_before_handoff": True,
+            },
+        )
+        assert code == 200 and res["ok"] is True
+        assert res["mode"] == "session_fallback"
+        assert res["project_id"] is None and res["project_name"] is None
+        assert res["project_is_auto"] is False
+        assert "禁止裸机直连跑任务" not in res["continuation_prompt"]
+
+        code, ps = _http_json(f"{url}/agy/pane-state?cwd={urllib.parse.quote(dl_dir)}")
+        assert code == 200 and ps["project"] is None
+
+        # Non-generic unmanaged repo directory still matches auto project and sets project_is_auto=True
+        repo_dir = r"E:\my-unmanaged-repo"
+        conn = cv.db(vault_dir)
+        conn.execute(
+            "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+            "VALUES ('cv_repo_001', '2026-12-29T11:00:00+08:00', 'antigravity', 'antigravity-db', 'sess-repo-old', ?, 'repo.json', 'full')",
+            (repo_dir,),
+        )
+        conn.execute(
+            "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+            "VALUES ('2026-12-29T11:05:00+08:00', 'cv_repo_001', 'constraint', '必须保留向后兼容', 'my-unmanaged-repo', 'active')",
+        )
+        conn.commit()
+        conn.close()
+
+        code, res_repo = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-repo-new",
+                "workspace_paths": [repo_dir],
+                "transcript_path": str(tx),
+                "trigger_type": "cold",
+                "context_tokens": 180000,
+                "idle_minutes": 120.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code == 200 and res_repo["ok"] is True
+        assert res_repo["mode"] == "project_handoff"
+        assert res_repo["project_is_auto"] is True
+        assert res_repo["project_name"] == "my-unmanaged-repo"
+
+        # Hook card distinguishes auto directory match from registered project
+        card_auto = hook_pre._build_handoff_card(
+            {
+                "newConversationId": "nc-1",
+                "newTitle": "续接",
+                "mode": "project_handoff",
+                "projectName": "my-unmanaged-repo",
+                "projectIsAuto": True,
+                "summaryStats": {"memories": 1, "open_tasks": 0, "blockers": 0},
+                "ingested": True,
+                "oldSessionAction": "archive",
+            },
+            idle_min=120.0,
+            context_tokens=180000,
+        )
+        assert "按目录匹配：**my-unmanaged-repo**（未建档" in card_auto
+        assert "已命中项目" not in card_auto
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        idx._close()
+
+
+def test_project_handoff_prioritizes_current_session_budget_and_dedup(tmp_path: Path):
+    """project_handoff 命中真实项目且有 transcript 时：当前会话主槽前置、排除未验证汇报、去重 current_user_input、小预算安全。"""
+    import cv_core
+    import cv_progress as PRG
+
+    vault_dir = tmp_path / "vault_prio"
+    vault_dir.mkdir()
+    ws_dir = tmp_path / "real-proj"
+    ws_dir.mkdir()
+
+    proj = PH.create_project(vault_dir, "RealProj", description="核心服务项目目标", paths=[str(ws_dir)])
+    TSK.create_task(vault_dir, proj["project_id"], "完成鉴权中间件重构", status="in_progress")
+    PRG.add_progress_item(vault_dir, proj["project_id"], "decision", "使用 HS256 过渡到 RS256", origin="user", actor="user", review_status="confirmed")
+    PRG.add_progress_item(vault_dir, proj["project_id"], "execution_report", "UNVERIFIED_BLOAT_MARKER 未验证的长篇 AI 自述", origin="agent", actor="agent", verification_status="unverified")
+
+    srv, idx = cv_server.build_vault_server(vault_dir, 0, strict_port=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        tx = _write_jsonl(tmp_path / "sess_prio.jsonl", [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "content": "帮我排查 token 刷新竞态问题",
+            },
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "content": "我先读取 auth.py 确认锁逻辑",
+                "tool_calls": [
+                    {"name": "read_file", "arguments": {"Path": str(ws_dir / "auth.py")}},
+                    {"name": "edit_file", "arguments": {"TargetFile": str(ws_dir / "refresh.py")}},
+                ],
+                "input_tokens": 140000,
+                "cache_read_tokens": 0,
+            },
+            {
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "content": "已发现 refresh.py 缺少并发互斥锁，建议下一步加 asyncio.Lock",
+                "tool_calls": [
+                    {"name": "read_file", "arguments": {"Path": str(ws_dir / "auth.py")}},
+                ],
+                "input_tokens": 145000,
+                "cache_read_tokens": 0,
+            },
+        ])
+        cur_q = "UNIQUE_CURRENT_QUESTION_XYZ 把锁加上并补测试"
+        code, res = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-prio-1",
+                "workspace_paths": [str(ws_dir)],
+                "transcript_path": str(tx),
+                "trigger_type": "cold",
+                "context_tokens": 145000,
+                "idle_minutes": 75.0,
+                "current_user_input": cur_q,
+                "budget_tokens": 1600,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code == 200 and res["ok"] is True and res["mode"] == "project_handoff"
+        md = res["handoff_markdown"]
+        prompt = res["continuation_prompt"]
+
+        # 当前会话摘要与关键文件（含动作标记）必须在项目背景之前
+        idx_turn = md.find("已发现 refresh.py 缺少并发互斥锁")
+        idx_file = md.find("refresh.py")
+        idx_proj = md.find("项目背景参考")
+        assert idx_turn != -1 and idx_file != -1 and idx_proj != -1
+        assert idx_turn < idx_proj and idx_file < idx_proj
+        assert "[改]" in md and "[读]" in md
+        # 再次读取 auth.py 后在「近期关键文件」里应排在 refresh.py 之后（最近访问顺序）
+        files_start = md.find("## 近期关键文件")
+        turns_start = md.find("## 近期对话摘要")
+        assert files_start != -1 and turns_start != -1 and files_start < turns_start
+        files_sec = md[files_start:turns_start]
+        assert files_sec.find("refresh.py") != -1 and files_sec.find("auth.py") != -1
+        assert files_sec.find("refresh.py") < files_sec.find("auth.py")
+        # 确认过的决策仍保留在辅槽
+        assert "使用 HS256 过渡到 RS256" in md
+
+        # 未验证汇报不得混入
+        assert "UNVERIFIED_BLOAT_MARKER" not in md
+        assert "UNVERIFIED_BLOAT_MARKER" not in prompt
+
+        # current_user_input 不得重复出现在 handoff_markdown 与 continuation_prompt 中
+        assert cur_q not in md
+        assert prompt.count(cur_q) == 1
+
+        # 小预算 (600) 不得触发 build_project_handoff 下限异常且总长度受控
+        code_s, res_s = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-prio-small",
+                "workspace_paths": [str(ws_dir)],
+                "transcript_path": str(tx),
+                "trigger_type": "cold",
+                "context_tokens": 145000,
+                "idle_minutes": 75.0,
+                "budget_tokens": 600,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_s == 200 and res_s["ok"] is True
+        assert cv_core.estimate_text_tokens(res_s["handoff_markdown"]) <= 620
+
+        # 无 transcript 时向后兼容回退为纯项目交接包
+        code_nt, res_nt = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-no-tx",
+                "workspace_paths": [str(ws_dir)],
+                "transcript_path": "",
+                "trigger_type": "manual",
+                "context_tokens": 120000,
+                "idle_minutes": 10.0,
+                "current_user_input": cur_q,
+                "budget_tokens": 2000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_nt == 200 and res_nt["ok"] is True and res_nt["mode"] == "project_handoff"
+        assert "项目背景参考" not in res_nt["handoff_markdown"]
+        assert "完成鉴权中间件重构" in res_nt["handoff_markdown"]
+        assert res_nt["continuation_prompt"].count(cur_q) == 1
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        idx._close()
+
+
+def test_cold_defaults_aligned_across_config_policy_and_ui():
+    """确保 config.py、policy.py 与 sidecar_ui.py 的冷缓存默认值完全一致。"""
+    import re
+    import sidecar_ui
+
+    cfg = agy_config.validate_config({})
+    assert cfg["coldIdleMinutes"] == 60
+    assert cfg["coldMinContextK"] == 120
+
+    # policy.py 在缺失配置字段时应使用相同回退值 (60m / 120K)
+    now_ms = int(time.time() * 1000)
+    d_warm = policy.evaluate_pre_invocation(
+        {"conversationId": "c-def", "invocationNum": 0}, {}, agy_state.empty_state(),
+        _base_tx(130_000, now_ms - 50 * 60_000), now_ms=now_ms,
+    )
+    assert d_warm["action"] == "pass"
+    d_small = policy.evaluate_pre_invocation(
+        {"conversationId": "c-def", "invocationNum": 0}, {}, agy_state.empty_state(),
+        _base_tx(110_000, now_ms - 90 * 60_000), now_ms=now_ms,
+    )
+    assert d_small["action"] == "pass"
+    d_cold = policy.evaluate_pre_invocation(
+        {"conversationId": "c-def", "invocationNum": 0}, {}, agy_state.empty_state(),
+        _base_tx(130_000, now_ms - 65 * 60_000), now_ms=now_ms,
+    )
+    assert d_cold["action"] == "auto_handoff"
+
+    ui_src = Path(sidecar_ui.__file__).read_text(encoding="utf-8")
+    assert "?? 45" not in ui_src and "|| 45" not in ui_src
+    assert "|| 90" not in ui_src and "?? 90" not in ui_src
+    assert re.search(r"coldIdleMinutes\s*\?\?\s*60", ui_src)
+    assert re.search(r"coldIdleMinutes\s*\|\|\s*60", ui_src)
+    assert re.search(r"cfgColdIdle'\)\.value\s*\|\|\s*60", ui_src)
+    assert re.search(r"coldMinContextK\s*\?\?\s*120", ui_src)
+    assert re.search(r"coldMinContextK\s*\|\|\s*120", ui_src)
+    assert re.search(r"cfgColdMin'\)\.value\s*\|\|\s*120", ui_src)
 
 
 # ------------------------------------------------------------------ 5. CLI install / status / uninstall

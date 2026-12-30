@@ -845,8 +845,8 @@ function fillConfig(cfg) {{
   document.getElementById('cfgEnabled').checked = !!cfg.enabled;
   document.getElementById('cfgColdAuto').checked = !!cfg.coldAutoEnabled;
   document.getElementById('cfgHotRemind').checked = !!cfg.hotReminderEnabled;
-  document.getElementById('cfgColdIdle').value = cfg.coldIdleMinutes ?? 45;
-  document.getElementById('cfgColdMin').value = cfg.coldMinContextK ?? 100;
+  document.getElementById('cfgColdIdle').value = cfg.coldIdleMinutes ?? 60;
+  document.getElementById('cfgColdMin').value = cfg.coldMinContextK ?? 120;
   document.getElementById('cfgHotMax').value = cfg.hotMaxContextK ?? 260;
   document.getElementById('cfgAction').value = (cfg.oldSessionAction === 'keep') ? 'keep' : 'archive';
 }}
@@ -889,8 +889,8 @@ async function refresh() {{
 
     const ctx = Number(tx.contextTokens || 0);
     const hotK = Number(cfg.hotMaxContextK || 260);
-    const coldMinK = Number(cfg.coldMinContextK || 100);
-    const coldIdleM = Number(cfg.coldIdleMinutes || 90);
+    const coldMinK = Number(cfg.coldMinContextK || 120);
+    const coldIdleM = Number(cfg.coldIdleMinutes || 60);
     const hotLim = hotK * 1000;
     const idleMin = Number(data.idleMinutes ?? 0);
     const winMax = chooseWindowMax(ctx, hotLim);
@@ -1022,8 +1022,8 @@ document.getElementById('saveCfgBtn').addEventListener('click', async () => {{
     enabled: document.getElementById('cfgEnabled').checked,
     coldAutoEnabled: document.getElementById('cfgColdAuto').checked,
     hotReminderEnabled: document.getElementById('cfgHotRemind').checked,
-    coldIdleMinutes: Number(document.getElementById('cfgColdIdle').value || 45),
-    coldMinContextK: Number(document.getElementById('cfgColdMin').value || 100),
+    coldIdleMinutes: Number(document.getElementById('cfgColdIdle').value || 60),
+    coldMinContextK: Number(document.getElementById('cfgColdMin').value || 120),
     hotMaxContextK: Number(document.getElementById('cfgHotMax').value || 260),
     oldSessionAction: document.getElementById('cfgAction').value,
   }};
@@ -1062,7 +1062,9 @@ document.getElementById('handoffBtn').addEventListener('click', async () => {{
     const res = await resp.json();
     if (!resp.ok) throw new Error(res.error || ('HTTP ' + resp.status));
     const modeLabel = res.mode === 'project_handoff'
-      ? `已带入「${{res.projectName || '项目'}}」记忆开启新对话`
+      ? (res.projectIsAuto
+        ? `已按「${{res.projectName || '当前目录'}}」目录记忆开启新对话`
+        : `已带入「${{res.projectName || '项目'}}」记忆开启新对话`)
       : '已整理当前对话摘要并开启新对话';
     setFeedback(modeLabel + '。', 'ok', res.newConversationId || '');
   }} catch (err) {{

@@ -1,7 +1,7 @@
 {
   "name": "context-vault-agy",
   "displayName": "Context Vault",
-  "version": "0.21.2",
+  "version": "0.21.3",
   "logo": "assets/logo.svg",
   "description": "Antigravity automatic cold-cache handoff, hot-context confirmation cards, and live cache/quota aux pane integrated with Context Vault (pure Python stdlib, zero external dependencies).",
   "homepage": "https://vault.nghqqa.cn/",

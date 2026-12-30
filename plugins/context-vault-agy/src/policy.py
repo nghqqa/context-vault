@@ -129,8 +129,8 @@ def evaluate_pre_invocation(
             return {"action": "skip", "reason": "unresolved_attachment", "contextTokens": int(tx.get("contextTokens") or 0), "idleMinutes": 0.0}
 
     context_tokens = int(tx.get("contextTokens") or 0)
-    cold_min_tokens = int(cfg.get("coldMinContextK", 100)) * 1000
-    cold_idle_min = float(cfg.get("coldIdleMinutes", 90))
+    cold_min_tokens = int(cfg.get("coldMinContextK", 120)) * 1000
+    cold_idle_min = float(cfg.get("coldIdleMinutes", 60))
     hot_max_tokens = int(cfg.get("hotMaxContextK", 260)) * 1000
     model = str(tx.get("lastModel") or inp.get("model") or "unknown")
     idle_min = effective_idle_minutes(
@@ -149,7 +149,7 @@ def evaluate_pre_invocation(
             "triggerType": "cold",
             "contextTokens": context_tokens,
             "idleMinutes": idle_min,
-            "coldMinContextK": int(cfg.get("coldMinContextK", 100)),
+            "coldMinContextK": int(cfg.get("coldMinContextK", 120)),
             "coldIdleMinutes": cold_idle_min,
         }
 
@@ -226,7 +226,7 @@ def evaluate_post_hot_reminder(
 
     context_tokens = int(tx.get("contextTokens") or 0)
     hot_max_tokens = int(cfg.get("hotMaxContextK", 260)) * 1000
-    cold_min_tokens = int(cfg.get("coldMinContextK", 100)) * 1000
+    cold_min_tokens = int(cfg.get("coldMinContextK", 120)) * 1000
     cache_reset_triggered = bool(tx.get("latestCacheReset")) and context_tokens >= cold_min_tokens
     if context_tokens < hot_max_tokens and not cache_reset_triggered:
         return {"action": "skip", "reason": "below_hot_limit", "contextTokens": context_tokens}
@@ -240,7 +240,7 @@ def evaluate_post_hot_reminder(
         tx.get("lastAssistantTimestampMs"),
         now_ms=now_ms,
     )
-    if cfg.get("coldAutoEnabled", True) and idle_min >= float(cfg.get("coldIdleMinutes", 90)):
+    if cfg.get("coldAutoEnabled", True) and idle_min >= float(cfg.get("coldIdleMinutes", 60)):
         return {"action": "skip", "reason": "already_cold", "contextTokens": context_tokens, "idleMinutes": idle_min}
 
     effective_base = hot_max_tokens if context_tokens >= hot_max_tokens else cold_min_tokens

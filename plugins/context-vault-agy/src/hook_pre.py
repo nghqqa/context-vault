@@ -52,6 +52,7 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
     new_title = str(res.get("newTitle") or "续接会话")
     mode = str(res.get("mode") or "")
     proj = res.get("projectName")
+    proj_is_auto = bool(res.get("projectIsAuto"))
     stats = res.get("summaryStats") or {}
     mem_cnt = int(stats.get("memories") or 0)
     task_cnt = int(stats.get("open_tasks") or 0)
@@ -64,7 +65,10 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
         "",
     ]
     if mode == "project_handoff" and proj:
-        lines.append(f"- 已命中项目：**{proj}**（注入 {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项）")
+        if proj_is_auto:
+            lines.append(f"- 按目录匹配：**{proj}**（未建档 · 注入 {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项）")
+        else:
+            lines.append(f"- 已命中项目：**{proj}**（注入 {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项）")
     elif mode == "offline_fallback":
         lines.append("- Context Vault 服务当前离线，已降级使用本地 `transcript.jsonl` 生成续接摘要。")
     else:

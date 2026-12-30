@@ -9,8 +9,8 @@ from paths import atomic_write_json, plugin_data_dir, read_json
 DEFAULT_CONFIG: dict[str, Any] = {
     "enabled": True,
     "coldAutoEnabled": True,
-    "coldIdleMinutes": 90,
-    "coldMinContextK": 100,
+    "coldIdleMinutes": 60,
+    "coldMinContextK": 120,
     "hotReminderEnabled": True,
     "hotMaxContextK": 260,
     "hotMode": "confirm_card",
@@ -50,8 +50,8 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     for bkey in ("enabled", "coldAutoEnabled", "hotReminderEnabled"):
         if bkey in src and isinstance(src[bkey], bool):
             out[bkey] = src[bkey]
-    out["coldIdleMinutes"] = _clamp_float(src.get("coldIdleMinutes"), 90.0, 1.0, 1440.0)
-    out["coldMinContextK"] = _clamp_int(src.get("coldMinContextK"), 100, 10, 2000)
+    out["coldIdleMinutes"] = _clamp_float(src.get("coldIdleMinutes"), 60.0, 1.0, 1440.0)
+    out["coldMinContextK"] = _clamp_int(src.get("coldMinContextK"), 120, 10, 2000)
     out["hotMaxContextK"] = _clamp_int(src.get("hotMaxContextK"), 260, 20, 4000)
     out["hotReminderBucketK"] = _clamp_int(src.get("hotReminderBucketK"), 40, 10, 500)
     out["hotReminderCooldownMinutes"] = _clamp_float(src.get("hotReminderCooldownMinutes"), 15.0, 1.0, 240.0)

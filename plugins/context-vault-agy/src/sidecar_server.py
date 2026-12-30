@@ -255,6 +255,7 @@ class SidecarContext:
                 "mode": mode,
                 "projectId": vault_res.get("project_id"),
                 "projectName": proj_name,
+                "projectIsAuto": bool(vault_res.get("project_is_auto")),
                 "ingested": ingested,
                 "oldSessionAction": effective_action,
                 "summaryStats": summary_stats,

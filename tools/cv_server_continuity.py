@@ -937,8 +937,69 @@ def _norm_ws_list(raw) -> list[str]:
     return out
 
 
+_GENERIC_HOME_SUBDIRS = frozenset({
+    "downloads", "download", "desktop", "documents", "my documents",
+    "pictures", "photos", "music", "videos", "movies", "public", "templates",
+    "onedrive", "icloud drive", "dropbox", "google drive",
+    "tmp", "temp", "scratch",
+    "下载", "桌面", "文档", "图片", "音乐", "视频",
+})
+
+_GENERIC_EXACT_DIRS = frozenset({
+    "/", "/tmp", "/var/tmp", "/home", "/users", "/root",
+    "c:/users", "c:/users/public", "c:/windows", "c:/windows/temp",
+})
+
+
+def _is_generic_workspace_path(path_str: str) -> bool:
+    """判断路径是否为通用临时/非项目目录（如 Downloads、Desktop、主目录、盘符根等）。"""
+    import re
+    import tempfile
+    from pathlib import Path
+    from cv_continuity_db import normalize_path
+
+    np = normalize_path(path_str).rstrip("/")
+    if not np:
+        return True
+    # Windows 盘符根目录，如 c: / d:
+    if re.fullmatch(r"[a-z]:", np):
+        return True
+    # UNC 共享根目录，如 //server/share
+    if np.startswith("//") and len([p for p in np[2:].split("/") if p]) <= 2:
+        return True
+    if np in _GENERIC_EXACT_DIRS:
+        return True
+    # 任意用户的 home 目录或其直属通用目录（Downloads / Desktop / Documents 等）
+    m = re.fullmatch(r"(?:[a-z]:)?/(?:users|home)/([^/]+)(?:/([^/]+))?", np)
+    if m:
+        sub = (m.group(2) or "").lower()
+        if not sub or sub in _GENERIC_HOME_SUBDIRS:
+            return True
+    # 磁盘根目录下的直属 Downloads / Temp（如 e:/downloads）
+    m_root = re.fullmatch(r"[a-z]:/([^/]+)", np)
+    if m_root and m_root.group(1).lower() in ("downloads", "download", "temp", "tmp"):
+        return True
+    # 对比当前机器的真实 home 与 temp 目录
+    try:
+        home_np = normalize_path(str(Path.home())).rstrip("/")
+        if np == home_np:
+            return True
+        if "/" in np and np.rsplit("/", 1)[0] == home_np:
+            if np.rsplit("/", 1)[1].lower() in _GENERIC_HOME_SUBDIRS:
+                return True
+    except Exception:
+        pass
+    try:
+        tmp_np = normalize_path(str(tempfile.gettempdir())).rstrip("/")
+        if tmp_np and np == tmp_np:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _match_project_by_workspace(vault, workspace_paths: list[str]) -> dict | None:
-    """按 workspace_paths 顺序匹配项目（优先已建档非 auto 项目，未命中时按精确路径回退匹配 auto 项目）。"""
+    """按 workspace_paths 顺序匹配项目（优先已建档非 auto 项目；通用目录禁止匹配 auto 虚拟项目）。"""
     import cv_project_hub as PH
     from cv_continuity_db import normalize_path
 
@@ -956,37 +1017,77 @@ def _match_project_by_workspace(vault, workspace_paths: list[str]) -> dict | Non
     for ws in candidates:
         q_norm = normalize_path(ws)
         hits = norm_to_projs.get(q_norm) or []
-        if hits:
-            # 优先已持久化管理的项目（is_auto=False）
-            hits_sorted = sorted(hits, key=lambda p: (1 if p.get("is_auto") else 0, p.get("display_name") or ""))
+        if not hits:
+            continue
+        is_generic = _is_generic_workspace_path(ws)
+        # 优先已持久化管理的项目（is_auto=False）；通用临时目录（Downloads/Desktop 等）禁止回退到 auto 项目，避免跨会话串记忆
+        eligible = [p for p in hits if (not p.get("is_auto")) or (not is_generic)]
+        if eligible:
+            hits_sorted = sorted(eligible, key=lambda p: (1 if p.get("is_auto") else 0, p.get("display_name") or ""))
             return hits_sorted[0]
     return None
 
 
+_AGY_PROJECT_HANDOFF_SECTIONS = [
+    "goal",
+    "constraints",
+    "decisions",
+    "blockers_and_pending",
+    "open_tasks",
+]
+
+
+def _classify_tool_file_action(tool_name: str, arg_key: str) -> str:
+    tn = str(tool_name or "").lower()
+    if any(k in tn for k in ("edit", "replace", "patch", "apply_edit", "multi_edit", "str_replace")):
+        return "改"
+    if any(k in tn for k in ("write", "create", "save", "new_file", "append")):
+        return "写"
+    if any(k in tn for k in ("read", "view", "open", "cat", "slice", "outline", "grep", "search")):
+        return "读"
+    if arg_key == "TargetFile":
+        return "改"
+    return "操作"
+
+
+def _format_file_actions(actions: set[str]) -> str:
+    ordered = [a for a in ("读", "改", "写") if a in actions]
+    if ordered:
+        return "/".join(ordered)
+    return "操作"
+
+
 def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
-    """轻量读取传入的 transcript.jsonl，提取近期对话块与涉及文件（零外部依赖，失败容错）。"""
+    """轻量读取传入的 transcript.jsonl，提取近期对话块与按最近访问排序的文件动作（零外部依赖，失败容错）。"""
     import json
     from pathlib import Path
 
-    res: dict = {"turns": [], "files": [], "blocks": []}
+    res: dict = {"turns": [], "files": [], "file_actions": [], "blocks": []}
     tp = str(transcript_path or "").strip()
     if not tp:
         return res
     p = Path(tp)
     if not p.is_file():
         return res
-    files: list[str] = []
-    seen_files: set[str] = set()
+    file_order: list[str] = []
+    file_actions: dict[str, set[str]] = {}
     turns: list[dict] = []
     blocks: list[dict] = []
 
-    def _add_file(val):
+    def _add_file(val, action: str):
         s = str(val or "").strip()
         if not s or len(s) > 400 or "\n" in s:
             return
-        if s not in seen_files:
-            seen_files.add(s)
-            files.append(s)
+        if s in file_actions:
+            file_actions[s].add(action)
+            try:
+                file_order.remove(s)
+            except ValueError:
+                pass
+            file_order.append(s)
+        else:
+            file_actions[s] = {action}
+            file_order.append(s)
 
     try:
         with p.open("r", encoding="utf-8", errors="replace") as fh:
@@ -1023,6 +1124,7 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
                         for tc in tcs:
                             if not isinstance(tc, dict):
                                 continue
+                            tool_name = str(tc.get("name") or tc.get("tool") or "")
                             args = tc.get("arguments") or tc.get("args") or tc.get("input") or {}
                             if isinstance(args, str):
                                 try:
@@ -1032,11 +1134,16 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
                             if isinstance(args, dict):
                                 for k in ("Path", "path", "TargetFile", "file_path", "file", "AbsolutePath"):
                                     if args.get(k):
-                                        _add_file(args.get(k))
+                                        _add_file(args.get(k), _classify_tool_file_action(tool_name, k))
     except OSError:
         return res
+    recent_files = file_order[-20:]
     res["turns"] = turns[-8:]
-    res["files"] = files[-20:]
+    res["files"] = recent_files
+    res["file_actions"] = [
+        {"path": fp, "action": _format_file_actions(file_actions[fp])}
+        for fp in recent_files
+    ]
     res["blocks"] = blocks
     return res
 
@@ -1185,9 +1292,98 @@ def _build_session_fallback_md(
     return "\n".join(lines)
 
 
+def _build_session_primary_md(
+    conversation_id: str,
+    workspace_paths: list[str],
+    tx_summary: dict,
+    *,
+    trigger_type: str,
+    context_tokens: int,
+    idle_minutes: float,
+    attached_files: list[str],
+    budget_tokens: int,
+    redact_fn,
+) -> str:
+    """构建当前会话主槽 Markdown（优先保留元信息、近期关键文件动作、最近对话摘要与附件，严格受预算约束）。"""
+    from cv_core import estimate_text_tokens, truncate_to_tokens
+
+    bt = max(80, int(budget_tokens or 280))
+    header_lines = [
+        "# 当前会话续接上下文",
+        "",
+        f"> 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conversation_id or '未知'}`",
+    ]
+    if workspace_paths:
+        header_lines.append(f"> 工作目录：`{redact_fn(workspace_paths[0])}`")
+    parts = list(header_lines)
+    used = estimate_text_tokens("\n".join(parts))
+
+    file_items = tx_summary.get("file_actions") or [
+        {"path": fp, "action": ""} for fp in (tx_summary.get("files") or [])
+    ]
+    if file_items and used < bt - 24:
+        file_lines = ["", "## 近期关键文件"]
+        for item in reversed(file_items[-12:]):
+            fp = redact_fn(str(item.get("path") or ""))
+            act = str(item.get("action") or "").strip()
+            ln = f"- [{act}] `{fp}`" if act else f"- `{fp}`"
+            cost = estimate_text_tokens(ln) + 1
+            if used + cost > bt - 40:
+                break
+            file_lines.append(ln)
+            used += cost
+        if len(file_lines) > 2:
+            # 恢复从旧到新的阅读顺序
+            parts.extend([file_lines[0], file_lines[1], *reversed(file_lines[2:])])
+
+    turns = tx_summary.get("turns") or []
+    if turns and used < bt - 24:
+        selected_turns: list[str] = []
+        avail = max(40, bt - used - (18 * len(attached_files) if attached_files else 0) - 12)
+        per_turn_cap = max(32, min(180, avail // min(len(turns[-6:]), 4)))
+        turn_used = 0
+        # 倒序优先保留最新轮次，再反转回时间顺序
+        for tr in reversed(turns[-6:]):
+            role = "用户" if tr.get("role") == "user" else "助手"
+            raw_txt = redact_fn(str(tr.get("text") or "").replace("\n", " ").strip())
+            if not raw_txt:
+                continue
+            rem = avail - turn_used
+            if rem < 20:
+                break
+            snippet = truncate_to_tokens(raw_txt, min(per_turn_cap, max(16, rem - 8)))
+            ln = f"- **{role}**：{snippet}"
+            cost = estimate_text_tokens(ln) + 1
+            if turn_used + cost > avail and selected_turns:
+                break
+            selected_turns.append(ln)
+            turn_used += cost
+        if selected_turns:
+            parts.extend(["", "## 近期对话摘要", *reversed(selected_turns)])
+            used += turn_used + 6
+
+    if attached_files and used < bt - 12:
+        att_lines = ["", "## 本轮附件路径"]
+        for af in attached_files:
+            ln = f"- `{redact_fn(af)}`"
+            cost = estimate_text_tokens(ln) + 1
+            if used + cost > bt:
+                break
+            att_lines.append(ln)
+            used += cost
+        if len(att_lines) > 2:
+            parts.extend(att_lines)
+
+    out = "\n".join(parts)
+    if estimate_text_tokens(out) > bt:
+        out = truncate_to_tokens(out, bt)
+    return out
+
+
 def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
     """POST /handoff/agy-auto — 增量入库 + 按 workspace 自动匹配项目生成交接包。"""
     import cv_handoff_project as HP
+    from cv_core import estimate_text_tokens, truncate_to_tokens
     from cv_export import redact_secrets
 
     def _redact(s: str) -> str:
@@ -1220,22 +1416,38 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             ingested = _session_already_ingested(ctx.vault, conv_id)
 
         tx_summary = _parse_agy_transcript_summary(transcript_path)
+        has_session_ctx = bool(tx_summary["turns"] or tx_summary["files"])
         proj = _match_project_by_workspace(ctx.vault, ws_paths)
 
         summary_stats = {"memories": 0, "open_tasks": 0, "blockers": 0}
         use_project_handoff = False
+        project_is_auto = False
         hp_res = None
         if proj is not None:
             project_id = proj["project_id"]
             project_name = proj["display_name"]
-            hp_res = HP.build_project_handoff(
-                ctx.vault,
-                project_id,
-                include_memories=True,
-                budget_tokens=bt,
-                redact=True,
-                fmt="markdown",
-            )
+            project_is_auto = bool(proj.get("is_auto"))
+            if has_session_ctx:
+                proj_bt = max(200, min(bt, int(bt * 0.30)))
+                hp_res = HP.build_project_handoff(
+                    ctx.vault,
+                    project_id,
+                    include_memories=True,
+                    include_unverified=False,
+                    include_sections=_AGY_PROJECT_HANDOFF_SECTIONS,
+                    budget_tokens=proj_bt,
+                    redact=True,
+                    fmt="markdown",
+                )
+            else:
+                hp_res = HP.build_project_handoff(
+                    ctx.vault,
+                    project_id,
+                    include_memories=True,
+                    budget_tokens=bt,
+                    redact=True,
+                    fmt="markdown",
+                )
             counts = hp_res.get("counts") or {}
             sections = hp_res.get("sections") or {}
             mem_cnt = _count_active_memories(ctx.vault, project_name)
@@ -1251,29 +1463,51 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             if has_proj_content:
                 use_project_handoff = True
                 mode = "project_handoff"
-                handoff_md = str(hp_res.get("brief") or "")
                 summary_stats = {
                     "memories": mem_cnt or int(counts.get("constraints") or 0),
                     "open_tasks": open_cnt,
                     "blockers": blocker_cnt,
                 }
-                tail: list[str] = [
-                    "",
-                    "## 本次续接补充",
-                    f"- 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conv_id or '未知'}`",
-                ]
-                if tx_summary["files"]:
-                    tail.append("- 近期关键文件：" + "、".join(f"`{_redact(fp)}`" for fp in tx_summary["files"][-10:]))
-                if current_user_input:
-                    tail.append(f"- 当轮用户新问题：{_redact(current_user_input)}")
-                if attached_files:
-                    tail.append("- 当轮附件：" + "、".join(f"`{_redact(af)}`" for af in attached_files))
-                handoff_md = handoff_md + "\n" + "\n".join(tail)
+                proj_brief = str(hp_res.get("brief") or "").strip()
+                if has_session_ctx:
+                    # 主槽（~70% 预算）：当前会话上下文放在最前；辅槽（~30% 预算）：精简项目硬信息参考
+                    session_bt = max(80, bt - proj_bt) if bt > 300 else max(80, int(bt * 0.70))
+                    primary_md = _build_session_primary_md(
+                        conv_id,
+                        ws_paths,
+                        tx_summary,
+                        trigger_type=trigger_type,
+                        context_tokens=context_tokens,
+                        idle_minutes=idle_minutes,
+                        attached_files=attached_files,
+                        budget_tokens=session_bt,
+                        redact_fn=_redact,
+                    )
+                    rem_proj_bt = max(0, bt - estimate_text_tokens(primary_md) - 12)
+                    if proj_brief and rem_proj_bt >= 24:
+                        aux_md = f"## 项目背景参考（{project_name}）\n\n{proj_brief}"
+                        if estimate_text_tokens(aux_md) > rem_proj_bt:
+                            aux_md = truncate_to_tokens(aux_md, rem_proj_bt)
+                        handoff_md = f"{primary_md}\n\n---\n\n{aux_md}"
+                    else:
+                        handoff_md = primary_md
+                    if estimate_text_tokens(handoff_md) > bt:
+                        handoff_md = truncate_to_tokens(handoff_md, bt)
+                else:
+                    tail: list[str] = [
+                        "",
+                        "## 本次续接补充",
+                        f"- 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conv_id or '未知'}`",
+                    ]
+                    if attached_files:
+                        tail.append("- 当轮附件：" + "、".join(f"`{_redact(af)}`" for af in attached_files))
+                    handoff_md = proj_brief + "\n" + "\n".join(tail)
 
         if not use_project_handoff:
             mode = "session_fallback"
             project_id = None
             project_name = None
+            project_is_auto = False
             handoff_md = _build_session_fallback_md(
                 conv_id,
                 ws_paths,
@@ -1281,7 +1515,7 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
                 trigger_type=trigger_type,
                 context_tokens=context_tokens,
                 idle_minutes=idle_minutes,
-                current_user_input=current_user_input,
+                current_user_input="",
                 attached_files=attached_files,
                 redact_fn=_redact,
             )
@@ -1310,6 +1544,7 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             "mode": mode,
             "project_id": project_id,
             "project_name": project_name,
+            "project_is_auto": project_is_auto,
             "ingested": bool(ingested),
             "handoff_markdown": handoff_md,
             "continuation_prompt": continuation_prompt,
@@ -1349,6 +1584,7 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                     proj_out = {
                         "project_id": pid,
                         "name": pname,
+                        "is_auto": bool(proj.get("is_auto")),
                         "open_tasks_count": len(open_tasks),
                         "blockers_count": len(blocked_tasks),
                         "active_memories_count": mem_cnt,
