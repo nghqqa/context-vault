@@ -426,7 +426,7 @@ async function opsDownloadBackup(name){
 async function opsBackupNow(){
   const btn=$("#ops-bk-btn");if(btn){btn.disabled=true;btn.textContent="备份中…"}
   try{
-    const r=await api("/ops/backup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keep:10})});
+    const r=await api("/ops/backup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keep:5})});
     toast("备份完成："+(r.name||"zip"));
     await loadOps(false);
     const out=$("#ops-maint-out");if(out)out.innerHTML='<div class="ops-out">'+esc(r.message||r.path||"")+'</div>';

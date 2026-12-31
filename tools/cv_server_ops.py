@@ -148,8 +148,8 @@ def _post_ops_autostart(h, ctx: _ServerCtx, body: dict):
 
 def _get_dsh_health(h, ctx: _ServerCtx, q: dict):
     from cv_dsh_import import audit_imports
-    with ctx._write_lock:
-        h._json(audit_imports(ctx.vault))
+    # 纯只读核对，不持 _write_lock 以免阻塞同步/写入
+    h._json(audit_imports(ctx.vault))
 
 
 def _get_ops_status(h, ctx: _ServerCtx, q: dict):
@@ -271,7 +271,7 @@ def _post_ops_mcp_uninstall(h, ctx: _ServerCtx, body: dict):
 
 def _post_ops_backup(h, ctx: _ServerCtx, body: dict):
     try:
-        keep_n = _parse_int_arg(body.get("keep") or 10, "keep")
+        keep_n = _parse_int_arg(body.get("keep") or 5, "keep")
     except ValueError:
         return h._json({"error": "invalid keep"}, 400)
     try:
@@ -284,11 +284,56 @@ def _post_ops_backup(h, ctx: _ServerCtx, body: dict):
 
 def _post_ops_prune(h, ctx: _ServerCtx, body: dict):
     apply_flag = bool(body.get("apply"))
+    if not apply_flag:
+        res = _cv().prune_snapshots_api(ctx.vault, apply=False)
+        h._json(res)
+        return
+    # 先探测是否存在可裁剪版本，若有则仅在 SQLite 快照阶段持写锁完成安全前置备份，避免数分钟 zip 压缩卡死写锁
+    preview = _cv().prune_snapshots_api(ctx.vault, apply=False)
+    backup_logs: list[str] = []
+    if preview.get("drop_count", 0) > 0:
+        with ctx._backup_lock:
+            bres = _cv().backup_vault_api(ctx.vault, keep=5, snapshot_lock=ctx._write_lock)
+            backup_logs = list(bres.get("logs") or [])
     with ctx._write_lock:
-        res = _cv().prune_snapshots_api(ctx.vault, apply=apply_flag)
+        res = _cv().prune_snapshots_api(ctx.vault, apply=True, skip_backup=True)
+        if backup_logs:
+            res["logs"] = [*backup_logs, *(res.get("logs") or [])]
+            res["message"] = "\n".join(res["logs"])
+        ctx.idx.rebuild(force=True)
+        ctx.cache.clear()
+    h._json(res)
+
+
+def _post_ops_cleanup(h, ctx: _ServerCtx, body: dict):
+    apply_flag = bool(body.get("apply"))
+    try:
+        outbox_days = _parse_int_arg(body.get("outbox_days", 14), "outbox_days")
+        aux_days = _parse_int_arg(body.get("aux_backup_days", 14), "aux_backup_days")
+        keep_raw = body.get("keep_backups")
+        keep_backups = None if keep_raw in (None, "") else _parse_int_arg(keep_raw, "keep_backups")
+    except ValueError as e:
+        return h._json({"error": str(e)}, 400)
+    try:
         if apply_flag:
-            ctx.idx.rebuild(force=True)
-            ctx.cache.clear()
+            with ctx._backup_lock:
+                res = _cv().cleanup_vault_storage_api(
+                    ctx.vault,
+                    apply=True,
+                    outbox_days=outbox_days,
+                    aux_backup_days=aux_days,
+                    keep_backups=keep_backups,
+                )
+        else:
+            res = _cv().cleanup_vault_storage_api(
+                ctx.vault,
+                apply=False,
+                outbox_days=outbox_days,
+                aux_backup_days=aux_days,
+                keep_backups=keep_backups,
+            )
+    except ValueError as e:
+        return h._json({"error": str(e)}, 400)
     h._json(res)
 
 
@@ -349,6 +394,7 @@ POST_ROUTES = {
     "/ops/mcp/uninstall": _post_ops_mcp_uninstall,
     "/ops/backup": _post_ops_backup,
     "/ops/prune": _post_ops_prune,
+    "/ops/cleanup": _post_ops_cleanup,
     "/ops/plan_token": _post_ops_plan_token,
     "/ops/ledger_sync": _post_ops_ledger_sync,
 }

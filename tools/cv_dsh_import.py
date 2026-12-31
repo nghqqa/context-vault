@@ -99,13 +99,21 @@ def audit_imports(vault):
                 raise ValueError("unexpected session header")
             if ws_data and header["id"] not in archived and owners.get(header["id"]) != header["cwd"]:
                 counts["unregistered"] += 1
-            # 逐行保留最后的标题和游标，避免对大型会话构建完整事件树。
+            # 字节级预过滤: 仅反序列化 session/title 与最后一条非空事件, 避免对大工具输出全量 json.loads。
             title = last = None
+            last_raw = None
             for line in lines:
-                if line.strip():
-                    last = json.loads(line)
-                    if last["type"] == "session/title":
-                        title = last
+                if not line.strip():
+                    continue
+                last_raw = line
+                if b"session/title" in line or b"session\\/title" in line or b"session\\u002ftitle" in line:
+                    ev = json.loads(line)
+                    if ev.get("type") == "session/title":
+                        title = ev
+            if last_raw is not None:
+                last = json.loads(last_raw)
+                if last.get("type") == "session/title":
+                    title = last
             if not title or not title["data"]["title"].strip():
                 counts["invalid_cache"] += 1
                 continue

@@ -244,6 +244,50 @@ def backfill_zcode_usage(conn, force: bool = False) -> int:
     return n
 
 
+def backfill_antigravity_usage(conn, force: bool = False) -> int:
+    """Antigravity 历史快照用量回填 (索引层, 零磁盘代价, 幂等)。
+    仅对每个 session_ref 的最新叶子快照回填 brain/<cid>/.system_generated/logs/transcript.jsonl 精确用量，
+    避免同会话多版本重复叠加且不改写不可变快照文件。"""
+    import cv_antigravity_pb as agv_pb
+    c = _cv()
+    conn.executescript(c.SCHEMA)
+    if not force and conn.execute("SELECT 1 FROM vault_meta WHERE key='agv_usage_backfill_v1'").fetchone():
+        return 0
+    agy_conv = Path(c.ANTIGRAVITY_CONV_DIR)
+    rows = conn.execute(
+        "SELECT id, session_ref FROM snapshots"
+        " WHERE agent='antigravity' AND COALESCE(tokens_in, 0)=0"
+        "   AND session_ref IS NOT NULL AND session_ref<>''"
+        "   AND id NOT IN (SELECT parent_snapshot FROM snapshots WHERE parent_snapshot IS NOT NULL)"
+    ).fetchall()
+    n = 0
+    for r in rows:
+        cid = str(r["session_ref"] or "").strip()
+        if not cid:
+            continue
+        st = c.zero_stats()
+        agv_pb._merge_agv_transcript_usage(agy_conv / f"{cid}.pb", cid, st)
+        if int(st.get("tokens_in") or 0) > 0 or int(st.get("tokens_out") or 0) > 0:
+            conn.execute(
+                "UPDATE snapshots SET tokens_in=?, tokens_out=?, reasoning_tokens=?,"
+                " cache_read=?, cache_write=?, total_tokens=?, usage_events=? WHERE id=?",
+                (
+                    int(st.get("tokens_in") or 0),
+                    int(st.get("tokens_out") or 0),
+                    int(st.get("reasoning_tokens") or 0),
+                    int(st.get("cache_read") or 0),
+                    int(st.get("cache_write") or 0),
+                    int(st.get("total_tokens") or 0),
+                    int(st.get("usage_events") or 0),
+                    r["id"],
+                ),
+            )
+            n += 1
+    conn.execute("INSERT OR REPLACE INTO vault_meta(key, value) VALUES('agv_usage_backfill_v1', ?)", (c.now_iso(),))
+    conn.commit()
+    return n
+
+
 def _sync_zcode_db(conn, vault: Path, debounce=False, *, out_ids: list[str] | None = None) -> tuple:
     """zcode 主库增量同步: session.time_updated 水位, 键 zcode:<session_id>。"""
     c = _cv()

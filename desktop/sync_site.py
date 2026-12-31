@@ -272,7 +272,12 @@ def sync_site(
             cmp_bytes = re.sub(
                 rb'<script\b[^>]*src="https://tongji\.nghqqa\.cn/pulse\.js"[^>]*></script>',
                 b"",
-                live_bytes,
+                cmp_bytes,
+            )
+            cmp_bytes = re.sub(
+                rb'<meta\b[^>]*name=["\']baidu-site-verification["\'][^>]*?/?>',
+                b"",
+                cmp_bytes,
             )
         live_sha = _sha256_bytes(cmp_bytes)
         if st != 200 or live_sha != r["raw_sha"]:

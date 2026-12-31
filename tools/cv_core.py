@@ -10,6 +10,7 @@ from http.server import ThreadingHTTPServer
 from contextlib import contextmanager
 import datetime as dt
 import hashlib
+import json
 import os
 import socketserver
 import sqlite3
@@ -134,6 +135,18 @@ def vault_dir(args) -> Path:
         repo_vault = Path(ref_file).resolve().parent.parent / "vault"
         if (repo_vault / "vault.db").exists():
             return repo_vault
+        # 与桌面托盘及侧边栏插件保持一致: 回退读取 ~/.context-vault/config.json 记录的正本路径
+        try:
+            cfg_p = Path.home() / ".context-vault" / "config.json"
+            if cfg_p.is_file():
+                cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+                saved_raw = cfg.get("vault") if isinstance(cfg, dict) else None
+                if isinstance(saved_raw, str) and saved_raw.strip():
+                    saved = Path(saved_raw).expanduser()
+                    if (saved / "vault.db").is_file() and (saved / "vault.db").stat().st_size > 0:
+                        return saved
+        except (OSError, ValueError):
+            pass
     return p
 
 

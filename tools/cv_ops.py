@@ -599,15 +599,22 @@ def storm_relink(conn) -> int:
 
 
 def cmd_repair(args):
-    """一次性数据修复的显式入口: 从快照文件回填 lineage 索引列, zcode 历史快照按版本时间回填用量。"""
+    """一次性数据修复的显式入口: lineage 索引回填 + zcode/antigravity 历史用量回填 + 历史记忆噪音清理 (幂等)。"""
     c = _cv()
     vault = c.vault_dir(args)
     conn = c.db(vault)
-    n_lin = c.backfill_lineage(conn, force=True)
-    n_zu = c.backfill_zcode_usage(conn, force=True)
-    n_st = storm_relink(conn)
+    try:
+        n_lin = c.backfill_lineage(conn, force=True)
+        n_zu = c.backfill_zcode_usage(conn, force=True)
+        n_agv = c.backfill_antigravity_usage(conn, force=True)
+        n_st = storm_relink(conn)
+        mclean = c.cleanup_legacy_memories(conn, apply=True)
+    finally:
+        conn.close()
     own = c.owned_stats(vault)
-    print(f"lineage 回填: {n_lin} 行 · zcode 用量回填: {n_zu} 行 · 断链重链: {n_st} 行")
+    print(f"lineage 回填: {n_lin} 行 · zcode 用量回填: {n_zu} 行 · antigravity 用量回填: {n_agv} 行 · 断链重链: {n_st} 行")
+    print(f"记忆清理: 淘汰旧噪音 {mclean['pruned_noise']} 条 · 清洗链接 {mclean['cleaned_links']} 条 · "
+          f"浮点归整 {mclean['rounded_confidence']} 条 · 当前活跃 {mclean['active_after']} 条")
     print(f"账本口径: {own['sessions']} 独立会话 / {own['snapshots']} 快照版本 · "
           f"规范化总输入 {own['input_effective']:,} tok · 命中率 {own['cache_hit_rate']*100:.1f}%")
 
@@ -954,7 +961,7 @@ def cmd_audit(args):
             print(f"    … 其余 {len(day['events']) - 8} 条 (cv audit --days 更多)")
 
 
-def backup_vault_api(vault: Path, keep: int = 10, out_dir: Path | None = None, *, snapshot_lock=None) -> dict:
+def backup_vault_api(vault: Path, keep: int = 5, out_dir: Path | None = None, *, snapshot_lock=None) -> dict:
     """结构化一致性备份接口: sqlite 在线快照 + snapshots + 配置文件打包 + 轮换保留 (不写 stdout)。
     当提供 snapshot_lock 时，仅在 SQLite 在线备份快照阶段持锁（通常 <1s），避免后续数分钟 zip 压缩阻塞常驻写操作。"""
     import zipfile
@@ -962,7 +969,7 @@ def backup_vault_api(vault: Path, keep: int = 10, out_dir: Path | None = None, *
     c = _cv()
     if not (vault / "vault.db").exists():
         raise ValueError(f"vault 未初始化: {vault} (先 cv init / cv export)")
-    keep_n = max(1, min(int(keep or 10), 50))
+    keep_n = max(1, min(int(keep or 5), 50))
     dest_dir = Path(out_dir).expanduser() if out_dir is not None else (vault / "backups")
     dest_dir.mkdir(parents=True, exist_ok=True)
     ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + ("-f%03d" % (dt.datetime.now().microsecond // 1000))
@@ -1016,7 +1023,14 @@ def backup_vault_api(vault: Path, keep: int = 10, out_dir: Path | None = None, *
     }
 
 
-def prune_snapshots_api(vault: Path, apply: bool = False) -> dict:
+def prune_snapshots_api(
+    vault: Path,
+    apply: bool = False,
+    *,
+    backup_keep: int = 5,
+    skip_backup: bool = False,
+    snapshot_lock=None,
+) -> dict:
     """中间版本 GC 纯数据接口: 每会话每天保留最后一版 + 每会话最新版本 (叶子), 保留集按时间重链。"""
     c = _cv()
     conn = c.db(vault)
@@ -1097,8 +1111,9 @@ def prune_snapshots_api(vault: Path, apply: bool = False) -> dict:
                 "drop_count": len(drop), "reclaim_mb": round(reclaim / 1e6, 1), "removed": 0,
                 "message": "\n".join(logs), "logs": logs,
             }
-        bres = backup_vault_api(vault, keep=10)
-        logs.extend(bres.get("logs", []))
+        if not skip_backup:
+            bres = backup_vault_api(vault, keep=backup_keep, snapshot_lock=snapshot_lock)
+            logs.extend(bres.get("logs", []))
         for r in drop:
             try:
                 paths[r["id"]].unlink()
@@ -1151,6 +1166,148 @@ def cmd_prune(args):
     """中间版本 GC CLI 包装。"""
     vault = _cv().vault_dir(args)
     res = prune_snapshots_api(vault, apply=bool(getattr(args, "apply", False)))
+    for ln in res["logs"]:
+        print(ln)
+
+
+_AUX_BACKUP_PREFIXES = (
+    "skills-sync-",
+    "codex-pre-import-",
+    "codex-prune-subagents-",
+    "dsh-import-",
+)
+
+
+def _path_size_bytes(p: Path) -> int:
+    if p.is_file() or p.is_symlink():
+        try:
+            return p.stat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for root, _, files in os.walk(p):
+        for fn in files:
+            try:
+                total += os.path.getsize(os.path.join(root, fn))
+            except OSError:
+                pass
+    return total
+
+
+def cleanup_vault_storage_api(
+    vault: Path,
+    *,
+    apply: bool = False,
+    outbox_days: int = 14,
+    aux_backup_days: int = 14,
+    keep_backups: int | None = None,
+) -> dict:
+    """轻量磁盘瘦身接口 (默认 dry-run):
+    - 清理 outbox/ 超过 outbox_days 天的导出/预演临时文件 (0 表示全部清理);
+    - 清理 backups/ 下不走 zip 轮转的白名单辅助迁移目录超过 aux_backup_days 天的旧目录;
+    - 可选按 keep_backups (>=1) 裁剪最旧的 cv-backup-*.zip。"""
+    now = time.time()
+    out_days = max(0, int(outbox_days))
+    aux_days = max(0, int(aux_backup_days))
+    out_cutoff = now - out_days * 86400
+    aux_cutoff = now - aux_days * 86400
+
+    outbox_targets: list[tuple[Path, int]] = []
+    outbox_dir = vault / "outbox"
+    if outbox_dir.is_dir():
+        for p in sorted(outbox_dir.iterdir()):
+            try:
+                mt = p.stat().st_mtime
+            except OSError:
+                continue
+            if out_days == 0 or mt < out_cutoff:
+                outbox_targets.append((p, _path_size_bytes(p)))
+
+    aux_targets: list[tuple[Path, int]] = []
+    old_zip_targets: list[tuple[Path, int]] = []
+    bdir = vault / "backups"
+    if bdir.is_dir():
+        for p in sorted(bdir.iterdir()):
+            if p.is_dir() and not p.is_symlink() and p.name.startswith(_AUX_BACKUP_PREFIXES):
+                try:
+                    mt = p.stat().st_mtime
+                except OSError:
+                    continue
+                if aux_days == 0 or mt < aux_cutoff:
+                    aux_targets.append((p, _path_size_bytes(p)))
+        if keep_backups is not None:
+            keep_n = max(1, min(int(keep_backups), 50))
+            zips = sorted(bdir.glob("cv-backup-*.zip"))
+            for old in (zips[:-keep_n] if len(zips) > keep_n else []):
+                old_zip_targets.append((old, _path_size_bytes(old)))
+
+    outbox_bytes = sum(sz for _, sz in outbox_targets)
+    aux_bytes = sum(sz for _, sz in aux_targets)
+    zip_bytes = sum(sz for _, sz in old_zip_targets)
+    reclaim_bytes = outbox_bytes + aux_bytes + zip_bytes
+
+    removed_bytes = 0
+    removed_count = 0
+    if apply:
+        for p, sz in (*outbox_targets, *old_zip_targets):
+            try:
+                if p.is_dir() and not p.is_symlink():
+                    shutil.rmtree(p)
+                else:
+                    p.unlink(missing_ok=True)
+                removed_bytes += sz
+                removed_count += 1
+            except OSError:
+                pass
+        for p, sz in aux_targets:
+            try:
+                shutil.rmtree(p)
+                removed_bytes += sz
+                removed_count += 1
+            except OSError:
+                pass
+
+    summary = (
+        f"outbox 待清 {len(outbox_targets)} 项 ({outbox_bytes/1048576:.1f} MB) · "
+        f"辅助备份目录 {len(aux_targets)} 个 ({aux_bytes/1048576:.1f} MB) · "
+        f"旧全量 zip {len(old_zip_targets)} 份 ({zip_bytes/1048576:.1f} MB) · "
+        f"总计可回收 {reclaim_bytes/1048576:.1f} MB"
+    )
+    logs = [summary]
+    if apply:
+        done = f"已回收 {removed_count} 项 / {removed_bytes/1048576:.1f} MB"
+        logs.append(done)
+        if removed_count > 0:
+            record_ops_event(vault, "backup", "cleanup", done)
+    else:
+        logs.append("dry-run — 加 --apply 执行清理")
+    return {
+        "applied": bool(apply),
+        "outbox_count": len(outbox_targets),
+        "outbox_mb": round(outbox_bytes / 1048576, 2),
+        "aux_dirs_count": len(aux_targets),
+        "aux_dirs_mb": round(aux_bytes / 1048576, 2),
+        "old_backups_count": len(old_zip_targets),
+        "old_backups_mb": round(zip_bytes / 1048576, 2),
+        "reclaim_mb": round(reclaim_bytes / 1048576, 2),
+        "removed_count": removed_count,
+        "removed_mb": round(removed_bytes / 1048576, 2),
+        "message": "\n".join(logs),
+        "logs": logs,
+    }
+
+
+def cmd_cleanup(args):
+    """磁盘瘦身 CLI 包装 (outbox / 辅助备份目录 / 旧全量备份裁剪)。"""
+    vault = _cv().vault_dir(args)
+    keep_b = getattr(args, "keep_backups", None)
+    res = cleanup_vault_storage_api(
+        vault,
+        apply=bool(getattr(args, "apply", False)),
+        outbox_days=int(getattr(args, "outbox_days", 14)),
+        aux_backup_days=int(getattr(args, "aux_backup_days", 14)),
+        keep_backups=int(keep_b) if keep_b is not None else None,
+    )
     for ln in res["logs"]:
         print(ln)
 
@@ -1552,7 +1709,7 @@ def cmd_backup(args):
             raise SystemExit(res.get("error") or "备份校验失败")
         return
     try:
-        res = backup_vault_api(vault, keep=int(getattr(args, "keep", 10) or 10), out_dir=out_dir)
+        res = backup_vault_api(vault, keep=int(getattr(args, "keep", 5) or 5), out_dir=out_dir)
     except ValueError as e:
         raise SystemExit(str(e))
     for ln in res["logs"]:

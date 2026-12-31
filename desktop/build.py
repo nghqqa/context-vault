@@ -18,10 +18,11 @@ from pathlib import Path
 DESKTOP = Path(__file__).resolve().parent
 ROOT = DESKTOP.parent
 
-# conda 布局的原生 DLL (PyInstaller 自动收集漏掉的四坑):
-# sqlite3.dll / ffi*.dll / libssl*.dll / libcrypto*.dll 在 <prefix>/Library/bin 而非 DLLs/
+# conda 布局的原生 DLL (PyInstaller 自动收集漏掉的坑):
+# sqlite3.dll / ffi*.dll / zstd.dll / libssl*.dll / libcrypto*.dll 在 <prefix>/Library/bin 而非 DLLs/
+# 注: zstandard.backend_c.pyd 在 conda Windows 下动态链接 zstd.dll，漏打会导致冻结 EXE 静默回退到 node 子进程
 CONDA_BIN = Path(sys.executable).parent / "Library" / "bin"
-DLLS = ["sqlite3.dll", "ffi-8.dll", "ffi-7.dll", "ffi.dll"]
+DLLS = ["sqlite3.dll", "ffi-8.dll", "ffi-7.dll", "ffi.dll", "zstd.dll", "libzstd.dll"]
 DLL_GLOBS = ["libssl*.dll", "libcrypto*.dll"]
 
 

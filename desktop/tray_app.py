@@ -535,10 +535,10 @@ class TrayState:
                 finally:
                     self.busy_op = ""
                     self.notify_ui()
-                try:  # 每日自动备份: 当天尚无备份文件时补一份 (独立 try, 失败只记日志; 仅 SQLite 快照阶段持写锁)
+                try:  # 每日自动备份: 当天尚无备份文件时补一份 (独立 try, 失败只记日志; 仅 SQLite 快照阶段持写锁, 默认留存 5 份防磁盘膨胀)
                     if not list((self.vault / "backups").glob(
                             f"cv-backup-{time.strftime('%Y%m%d')}-*.zip")):
-                        bres = cv.backup_vault_api(self.vault, keep=10, snapshot_lock=self._op_lock)
+                        bres = cv.backup_vault_api(self.vault, keep=5, snapshot_lock=self._op_lock)
                         log("backup: " + str(bres.get("message", ""))[:100])
                 except Exception as e:
                     log(f"backup error: {e}")
@@ -767,7 +767,7 @@ def _run_primary(vault):
             st.busy_op = "backup"
             st.notify_ui()
             try:
-                bres = cv.backup_vault_api(vault, keep=10, snapshot_lock=st._op_lock)
+                bres = cv.backup_vault_api(vault, keep=5, snapshot_lock=st._op_lock)
                 toast(APP_NAME, "备份完成: " + str(bres.get("message", ""))[:90])
             except Exception as e:
                 log(f"backup-now error: {e}")

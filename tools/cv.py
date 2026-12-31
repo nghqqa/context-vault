@@ -88,7 +88,7 @@ from cv_index import (  # noqa: F401 — re-exported as public engine API
 
 FORMAT_VERSION = "0.1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # noconsole 进程 spawn 控制台程序不弹窗   # context-snapshot 格式版本
-VERSION = "0.21.8"
+VERSION = "0.21.9"
 TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
 HOME = Path.home()
 HEADROOM_DIR = HOME / ".headroom"
@@ -238,9 +238,11 @@ from cv_ops import (  # noqa: F401,E402
     audit_summary_and_timeline,
     backup_vault_api,
     chat_url,
+    cleanup_vault_storage_api,
     cmd_agy_plugin,
     cmd_audit,
     cmd_backup,
+    cmd_cleanup,
     cmd_dashboard,
     cmd_fork,
     cmd_probe,
@@ -311,6 +313,7 @@ from cv_sync import (  # noqa: F401,E402
     _sync_antigravity_dbs,
     _sync_zcode_db,
     _zcode_usage_stats,
+    backfill_antigravity_usage,
     backfill_zcode_usage,
     cmd_sync,
     export_zcode_session,
@@ -345,6 +348,7 @@ from cv_memory import (  # noqa: F401,E402
     TemporalMemoryEngine,
     load_memory_engine,
     extract_memories_incremental,
+    cleanup_legacy_memories,
     memory_dedup,
     memory_counts_api,
     memory_projects_api,
@@ -1310,7 +1314,7 @@ def main(argv=None):
 
     b = sub.add_parser("backup", help="vault 一致性备份 (sqlite 在线快照 + snapshots 打包, 轮换保留)")
     b.add_argument("--out", default=None, help="备份目录 (默认 vault/backups; 建议定期指向外部盘)")
-    b.add_argument("--keep", type=int, default=10, help="保留份数 (默认 10, 旧的自动清理)")
+    b.add_argument("--keep", type=int, default=5, help="保留份数 (默认 5, 旧的自动清理)")
     b.add_argument("--list", action="store_true", help="列出现有本地备份")
     b.add_argument("--verify", nargs="?", const="", default=None,
                    help="校验备份 CRC 与内嵌 vault.db 一致性 (不填文件名时校验最新一份)")
@@ -1327,6 +1331,12 @@ def main(argv=None):
     pr = sub.add_parser("prune", help="中间版本 GC: 每会话每天保留最后一版 + 叶子; fork/孤本整链保留")
     pr.add_argument("--apply", action="store_true", help="执行 (默认 dry-run; 执行前自动做一次 vault 备份)")
     pr.set_defaults(func=cmd_prune)
+    cl = sub.add_parser("cleanup", help="磁盘瘦身: 清理过期 outbox、辅助迁移备份目录及超额旧全量 zip")
+    cl.add_argument("--apply", action="store_true", help="执行清理 (默认 dry-run)")
+    cl.add_argument("--outbox-days", type=int, default=14, help="清理早于 N 天的 outbox 文件 (默认 14; 0=全部)")
+    cl.add_argument("--aux-backup-days", type=int, default=14, help="清理早于 N 天的辅助备份子目录 (默认 14; 0=全部)")
+    cl.add_argument("--keep-backups", type=int, default=None, help="可选: 仅保留最新 N 份 cv-backup-*.zip (>=1)")
+    cl.set_defaults(func=cmd_cleanup)
     sa = sub.add_parser("sync-antigravity", help="清理已导入 Antigravity 的 ZCode 已归档/已删除会话 (默认 dry-run)")
     sa.add_argument("--project", help="仅处理匹配指定项目名或路径的会话")
     sa.add_argument("--dedup", action="store_true", help="同时清理同快照重复导入 Antigravity 的旧副本")

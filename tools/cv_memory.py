@@ -172,6 +172,10 @@ def _memory_line_noise(s: str) -> bool:
     # 末尾以冒号结尾的行通常是列表引出句/诊断导语，非独立完整的记忆条目
     if s.rstrip().endswith((":", "：")):
         return True
+    # Markdown 表格行与分隔线不是独立可注入的记忆规则
+    st = s.strip()
+    if st.startswith("|") and (st.endswith("|") or st.count("|") >= 2):
+        return True
     return False
 
 
@@ -487,7 +491,7 @@ def recompute_supersession(conn, commit: bool = True) -> int:
                  " WHERE status='superseded'")
     rows = conn.execute(
         "SELECT id, project, topic_key, content, COALESCE(event_ts,'') AS ets"
-        " FROM memory_items WHERE topic_key IS NOT NULL AND topic_key<>''"
+        " FROM memory_items WHERE status IN ('active','superseded') AND topic_key IS NOT NULL AND topic_key<>''"
         " ORDER BY COALESCE(event_ts,''), id").fetchall()
     active_by_slot: dict = {}
     n = 0
@@ -524,7 +528,7 @@ def recompute_supersession_slots(conn, slots, commit: bool = True) -> int:
             continue
         rows = conn.execute(
             "SELECT id, content, status, COALESCE(event_ts,'') AS ets FROM memory_items"
-            " WHERE topic_key=? AND (project IS ?)"
+            " WHERE status IN ('active','superseded') AND topic_key=? AND (project IS ?)"
             " ORDER BY COALESCE(event_ts,''), id", (tk, project)).fetchall()
         for r in rows:
             if r["status"] == "superseded":
@@ -675,6 +679,75 @@ def memory_dedup(vault: Path) -> dict:
     finally:
         conn.close()
     return {"removed": removed, "total": total, "by_kind": by, "resuperseded": resuperseded}
+
+
+def cleanup_legacy_memories(conn, *, apply: bool = False) -> dict:
+    """幂等清理历史记忆库脏数据:
+    1) 归整 IEEE-754 浮点漂移的 confidence (ROUND(confidence, 2));
+    2) 将历史 [label](file:///...) 本地链接规范化为 `label`;
+    3) 将命中当前噪音规则/交接包外壳/Markdown 表格行的非置顶历史 active 记忆软淘汰为 status='pruned'
+       (绝不触碰 pinned=1，且 recompute_supersession 不会复活 pruned 行)。"""
+    ensure_memory_schema(conn)
+    rows = conn.execute(
+        "SELECT id, kind, content, confidence, COALESCE(pinned, 0) AS pinned"
+        " FROM memory_items WHERE status='active'"
+    ).fetchall()
+    pruned_ids: list[int] = []
+    link_updates: list[tuple[int, str, str]] = []
+    round_ids: list[int] = []
+    handoff_markers = ("以下是来自 Context Vault 的自动续接交接包", "<USER_REQUEST>", "<CONTEXT_SUMMARY>")
+    for r in rows:
+        mid = int(r["id"])
+        txt = str(r["content"] or "")
+        pinned = int(r["pinned"] or 0)
+        conf = r["confidence"]
+        if conf is not None:
+            fconf = float(conf)
+            if round(fconf, 2) != fconf:
+                round_ids.append(mid)
+        if not pinned and (_memory_line_noise(txt) or any(m in txt for m in handoff_markers)):
+            pruned_ids.append(mid)
+            continue
+        if "file:///" in txt:
+            cleaned = _LOCAL_FILE_LINK_RE.sub(r"`\1`", txt)
+            if cleaned != txt:
+                link_updates.append((mid, str(r["kind"] or ""), cleaned))
+
+    cleaned_links = 0
+    dedup_pruned = 0
+    if apply:
+        for mid in round_ids:
+            conn.execute("UPDATE memory_items SET confidence=ROUND(confidence, 2) WHERE id=?", (mid,))
+        for mid in pruned_ids:
+            conn.execute("UPDATE memory_items SET status='pruned' WHERE id=? AND COALESCE(pinned,0)=0", (mid,))
+        for mid, kind, cleaned in link_updates:
+            dup = conn.execute(
+                "SELECT id FROM memory_items WHERE kind=? AND content=? AND status='active' AND id<>? LIMIT 1",
+                (kind, cleaned, mid),
+            ).fetchone()
+            if dup:
+                conn.execute("UPDATE memory_items SET status='pruned' WHERE id=? AND COALESCE(pinned,0)=0", (mid,))
+                dedup_pruned += 1
+            else:
+                conn.execute("UPDATE memory_items SET content=? WHERE id=?", (cleaned, mid))
+                cleaned_links += 1
+        if round_ids or pruned_ids or link_updates:
+            conn.commit()
+    else:
+        cleaned_links = len(link_updates)
+
+    active_after = conn.execute("SELECT COUNT(*) FROM memory_items WHERE status='active'").fetchone()[0]
+    if not apply:
+        active_after = max(0, active_after - len(pruned_ids))
+    return {
+        "applied": bool(apply),
+        "scanned": len(rows),
+        "pruned_noise": len(pruned_ids),
+        "cleaned_links": cleaned_links,
+        "dedup_pruned": dedup_pruned,
+        "rounded_confidence": len(round_ids),
+        "active_after": int(active_after),
+    }
 
 
 def memory_counts_api(vault: Path) -> dict:
