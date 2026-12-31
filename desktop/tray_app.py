@@ -316,6 +316,8 @@ class TrayState:
         self.index_progress = ("loading", 0, 0)
         self._index_thread = None
         self._on_index_tip = None
+        self.ready_update: dict | None = None
+        self._update_lock = threading.Lock()
 
     @property
     def busy_op(self) -> str:
@@ -636,9 +638,169 @@ class TrayState:
         self._sync_stop.set()
 
 
-# ---------------- 启动命令与自启 (兼容 EXE 与 pythonw 源码热载模式) ----------------
+# ---------------- 固定底座热更新辅助 ----------------
+
+UPDATE_CHECK_INITIAL_DELAY = 25   # 托盘就绪后首次后台静默检查延迟 (秒)
+UPDATE_CHECK_INTERVAL = 6 * 3600  # 后台定期静默预检间隔 (6 小时)
+
+
+def _runtime_context() -> dict | None:
+    """若当前运行于固定底座槽位模式（launcher.py），返回底座上下文信息，否则返回 None。"""
+    rt_root_raw = (os.environ.get("CV_RUNTIME_ROOT") or "").strip()
+    rt_ver_raw = (os.environ.get("CV_RUNTIME_VERSION") or "").strip()
+    if not rt_root_raw or not rt_ver_raw:
+        return None
+    try:
+        rt_ver = int(rt_ver_raw)
+    except ValueError:
+        return None
+    rt_root = Path(rt_root_raw).expanduser().resolve()
+    rt_exe_raw = (os.environ.get("CV_RUNTIME_EXE") or "").strip()
+    rt_exe = Path(rt_exe_raw).expanduser().resolve() if rt_exe_raw else Path(sys.executable).resolve()
+    return {
+        "root": rt_root,
+        "runtime_version": rt_ver,
+        "exe": rt_exe,
+        "app_root": Path(os.environ.get("CV_APP_ROOT") or Path(__file__).resolve().parent.parent).resolve(),
+        "app_version": (os.environ.get("CV_APP_VERSION") or str(getattr(cv, "VERSION", ""))).lstrip("vV"),
+    }
+
+
+def _import_runtime_slots():
+    desktop_dir = str(Path(__file__).resolve().parent)
+    if desktop_dir not in sys.path:
+        sys.path.insert(0, desktop_dir)
+    import runtime_slots
+    return runtime_slots
+
+
+def _preflight_slot(rt_ctx: dict, version: str) -> None:
+    """在完全隔离的沙箱中运行 --slot <ver> --check 预检，不触碰生产 Vault 或 8791。"""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="cv_hot_preflight_") as td:
+        sb = Path(td)
+        iso_vault = sb / "vault"
+        home = sb / "home"
+        cfg = sb / "config"
+        cache = sb / "cache"
+        tmp = sb / "tmp"
+        for d in (iso_vault, home, cfg, cache, tmp):
+            d.mkdir(parents=True, exist_ok=True)
+        env = {
+            k: v for k, v in os.environ.items()
+            if not k.upper().startswith("CV_") and k.upper() != "HEADROOM_DIR"
+        }
+        env.update({
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "APPDATA": str(cfg),
+            "LOCALAPPDATA": str(cache),
+            "XDG_CONFIG_HOME": str(cfg),
+            "XDG_CACHE_HOME": str(cache),
+            "TMP": str(tmp),
+            "TEMP": str(tmp),
+            "TMPDIR": str(tmp),
+            "CV_RUNTIME_ROOT": str(rt_ctx["root"]),
+            "CV_RUNTIME_VERSION": str(rt_ctx["runtime_version"]),
+            "CV_RUNTIME_EXE": str(rt_ctx["exe"]),
+            "CV_VAULT_SVC": "http://127.0.0.1:1",
+            "CV_SERVE_NEG_TTL": "0",
+            "PYTHONUTF8": "1",
+            "PYTHONIOENCODING": "utf-8",
+        })
+        if getattr(sys, "frozen", False):
+            cmd = [str(rt_ctx["exe"]), "--slot", version, "--check", "--vault", str(iso_vault), "--port", "0"]
+        else:
+            launcher_py = rt_ctx["root"] / "desktop" / "launcher.py"
+            if not launcher_py.is_file():
+                launcher_py = Path(__file__).resolve().parent / "launcher.py"
+            cmd = [str(rt_ctx["exe"]), str(launcher_py), "--slot", version, "--check", "--vault", str(iso_vault), "--port", "0"]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        res = subprocess.run(
+            cmd,
+            cwd=str(sb),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=35,
+            creationflags=flags,
+        )
+        if res.returncode != 0 or "自检结论: OK" not in res.stdout:
+            raise RuntimeError(f"新版本槽位 v{version} 隔离预检失败 (rc={res.returncode}): {(res.stdout + res.stderr)[:300]}")
+        if f"version: {version}" not in res.stdout:
+            raise RuntimeError(f"新版本槽位 v{version} 版本号校验失败: {res.stdout[:200]}")
+
+
+def _stage_hot_update(rt_ctx: dict, assets: dict) -> dict:
+    """下载、SHA-256 校验、解压并隔离预检业务热更包（不中断当前运行进程）。"""
+    import cv_ops
+
+    rs = _import_runtime_slots()
+    tag = str(assets.get("version") or "").lstrip("vV")
+    bundle_url = str(assets.get("bundle_url") or "")
+    bundle_name = str(assets.get("bundle_name") or f"ContextVault-app-v{tag}.zip")
+    if not (tag and bundle_url and (assets.get("bundle_digest") or assets.get("checksum_url"))):
+        raise ValueError("发布页未提供完整的热更业务包或 SHA-256 校验源")
+
+    dl_dir = rs.app_dir(rt_ctx["root"]) / ".downloads"
+    dl = cv_ops.download_and_verify_exe(
+        bundle_url,
+        dl_dir,
+        expected_sha256=assets.get("bundle_digest"),
+        checksum_url=assets.get("checksum_url") or None,
+        filename=bundle_name,
+        match_name=bundle_name,
+    )
+    zip_path = Path(dl["path"])
+    try:
+        installed = rs.install_bundle_zip(
+            rt_ctx["root"],
+            zip_path,
+            runtime_version=rt_ctx["runtime_version"],
+            expected_version=tag,
+        )
+        _preflight_slot(rt_ctx, tag)
+    finally:
+        try:
+            zip_path.unlink()
+        except OSError:
+            pass
+    return {
+        "kind": "hot",
+        "version": tag,
+        "slot_dir": installed["slot_dir"],
+        "manifest": installed["manifest"],
+        "size_bytes": dl.get("size_bytes", 0),
+        "sha256": dl.get("sha256", ""),
+    }
+
+
+def _sync_agy_plugin_from_slot(slot_dir: Path) -> None:
+    """热更新切换前，若本机已安装 AGY 插件且新槽位包含插件源码，则顺带同步更新插件。"""
+    try:
+        import cv_ops
+        st = cv_ops.agy_plugin_status_api()
+        if not st.get("installed"):
+            return
+        src = Path(slot_dir) / "plugins" / "context-vault-agy"
+        if not (src / "plugin.json").is_file():
+            return
+        py_path = st.get("python") if st.get("python_ok") else None
+        cv_ops.agy_plugin_install_api(source=src, python_path=py_path or None)
+        log(f"热更新已同步刷新 AGY 插件 ({src})")
+    except Exception as exc:
+        log(f"热更新同步 AGY 插件跳过: {exc}")
+
+
+# ---------------- 启动命令与自启 (兼容底座 EXE、单文件 EXE 与 pythonw 源码热载模式) ----------------
 
 def _launch_argv() -> list[str]:
+    rt_exe = (os.environ.get("CV_RUNTIME_EXE") or "").strip()
+    if rt_exe and getattr(sys, "frozen", False):
+        return [str(Path(rt_exe).resolve())]
     if getattr(sys, "frozen", False):
         return [sys.executable]
     py = Path(sys.executable)
@@ -721,9 +883,12 @@ def _latest_release():
     import urllib.error
     import urllib.request
 
+    api_url = (os.environ.get("CV_RELEASE_API_URL") or "").strip() or (
+        "https://api.github.com/repos/nghqqa/context-vault/releases/latest"
+    )
     headers = {"User-Agent": f"ContextVault/{cv.VERSION}"}
     req = urllib.request.Request(
-        "https://api.github.com/repos/nghqqa/context-vault/releases/latest",
+        api_url,
         headers={**headers, "Accept": "application/vnd.github+json"})
     try:
         with urllib.request.urlopen(req, timeout=8) as response:
@@ -818,8 +983,11 @@ def run_tray():
                 toast(APP_NAME, "正在启动或准备中，请稍候从任务栏托盘打开控制台。")
             return
         log("启动托盘：已取得单实例锁")
-        restart = _run_primary(vault)
-    if restart:
+        exit_action = _run_primary(vault)
+    if exit_action == "hot_reload":
+        rs = _import_runtime_slots()
+        raise SystemExit(rs.EXIT_HOT_RELOAD)
+    if exit_action:
         # 重启必须在旧监听器和互斥句柄释放后发起。
         cwd = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
                else Path(__file__).resolve().parent.parent)
@@ -835,6 +1003,8 @@ def _run_primary(vault):
     st = TrayState(vault)
     st.start_service()
     restart = False
+    hot_reload = False
+    rt_ctx = _runtime_context()
 
     import pystray
 
@@ -932,10 +1102,13 @@ def _run_primary(vault):
         icon.stop()
 
     def restart_tray(icon, item=None):
-        nonlocal restart
-        if restart:
+        nonlocal restart, hot_reload
+        if restart or hot_reload:
             return
-        restart = True
+        if rt_ctx is not None:
+            hot_reload = True
+        else:
+            restart = True
         if st.busy_op:
             toast(APP_NAME, "正在等待当前后台写入完成后重启…")
 
@@ -950,15 +1123,161 @@ def _run_primary(vault):
 
         threading.Thread(target=_do_restart, name="tray-restart", daemon=True).start()
 
+    def _apply_staged_hot_update(icon, staged: dict) -> None:
+        """用户确认后原子切换槽位并通知底座 ~0.3s 拉起新版本。"""
+        nonlocal hot_reload
+        if rt_ctx is None or hot_reload:
+            return
+        tag = str(staged.get("version") or "").lstrip("vV")
+        slot_dir = Path(str(staged.get("slot_dir") or ""))
+        if st.busy_op:
+            op_name = "全量会话同步" if st.busy_op == "sync" else "Vault 备份"
+            toast(APP_NAME, f"正在等待当前{op_name}完成后切换至 v{tag}…")
+        rs = _import_runtime_slots()
+        rs.activate_slot(rt_ctx["root"], tag, runtime_version=rt_ctx["runtime_version"])
+        _sync_agy_plugin_from_slot(slot_dir)
+        hot_reload = True
+        toast(APP_NAME, f"v{tag} 校验通过，正在无感热切换…")
+        pop = popover_ref[0]
+        if pop is not None:
+            try:
+                pop.destroy()
+            except Exception:
+                pass
+        try:
+            st.stop_all()
+        except Exception:
+            pass
+        try:
+            icon.stop()
+        except Exception:
+            pass
+
+    def _background_stage_update(*, notify: bool = True) -> dict | None:
+        """后台静默检查并预下载/预检热更新包（不中断当前服务）。"""
+        if rt_ctx is None or st.stop.is_set():
+            return None
+        import cv_ops
+        rs = _import_runtime_slots()
+        with st._update_lock:
+            data = _latest_release()
+            assets = cv_ops.select_release_assets(data)
+            tag = assets.get("version") or str(data.get("tag_name") or "").lstrip("vV")
+            cur = str(getattr(cv, "VERSION", "0.0.0")).lstrip("vV")
+            if not (tag and rs.is_newer_version(tag, cur)):
+                return None
+            if st.ready_update and st.ready_update.get("version") == tag:
+                return st.ready_update
+            if not (assets.get("bundle_url") and (assets.get("bundle_digest") or assets.get("checksum_url"))):
+                return None
+            try:
+                staged = _stage_hot_update(rt_ctx, assets)
+            except RuntimeError as exc:
+                # 底座版本不足时，记录需安装器升级的元信息但不抛错打扰用户
+                if "Runtime v" in str(exc) or "底座" in str(exc):
+                    st.ready_update = {
+                        "kind": "runtime_upgrade",
+                        "version": tag,
+                        "reason": str(exc),
+                        "setup_url": assets.get("setup_url") or "",
+                        "setup_name": assets.get("setup_name") or "",
+                        "setup_digest": assets.get("setup_digest"),
+                        "checksum_url": assets.get("checksum_url") or "",
+                        "html_url": assets.get("html_url") or "",
+                    }
+                    st.notify_ui()
+                    if notify and not st.busy_op:
+                        toast(APP_NAME, f"发现新版本 v{tag}（需升级底座安装器），右键托盘点击更新。")
+                    return st.ready_update
+                raise
+            st.ready_update = staged
+            st.notify_ui()
+            if notify and not st.busy_op:
+                kb = max(1, int((staged.get("size_bytes") or 0) / 1024))
+                toast(
+                    APP_NAME,
+                    f"新版本 v{tag} 已在后台预检就绪（{kb} KB 热更新），右键托盘点击「热更 v{tag}」即可秒切。",
+                )
+            return staged
+
     def check_update(icon, item):
         def work():
             import cv_ops
             try:
+                cur = str(getattr(cv, "VERSION", "0.0.0")).lstrip("vV")
+                # 1) 固定底座模式：优先使用已静默预下载好的热更新槽位，实现一键 0.3s 切换
+                if rt_ctx is not None:
+                    staged = st.ready_update
+                    if staged is None:
+                        toast(APP_NAME, "正在检查新版本…")
+                        staged = _background_stage_update(notify=False)
+                    if staged is None:
+                        # 再做一次明确检查：是已是最新，还是该版本暂无热更包需回退打开页面
+                        data = _latest_release()
+                        assets = cv_ops.select_release_assets(data)
+                        tag = assets.get("version") or str(data.get("tag_name") or "").lstrip("vV")
+                        url = assets.get("html_url") or str(data.get("html_url") or "https://github.com/nghqqa/context-vault/releases")
+                        rs = _import_runtime_slots()
+                        if not (tag and rs.is_newer_version(tag, cur)):
+                            toast(APP_NAME, f"当前已是最新版本 (v{cur})")
+                            return
+                        toast(APP_NAME, f"发现新版本 v{tag}（当前 v{cur}），已打开下载页")
+                        webbrowser.open(url)
+                        return
+
+                    tag = str(staged.get("version") or "").lstrip("vV")
+                    if staged.get("kind") == "runtime_upgrade":
+                        url = staged.get("html_url") or "https://github.com/nghqqa/context-vault/releases"
+                        try:
+                            import ctypes
+                            ans = ctypes.windll.user32.MessageBoxW(
+                                0,
+                                f"发现新版本 v{tag}（当前 v{cur}）。\n\n{staged.get('reason', '该版本需要升级运行底座。')}\n\n是否下载并运行新版安装程序？",
+                                f"{APP_NAME} 底座升级",
+                                0x04 | 0x40,
+                            )
+                        except Exception:
+                            ans = 0
+                        if ans != 6:
+                            return
+                        if staged.get("setup_url") and (staged.get("setup_digest") or staged.get("checksum_url")):
+                            rs = _import_runtime_slots()
+                            dl_dir = rs.app_dir(rt_ctx["root"]) / ".downloads"
+                            toast(APP_NAME, f"正在下载并校验 v{tag} 安装程序…")
+                            dl = cv_ops.download_and_verify_exe(
+                                staged["setup_url"],
+                                dl_dir,
+                                expected_sha256=staged.get("setup_digest"),
+                                checksum_url=staged.get("checksum_url") or None,
+                                filename=staged.get("setup_name") or f"ContextVault-Setup-v{tag}.exe",
+                                match_name=staged.get("setup_name") or f"ContextVault-Setup-v{tag}.exe",
+                            )
+                            subprocess.Popen([str(dl["path"]), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"], close_fds=True)
+                            return
+                        webbrowser.open(url)
+                        return
+
+                    busy_note = "\n（当前有后台同步/备份任务，确认后会在本轮写入完成后自动切换）" if st.busy_op else ""
+                    try:
+                        import ctypes
+                        ans = ctypes.windll.user32.MessageBoxW(
+                            0,
+                            f"新版本 v{tag}（当前 v{cur}）已完成 SHA-256 校验与隔离预检。\n\n是否立即执行热切换（约 0.3 秒，无需重装）？{busy_note}",
+                            f"{APP_NAME} 热更新就绪",
+                            0x04 | 0x40,
+                        )
+                    except Exception:
+                        ans = 0
+                    if ans != 6:
+                        return
+                    _apply_staged_hot_update(icon, staged)
+                    return
+
+                # 2) 兼容旧版 --onefile 便携单文件模式
                 data = _latest_release()
                 assets = cv_ops.select_release_assets(data)
                 tag = assets.get("version") or str(data.get("tag_name") or "").lstrip("vV")
                 url = assets.get("html_url") or str(data.get("html_url") or "https://github.com/nghqqa/context-vault/releases")
-                cur = str(getattr(cv, "VERSION", "0.0.0")).lstrip("vV")
                 parse_v = lambda s: tuple(int(x) for x in str(s).split("-", 1)[0].split(".") if x.isdigit())
                 if not (tag and parse_v(tag) and parse_v(tag) > parse_v(cur)):
                     toast(APP_NAME, f"当前已是最新版本 (v{cur})")
@@ -1037,6 +1356,12 @@ def _run_primary(vault):
                 toast(APP_NAME, f"检查更新失败: {str(e)[:80]}")
         threading.Thread(target=work, daemon=True).start()
 
+    def _update_menu_label(item):
+        ru = st.ready_update
+        if ru and ru.get("version"):
+            return f"热更新至 v{ru['version']} (已就绪)"
+        return "检查更新"
+
     restart_menu_label = "重启服务" if getattr(sys, "frozen", False) else "重启重载"
     menu = pystray.Menu(
         pystray.MenuItem(status_text, None, enabled=False),
@@ -1049,13 +1374,14 @@ def _run_primary(vault):
         pystray.MenuItem("自动入库 (每 2 分钟)", toggle_sync, checked=lambda item: st.sync_on),
         pystray.MenuItem("开机自启", toggle_autostart, checked=lambda item: autostart_on()),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("检查更新", check_update),
+        pystray.MenuItem(_update_menu_label, check_update),
         pystray.MenuItem(restart_menu_label, restart_tray),
         pystray.MenuItem("退出", lambda icon, item: _shutdown_tray(icon)),
     )
 
     def _build_model() -> tray_ui.TrayPopoverModel:
         n = len(st._idx.meta) if st._idx is not None else st.n_snapshots
+        ru_ver = str((st.ready_update or {}).get("version") or "")
         return tray_ui.TrayPopoverModel(
             version=str(getattr(cv, "VERSION", "0.0.0")).lstrip("vV"),
             port=SERVICE_PORT,
@@ -1068,6 +1394,7 @@ def _run_primary(vault):
             frozen=bool(getattr(sys, "frozen", False)),
             dark=tray_ui.is_system_dark_mode(),
             index_label=st.index_label(),
+            ready_update_version=ru_ver,
         )
 
     def _handle_action(action_id: str) -> None:
@@ -1124,6 +1451,31 @@ def _run_primary(vault):
         st.start_index()
         if _ISOLATED_CFG is None:
             st.start_sync()
+            # 固定底座模式：回滚提示、健康打标与后台静默热更预下载
+            if rt_ctx is not None:
+                rb = (os.environ.get("CV_ROLLBACK_NOTICE") or "").strip()
+                if rb:
+                    toast(APP_NAME, f"检测到新版本启动异常，已自动回滚 ({rb})。")
+                def _slot_health_and_autocheck():
+                    rs = _import_runtime_slots()
+                    if not st.stop.wait(rs.CRASH_WINDOW_SEC):
+                        try:
+                            rs.mark_slot_healthy(rt_ctx["root"], rt_ctx["app_version"])
+                        except Exception as exc:
+                            log(f"mark_slot_healthy error: {exc}")
+                    if (os.environ.get("CV_DISABLE_AUTO_UPDATE_CHECK") or "").strip() in ("1", "true", "yes"):
+                        return
+                    delay = max(0.0, UPDATE_CHECK_INITIAL_DELAY - rs.CRASH_WINDOW_SEC)
+                    if st.stop.wait(delay):
+                        return
+                    while not st.stop.is_set():
+                        try:
+                            _background_stage_update(notify=True)
+                        except Exception as exc:
+                            log(f"background update check skipped: {exc}")
+                        if st.stop.wait(UPDATE_CHECK_INTERVAL):
+                            break
+                threading.Thread(target=_slot_health_and_autocheck, name="tray-hot-update", daemon=True).start()
         else:
             def _iso_autotrack_init():
                 try:
@@ -1162,6 +1514,8 @@ def _run_primary(vault):
         popover.destroy()
         clean_exit = st.stop_all()
         _ICON = None
+    if hot_reload and clean_exit:
+        return "hot_reload"
     return bool(restart and clean_exit)
 
 

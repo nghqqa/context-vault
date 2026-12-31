@@ -1558,15 +1558,27 @@ def select_release_assets(
     exe_name: str = "ContextVault.exe",
     checksum_names: tuple[str, ...] = ("SHA256SUMS.txt", "SHA256SUMS"),
 ) -> dict:
-    """从 GitHub Release API 响应中提取版本、安装包和 SHA256SUMS 资产。"""
+    """从 GitHub Release API 响应中提取版本、热更新业务包、安装程序、便携 EXE 和 SHA256SUMS 资产。"""
     assets = release_data.get("assets") if isinstance(release_data, dict) else None
     if not isinstance(assets, list):
         assets = []
     exe_asset = None
     exe_fallback = None
+    bundle_asset = None
+    setup_asset = None
     chk_asset = None
     want_exe = str(exe_name or "ContextVault.exe").lower()
     want_chks = {n.lower() for n in checksum_names}
+
+    def _extract_digest(asset: dict | None) -> str | None:
+        if not isinstance(asset, dict):
+            return None
+        raw_d = str(asset.get("digest") or "").strip()
+        if raw_d.lower().startswith("sha256:"):
+            cand = raw_d.split(":", 1)[1].strip().lower()
+            if re.fullmatch(r"[0-9a-f]{64}", cand):
+                return cand
+        return None
 
     for a in assets:
         if not isinstance(a, dict):
@@ -1575,26 +1587,42 @@ def select_release_assets(
         low = name.lower()
         if low == want_exe and exe_asset is None:
             exe_asset = a
-        elif low.endswith(".exe") and want_exe == "contextvault.exe" and exe_fallback is None:
+        elif (
+            low.endswith(".exe")
+            and "setup" not in low
+            and "installer" not in low
+            and want_exe == "contextvault.exe"
+            and exe_fallback is None
+        ):
             exe_fallback = a
+        if (
+            low.endswith(".zip")
+            and (low.startswith("contextvault-app-") or low.startswith("context-vault-app-"))
+            and bundle_asset is None
+        ):
+            bundle_asset = a
+        if (
+            low.endswith(".exe")
+            and ("setup" in low or "installer" in low)
+            and setup_asset is None
+        ):
+            setup_asset = a
         if (low in want_chks or low.endswith("sha256sums.txt")) and chk_asset is None:
             chk_asset = a
 
     chosen_exe = exe_asset or exe_fallback
-    exe_digest = None
-    if isinstance(chosen_exe, dict):
-        raw_d = str(chosen_exe.get("digest") or "").strip()
-        if raw_d.lower().startswith("sha256:"):
-            cand = raw_d.split(":", 1)[1].strip().lower()
-            if re.fullmatch(r"[0-9a-f]{64}", cand):
-                exe_digest = cand
-
     return {
         "version": str((release_data or {}).get("tag_name") or "").lstrip("vV"),
         "html_url": str((release_data or {}).get("html_url") or ""),
         "exe_name": str(chosen_exe.get("name") or exe_name) if chosen_exe else exe_name,
         "exe_url": str(chosen_exe.get("browser_download_url") or "") if chosen_exe else "",
-        "exe_digest": exe_digest,
+        "exe_digest": _extract_digest(chosen_exe),
+        "bundle_name": str(bundle_asset.get("name") or "") if bundle_asset else "",
+        "bundle_url": str(bundle_asset.get("browser_download_url") or "") if bundle_asset else "",
+        "bundle_digest": _extract_digest(bundle_asset),
+        "setup_name": str(setup_asset.get("name") or "") if setup_asset else "",
+        "setup_url": str(setup_asset.get("browser_download_url") or "") if setup_asset else "",
+        "setup_digest": _extract_digest(setup_asset),
         "checksum_name": str(chk_asset.get("name") or "") if chk_asset else "",
         "checksum_url": str(chk_asset.get("browser_download_url") or "") if chk_asset else "",
     }
@@ -1764,6 +1792,11 @@ def cmd_backup(args):
 # ---------------- Antigravity 薄插件安装 / 状态 / 卸载 ----------------
 
 def _agy_plugin_source_dir() -> Path:
+    app_root = (os.environ.get("CV_APP_ROOT") or "").strip()
+    if app_root:
+        cand = Path(app_root) / "plugins" / "context-vault-agy"
+        if cand.is_dir():
+            return cand
     return Path(__file__).resolve().parent.parent / "plugins" / "context-vault-agy"
 
 

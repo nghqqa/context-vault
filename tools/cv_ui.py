@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -82,12 +83,20 @@ def _render_mig_budgets(batch: bool) -> str:
 
 
 def ui_dir() -> Path:
+    app_root = (os.environ.get("CV_APP_ROOT") or "").strip()
+    if app_root:
+        cand = Path(app_root) / "tools" / "ui"
+        if cand.is_dir():
+            return cand
+    local = Path(__file__).resolve().parent / "ui"
+    if local.is_dir():
+        return local
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
         cand = Path(meipass) / "ui"
         if cand.is_dir():
             return cand
-    return Path(__file__).resolve().parent / "ui"
+    return local
 
 
 def _is_frozen() -> bool:

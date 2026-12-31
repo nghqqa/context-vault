@@ -458,6 +458,7 @@ class TrayPopoverModel:
     frozen: bool
     dark: bool
     index_label: str = ""
+    ready_update_version: str = ""
 
 
 _FONT_CACHE: Dict[Tuple[str, int], ImageFont.ImageFont] = {}
@@ -894,8 +895,10 @@ def render_popover_card(
     fy0 = s(y_footer)
     cd.rectangle([0, fy0, cw - 1, ch - 1], fill=pal["header"])
     restart_lbl = "重启服务" if model.frozen else "重启重载"
+    upd_ver = (model.ready_update_version or "").strip().lstrip("vV")
+    upd_lbl = f"热更 v{upd_ver}" if upd_ver else "检查更新"
     foot_items = [
-        ("check_update", "检查更新", False),
+        ("check_update", upd_lbl, False),
         ("restart", restart_lbl, False),
         ("quit", "退出", True),
     ]
@@ -912,7 +915,10 @@ def render_popover_card(
             cd.rectangle([fx0, fy0, fx1 - 1, ch - 1], fill=fill_col)
         if focus_id == fid:
             _draw_focus_ring(fx0, fy0, fx1, ch)
-        fg_col = pal["acc_text"] if (danger and (is_hover or is_press)) else (pal["ink"] if is_hover else pal["ink_2"])
+        if fid == "check_update" and upd_ver:
+            fg_col = pal["acc_text"]
+        else:
+            fg_col = pal["acc_text"] if (danger and (is_hover or is_press)) else (pal["ink"] if is_hover else pal["ink_2"])
         _draw_text_center(cd, (fx0 + fx1) / 2.0, (fy0 + ch) / 2.0, label, f_foot, fg_col)
         hit_local[fid] = (fx0, fy0, fx1, ch)
 

@@ -120,9 +120,16 @@ def check_version_alignment(ver: str, *, check_site: bool = True) -> Path:
         raise FileNotFoundError(f"缺少发布说明文件: {notes}")
     if check_site:
         site_html = _read_text(ROOT / "docs" / "site" / "index.html")
-        for marker in (f"v{ver}", f"releases/download/v{ver}/ContextVault.exe", f'id="v{ver}"'):
+        for marker in (f"v{ver}", f'id="v{ver}"'):
             if marker not in site_html:
                 raise ValueError(f"docs/site/index.html 缺少 {marker!r}")
+        dl_markers = (
+            f"releases/download/v{ver}/ContextVault-Setup-v{ver}.exe",
+            f"releases/download/v{ver}/ContextVault.exe",
+            f"releases/download/v{ver}/ContextVault-app-v{ver}.zip",
+        )
+        if not any(m in site_html for m in dl_markers):
+            raise ValueError(f"docs/site/index.html 缺少 v{ver} 下载链接")
     return notes
 
 
@@ -223,6 +230,137 @@ def smoke_test_exe(ver: str, *, dist_dir: Path | None = None) -> None:
     print(f"[release] EXE isolated smoke OK: v{ver}, {exe.stat().st_size:,} bytes, {len(covered)} py-modules, {len(EXPECTED_MCP_TOOLS)} MCP tools")
 
 
+def smoke_test_runtime(
+    ver: str,
+    runtime_dir: Path,
+    *,
+    expect_slot: str | None = None,
+) -> None:
+    """对固定底座 (--onedir ContextVault.exe + app/versions/<ver>) 执行全隔离冒烟验证。"""
+    rt_dir = Path(runtime_dir).resolve()
+    exe = rt_dir / "ContextVault.exe"
+    if not exe.is_file():
+        raise FileNotFoundError(f"底座可执行文件不存在: {exe}")
+
+    # 1) 校验底座 PYZ 不包含任何业务模块（防止旧冻结代码遮蔽热更新槽位）
+    biz_mods = set(_load_py_modules(ROOT / "pyproject.toml")) | {"tray_app", "tray_ui"}
+    rt_mods = list_exe_modules(exe)
+    leaked = sorted(biz_mods & rt_mods)
+    if leaked:
+        raise RuntimeError(f"底座 EXE 意外冻结了业务模块 ({len(leaked)} 个): {', '.join(leaked[:10])}")
+
+    target_slot = (expect_slot or ver).lstrip("vV")
+    with tempfile.TemporaryDirectory(prefix="cv_runtime_smoke_") as td:
+        sandbox = Path(td)
+        iso_vault = sandbox / "vault"
+        iso_vault.mkdir(parents=True, exist_ok=True)
+        iso_env = _isolated_smoke_env(sandbox)
+        iso_env["CV_RUNTIME_ROOT"] = str(rt_dir)
+
+        info_res = subprocess.run(
+            [str(exe), "--runtime-info"],
+            cwd=str(sandbox),
+            env=iso_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+        if info_res.returncode != 0:
+            raise RuntimeError(f"底座 --runtime-info 失败 (rc={info_res.returncode}): {info_res.stderr}")
+        info = json.loads(info_res.stdout)
+        if info.get("pointer", {}).get("active") != target_slot:
+            raise RuntimeError(f"底座激活槽位不匹配: got={info.get('pointer')}, expect={target_slot}")
+
+        chk = subprocess.run(
+            [str(exe), "--slot", target_slot, "--check", "--vault", str(iso_vault), "--port", "0"],
+            cwd=str(sandbox),
+            env=iso_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=35,
+        )
+        if chk.returncode != 0 or "自检结论: OK" not in chk.stdout:
+            raise RuntimeError(f"底座 --check 隔离自检失败 (rc={chk.returncode}): {chk.stdout}\n{chk.stderr}")
+        if f"version: {target_slot}" not in chk.stdout:
+            raise RuntimeError(f"底座 --check 版本号不匹配 (期望 {target_slot}): {chk.stdout}")
+
+        mcp_in = "\n".join([
+            json.dumps({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "release", "version": target_slot}},
+            }),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        ]) + "\n"
+        mcp_res = subprocess.run(
+            [str(exe), "--mcp", "--vault", str(iso_vault)],
+            cwd=str(sandbox),
+            env=iso_env,
+            input=mcp_in,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=25,
+        )
+        if mcp_res.returncode != 0:
+            raise RuntimeError(f"底座 --mcp 失败 (rc={mcp_res.returncode}): {mcp_res.stderr}")
+        frames = [json.loads(ln) for ln in mcp_res.stdout.splitlines() if ln.strip()]
+        init_ver = frames[0]["result"]["serverInfo"]["version"]
+        tools = frames[1]["result"]["tools"]
+        tool_name_list = [t["name"] for t in tools]
+        tool_names = set(tool_name_list)
+        dups = sorted({n for n in tool_name_list if tool_name_list.count(n) > 1})
+        if init_ver != target_slot or dups or tool_names != EXPECTED_MCP_TOOLS:
+            missing = sorted(EXPECTED_MCP_TOOLS - tool_names)
+            extra = sorted(tool_names - EXPECTED_MCP_TOOLS)
+            raise RuntimeError(
+                f"底座 --mcp 元数据异常: version={init_ver}, tools={len(tools)}, "
+                f"dups={dups}, missing={missing}, extra={extra}"
+            )
+    print(f"[release] Runtime base isolated smoke OK: slot=v{target_slot}, runtime=v{info.get('runtime_version')}, 0 leaked biz modules, {len(EXPECTED_MCP_TOOLS)} MCP tools")
+
+
+def _write_combined_sha256sums(dist_dir: Path, artifact_paths: list[Path]) -> Path:
+    import hashlib
+    lines: list[str] = []
+    for ap_file in artifact_paths:
+        if not ap_file.is_file():
+            continue
+        h = hashlib.sha256()
+        with ap_file.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        lines.append(f"{h.hexdigest().lower()}  {ap_file.name}")
+    out = dist_dir / "SHA256SUMS.txt"
+    out.write_bytes(("\n".join(lines) + ("\n" if lines else "")).encode("utf-8"))
+    return out
+
+
+def _build_wheel(ver: str, dist_dir: Path) -> Path:
+    for old in dist_dir.glob("context_vault-*.whl"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    subprocess.run(
+        [sys.executable, "-m", "pip", "wheel", str(ROOT), "--no-deps", "--no-build-isolation", "-w", str(dist_dir)],
+        cwd=str(ROOT),
+        check=True,
+    )
+    for junk in (ROOT / "build", ROOT / "tools" / "context_vault.egg-info"):
+        if junk.exists():
+            import shutil
+            shutil.rmtree(junk, ignore_errors=True)
+    whl = dist_dir / f"context_vault-{ver}-py3-none-any.whl"
+    if not whl.is_file():
+        raise FileNotFoundError(f"Wheel 未生成: {whl}")
+    return whl
+
+
 def ensure_pages_deployed(head_sha: str, wait_sec: int = 90) -> None:
     run_id = None
     deadline = time.monotonic() + max(15, wait_sec)
@@ -255,7 +393,13 @@ def ensure_pages_deployed(head_sha: str, wait_sec: int = 90) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Automated Context Vault release & site sync pipeline")
     ap.add_argument("--version", required=True, help="Release semver without leading 'v', e.g. 0.18.0")
-    ap.add_argument("--distpath", default=None, help="Directory holding ContextVault.exe and SHA256SUMS.txt (default: dist/)")
+    ap.add_argument(
+        "--release-kind",
+        choices=("legacy", "hot", "full", "transition"),
+        default="legacy",
+        help="legacy=single EXE; hot=800KB app-bundle + wheel (~2s); full=Setup.exe + app-bundle + wheel; transition=Setup.exe + portable EXE + app-bundle + wheel",
+    )
+    ap.add_argument("--distpath", default=None, help="Directory holding release artifacts (default: dist/)")
     ap.add_argument("--skip-build", action="store_true", help="Skip pyinstaller build (still smoke-tests dist EXE)")
     ap.add_argument("--no-kill", action="store_true", help="Pass --no-kill to desktop/build.py")
     ap.add_argument("--skip-git", action="store_true", help="Skip clean check, tagging, and git push")
@@ -289,14 +433,56 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(f"工作区存在未提交改动，请先 commit 再执行发版:\n{dirty}")
 
     dist_dir = Path(args.distpath).resolve() if args.distpath else (ROOT / "dist")
-    if not args.skip_build:
-        build_cmd = [sys.executable, str(DESKTOP / "build.py"), "--version", ver, "--distpath", str(dist_dir)]
-        if (DESKTOP / "assets" / "icon.ico").is_file():
-            build_cmd.append("--no-regen-ico")
-        if args.no_kill:
-            build_cmd.append("--no-kill")
-        subprocess.run(build_cmd, cwd=str(ROOT), check=True)
-    smoke_test_exe(ver, dist_dir=dist_dir)
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    release_files: list[Path] = []
+
+    if args.release_kind == "legacy":
+        if not args.skip_build:
+            build_cmd = [sys.executable, str(DESKTOP / "build.py"), "--version", ver, "--distpath", str(dist_dir)]
+            if (DESKTOP / "assets" / "icon.ico").is_file():
+                build_cmd.append("--no-regen-ico")
+            if args.no_kill:
+                build_cmd.append("--no-kill")
+            subprocess.run(build_cmd, cwd=str(ROOT), check=True)
+        smoke_test_exe(ver, dist_dir=dist_dir)
+        release_files = [dist_dir / "ContextVault.exe", dist_dir / "SHA256SUMS.txt"]
+    else:
+        bundle_zip = dist_dir / f"ContextVault-app-v{ver}.zip"
+        setup_exe = dist_dir / f"ContextVault-Setup-v{ver}.exe"
+        portable_exe = dist_dir / "ContextVault.exe"
+        whl_file = dist_dir / f"context_vault-{ver}-py3-none-any.whl"
+
+        if not args.skip_build:
+            if args.release_kind == "hot":
+                subprocess.run(
+                    [sys.executable, str(DESKTOP / "build.py"), "--mode", "app-bundle", "--version", ver, "--distpath", str(dist_dir), "--no-regen-ico", "--no-sha256"],
+                    cwd=str(ROOT), check=True,
+                )
+            else:
+                subprocess.run(
+                    [sys.executable, str(DESKTOP / "build.py"), "--mode", "installer", "--version", ver, "--distpath", str(dist_dir), "--no-regen-ico", "--no-sha256"],
+                    cwd=str(ROOT), check=True,
+                )
+                smoke_test_runtime(ver, dist_dir / "ContextVault-runtime" / "ContextVault")
+            if args.release_kind == "transition":
+                build_cmd = [sys.executable, str(DESKTOP / "build.py"), "--mode", "onefile", "--version", ver, "--distpath", str(dist_dir), "--no-regen-ico", "--no-sha256"]
+                if args.no_kill:
+                    build_cmd.append("--no-kill")
+                subprocess.run(build_cmd, cwd=str(ROOT), check=True)
+                smoke_test_exe(ver, dist_dir=dist_dir)
+            whl_file = _build_wheel(ver, dist_dir)
+
+        artifacts_for_sum: list[Path] = []
+        if args.release_kind in ("full", "transition") and setup_exe.is_file():
+            artifacts_for_sum.append(setup_exe)
+        if args.release_kind == "transition" and portable_exe.is_file():
+            artifacts_for_sum.append(portable_exe)
+        if bundle_zip.is_file():
+            artifacts_for_sum.append(bundle_zip)
+        if whl_file.is_file():
+            artifacts_for_sum.append(whl_file)
+        sums_path = _write_combined_sha256sums(dist_dir, artifacts_for_sum)
+        release_files = [*artifacts_for_sum, sums_path]
 
     head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(ROOT), text=True).strip()
     if not args.skip_git:
@@ -313,8 +499,7 @@ def main(argv: list[str] | None = None) -> int:
         if exists.returncode != 0:
             subprocess.run([
                 "gh", "release", "create", tag,
-                str(dist_dir / "ContextVault.exe"),
-                str(dist_dir / "SHA256SUMS.txt"),
+                *[str(p) for p in release_files],
                 "--title", f"Context Vault {tag}",
                 "--notes-file", str(notes),
             ], cwd=str(ROOT), check=True)

@@ -64,10 +64,16 @@ def _check_version_markers(html_text: str, ver: str, label: str) -> None:
     clean = str(ver).lstrip("vV")
     markers = (
         f"v{clean}",
-        f"releases/download/v{clean}/ContextVault.exe",
         f'id="v{clean}"',
     )
     missing = [m for m in markers if m not in html_text]
+    dl_markers = (
+        f"releases/download/v{clean}/ContextVault-Setup-v{clean}.exe",
+        f"releases/download/v{clean}/ContextVault.exe",
+        f"releases/download/v{clean}/ContextVault-app-v{clean}.zip",
+    )
+    if not any(m in html_text for m in dl_markers):
+        missing.append(f"releases/download/v{clean}/ContextVault-Setup-v{clean}.exe|ContextVault.exe|ContextVault-app-v{clean}.zip")
     if missing:
         raise ValueError(f"{label} 缺少版本标记 {missing}")
 
