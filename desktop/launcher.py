@@ -300,10 +300,12 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
 
     ctl_token = secrets.token_hex(16)
     stop_event = threading.Event()
+    win_lock = threading.Lock()
     state = {
         "allow_close": False,
         "window": None,
         "current_url": "",
+        "visible": not start_minimized,
         "ready": threading.Event(),
         "final_rc": 0,
     }
@@ -312,48 +314,62 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
         win = state["window"]
         if win is None:
             return
-        if url and url != state["current_url"]:
-            state["current_url"] = url
+        with win_lock:
+            if url and url != state["current_url"]:
+                state["current_url"] = url
+                try:
+                    win.load_url(url)
+                except Exception as exc:
+                    _launcher_log(base, f"window load_url error: {exc}")
             try:
-                win.load_url(url)
+                win.show()
+                state["visible"] = True
             except Exception as exc:
-                _launcher_log(base, f"window load_url error: {exc}")
-        try:
-            win.show()
-        except Exception:
-            pass
-        try:
-            win.restore()
-        except Exception:
-            pass
-        try:
-            win.on_top = True
-            win.on_top = False
-        except Exception:
-            pass
+                _launcher_log(base, f"window show error: {exc}")
+            try:
+                win.restore()
+            except Exception:
+                pass
 
     def _safe_navigate(url: str, *, reveal: bool = False) -> None:
         win = state["window"]
         if win is None or not url:
             return
-        if url != state["current_url"]:
-            state["current_url"] = url
+        with win_lock:
+            if url != state["current_url"]:
+                state["current_url"] = url
+                try:
+                    win.load_url(url)
+                except Exception as exc:
+                    _launcher_log(base, f"window navigate error: {exc}")
+            if reveal and not state["visible"]:
+                try:
+                    win.show()
+                    state["visible"] = True
+                except Exception as exc:
+                    _launcher_log(base, f"window reveal error: {exc}")
+
+    def _safe_hide() -> None:
+        win = state["window"]
+        if win is None:
+            return
+        with win_lock:
             try:
-                win.load_url(url)
+                win.hide()
+                state["visible"] = False
             except Exception as exc:
-                _launcher_log(base, f"window navigate error: {exc}")
-        if reveal:
-            _safe_show()
+                _launcher_log(base, f"window hide error: {exc}")
 
     def _safe_destroy(rc: int = 0) -> None:
         state["final_rc"] = rc
         state["allow_close"] = True
         win = state["window"]
         if win is not None:
-            try:
-                win.destroy()
-            except Exception:
-                pass
+            with win_lock:
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
 
     class _CtlHandler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -391,12 +407,7 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
                 self.end_headers()
                 return
             if path == "/hide":
-                win = state["window"]
-                if win is not None:
-                    try:
-                        win.hide()
-                    except Exception:
-                        pass
+                threading.Thread(target=_safe_hide, daemon=True).start()
                 self.send_response(200)
                 self.end_headers()
                 return
@@ -441,10 +452,11 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
     def _on_closing():
         if state["allow_close"]:
             return True
-        try:
-            win.hide()
-        except Exception:
-            pass
+        # 在独立线程异步触发 hide()，避免在 WinForms WM_CLOSE 回调内同步 Invoke 重入卡死
+        def _defer_hide():
+            time.sleep(0.03)
+            _safe_hide()
+        threading.Thread(target=_defer_hide, daemon=True).start()
         return False
 
     win.events.closing += _on_closing
@@ -473,8 +485,18 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
     except Exception:
         pass
 
+    wv_storage = Path.home() / ".context-vault" / "webview2"
     try:
-        start_kwargs = {"gui": "edgechromium"}
+        wv_storage.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+
+    try:
+        start_kwargs = {
+            "gui": "edgechromium",
+            "private_mode": False,
+            "storage_path": str(wv_storage),
+        }
         if icon_file:
             start_kwargs["icon"] = icon_file
         try:
