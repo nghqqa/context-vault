@@ -718,7 +718,7 @@ def test_generic_downloads_dir_does_not_auto_match_project(tmp_path: Path):
         code, ps = _http_json(f"{url}/agy/pane-state?cwd={urllib.parse.quote(dl_dir)}")
         assert code == 200 and ps["project"] is None
 
-        # Non-generic unmanaged repo directory still matches auto project and sets project_is_auto=True
+        # Non-generic unmanaged repo directory also stays in session_fallback until explicitly registered
         repo_dir = r"E:\my-unmanaged-repo"
         conn = cv.db(vault_dir)
         conn.execute(
@@ -747,11 +747,15 @@ def test_generic_downloads_dir_does_not_auto_match_project(tmp_path: Path):
             },
         )
         assert code == 200 and res_repo["ok"] is True
-        assert res_repo["mode"] == "project_handoff"
-        assert res_repo["project_is_auto"] is True
-        assert res_repo["project_name"] == "my-unmanaged-repo"
+        assert res_repo["mode"] == "session_fallback"
+        assert res_repo["project_id"] is None and res_repo["project_name"] is None
+        assert res_repo["project_is_auto"] is False
+        assert "必须保留向后兼容" not in res_repo["continuation_prompt"]
 
-        # Hook card distinguishes auto directory match from registered project
+        code, ps_repo = _http_json(f"{url}/agy/pane-state?cwd={urllib.parse.quote(repo_dir)}")
+        assert code == 200 and ps_repo["project"] is None
+
+        # Hook card still cleanly formats legacy auto-match payloads if received
         card_auto = hook_pre._build_handoff_card(
             {
                 "newConversationId": "nc-1",
@@ -1009,7 +1013,7 @@ def test_handoff_constraints_injection_real_counts_and_auto_relevance(tmp_path: 
         assert res_reg["summary_stats"]["memories"] == actual_in_md
         assert actual_in_md <= 12
 
-        # 3. 未建档 auto_* 项目: 无关会话（多标签专硕论文评审）不得注入 arXiv 约束
+        # 3. 未建档 auto_* 目录: 自动交接不再按目录强行匹配项目，直接走 session_fallback，绝不串注历史记忆
         tx_unrel = _write_jsonl(tmp_path / "tx_unrel.jsonl", [
             {"step_index": 0, "type": "USER_INPUT", "content": "当前是研究生专硕论文《多标签文本分类方法研究》，帮我看盲审逻辑"},
             {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "图 3-5 与表 3-4 存在数值不一致", "input_tokens": 235000, "cache_read_tokens": 0},
@@ -1029,27 +1033,13 @@ def test_handoff_constraints_injection_real_counts_and_auto_relevance(tmp_path: 
             },
         )
         assert code_u == 200 and res_u["ok"] is True
-        assert res_u["mode"] == "project_handoff" and res_u["project_is_auto"] is True
+        assert res_u["mode"] == "session_fallback"
+        assert res_u["project_id"] is None and res_u["project_name"] is None
+        assert res_u["project_is_auto"] is False
         assert "arXiv" not in res_u["handoff_markdown"]
         assert res_u["summary_stats"]["memories"] == 0
 
-        card_zero = hook_pre._build_handoff_card(
-            {
-                "newConversationId": "nc-z",
-                "newTitle": "续接",
-                "mode": "project_handoff",
-                "projectName": "COLING_MOCK",
-                "projectIsAuto": True,
-                "summaryStats": res_u["summary_stats"],
-                "ingested": True,
-                "oldSessionAction": "archive",
-            },
-            idle_min=4500.0,
-            context_tokens=235000,
-        )
-        assert "未建档 · 未注入记忆" in card_zero
-
-        # 4. 未建档 auto_* 项目: 相关会话（聊 arXiv / desk reject）正常注入并准确计数
+        # 4. 未建档 auto_* 目录即使聊相关话题也保持 session_fallback，需显式建档后才启用跨会话项目记忆注入
         tx_rel = _write_jsonl(tmp_path / "tx_rel.jsonl", [
             {"step_index": 0, "type": "USER_INPUT", "content": "投稿期间能不能先挂 arXiv 预印本？"},
             {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "需要核对匿名评审声明", "input_tokens": 150000, "cache_read_tokens": 0},
@@ -1069,8 +1059,84 @@ def test_handoff_constraints_injection_real_counts_and_auto_relevance(tmp_path: 
             },
         )
         assert code_r == 200 and res_r["ok"] is True
-        assert "arXiv" in res_r["handoff_markdown"]
-        assert res_r["summary_stats"]["memories"] == 1
+        assert res_r["mode"] == "session_fallback"
+        assert res_r["summary_stats"]["memories"] == 0
+        assert "desk reject" not in res_r["handoff_markdown"]
+        assert "[来源: 记忆 #" not in res_r["handoff_markdown"]
+
+        # 5. 已建档项目若借壳处理外部目录文档（run_command 脚本 + assistant 回复链接外部 .docx，用户仅发短句），同样跳过项目注入
+        tx_reg_ext = _write_jsonl(tmp_path / "tx_reg_ext.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "我们论文内容没有明显逻辑错误吗"},
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "content": "已落盘：[论文_按样稿格式同步版.docx](file:///d:/wx_files/temp/论文_按样稿格式同步版.docx)",
+                "tool_calls": [
+                    {
+                        "name": "run_command",
+                        "args": {"CommandLine": "python -c \"dst = r'd:\\\\wx_files\\\\temp\\\\论文_按样稿格式同步版.docx'\""},
+                    }
+                ],
+                "input_tokens": 213000,
+                "cache_read_tokens": 0,
+            },
+            {"step_index": 2, "type": "USER_INPUT", "content": "引用为什么无法点击"},
+        ])
+        code_re, res_re = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-reg-ext",
+                "workspace_paths": [str(reg_dir)],
+                "transcript_path": str(tx_reg_ext),
+                "trigger_type": "cold",
+                "context_tokens": 213000,
+                "idle_minutes": 920.0,
+                "current_user_input": "引用为什么无法点击",
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_re == 200 and res_re["ok"] is True
+        assert res_re["mode"] == "session_fallback"
+        assert res_re["project_id"] is None and res_re["project_name"] is None
+        assert res_re["summary_stats"]["memories"] == 0
+        assert "REG_CONSTRAINT_" not in res_re["handoff_markdown"]
+
+        # 6. 已建档项目同时操作工作区内文件 + 调用系统 Python + 引用外部资料时，不得误判为借壳，正常命中项目
+        tx_reg_mix = _write_jsonl(tmp_path / "tx_reg_mix.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "参考 d:\\docs\\spec.pdf 修改登录模块"},
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "content": "已更新登录组件",
+                "tool_calls": [
+                    {"name": "edit_file", "args": {"Path": str(reg_dir / "src" / "login.py")}},
+                    {"name": "run_command", "args": {"CommandLine": r"C:\Python311\python.exe -m pytest"}},
+                ],
+                "input_tokens": 135000,
+                "cache_read_tokens": 0,
+            },
+        ])
+        code_rm, res_rm = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-reg-mix",
+                "workspace_paths": [str(reg_dir)],
+                "transcript_path": str(tx_reg_mix),
+                "trigger_type": "cold",
+                "context_tokens": 135000,
+                "idle_minutes": 90.0,
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_rm == 200 and res_rm["ok"] is True
+        assert res_rm["mode"] == "project_handoff"
+        assert res_rm["project_is_auto"] is False
+        assert "REG_CONSTRAINT_" in res_rm["handoff_markdown"]
+        assert res_rm["summary_stats"]["memories"] > 0
     finally:
         srv.shutdown()
         srv.server_close()
@@ -1616,6 +1682,28 @@ def test_auto_handoff_echo_dedup_per_item_filter_and_external_file_guard(tmp_pat
     assert not any("arXiv" in t or "预计算" in t or "[来源: 记忆 #" in t for t in texts)
     assert any("硬编码绝对路径" in t for t in texts)
 
+    # 1b. AI 诊断/驳回解释性话术与冒号结尾引出句不得误抽为 constraint
+    diag_env = {
+        "_sid": "cv_diag_001",
+        "created_at": "2026-12-31T00:15:00+08:00",
+        "capture": {"cwd": r"e:\smart-tools"},
+        "conversation": [
+            {
+                "type": "text",
+                "role": "assistant",
+                "content": (
+                    "这条驳回非常典型，原因是**个人主体小程序严格禁止涉及「AI / 生成式模型 / 深度合成」**，而且我们目前小程序里同时命中了**实质模型**和**高频敏感词**：\n"
+                    "这条驳回非常典型，原因是个人主体小程序严格禁止涉及生成式模型与深度合成。\n"
+                    "架构铁律：snapshots 目录绝不可写入，所有派生数据只住索引层。"
+                ),
+            }
+        ],
+    }
+    diag_items = cv_memory.extract_memories_v2(diag_env)
+    diag_texts = [m["content"] for m in diag_items]
+    assert not any("驳回" in t or "敏感词" in t for t in diag_texts)
+    assert any("snapshots 目录绝不可写入" in t for t in diag_texts)
+
     # 2 & 3. 构造含重复回声记忆 + 多条无关/相关约束的未建档项目
     vault_dir = tmp_path / "vault_echo"
     vault_dir.mkdir()
@@ -1670,7 +1758,7 @@ def test_auto_handoff_echo_dedup_per_item_filter_and_external_file_guard(tmp_pat
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     try:
-        # 3a. 泛词测试：大论文里含「多标签」「明确」「参考」「逻辑」，且引用外部微信目录文件，绝不注入任何 COLING 记忆
+        # 3a. 未建档目录全部降级 session_fallback，绝不命中项目、绝不注入任何历史记忆
         tx_thesis = _write_jsonl(tmp_path / "tx_thesis.jsonl", [
             {"step_index": 0, "type": "USER_INPUT", "content": "@[d:\\wx_files\\temp\\基于大语言模型的多标签文本分类方法研究_盲审版.docx] 帮我检查参考文献交叉引用和逻辑，先给明确结论"},
             {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已完成 74 篇参考文献和逻辑核查，整体合规性良好。", "input_tokens": 156000, "cache_read_tokens": 0},
@@ -1691,33 +1779,13 @@ def test_auto_handoff_echo_dedup_per_item_filter_and_external_file_guard(tmp_pat
             },
         )
         assert code_t == 200 and res_t["ok"] is True
-        assert res_t["project_is_auto"] is True
+        assert res_t["mode"] == "session_fallback"
+        assert res_t["project_id"] is None and res_t["project_is_auto"] is False
         assert res_t["summary_stats"]["memories"] == 0
         assert "arXiv" not in res_t["handoff_markdown"]
         assert "Gold" not in res_t["handoff_markdown"]
 
-        # 3b. 即使没有外部路径（纯文本聊大论文泛词），同样不得因「标签/明确/参考/逻辑」误触发
-        tx_generic_zh = _write_jsonl(tmp_path / "tx_generic_zh.jsonl", [
-            {"step_index": 0, "type": "USER_INPUT", "content": "多标签分类章节的参考文献和写作逻辑需要明确修改"},
-            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已整理明确修改建议", "input_tokens": 140000, "cache_read_tokens": 0},
-        ])
-        code_g, res_g = _http_json(
-            f"{url}/handoff/agy-auto",
-            method="POST",
-            body={
-                "conversation_id": "sess-ce-generic",
-                "workspace_paths": [auto_dir],
-                "transcript_path": str(tx_generic_zh),
-                "trigger_type": "cold",
-                "context_tokens": 140000,
-                "idle_minutes": 90.0,
-                "budget_tokens": 3000,
-                "sync_before_handoff": False,
-            },
-        )
-        assert code_g == 200 and res_g["summary_stats"]["memories"] == 0
-
-        # 3c. 逐条相关性过滤：同目录聊 arXiv 投稿时，只注入去重后的 1 条 arXiv 约束，绝不把 Gold / 预计算约束一并塞进来
+        # 3b. 即使没有外部路径（纯文本聊大论文或聊 arXiv），未建档目录也绝不自动命中项目
         tx_arxiv = _write_jsonl(tmp_path / "tx_arxiv.jsonl", [
             {"step_index": 0, "type": "USER_INPUT", "content": "COLING 匿名投稿期间能不能先挂 arXiv 预印本？"},
             {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "正在核对匿名评审政策", "input_tokens": 150000, "cache_read_tokens": 0},
@@ -1737,10 +1805,31 @@ def test_auto_handoff_echo_dedup_per_item_filter_and_external_file_guard(tmp_pat
             },
         )
         assert code_a == 200 and res_a["ok"] is True
-        assert res_a["summary_stats"]["memories"] == 1
-        assert "arXiv" in res_a["handoff_markdown"]
-        assert "Gold" not in res_a["handoff_markdown"]
-        assert "比对参考" not in res_a["handoff_markdown"]
+        assert res_a["mode"] == "session_fallback"
+        assert res_a["summary_stats"]["memories"] == 0
+        assert "desk reject" not in res_a["handoff_markdown"]
+        assert "[来源: 记忆 #" not in res_a["handoff_markdown"]
+
+        # 3c. 显式建档后：重复回声约束仍被清洗去重并正常注入
+        PH.create_project(vault_dir, "COLING_ECHO", description="正式建档论文项目", paths=[auto_dir])
+        code_reg, res_reg = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-ce-reg",
+                "workspace_paths": [auto_dir],
+                "transcript_path": str(tx_arxiv),
+                "trigger_type": "cold",
+                "context_tokens": 150000,
+                "idle_minutes": 90.0,
+                "budget_tokens": 3000,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_reg == 200 and res_reg["ok"] is True
+        assert res_reg["mode"] == "project_handoff" and res_reg["project_is_auto"] is False
+        assert res_reg["summary_stats"]["memories"] == 3
+        assert res_reg["handoff_markdown"].count("desk reject") == 1
     finally:
         srv.shutdown()
         srv.server_close()

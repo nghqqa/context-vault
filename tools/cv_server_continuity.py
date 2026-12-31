@@ -998,19 +998,31 @@ def _is_generic_workspace_path(path_str: str) -> bool:
     return False
 
 
-def _match_project_by_workspace(vault, workspace_paths: list[str]) -> dict | None:
-    """按 workspace_paths 顺序匹配项目（优先已建档非 auto 项目；通用目录禁止匹配 auto 虚拟项目）。"""
+def _match_project_by_workspace(
+    vault,
+    workspace_paths: list[str],
+    *,
+    allow_auto: bool = True,
+) -> dict | None:
+    """按 workspace_paths 顺序匹配项目（优先已建档非 auto 项目；allow_auto=False 时严格仅匹配已建档项目）。"""
     import cv_project_hub as PH
     from cv_continuity_db import normalize_path
 
     candidates = _norm_ws_list(workspace_paths)
     if not candidates:
         return None
-    projects = PH.list_projects(vault, include_archived=False, include_auto=True, read_only=True)
+    projects = PH.list_projects(
+        vault,
+        include_archived=False,
+        include_auto=bool(allow_auto),
+        read_only=True,
+    )
     if not projects:
         return None
     norm_to_projs: dict[str, list[dict]] = {}
     for proj in projects:
+        if not allow_auto and proj.get("is_auto"):
+            continue
         for np in PH.project_norm_paths(proj):
             if np:
                 norm_to_projs.setdefault(np, []).append(proj)
@@ -1021,7 +1033,7 @@ def _match_project_by_workspace(vault, workspace_paths: list[str]) -> dict | Non
             continue
         is_generic = _is_generic_workspace_path(ws)
         # 优先已持久化管理的项目（is_auto=False）；通用临时目录（Downloads/Desktop 等）禁止回退到 auto 项目，避免跨会话串记忆
-        eligible = [p for p in hits if (not p.get("is_auto")) or (not is_generic)]
+        eligible = [p for p in hits if (not p.get("is_auto")) or (allow_auto and not is_generic)]
         if eligible:
             hits_sorted = sorted(eligible, key=lambda p: (1 if p.get("is_auto") else 0, p.get("display_name") or ""))
             return hits_sorted[0]
@@ -1077,12 +1089,42 @@ def _format_file_actions(actions: set[str]) -> str:
     return "操作"
 
 
+def _extract_text_abs_paths(text: str) -> list[str]:
+    """从对话正文或命令行文本中提取绝对路径（支持 @[...]、file:///... 与 Windows 盘符路径）。"""
+    import re
+
+    s = str(text or "")
+    if not s:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _push(raw: str):
+        p = str(raw or "").strip().strip("\"'`()[]<>{},;，。；")
+        if not p or len(p) > 400 or "\n" in p:
+            return
+        # 归一化 Python/JSON 转义残留的 \\ 为 \
+        while "\\\\" in p:
+            p = p.replace("\\\\", "\\")
+        if p not in seen:
+            seen.add(p)
+            found.append(p)
+
+    for m in re.findall(r"@\[([^\]]+)\]", s):
+        _push(m)
+    for m in re.findall(r"file:///([^\s)\"'>]+)", s, flags=re.I):
+        _push(m)
+    for m in re.findall(r"(?<![A-Za-z0-9_])([a-zA-Z]:(?:\\{1,2}|/)[^\s\"'`<>|()\[\]{}，。；、]+)", s):
+        _push(m)
+    return found
+
+
 def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
     """轻量读取传入的 transcript.jsonl，提取近期对话块与按最近访问排序的文件动作（零外部依赖，失败容错）。"""
     import json
     from pathlib import Path
 
-    res: dict = {"turns": [], "files": [], "file_actions": [], "blocks": []}
+    res: dict = {"turns": [], "files": [], "file_actions": [], "mentioned_paths": [], "blocks": []}
     tp = str(transcript_path or "").strip()
     if not tp:
         return res
@@ -1091,8 +1133,17 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
         return res
     file_order: list[str] = []
     file_actions: dict[str, set[str]] = {}
+    mentioned_paths: list[str] = []
+    mentioned_seen: set[str] = set()
     turns: list[dict] = []
     blocks: list[dict] = []
+
+    def _add_mentioned(val):
+        s = str(val or "").strip()
+        if not s or len(s) > 400 or "\n" in s or s in mentioned_seen:
+            return
+        mentioned_seen.add(s)
+        mentioned_paths.append(s)
 
     def _add_file(val, action: str):
         s = str(val or "").strip()
@@ -1135,10 +1186,14 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
                 if stype == "USER_INPUT" and text:
                     blocks.append({"type": "text", "role": "user", "content": text[:8000], "ts": ts})
                     turns.append({"role": "user", "text": text[:600], "ts": ts})
+                    for mp in _extract_text_abs_paths(_strip_agy_handoff_wrapper(text)):
+                        _add_mentioned(mp)
                 elif stype == "PLANNER_RESPONSE":
                     if text:
                         blocks.append({"type": "text", "role": "assistant", "content": text[:8000], "ts": ts})
                         turns.append({"role": "assistant", "text": text[:600], "ts": ts})
+                        for mp in _extract_text_abs_paths(_strip_agy_handoff_wrapper(text)):
+                            _add_mentioned(mp)
                     tcs = obj.get("tool_calls") or []
                     if isinstance(tcs, list):
                         for tc in tcs:
@@ -1155,6 +1210,10 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
                                 for k in ("Path", "path", "TargetFile", "file_path", "file", "AbsolutePath"):
                                     if args.get(k):
                                         _add_file(args.get(k), _classify_tool_file_action(tool_name, k))
+                                for k in ("CommandLine", "command", "cmd"):
+                                    if args.get(k):
+                                        for mp in _extract_text_abs_paths(str(args.get(k))):
+                                            _add_mentioned(mp)
     except OSError:
         return res
     recent_files = file_order[-20:]
@@ -1164,6 +1223,7 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
         {"path": fp, "action": _format_file_actions(file_actions[fp])}
         for fp in recent_files
     ]
+    res["mentioned_paths"] = mentioned_paths[-60:]
     res["blocks"] = blocks
     return res
 
@@ -1361,17 +1421,46 @@ def _extract_relevance_tokens(text: str) -> tuple[set[str], set[str]]:
     return en_long, all_toks
 
 
-def _is_internal_agent_file(norm_path: str) -> bool:
-    low = norm_path.lower()
+def _is_strict_agent_artifact(low_norm_path: str) -> bool:
     return any(
-        seg in low
+        seg in low_norm_path
         for seg in (
             "/.gemini/antigravity/",
             "/.system_generated/",
             "/builtin/skills/",
             "/plugin_data/",
-            "/appdata/local/temp/",
             "/context-vault-agy/",
+        )
+    )
+
+
+def _is_internal_agent_file(norm_path: str) -> bool:
+    low = norm_path.lower()
+    if _is_strict_agent_artifact(low):
+        return True
+    if any(
+        low.endswith(ext)
+        for ext in (".exe", ".dll", ".msi", ".pyd", ".so", ".dylib")
+    ):
+        return True
+    return any(
+        seg in low
+        for seg in (
+            "/appdata/",
+            "/windows/",
+            "/program files/",
+            "/program files (x86)/",
+            "/programdata/",
+            "/.venv/",
+            "/site-packages/",
+            "/anaconda",
+            "/miniconda",
+            "/.conda/",
+            "/nodejs/",
+            "/.npm/",
+            "/git/usr/",
+            "/usr/bin/",
+            "/usr/local/",
         )
     )
 
@@ -1394,19 +1483,18 @@ def _session_files_outside_workspace(
     for fp in (tx_summary.get("files") or []):
         if fp:
             raw_paths.append(str(fp))
+    for mp in (tx_summary.get("mentioned_paths") or []):
+        if mp:
+            raw_paths.append(str(mp))
     for af in (attached_files or []):
         if af:
             raw_paths.append(str(af))
 
-    text_pool = [str(current_user_input or "")]
+    text_pool = [_strip_agy_handoff_wrapper(str(current_user_input or ""))]
     for tr in (tx_summary.get("turns") or [])[-8:]:
-        if tr.get("role") == "user":
-            text_pool.append(_strip_agy_handoff_wrapper(str(tr.get("text") or "")))
+        text_pool.append(_strip_agy_handoff_wrapper(str(tr.get("text") or "")))
     for blob in text_pool:
-        for m in re.findall(r"@\[([^\]]+)\]", blob):
-            raw_paths.append(m.strip())
-        for m in re.findall(r"file:///([^\s)\"'>]+)", blob, flags=re.I):
-            raw_paths.append(m.strip())
+        raw_paths.extend(_extract_text_abs_paths(blob))
 
     business_files: list[str] = []
     for rp in raw_paths:
@@ -1416,17 +1504,17 @@ def _session_files_outside_workspace(
         # 仅考察带盘符或绝对根路径的真实文件路径
         if not (re.match(r"^[a-zA-Z]:/", np) or np.startswith("/")):
             continue
+        low = np.lower()
+        # 只要会话操作/提及了位于当前工作区目录树内的非 Agent 内部文件，即视为当前工作区任务
+        if not _is_strict_agent_artifact(low):
+            for ws in ws_norms:
+                if low == ws or low.startswith(ws + "/"):
+                    return False
         if _is_internal_agent_file(np):
             continue
-        business_files.append(np.lower())
+        business_files.append(low)
 
-    if not business_files:
-        return False
-    for bf in business_files:
-        for ws in ws_norms:
-            if bf == ws or bf.startswith(ws + "/"):
-                return False
-    return True
+    return bool(business_files)
 
 
 def _build_session_relevance_tokens(tx_summary: dict, current_user_input: str) -> tuple[set[str], set[str]]:
@@ -1680,7 +1768,13 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
 
         tx_summary = _parse_agy_transcript_summary(transcript_path)
         has_session_ctx = bool(tx_summary["turns"] or tx_summary["files"])
-        proj = _match_project_by_workspace(ctx.vault, ws_paths)
+        # 仅对用户显式建档项目（is_auto=False）做自动交接项目匹配；未建档目录统一走纯会话续接，杜绝目录误命中与跨会话串记忆
+        proj = _match_project_by_workspace(ctx.vault, ws_paths, allow_auto=False)
+        # 即使窗口位于已建档项目目录下，若会话操作的业务文件全部位于工作区外（借壳处理外部文档），也跳过项目注入
+        if proj is not None and has_session_ctx and _session_files_outside_workspace(
+            tx_summary, current_user_input, attached_files, ws_paths
+        ):
+            proj = None
 
         summary_stats = {"memories": 0, "open_tasks": 0, "blockers": 0}
         use_project_handoff = False
@@ -1847,7 +1941,7 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
         cwd = str(q.get("cwd") or "").strip()
         proj_out = None
         if cwd:
-            proj = _match_project_by_workspace(ctx.vault, [cwd])
+            proj = _match_project_by_workspace(ctx.vault, [cwd], allow_auto=False)
             if proj is not None:
                 pid = proj["project_id"]
                 pname = proj["display_name"]

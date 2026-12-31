@@ -39,7 +39,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.21.6"
+SERVER_VERSION = "0.21.7"
 PROTO = "2025-06-18"
 SERVER_INSTRUCTIONS = (
     "Context Vault is a local-first, privacy-preserving cross-agent memory, session history, "

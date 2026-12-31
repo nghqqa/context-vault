@@ -109,6 +109,14 @@ _LIST_PREFIX_RE = re.compile(r"^([-*+>]+|#+|\d+[.、)）])\s*")
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}")
 _ECHO_SOURCE_RE = re.compile(r"\[来源:\s*(?:记忆\s*#|任务\s+|快照\s+|cv_[0-9a-f]{6,})")
 _META_TAG_RE = re.compile(r"<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>", re.S | re.I)
+_STRONG_CONSTRAINT_MARKERS = (
+    "铁律", "红线", "绝不", "永远不要", "不可违背",
+    "hard rule", "must never", "never modify", "invariant",
+)
+_ASSISTANT_DIAGNOSIS_RE = re.compile(
+    r"(?:这条驳回|驳回原因|被驳回|审核驳回|原因是|报错原因|失败原因|提示如下|原因如下|目前.{0,12}命中了)",
+    re.I,
+)
 
 
 def _strip_injected_handoff_prefix(text: str) -> str:
@@ -155,6 +163,9 @@ def _memory_line_noise(s: str) -> bool:
     if s[:3] in ("---", "===") or s.startswith("```"):
         return True
     if _ECHO_SOURCE_RE.search(s):
+        return True
+    # 末尾以冒号结尾的行通常是列表引出句/诊断导语，非独立完整的记忆条目
+    if s.rstrip().endswith((":", "：")):
         return True
     return False
 
@@ -373,6 +384,12 @@ def extract_memories_v2(env: dict) -> list:
                   or (kind == "preference" and any(m in low[:24] for m in PREFERENCE_MARKERS))
                   or (kind in ("pitfall", "constraint") and any(m in low[:48] for m in
                       (PITFALL_MARKERS if kind == "pitfall" else CONSTRAINT_MARKERS))))
+            if ok and kind == "constraint" and b.get("role") == "assistant":
+                # AI 回复中的归因/驳回诊断话术（如「这条驳回非常典型，原因是...禁止...」）不得误抽为项目硬约束
+                if _ASSISTANT_DIAGNOSIS_RE.search(core[:64]) and not any(
+                    m in low[:48] for m in _STRONG_CONSTRAINT_MARKERS
+                ):
+                    ok = False
             if not ok:
                 continue
             key = (kind, core[:120])
