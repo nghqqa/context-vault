@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import struct
 import threading
 import time
 import zlib
@@ -438,12 +439,13 @@ class VaultIndex:
         """当前代共享连接 (须持 _store_lock; RLock 允许写侧临界区内嵌套调用)。
         连接属构造线程, 放开检查并用专用锁串行化; 连接随代打包进 _state,
         换装后旧代连接由 GC 回收 (或 _close 锁内显式关闭) — 读者不会踩到已关闭连接。"""
-        conn = self._state[9]
-        if conn is None:
-            conn = self._open_conn()
-            self._state = self._state[:9] + (conn,)
-            self._store = conn
-        return conn
+        with self._store_lock:
+            conn = self._state[9]
+            if conn is None:
+                conn = self._open_conn()
+                self._state = self._state[:9] + (conn,)
+                self._store = conn
+            return conn
 
     def _close(self):
         """关闭当前代共享连接 (mcp_server 只读路径查询后调用, 释放 Windows 句柄)。
@@ -461,15 +463,27 @@ class VaultIndex:
 
     @staticmethod
     def _arrays_blob(doc_sid, doc_bidx, doc_len, doc_w) -> bytes:
-        return b"|S|".join((doc_sid.tobytes(), doc_bidx.tobytes(),
-                            doc_len.tobytes(), doc_w.tobytes()))
+        b0, b1 = doc_sid.tobytes(), doc_bidx.tobytes()
+        b2, b3 = doc_len.tobytes(), doc_w.tobytes()
+        return struct.pack("<4s4I", b"CVA2", len(b0), len(b1), len(b2), len(b3)) + b0 + b1 + b2 + b3
 
     @staticmethod
     def _arrays_from_blob(blob: bytes):
         """blob → (doc_sid, doc_bidx, doc_len, doc_w); 校验失败返回 None。"""
-        parts = blob.split(b"|S|")
-        if len(parts) != 4:
-            return None
+        if not isinstance(blob, (bytes, bytearray)):
+            blob = bytes(blob)
+        if len(blob) >= 20 and blob[:4] == b"CVA2":
+            n0, n1, n2, n3 = struct.unpack_from("<4I", blob, 4)
+            if 20 + n0 + n1 + n2 + n3 != len(blob):
+                return None
+            o1 = 20 + n0
+            o2 = o1 + n1
+            o3 = o2 + n2
+            parts = (blob[20:o1], blob[o1:o2], blob[o2:o3], blob[o3:])
+        else:
+            parts = blob.split(b"|S|")
+            if len(parts) != 4:
+                return None
         a_sid, a_bidx, a_len, a_w = array(_I), array(_I), array(_H), array("d")
         try:
             a_sid.frombytes(parts[0])
@@ -512,7 +526,7 @@ class VaultIndex:
         conn = None
         try:
             tmo = self._busy_timeout()
-            conn = (sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=tmo,
+            conn = (sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=tmo,
                                     check_same_thread=False)
                     if readonly else
                     # 装载路径同样要放开跨线程 (serve 工作线程共用此连接; 与 _conn 一致)
@@ -892,9 +906,10 @@ class VaultIndex:
         if self._dedup_seen is None:
             self._dedup_owner = {}
             try:
-                rows = self._conn().execute("SELECT h, doc FROM blockhash").fetchall()
+                with self._store_lock:
+                    rows = self._conn().execute("SELECT h, doc FROM blockhash").fetchall()
+                    sids, doc_sid = self._state[1], self._state[3]
                 self._dedup_seen = {r[0] for r in rows}
-                sids, doc_sid = self._state[1], self._state[3]
                 self._dedup_owner = {r[0]: (sids[doc_sid[r[1]]], r[1]) for r in rows if r[1] < len(doc_sid)}
             except sqlite3.Error:
                 self._dedup_seen = set()
@@ -1025,7 +1040,8 @@ class VaultIndex:
 
     def _owner_ledger(self, conn, sid: str | None) -> _OwnerLedger:
         """_DedupSql 的写侧包装 (见 _OwnerLedger); sid = 正在索引的快照。"""
-        ledger = _OwnerLedger(_DedupSql(conn, self._store_lock, seen=self._dedup_cache()), self._dedup_owner)
+        with self._store_lock:
+            ledger = _OwnerLedger(_DedupSql(conn, self._store_lock, seen=self._dedup_cache()), self._dedup_owner)
         ledger.sid = sid
         return ledger
 
@@ -1058,7 +1074,8 @@ class VaultIndex:
             # 结果与常规增量路径一致 (常规路径排链序是为了同批多个新文件之间分出首见)
             parent = _lineage_parent(p)
             self._lineage_add([(sid, parent)])
-            ledger = self._owner_ledger(self._conn(), sid)
+            with self._store_lock:
+                ledger = self._owner_ledger(self._conn(), sid)
             on_dup, moves, _undo = self._dup_collector(sid)
             self._index_one(p, staging, dedup=ledger, parent=parent, on_dup=on_dup)
             if not staging["mtimes"]:        # 解析失败: 不计入指纹, 交给常规 rebuild 重试
@@ -1115,8 +1132,9 @@ class VaultIndex:
         parents_all = dict(self._state[2])  # 旧文件 parent: 库内账本 (与全量同源同值)
         for sid in added_ids:
             parents_all[sid] = _lineage_parent(files[sid])
-        conn = self._conn()
-        ledger = self._owner_ledger(conn, None)
+        with self._store_lock:
+            conn = self._conn()
+            ledger = self._owner_ledger(conn, None)
         new_order = [sid for sid in chain_walk_order(sorted(files), parents_all) if sid in added_ids]
         self._lineage_add([(sid, parents_all.get(sid)) for sid in new_order])
         adopt, failed = [], False

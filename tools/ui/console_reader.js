@@ -290,7 +290,7 @@ async function snapDetail(sid,ts,opts){
   }
   $("#dw-body").innerHTML='<div class="skel" style="width:55%"></div><div class="skel" style="width:82%"></div><div class="skel" style="width:64%"></div>';
   try{
-    const [d,p]=await Promise.all([api("/snapshot?id="+sid),api("/preview?id="+sid).catch(()=>null)]);
+    const [d,p]=await Promise.all([api("/snapshot?id="+encodeURIComponent(sid)),api("/preview?id="+encodeURIComponent(sid)).catch(()=>null)]);
     if(my!==dwSeq)return;
     const c=d.capture||{},s=d.stats||{},lin=d.lineage||{};
     const imm=[];
@@ -307,7 +307,7 @@ async function snapDetail(sid,ts,opts){
       (c.source_format?"<span class='chip'>"+esc(c.source_format)+"</span>":"")+
       (c.completeness&&c.completeness!=="full"?"<span class='chip warn'>"+esc(c.completeness)+"</span>":"<span class='chip ok'>完整</span>")+
       (lin.fork_of?"<span class='chip ok'>分叉节点</span>":"")+
-      "<span class='hint'>"+ftime(ts||"")+"</span></div>"+
+      "<span class='hint'>"+esc(ftime(ts||""))+"</span></div>"+
       "<div class='kv' style='margin-top:12px'>"+
       kv("项目目录",esc(c.cwd||"—"))+
       (lin.fork_of?kv("分叉来源",sidBtn(lin.fork_of)+(c.fork_note?(" · "+esc(c.fork_note)):"")):"")+
@@ -321,18 +321,18 @@ async function snapDetail(sid,ts,opts){
       "<h3 class='sec'>会话时间线</h3><div id='dw-tl'><div class='skel' style='width:70%'></div></div>"+
       "<div class='dw-actions'>"+
       "<button class='btn' onclick=\"setDrawerView('msg')\">阅读对话正文</button>"+
-      "<button class='btn primary' onclick=\"toMig('"+sid+"')\">迁移此快照 →</button>"+
-      "<button class='btn' id='dw-fork-btn' onclick=\"forkCurrentSnap('"+sid+"')\" title='基于此不可变快照创建新分支节点'>分叉节点</button>"+
-      "<button class='btn' onclick=\"copySid('"+sid+"')\">复制 SID</button></div>";
+      "<button class='btn primary' data-sid=\""+esc(sid)+"\" onclick=\"toMig(this.dataset.sid)\">迁移此快照 →</button>"+
+      "<button class='btn' id='dw-fork-btn' data-sid=\""+esc(sid)+"\" onclick=\"forkCurrentSnap(this.dataset.sid)\" title='基于此不可变快照创建新分支节点'>分叉节点</button>"+
+      "<button class='btn' data-sid=\""+esc(sid)+"\" onclick=\"copySid(this.dataset.sid)\">复制 SID</button></div>";
     (async()=>{
       try{
         const tl=await api("/timeline?session="+encodeURIComponent(c.session_ref||"")+"&agent="+encodeURIComponent(c.agent||""));
         if(my!==dwSeq)return;
         const rows=(tl.days||[]).map(day=>"<div class='tl-day'><span class='tl-d'>"+esc(day.day)+"</span>"+
           day.versions.map(v=>"<div class='tl-row"+(v.sid===sid?" cur":"")+"'>"+
-            "<span class='mono'>"+v.time+"</span> · "+num(v.blocks)+" 块 · 入 "+num(v.tokens_in)+
+            "<span class='mono'>"+esc(v.time)+"</span> · "+num(v.blocks)+" 块 · 入 "+num(v.tokens_in)+
             (v.leaf?" <span class='chip ok'>最新</span>":"")+
-            " <button class='linklike' onclick=\"snapDetail('"+v.sid+"','"+esc(day.day+"T"+v.time)+"')\">"+esc(shortSid(v.sid))+"</button></div>").join("")+
+            " <button class='linklike' data-sid=\""+esc(v.sid)+"\" data-ts=\""+esc(day.day+"T"+v.time)+"\" onclick=\"snapDetail(this.dataset.sid,this.dataset.ts)\">"+esc(shortSid(v.sid))+"</button></div>").join("")+
           "</div>").join("");
         $("#dw-tl").innerHTML=rows||"<span class='hint'>—</span>";
       }catch(e){if(my!==dwSeq)return;$("#dw-tl").innerHTML="<span class='hint'>时间线加载失败: "+esc(String(e&&e.message||e))+"</span>"}
@@ -343,7 +343,7 @@ async function snapDetail(sid,ts,opts){
       $("#dw-body").innerHTML='<div class="empty">'+WARN+'<div>该快照不存在或已被清理，无法查看来源详情。</div></div>';
       return;
     }
-    $("#dw-body").innerHTML=errEmpty("详情加载失败："+e.message,"snapDetail('"+sid+"')");
+    $("#dw-body").innerHTML=errEmpty("详情加载失败："+e.message,"snapDetail('"+escJs(sid)+"')");
   }
 }
 const kv=(k,v)=>"<b>"+k+"</b><span>"+(v==null?"—":v)+"</span>";

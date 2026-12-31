@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import sqlite3
 import struct
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -63,12 +65,43 @@ def load_ai_config(vault: Path | None) -> dict:
         return {}
 
 
+_BLOCKED_ENDPOINT_HOSTS = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "169.254.169.254",
+    "100.100.100.200",
+})
+
+
+def _validate_endpoint_url(url: str, field: str = "url") -> str:
+    """校验语义/LLM/Ollama 端点 URL: 仅允许 http/https，拒绝 userinfo 与云元数据/链路本地地址。"""
+    s = str(url or "").strip()
+    parsed = urllib.parse.urlparse(s)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"{field} 仅支持 http:// 或 https:// 协议: {parsed.scheme or '(空)'}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"{field} 不允许包含嵌入凭据 (userinfo)")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError(f"{field} 缺少有效主机名")
+    if host in _BLOCKED_ENDPOINT_HOSTS:
+        raise ValueError(f"{field} 禁止指向受限元数据主机: {host}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (ip.is_link_local or ip.is_multicast or ip.is_unspecified):
+        raise ValueError(f"{field} 禁止指向受限网络地址: {host}")
+    return s
+
+
 def save_ai_config(vault: Path, updates: dict) -> dict:
     """合并更新 vault/ai_config.json (原子写, 仅保留白名单配置键)。"""
     allowed = {
         "embeddings_url", "embeddings_model", "embeddings_key",
         "llm_url", "llm_model", "llm_key", "ollama_host",
     }
+    url_keys = {"embeddings_url", "llm_url", "ollama_host"}
     cur = load_ai_config(vault)
     for k, v in (updates or {}).items():
         if k not in allowed:
@@ -76,7 +109,10 @@ def save_ai_config(vault: Path, updates: dict) -> dict:
         if v is None or str(v).strip() == "":
             cur.pop(k, None)
         else:
-            cur[k] = str(v).strip()
+            val = str(v).strip()
+            if k in url_keys:
+                val = _validate_endpoint_url(val, field=k)
+            cur[k] = val
     atomic_write_text(ai_config_path(vault), json.dumps(cur, ensure_ascii=False, indent=2) + "\n")
     return cur
 
@@ -91,7 +127,10 @@ def _pick(env_name: str, cfg: dict, cfg_key: str, default: str = "") -> str:
 
 def probe_ollama(host: str | None = None, timeout: float = 2.5) -> dict:
     """探测本机 Ollama 服务 (/api/tags) 与已拉取的模型列表。"""
-    base = (host or os.environ.get(OLLAMA_HOST_ENV) or "http://127.0.0.1:11434").strip().rstrip("/")
+    base = _validate_endpoint_url(
+        (host or os.environ.get(OLLAMA_HOST_ENV) or "http://127.0.0.1:11434").strip().rstrip("/"),
+        field="host",
+    )
     try:
         req = urllib.request.Request(f"{base}/api/tags", headers={"User-Agent": user_agent()})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -125,7 +164,10 @@ def configure_ollama(
     enable_llm: bool = True,
 ) -> dict:
     """一键将 Ollama 向量端点 (/v1/embeddings) 与可选对话端点写入 vault/ai_config.json。"""
-    base = (host or "http://127.0.0.1:11434").strip().rstrip("/")
+    base = _validate_endpoint_url(
+        (host or "http://127.0.0.1:11434").strip().rstrip("/"),
+        field="host",
+    )
     pr = probe_ollama(base)
     emb = (embed_model or pr.get("recommended_embed_model") or "nomic-embed-text").strip()
     updates = {
@@ -176,11 +218,12 @@ class DenseProvider:
         """批量向量化; 失败抛异常 (调用方负责回退), 不吞错伪装成功。"""
         if not self.available:
             raise RuntimeError("dense provider 未配置 (CV_EMBEDDINGS_URL)")
+        url = _validate_endpoint_url(self.url, field="embeddings_url")
         body = {"model": self.model, "input": texts}
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
-        req = urllib.request.Request(self.url, data=json.dumps(body).encode("utf-8"),
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
                                      headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             out = json.loads(resp.read().decode("utf-8"))
@@ -250,14 +293,14 @@ class EmbeddingCache:
 
     def stats(self) -> dict:
         if not self.path.exists():
-            return {"entries": 0, "bytes": 0}
+            return {"entries": 0, "bytes": 0, "cached_vectors": 0, "size_mb": 0.0}
         conn = self._db()
-        n = conn.execute("SELECT COUNT(*) FROM vec_cache").fetchone()[0]
+        n = int(conn.execute("SELECT COUNT(*) FROM vec_cache").fetchone()[0] or 0)
         try:
-            b = self.path.stat().st_size
+            b = int(self.path.stat().st_size)
         except OSError:
             b = 0
-        return {"entries": n, "bytes": b}
+        return {"entries": n, "bytes": b, "cached_vectors": n, "size_mb": round(b / 1048576, 4)}
 
 
 def _snapshot_repr(env: dict) -> str:
@@ -334,7 +377,7 @@ def semantic_status(vault: Path, probe: bool = False) -> dict:
     cfg = load_ai_config(vault)
     dp = DenseProvider(vault=vault)
     llm = LocalLLMClient(vault=vault)
-    cache_stats = {"cached_vectors": 0, "size_mb": 0.0}
+    cache_stats = {"entries": 0, "bytes": 0, "cached_vectors": 0, "size_mb": 0.0}
     if (Path(vault) / "embeddings.db").is_file():
         ec = EmbeddingCache(vault)
         try:
@@ -393,6 +436,7 @@ class LocalLLMClient:
     def chat(self, system_prompt: str, user_prompt: str, temperature: float = 0.1) -> str:
         if not self.available:
             raise RuntimeError("LLM 端点未配置 (请设 CV_LLM_URL 或运行 cv semantic setup --ollama)")
+        url = _validate_endpoint_url(self.url, field="llm_url")
         body = {
             "model": self.model,
             "temperature": temperature,
@@ -405,7 +449,7 @@ class LocalLLMClient:
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
         req = urllib.request.Request(
-            self.url,
+            url,
             data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
             headers=headers,
             method="POST",

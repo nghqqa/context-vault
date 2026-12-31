@@ -221,7 +221,7 @@ class TestSemanticAndModularization(unittest.TestCase):
         types = [b["type"] for b in exp["conversation"]]
         self.assertEqual(types, ["text", "thinking", "text", "tool_call", "tool_result"])
         self.assertIn("Antigravity", exp["conversation"][0]["content"])
-        self.assertIn("empty/binary", exp["conversation"][4]["output"])
+        self.assertIn("empty/binary", exp["conversation"][4]["content"])
 
 
 if __name__ == "__main__":

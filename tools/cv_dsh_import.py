@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import datetime as dt
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -73,9 +74,10 @@ def audit_imports(vault):
                     if not isinstance(row, dict):
                         continue
                     wpath = dsh.workspace_dir_path(ws, row)
+                    norm_wpath = os.path.normcase(os.path.normpath(wpath)) if wpath else ""
                     for sid in (row.get("sessionIds") or []):
-                        if sid and wpath:
-                            owners[sid] = wpath
+                        if sid and norm_wpath:
+                            owners[sid] = norm_wpath
     for path in dsh.discover_dsh_session_files(root):
         record = records.get(_norm_path(path))
         if not record or path.resolve() != path:
@@ -97,7 +99,8 @@ def audit_imports(vault):
             header = json.loads(next(lines))
             if dsh.encode_segment(header["id"]) != path.parent.name or header["version"] != 4:
                 raise ValueError("unexpected session header")
-            if ws_data and header["id"] not in archived and owners.get(header["id"]) != header["cwd"]:
+            hdr_cwd = os.path.normcase(os.path.normpath(header["cwd"])) if header.get("cwd") else ""
+            if ws_data and header["id"] not in archived and owners.get(header["id"]) != hdr_cwd:
                 counts["unregistered"] += 1
             # 字节级预过滤: 仅反序列化 session/title 与最后一条非空事件, 避免对大工具输出全量 json.loads。
             title = last = None

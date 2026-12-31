@@ -379,13 +379,14 @@ def run_batch_migration(
     has_ready = any(it["status"] == "ready" for it in candidates)
     use_codex_desktop = bool(tgt == "codex" and eff_apply and has_ready and cv_codex.has_codex_desktop())
     if tgt == "zcode" and eff_apply and has_ready:
+        import cv_migrate_core as _mc
         zdb = Path(c.ZCODE_DB)
         if not zdb.exists():
             raise c.BadMigrateTarget(f"ZCode 主库不存在: {zdb}")
         bdir = vault / "backups"
         bdir.mkdir(parents=True, exist_ok=True)
         bp = bdir / f"zcode-import-backup-{dt.datetime.now():%Y%m%d-%H%M%S}.sqlite"
-        shutil.copy2(zdb, bp)
+        _mc._backup_sqlite_online(zdb, bp)
         zcode_backup_name = bp.name
 
     results: list[dict] = []

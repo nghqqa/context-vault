@@ -154,7 +154,7 @@ def coerce_timestamp(value, loc, errors: list) -> int | None:
             _err(errors, loc, "must be an integer (Unix milliseconds), got non-integral number")
             return None
         ms = int(value)
-    elif isinstance(value, str) and value.strip().isdigit():
+    elif isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
         ms = int(value.strip())
     else:
         _err(errors, loc, f"must be an integer (Unix milliseconds), got {_type_name(value)}")
@@ -322,8 +322,14 @@ def validate_search_request(body: dict) -> dict:
     elif strategy is not None:
         strategy = strategy.strip().lower()
     budget = body.get("budget_tokens")
-    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, (int, str))):
-        _err(errors, ["budget_tokens"], f"must be an integer, got {_type_name(budget)}")
+    if budget is not None:
+        if isinstance(budget, bool) or not isinstance(budget, (int, str)):
+            _err(errors, ["budget_tokens"], f"must be an integer, got {_type_name(budget)}")
+        elif isinstance(budget, str):
+            s = budget.strip()
+            digits = s[1:] if s.startswith(("+", "-")) else s
+            if not digits or not (digits.isascii() and digits.isdigit()):
+                _err(errors, ["budget_tokens"], f"must be an integer, got invalid string {budget!r}")
 
     if errors:
         raise ContractError(422, "invalid search request", errors=errors)
@@ -507,6 +513,7 @@ def read_json_body(handler, max_bytes: int) -> tuple[dict | None, int, str]:
     带未读数据关闭连接会让客户端收到连接重置而非 413。
     """
     handler._aml_undrained = False
+    handler._aml_bytes_read = 0
     try:
         te = (handler.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in te:
@@ -516,7 +523,12 @@ def read_json_body(handler, max_bytes: int) -> tuple[dict | None, int, str]:
                 size_line = handler.rfile.readline(128)
                 if not size_line:
                     return None, 400, "invalid chunked body: truncated size line"
-                size = int(size_line.split(b";", 1)[0].strip() or b"0", 16)
+                size_bytes = size_line.split(b";", 1)[0].strip()
+                if not size_bytes or any(b not in b"0123456789abcdefABCDEF" for b in size_bytes):
+                    return None, 400, "invalid chunked body: invalid chunk size"
+                size = int(size_bytes, 16)
+                if size < 0:
+                    return None, 400, "invalid chunked body: negative chunk size"
                 if size == 0:
                     while True:  # trailer 部分, 空行结束
                         trailer = handler.rfile.readline(65536)
@@ -547,11 +559,17 @@ def read_json_body(handler, max_bytes: int) -> tuple[dict | None, int, str]:
                 if length > max_bytes:
                     handler._aml_undrained = not _drain(handler, length)
                     return None, 413, f"payload too large (max {max_bytes} bytes)"
-            raw = handler.rfile.read(length) if length > 0 else b""
+            if length > 0:
+                raw = handler.rfile.read(length)
+                if len(raw) < length:
+                    return None, 400, "invalid request body: truncated body"
+            else:
+                raw = b""
     except (TimeoutError, socket.timeout):
         return None, 408, "request body read timed out"
     except (ValueError, OSError):
         return None, 400, "invalid request body"
+    handler._aml_bytes_read = len(raw)
     if not raw:
         return {}, 200, ""
     try:

@@ -17,6 +17,7 @@ if str(SRC_DIR) not in sys.path:
 from account import normalize_account_key, record_account_clock  # noqa: E402
 from paths import (  # noqa: E402
     append_log,
+    loopback_urlopen,
     plugin_data_dir,
     read_json,
     read_stdin_json,
@@ -35,7 +36,7 @@ def _call_bridge(url: str, token: str, method: str, path: str, body: dict[str, A
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(full, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with loopback_urlopen(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8")
         return json.loads(raw) if raw.strip() else {}
 

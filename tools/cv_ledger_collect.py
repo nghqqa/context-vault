@@ -551,50 +551,53 @@ def _collect_agv_transcript_events(tx_path: Path, conv_id: str, project, fallbac
             continue
         if not isinstance(obj, dict):
             continue
-        etype = str(obj.get("type") or "").upper()
-        is_planner = (
-            etype == "PLANNER_RESPONSE"
-            or (str(obj.get("source") or "").upper() == "MODEL"
-                and ("input_tokens" in obj or "cache_read_tokens" in obj or "output_tokens" in obj))
-        )
-        is_done_cp = etype == "CHECKPOINT" and str(obj.get("status") or "").upper() == "DONE"
-        if not (is_planner or is_done_cp):
+        try:
+            etype = str(obj.get("type") or "").upper()
+            is_planner = (
+                etype == "PLANNER_RESPONSE"
+                or (str(obj.get("source") or "").upper() == "MODEL"
+                    and ("input_tokens" in obj or "cache_read_tokens" in obj or "output_tokens" in obj))
+            )
+            is_done_cp = etype == "CHECKPOINT" and str(obj.get("status") or "").upper() == "DONE"
+            if not (is_planner or is_done_cp):
+                continue
+            tin = max(0, int(l._num(obj.get("input_tokens"), 0)))
+            tout = max(0, int(l._num(obj.get("output_tokens"), 0)))
+            cr = max(0, int(l._num(obj.get("cache_read_tokens"), 0)))
+            cw = max(0, int(l._num(obj.get("cache_write_tokens"), 0)))
+            if tin + tout + cr + cw <= 0:
+                continue
+            model = str(obj.get("model") or "").strip() or None
+            if model:
+                last_model = model
+            elif last_model:
+                model = last_model
+            sidx = obj.get("step_index")
+            step_key = str(sidx) if sidx is not None else f"L{line_idx}"
+            ep = l.ts_to_epoch(obj.get("created_at") or obj.get("timestamp")) or fallback_epoch
+            out.append({
+                "event_key": l._sha(f"agv|{conv_id}|tx|{step_key}"),
+                "source": "antigravity",
+                "client": "antigravity",
+                "model": model,
+                "project": project,
+                "session_ref": conv_id,
+                "occurred_at": ep,
+                "tokens_in": tin,
+                "tokens_out": tout,
+                "reasoning_tokens": max(0, int(l._num(obj.get("thinking_tokens"), 0))),
+                "cache_read": cr,
+                "cache_write": cw,
+                "is_estimated": 0,
+                "upsert": True,
+                "raw": json.dumps({
+                    "step_idx": step_key,
+                    "entry_type": etype or "MODEL",
+                    "estimate_basis": "transcript_jsonl_exact",
+                }, ensure_ascii=False),
+            })
+        except Exception:
             continue
-        tin = int(obj.get("input_tokens") or 0)
-        tout = int(obj.get("output_tokens") or 0)
-        cr = int(obj.get("cache_read_tokens") or 0)
-        cw = int(obj.get("cache_write_tokens") or 0)
-        if tin + tout + cr + cw <= 0:
-            continue
-        model = str(obj.get("model") or "").strip() or None
-        if model:
-            last_model = model
-        elif last_model:
-            model = last_model
-        sidx = obj.get("step_index")
-        step_key = str(sidx) if sidx is not None else f"L{line_idx}"
-        ep = l.ts_to_epoch(obj.get("created_at") or obj.get("timestamp")) or fallback_epoch
-        out.append({
-            "event_key": l._sha(f"agv|{conv_id}|tx|{step_key}"),
-            "source": "antigravity",
-            "client": "antigravity",
-            "model": model,
-            "project": project,
-            "session_ref": conv_id,
-            "occurred_at": ep,
-            "tokens_in": max(0, tin),
-            "tokens_out": max(0, tout),
-            "reasoning_tokens": max(0, int(obj.get("thinking_tokens") or 0)),
-            "cache_read": max(0, cr),
-            "cache_write": max(0, cw),
-            "is_estimated": 0,
-            "upsert": True,
-            "raw": json.dumps({
-                "step_idx": step_key,
-                "entry_type": etype or "MODEL",
-                "estimate_basis": "transcript_jsonl_exact",
-            }, ensure_ascii=False),
-        })
     return out
 
 
@@ -970,7 +973,8 @@ def _insert_events(conn, events: list, pricing: dict, accounts: dict) -> tuple:
                 "session_ref,occurred_at,tokens_in,tokens_out,reasoning_tokens,cache_read,"
                 "cache_write,cost_est_usd,is_estimated,price_known,raw)"
                 " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-                " ON CONFLICT(event_key) DO UPDATE SET model=excluded.model,"
+                " ON CONFLICT(event_key) DO UPDATE SET account=excluded.account,"
+                " model=excluded.model, project=excluded.project,"
                 " occurred_at=excluded.occurred_at, tokens_in=excluded.tokens_in,"
                 " tokens_out=excluded.tokens_out, reasoning_tokens=excluded.reasoning_tokens,"
                 " cache_read=excluded.cache_read, cache_write=excluded.cache_write,"

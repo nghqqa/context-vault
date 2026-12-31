@@ -717,14 +717,19 @@ def _expand_block_spec(raw_blocks: Any, conv_len: int) -> list[int]:
 def _lookup_memory_by_eid(vault: Path, eid: str) -> dict | None:
     if not (Path(vault) / "vault.db").is_file():
         return None
+    conn = cv_memory.db(vault)
     try:
-        rows = cv_memory.memory_search_api(vault, "", limit=500, include_history=True, track_hits=False)
-    except Exception:
+        try:
+            rows = conn.execute("SELECT id, kind, content FROM memory_items ORDER BY id DESC").fetchall()
+        except Exception:
+            return None
+        for r in rows:
+            if E.memory_evidence_id(r["kind"], str(r["content"] or "").strip()) == eid:
+                full = conn.execute("SELECT * FROM memory_items WHERE id=?", (r["id"],)).fetchone()
+                return cv_memory._memory_row_api(full, 0) if full is not None else None
         return None
-    for m in rows:
-        if E.memory_evidence_id(m.get("kind"), str(m.get("content") or "").strip()) == eid:
-            return m
-    return None
+    finally:
+        conn.close()
 
 
 def _render_selected_blocks(env: dict, blocks: list[int], anchor: int, item_budget: int, profile) -> tuple[str, dict, bool]:

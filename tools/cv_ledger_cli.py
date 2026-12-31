@@ -355,12 +355,23 @@ def cmd_ledger_import_relay(args):
                 "(中转站 web 个人设置里生成; 999555999 面板待提供令牌后对号入座)"
             )
         wm_p = vault / "relay_watermark.json"
-        wm = json.loads(wm_p.read_text(encoding="utf-8")) if wm_p.exists() else {}
-        last_ts = int(wm.get(args.url, 0))
-        logs = c.fetch_relay_web_logs(args.url, token, args.user_id, args.log_path, last_ts)
+        wm = {}
+        if wm_p.exists():
+            try:
+                loaded_wm = json.loads(wm_p.read_text(encoding="utf-8"))
+                if isinstance(loaded_wm, dict):
+                    wm = loaded_wm
+            except (ValueError, OSError):
+                wm = {}
+        last_ts = int(wm.get(args.url, 0) or 0)
+        start_ts = (last_ts + 1) if last_ts > 0 else 0
+        logs = c.fetch_relay_web_logs(args.url, token, args.user_id, args.log_path, start_ts)
         n = 0
+        max_ts = last_ts
         for item in logs:
-            ts = int(item.get("created_at", 0))
+            ts = int(item.get("created_at", 0) or 0)
+            if last_ts > 0 and ts and ts <= last_ts:
+                continue
             quota = int(item.get("quota", 0) or 0)
             conn.execute(
                 "INSERT INTO ledger_events(source,occurred_at,kind,model,provider,client,"
@@ -371,6 +382,7 @@ def cmd_ledger_import_relay(args):
                     "relay_log", item.get("model_name"), args.url,
                     item.get("channel") or None, 0, round(quota / QUOTA_PER_USD, 6), None,
                     json.dumps({
+                        "id": item.get("id"),
                         "prompt_tokens": item.get("prompt_tokens"),
                         "completion_tokens": item.get("completion_tokens"),
                         "quota": quota, "use_time": item.get("use_time"),
@@ -379,13 +391,13 @@ def cmd_ledger_import_relay(args):
                 ),
             )
             n += 1
-            last_ts = max(last_ts, ts)
-        wm[args.url] = last_ts
+            max_ts = max(max_ts, ts)
+        wm[args.url] = max_ts
         c.atomic_write_text(wm_p, json.dumps(wm))
         conn.commit()
-        total = sum(int(i.get("quota", 0) or 0) for i in logs)
+        total = sum(int(i.get("quota", 0) or 0) for i in logs if not (last_ts > 0 and int(i.get("created_at", 0) or 0) <= last_ts))
         print(f"[{args.url}] 拉取 {n} 条消费记录, ~${total / QUOTA_PER_USD:,.2f} (quota 估算) 已入账; "
-              f"水位 {last_ts} (下次增量)")
+              f"水位 {max_ts} (下次增量)")
         return
     end = args.end or dt.date.today().isoformat()
     start = args.start or (dt.date.today() - dt.timedelta(days=args.days)).isoformat()

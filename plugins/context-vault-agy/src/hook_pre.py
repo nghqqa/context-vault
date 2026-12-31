@@ -19,6 +19,7 @@ from account import normalize_account_key  # noqa: E402
 from config import load_config  # noqa: E402
 from paths import (  # noqa: E402
     append_log,
+    loopback_urlopen,
     plugin_data_dir,
     read_json,
     read_stdin_json,
@@ -31,14 +32,14 @@ from state import load_state, now_ms, record_session_meta, update_state  # noqa:
 from transcript import parse_transcript  # noqa: E402
 
 
-def _call_bridge(url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 28.0) -> dict[str, Any]:
+def _call_bridge(url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 35.0) -> dict[str, Any]:
     full = f"{url.rstrip('/')}{path}"
     data = json.dumps(sanitize_utf8(body), ensure_ascii=False).encode("utf-8") if body is not None else None
     headers = {"X-Bridge-Token": token}
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(full, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with loopback_urlopen(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8")
         return json.loads(raw) if raw.strip() else {}
 
@@ -148,7 +149,7 @@ def _build_hot_card(decision: dict[str, Any], old_session_action: str = "keep") 
     ])
 
 
-def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, timeout: float = 28.0) -> dict[str, Any]:
+def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, timeout: float = 35.0) -> dict[str, Any]:
     dd = data_dir or plugin_data_dir()
     cfg = load_config(dd)
     conv_id = str(inp.get("conversationId") or inp.get("conversation_id") or "").strip()
@@ -234,13 +235,20 @@ def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, 
         return {}
 
     latest_user = tx.get("latestUserInput") or {}
-    current_input = str(
-        inp.get("lastUserInput") or inp.get("userInput") or inp.get("prompt") or latest_user.get("text") or ""
-    ).strip()
+    inp_text = ""
+    for k in ("lastUserInput", "userInput", "prompt"):
+        v = inp.get(k)
+        if isinstance(v, str) and v.strip():
+            inp_text = v.strip()
+            break
+    tx_user_text = str(latest_user.get("text") or "").strip()
+    is_fresh_unflushed_turn = bool(inp_text and tx_user_text and inp_text != tx_user_text)
+    current_input = inp_text or tx_user_text
     attached = _extract_inp_attachments(inp)
-    for fp in (latest_user.get("attachedPaths") or []):
-        if fp and fp not in attached:
-            attached.append(fp)
+    if not is_fresh_unflushed_turn:
+        for fp in (latest_user.get("attachedPaths") or []):
+            if fp and fp not in attached:
+                attached.append(fp)
 
     payload = {
         "conversationId": conv_id,

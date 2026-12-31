@@ -130,16 +130,33 @@ def evaluate_pre_invocation(
     tx_user_text = str(latest_user.get("text") or "").strip()
     is_fresh_unflushed_turn = bool(inp_text and tx_user_text and inp_text != tx_user_text)
 
-    inp_media = inp.get("media") or inp.get("attachments") or []
-    if isinstance(inp_media, list) and inp_media:
+    inp_media: list[Any] = []
+    for mkey in ("media", "attachments", "files", "images"):
+        raw_items = inp.get(mkey)
+        if isinstance(raw_items, list):
+            inp_media.extend(raw_items)
+    if inp_media:
         has_missing = False
+        has_resolved = False
         for item in inp_media:
-            if isinstance(item, dict) and not (
-                item.get("path") or item.get("file_path") or item.get("filePath") or item.get("uri") or item.get("local_path") or item.get("localPath")
-            ):
+            raw_path = ""
+            if isinstance(item, str):
+                raw_path = item.strip()
+            elif isinstance(item, dict):
+                raw_path = str(
+                    item.get("path")
+                    or item.get("file_path")
+                    or item.get("filePath")
+                    or item.get("uri")
+                    or item.get("local_path")
+                    or item.get("localPath")
+                    or ""
+                ).strip()
+            if not raw_path or raw_path.lower().startswith("data:"):
                 has_missing = True
-                break
-        if has_missing and not latest_user.get("attachedPaths"):
+            else:
+                has_resolved = True
+        if has_missing and not has_resolved:
             return {"action": "skip", "reason": "unresolved_attachment", "contextTokens": int(tx.get("contextTokens") or 0), "idleMinutes": 0.0}
     elif latest_user.get("hasUnresolvedAttachment") and not is_fresh_unflushed_turn:
         return {"action": "skip", "reason": "unresolved_attachment", "contextTokens": int(tx.get("contextTokens") or 0), "idleMinutes": 0.0}

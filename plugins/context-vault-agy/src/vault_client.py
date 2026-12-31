@@ -9,7 +9,35 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from paths import read_json
+from paths import loopback_urlopen, read_json, sanitize_utf8
+
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _validate_loopback_url(raw: Any) -> str | None:
+    s = str(raw or "").strip().rstrip("/")
+    if not s:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(s)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https"):
+        return None
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    hn = (parsed.hostname or "").strip().lower()
+    if hn not in _LOOPBACK_HOSTS:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+    return s
 
 
 def _candidate_serve_files() -> list[Path]:
@@ -33,32 +61,38 @@ def _candidate_serve_files() -> list[Path]:
             _add(Path(ptr_vault).expanduser() / "serve.json")
     _add(Path.home() / ".context-vault" / "serve.json")
     _add(Path.home() / ".context-vault" / "vault" / "serve.json")
-    _add(Path.cwd() / "vault" / "serve.json")
     return cands
 
 
 def _probe_vault_healthz(base_url: str, timeout: float = 0.8) -> bool:
     try:
         req = urllib.request.Request(f"{base_url.rstrip('/')}/healthz", method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with loopback_urlopen(req, timeout=timeout) as resp:
             return resp.status == 200
     except Exception:
         return False
 
 
 def discover_vault_url() -> str | None:
-    explicit = str(os.environ.get("CV_VAULT_SVC") or "").strip().rstrip("/")
+    explicit = str(os.environ.get("CV_VAULT_SVC") or "").strip()
     if explicit:
-        return explicit
+        return _validate_loopback_url(explicit)
     urls: list[str] = []
     seen: set[str] = set()
     for sf in _candidate_serve_files():
         data = read_json(sf, default=None)
         if not isinstance(data, dict):
             continue
-        url = str(data.get("url") or "").strip().rstrip("/")
-        if not url and data.get("port"):
-            url = f"http://127.0.0.1:{int(data['port'])}"
+        raw_url = str(data.get("url") or "").strip()
+        url = _validate_loopback_url(raw_url) if raw_url else None
+        raw_port = data.get("port")
+        if not url and raw_port is not None and not isinstance(raw_port, bool):
+            try:
+                port = int(raw_port)
+            except (ValueError, TypeError):
+                port = 0
+            if 1 <= port <= 65535:
+                url = f"http://127.0.0.1:{port}"
         if url and url not in seen:
             seen.add(url)
             urls.append(url)
@@ -98,10 +132,13 @@ class VaultClient:
         base = self.resolve_url()
         if not base:
             raise ConnectionError("Context Vault serve.json not found")
-        url = f"{base}{path}"
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        safe_base = _validate_loopback_url(base)
+        if not safe_base:
+            raise ValueError(f"Refusing non-loopback Context Vault URL: {base}")
+        url = f"{safe_base}{path}"
+        data = json.dumps(sanitize_utf8(body), ensure_ascii=False).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, headers=self._headers(is_post=(method == "POST")), method=method)
-        with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
+        with loopback_urlopen(req, timeout=timeout or self.timeout) as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw.strip() else {}
 

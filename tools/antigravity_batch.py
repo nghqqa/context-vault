@@ -139,64 +139,92 @@ def main() -> None:
                 print(f"  转换 {n}/{len(plan)}  ({time.time() - t0:.0f}s, 失败 {len(errors)})")
 
     # ② 串行安装 + summaries (Antigravity 在跑也可写: 新文件 + WAL 短事务)
+    CONV_DIR.mkdir(parents=True, exist_ok=True)
+    SUMMARY_DB.parent.mkdir(parents=True, exist_ok=True)
     installed, fails = 0, []
     conn_s = sqlite3.connect(SUMMARY_DB, timeout=30)
     try:
-        conn_s.execute("PRAGMA busy_timeout=30000")
-    except sqlite3.Error:
-        pass
-    for sid, (it, cascade, out) in converted.items():
         try:
-            env = cv.load_snapshot(vault, sid)
-            cwd = it.get("cwd") or ""
-            ws_raw, enc = ws_uris(cwd)
-            rng = cv._session_epoch_range(env)
-            epoch_mod = rng[1] if rng else int(time.time())
-            epoch_in = rng[0] if rng else epoch_mod
-            cdb = sqlite3.connect(out, timeout=15)
-            step_count = cdb.execute("SELECT COUNT(*) FROM steps").fetchone()[0]
-            r = cdb.execute("SELECT COALESCE(MAX(idx),0) FROM steps WHERE step_type=14").fetchone()
-            input_idx = int(r[0] or 0)
-            traj = cdb.execute("SELECT trajectory_id FROM trajectory_meta ORDER BY rowid LIMIT 1").fetchone()
-            blob = cdb.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchone()
-            cdb.close()
-            fields, _ = cv._pb_decode(bytes(blob[0])) if blob and blob[0] else ({}, b"")
-            pid_vals = fields.get((18, 2))
-            project_id = pid_vals[0].decode("ascii", "ignore") if pid_vals else "outside-of-project"
-
-            title = (it.get("title") or "(无标题)").strip()[:60]
-            preview = first_user_text(env)[:200] or title
-            f17u = str(uuid.uuid5(uuid.NAMESPACE_URL, NS + sid + ":f17"))
-            raw = build_raw_summary(title, step_count, epoch_mod, epoch_in,
-                                    traj[0] if traj else cascade, ws_raw, enc, cascade,
-                                    project_id, f17u)
-
+            conn_s.execute("PRAGMA busy_timeout=30000")
+        except sqlite3.Error:
+            pass
+        for sid, (it, cascade, out) in converted.items():
             target = CONV_DIR / f"{cascade}.db"
             tmp = CONV_DIR / f".{cascade}.tmp-{cv.os.getpid()}"
-            cv.shutil.copy2(out, tmp)
-            cv.os.replace(tmp, target)
-            out.unlink(missing_ok=True)
+            moved_target = False
+            sp_started = False
+            try:
+                env = cv.load_snapshot(vault, sid)
+                cwd = it.get("cwd") or ""
+                ws_raw, enc = ws_uris(cwd)
+                rng = cv._session_epoch_range(env)
+                epoch_mod = rng[1] if rng else int(time.time())
+                epoch_in = rng[0] if rng else epoch_mod
+                cdb = sqlite3.connect(out, timeout=15)
+                try:
+                    step_count = cdb.execute("SELECT COUNT(*) FROM steps").fetchone()[0]
+                    r = cdb.execute("SELECT COALESCE(MAX(idx),0) FROM steps WHERE step_type=14").fetchone()
+                    input_idx = int(r[0] or 0)
+                    traj = cdb.execute("SELECT trajectory_id FROM trajectory_meta ORDER BY rowid LIMIT 1").fetchone()
+                    blob = cdb.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchone()
+                finally:
+                    cdb.close()
+                fields, _ = cv._pb_decode(bytes(blob[0])) if blob and blob[0] else ({}, b"")
+                pid_vals = fields.get((18, 2))
+                project_id = pid_vals[0].decode("ascii", "ignore") if pid_vals else "outside-of-project"
 
-            conn_s.execute(
-                "INSERT OR REPLACE INTO conversation_summaries("
-                "conversation_id, title, preview, step_count, last_modified_time, workspace_uris,"
-                " status, source, project_id, agent_name, parent_conversation_id, nesting_depth,"
-                " battle_id, winning_conversation_id, not_fully_idle, killed,"
-                " last_user_input_time, last_user_input_step_index, app_data_dir,"
-                " raw_summary, group_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (cascade, title, preview, step_count, iso_utc(epoch_mod),
-                 json.dumps([enc]), "CASCADE_RUN_STATUS_IDLE", "", project_id, "", "", 0,
-                 "", "", 0, 0, iso_utc(epoch_in), input_idx, "antigravity", raw, ""))
-            cv._antigravity_proto_upsert(cascade, raw)  # proto 是 app 真源, 不写=重启被清
-            cv._record_migration(vault, target, sid, baseline=None)
-            installed += 1
-            if installed % 20 == 0:
-                conn_s.commit()
-                print(f"  安装 {installed} …")
-        except Exception as exc:
-            fails.append((sid, str(exc)[:200]))
-    conn_s.commit()
-    conn_s.close()
+                title = (it.get("title") or "(无标题)").strip()[:60]
+                preview = first_user_text(env)[:200] or title
+                f17u = str(uuid.uuid5(uuid.NAMESPACE_URL, NS + sid + ":f17"))
+                raw = build_raw_summary(title, step_count, epoch_mod, epoch_in,
+                                        traj[0] if traj else cascade, ws_raw, enc, cascade,
+                                        project_id, f17u)
+
+                cv.shutil.copy2(out, tmp)
+                cv.os.replace(tmp, target)
+                moved_target = True
+
+                conn_s.execute("SAVEPOINT sp_install")
+                sp_started = True
+                conn_s.execute(
+                    "INSERT OR REPLACE INTO conversation_summaries("
+                    "conversation_id, title, preview, step_count, last_modified_time, workspace_uris,"
+                    " status, source, project_id, agent_name, parent_conversation_id, nesting_depth,"
+                    " battle_id, winning_conversation_id, not_fully_idle, killed,"
+                    " last_user_input_time, last_user_input_step_index, app_data_dir,"
+                    " raw_summary, group_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (cascade, title, preview, step_count, iso_utc(epoch_mod),
+                     json.dumps([enc]), "CASCADE_RUN_STATUS_IDLE", "", project_id, "", "", 0,
+                     "", "", 0, 0, iso_utc(epoch_in), input_idx, "antigravity", raw, ""))
+                cv._antigravity_proto_upsert(cascade, raw)  # proto 是 app 真源, 不写=重启被清
+                conn_s.execute("RELEASE SAVEPOINT sp_install")
+                sp_started = False
+                cv._record_migration(vault, target, sid, baseline=None)
+                out.unlink(missing_ok=True)
+                installed += 1
+                if installed % 20 == 0:
+                    conn_s.commit()
+                    print(f"  安装 {installed} …")
+            except Exception as exc:
+                if sp_started:
+                    try:
+                        conn_s.execute("ROLLBACK TO SAVEPOINT sp_install")
+                        conn_s.execute("RELEASE SAVEPOINT sp_install")
+                    except sqlite3.Error:
+                        pass
+                if moved_target:
+                    try:
+                        target.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                fails.append((sid, str(exc)[:200]))
+        conn_s.commit()
+    finally:
+        conn_s.close()
 
     print(f"\n完成: 安装 {installed} / 失败 {len(fails)} / 转换失败 {len(errors)}  "
           f"({time.time() - t0:.0f}s)")

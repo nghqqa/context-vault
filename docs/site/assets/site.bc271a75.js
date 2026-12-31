@@ -92,9 +92,11 @@ var shotPanels=Array.prototype.slice.call(document.querySelectorAll(".shot-panel
 
 function activateShot(key,focusTab){
   if(!shotPanels.length)return;
+  var hasPanel=shotPanels.some(function(p){return p.dataset.shotPanel===key;});
+  var resolvedKey=hasPanel?key:(shotPanels.some(function(p){return p.dataset.shotPanel==="home";})?"home":(shotPanels[0].dataset.shotPanel||""));
   var matchedTab=null;
   shotTabs.forEach(function(t){
-    var on=(t.dataset.shot===key);
+    var on=(t.dataset.shot===resolvedKey);
     t.setAttribute("aria-selected",String(on));
     t.tabIndex=on?0:-1;
     if(on)matchedTab=t;
@@ -103,15 +105,15 @@ function activateShot(key,focusTab){
     shotTabs[0].tabIndex=0;
   }
   shotChips.forEach(function(c){
-    c.setAttribute("aria-pressed",String(c.dataset.shotExtra===key));
+    c.setAttribute("aria-pressed",String(c.dataset.shotExtra===resolvedKey));
   });
-  shotPanels.forEach(function(p){p.hidden=(p.dataset.shotPanel!==key);});
+  shotPanels.forEach(function(p){p.hidden=(p.dataset.shotPanel!==resolvedKey);});
   if(focusTab&&matchedTab)matchedTab.focus();
 }
 shotTabs.forEach(function(t,idx){
   t.addEventListener("click",function(){
     userPickedShot=true;
-    activateShot(t.dataset.shot||"ev-exp",false);
+    activateShot(t.dataset.shot||"home",false);
   });
   t.addEventListener("keydown",function(e){
     var next=-1;
@@ -122,14 +124,14 @@ shotTabs.forEach(function(t,idx){
     if(next>=0){
       e.preventDefault();
       userPickedShot=true;
-      activateShot(shotTabs[next].dataset.shot||"ev-exp",true);
+      activateShot(shotTabs[next].dataset.shot||"home",true);
     }
   });
 });
 shotChips.forEach(function(c){
   c.addEventListener("click",function(){
     userPickedShot=true;
-    activateShot(c.dataset.shotExtra||"light",false);
+    activateShot(c.dataset.shotExtra||"home",false);
   });
 });
 
@@ -189,7 +191,7 @@ var DEMOS=window.__CV_DEMOS_OVERRIDE||{
     poster:"media/poster-brand-film.1e7d5f90.webp",
     posterAlt:"Context Vault 宣传片封面：AI 可以换，进度不用重来",
     fallbackImg:"demo-evidence-expanded.webp",
-    fallbackShot:"ev-exp",
+    fallbackShot:"home",
     duration:"0:52",
     label:"播放完整版视频（52 秒）",
     spec:"1920×1080 · H.264 MP4 · 5.92 MB"
@@ -211,7 +213,7 @@ var DEMOS=window.__CV_DEMOS_OVERRIDE||{
     poster:"media/poster-quick-look.28a0ffd3.webp",
     posterAlt:"Context Vault 15 秒速览封面：换个 AI，不必从头讲",
     fallbackImg:"demo-deep-search-dark.webp",
-    fallbackShot:"ev-dark",
+    fallbackShot:"tasks",
     duration:"0:15",
     label:"播放 15 秒速览",
     spec:"1920×1080 · H.264 MP4 · 2.20 MB"
@@ -226,7 +228,7 @@ var DEMOS=window.__CV_DEMOS_OVERRIDE||{
     remoteMp4:"",remoteVtt:"",remoteSrt:"",
     poster:"poster-demo-80s.webp",
     fallbackImg:"demo-evidence-expanded.webp",
-    fallbackShot:"ev-exp",
+    fallbackShot:"home",
     duration:"1:22",
     label:"播放技术演示（1:22）",
     spec:"1920×1080 · H.264 MP4 · 6.37 MB"
@@ -256,7 +258,7 @@ var DEMOS=window.__CV_DEMOS_OVERRIDE||{
     remoteMp4:"",remoteVtt:"",remoteSrt:"",
     poster:"poster-tutorial-3m.webp",
     fallbackImg:"demo-deep-search-dark.webp",
-    fallbackShot:"ev-dark",
+    fallbackShot:"tasks",
     duration:"2:55",
     label:"播放进阶教程（2:55）",
     spec:"1920×1080 · H.264 MP4 · 9.91 MB"
@@ -576,8 +578,9 @@ function showStillPreview(d,msg){
   if(demoPosterBtn)demoPosterBtn.hidden=true;
   if(demoStillImg)demoStillImg.src=(d&&(d.fallbackImg||d.poster))||"demo-evidence-expanded.webp";
   if(demoStillTxt)demoStillTxt.textContent=msg||"当前演示视频暂未在当前站点上线，以下为产品界面预览。";
-  if(demoStillLink&&d&&d.fallbackShot){
-    demoStillLink.onclick=function(){userPickedShot=true;activateShot(d.fallbackShot,false);};
+  if(demoStillLink){
+    var fbKey=(d&&d.fallbackShot)||"home";
+    demoStillLink.onclick=function(){userPickedShot=true;activateShot(fbKey,false);};
   }
   if(demoStill)demoStill.hidden=false;
   updateDemoResources({mp4:""},false);
@@ -803,30 +806,26 @@ if(clList){
 
   function filterChangelog(){
     var q=(clQ?clQ.value:"").trim().toLowerCase();
+    var hasFilter=(activeCat!=="all")||!!q;
     if(clQClr)clQClr.hidden=!q;
     var shownTotal=0;
-    var shownOlder=0;
     allItems.forEach(function(d){
-      var isOlder=olderItems.indexOf(d)>=0;
       var cats=(d.dataset.cats||"").split(/\s+/);
       var okCat=(activeCat==="all")||cats.indexOf(activeCat)>=0;
       var okQ=!q||d._hay.indexOf(q)>=0;
       var vis=okCat&&okQ;
-      if(isOlder)d.hidden=!vis;
+      d.hidden=hasFilter?!vis:false;
       if(vis){
         shownTotal++;
-        if(isOlder){
-          shownOlder++;
-          if(q)d.open=true;
-          else if(lastHadQ)d.open=!!d._defaultOpen;
-        }
-      }else if(isOlder&&!q&&lastHadQ){
+        if(q)d.open=true;
+        else if(lastHadQ)d.open=!!d._defaultOpen;
+      }else if(!q&&lastHadQ){
         d.open=!!d._defaultOpen;
       }
     });
     lastHadQ=!!q;
     if(clCount)clCount.textContent="显示 "+shownTotal+" / "+allItems.length+" 个版本";
-    if(clEmpty)clEmpty.hidden=shownOlder>0;
+    if(clEmpty)clEmpty.hidden=shownTotal>0;
     syncToggleBtn();
   }
 

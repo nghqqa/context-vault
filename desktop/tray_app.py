@@ -299,17 +299,57 @@ class TrayState:
         self.sync_on = False
         self.n_snapshots = 0
         self.last_sync_ts = 0.0
-        self.busy_op = ""
+        self._busy_lock = threading.Lock()
+        self._busy_ops: dict[str, int] = {}
         self._on_state_change = None
         self._idx = None
         self._srv = None
+        self._srv_thread = None
         self.stop = threading.Event()
         self._sync_stop = threading.Event()
         self._op_lock = threading.Lock()
+        self._stop_lock = threading.Lock()
+        self._workers_lock = threading.Lock()
+        self._active_workers: set[threading.Thread] = set()
+        self._last_stop_clean = True
         self._threads = []
         self.index_progress = ("loading", 0, 0)
         self._index_thread = None
         self._on_index_tip = None
+
+    @property
+    def busy_op(self) -> str:
+        with self._busy_lock:
+            if self._busy_ops.get("sync", 0) > 0:
+                return "sync"
+            for op, cnt in self._busy_ops.items():
+                if cnt > 0:
+                    return op
+            return ""
+
+    def begin_op(self, op: str) -> None:
+        if not op:
+            return
+        with self._busy_lock:
+            self._busy_ops[op] = self._busy_ops.get(op, 0) + 1
+        self.notify_ui()
+
+    def end_op(self, op: str) -> None:
+        if not op:
+            return
+        with self._busy_lock:
+            cnt = self._busy_ops.get(op, 0)
+            if cnt <= 1:
+                self._busy_ops.pop(op, None)
+            else:
+                self._busy_ops[op] = cnt - 1
+        self.notify_ui()
+
+    def track_worker(self, thread: threading.Thread) -> threading.Thread:
+        with self._workers_lock:
+            self._active_workers = {t for t in self._active_workers if t.is_alive()}
+            self._active_workers.add(thread)
+        return thread
 
     def index_label(self):
         phase, done, total = self.index_progress
@@ -340,35 +380,73 @@ class TrayState:
         return f"{delta // 3600} 小时前"
 
     def stop_all(self):
-        self.stop.set()
-        self._sync_stop.set()
-        srv = self._srv
-        self._srv = None
-        if srv is not None:
-            try:
-                srv.shutdown()
-            except Exception:
-                pass
-        idx_alive = False
-        if self._index_thread is not None:
-            self._index_thread.join(timeout=30)
-            idx_alive = self._index_thread.is_alive()
-            if idx_alive:
-                log("警告：搜索索引线程在 30s 内未退出，跳过关闭连接与自动重启以避免并发写盘。")
-        if srv is not None and not idx_alive:
-            try:
-                srv.server_close()
-            except Exception:
-                pass
-        if not idx_alive:
-            idx = self._idx
-            self._idx = None
-            if idx is not None:
+        with self._stop_lock:
+            self.stop.set()
+            self._sync_stop.set()
+            self.sync_on = False
+            srv = self._srv
+            self._srv = None
+            srv_thread = self._srv_thread
+            self._srv_thread = None
+            if srv is None and self._idx is None and self._index_thread is None:
+                return self._last_stop_clean
+
+            cur = threading.current_thread()
+            with self._workers_lock:
+                workers = [t for t in self._active_workers if t is not cur and t.is_alive()]
+            workers_alive = False
+            deadline = time.monotonic() + 15.0
+            for wt in workers:
+                rem = max(0.0, deadline - time.monotonic())
+                if rem > 0:
+                    wt.join(timeout=rem)
+                if wt.is_alive():
+                    workers_alive = True
+            if workers_alive:
+                log("警告：后台同步/备份线程在 15s 内未退出，跳过关闭连接以避免并发写盘。")
+
+            if srv is not None:
                 try:
-                    idx._close()
+                    srv.shutdown()
                 except Exception:
                     pass
-        return not idx_alive
+                if srv_thread is not None and srv_thread is not cur and srv_thread.is_alive():
+                    srv_thread.join(timeout=5.0)
+
+            idx_alive = False
+            idx_thread = self._index_thread
+            if idx_thread is not None:
+                if idx_thread is not cur:
+                    idx_thread.join(timeout=30)
+                idx_alive = idx_thread.is_alive()
+                if not idx_alive:
+                    self._index_thread = None
+                else:
+                    log("警告：搜索索引线程在 30s 内未退出，跳过关闭连接与自动重启以避免并发写盘。")
+
+            lock_busy = False
+            if self._op_lock.acquire(timeout=15.0):
+                self._op_lock.release()
+            else:
+                lock_busy = True
+                log("警告：等待写入锁超时 (15s)，跳过关闭连接与自动重启以避免损坏数据库。")
+
+            clean = not (idx_alive or workers_alive or lock_busy)
+            if srv is not None and clean:
+                try:
+                    srv.server_close()
+                except Exception:
+                    pass
+            if clean:
+                idx = self._idx
+                self._idx = None
+                if idx is not None:
+                    try:
+                        idx._close()
+                    except Exception:
+                        pass
+            self._last_stop_clean = clean
+            return clean
 
     # ① 热索引服务
     def start_service(self):
@@ -398,6 +476,7 @@ class TrayState:
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
         self.service_on = True
+        self._srv_thread = t
         self._threads.append(t)
         _iso_record("http_bound_ms")
         log(f"控制台已启动: 127.0.0.1:{SERVICE_PORT}，准备加载搜索索引")
@@ -489,8 +568,7 @@ class TrayState:
                     return
             while not self.stop.is_set() and not ev.is_set() and self.sync_on:
                 n_round += 1
-                self.busy_op = "sync"
-                self.notify_ui()
+                self.begin_op("sync")
                 try:
                     with self._op_lock:
                         # 周期同步去抖: 活跃会话 30 分钟最多一版 (每 2 分钟全量复制曾 4 天 +2.98GB)
@@ -533,19 +611,23 @@ class TrayState:
                 except Exception as e:
                     log(f"sync error: {e}")
                 finally:
-                    self.busy_op = ""
-                    self.notify_ui()
+                    self.end_op("sync")
                 try:  # 每日自动备份: 当天尚无备份文件时补一份 (独立 try, 失败只记日志; 仅 SQLite 快照阶段持写锁, 默认留存 5 份防磁盘膨胀)
-                    if not list((self.vault / "backups").glob(
+                    if not self.stop.is_set() and not list((self.vault / "backups").glob(
                             f"cv-backup-{time.strftime('%Y%m%d')}-*.zip")):
-                        bres = cv.backup_vault_api(self.vault, keep=5, snapshot_lock=self._op_lock)
-                        log("backup: " + str(bres.get("message", ""))[:100])
+                        self.begin_op("backup")
+                        try:
+                            bres = cv.backup_vault_api(self.vault, keep=5, snapshot_lock=self._op_lock)
+                            log("backup: " + str(bres.get("message", ""))[:100])
+                        finally:
+                            self.end_op("backup")
                 except Exception as e:
                     log(f"backup error: {e}")
                 ev.wait(SYNC_INTERVAL)
 
-        t = threading.Thread(target=loop, daemon=True)
+        t = threading.Thread(target=loop, name="tray-sync-loop", daemon=True)
         t.start()
+        self.track_worker(t)
         self._threads.append(t)
         log("周期入库启动")
 
@@ -590,18 +672,22 @@ def manage_autostart(enabled=None):
     with _startup_lock:
         value = _startup_entry()
         command = _autostart_cmd()
+        norm_val = os.path.normcase(value)
+        norm_cmd = os.path.normcase(command)
+        norm_exe = os.path.normcase(sys.executable)
         is_mine = bool(value) and (
-            value == command or (getattr(sys, "frozen", False) and value == sys.executable)
+            norm_val == norm_cmd
+            or (getattr(sys, "frozen", False) and norm_val == norm_exe)
         )
         if enabled is None:
             return is_mine
         if enabled and not is_mine:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
                 winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, command)
-            if _startup_entry() != command:
+            if os.path.normcase(_startup_entry()) != norm_cmd:
                 raise OSError("无法确认启动项已保存，请刷新后重试。")
             return True
-        if not enabled and value:
+        if not enabled and is_mine:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
                 try:
                     winreg.DeleteValue(key, APP_NAME)
@@ -774,8 +860,7 @@ def _run_primary(vault):
 
     def backup_now(icon, item=None):
         def work():
-            st.busy_op = "backup"
-            st.notify_ui()
+            st.begin_op("backup")
             try:
                 bres = cv.backup_vault_api(vault, keep=5, snapshot_lock=st._op_lock)
                 toast(APP_NAME, "备份完成: " + str(bres.get("message", ""))[:90])
@@ -783,9 +868,10 @@ def _run_primary(vault):
                 log(f"backup-now error: {e}")
                 toast(APP_NAME, f"备份失败: {str(e)[:80]}")
             finally:
-                st.busy_op = ""
-                st.notify_ui()
-        threading.Thread(target=work, daemon=True).start()
+                st.end_op("backup")
+        t = threading.Thread(target=work, name="tray-backup-now", daemon=True)
+        t.start()
+        st.track_worker(t)
 
     def sync_now(icon, item=None):
         label = st.index_label()
@@ -793,8 +879,7 @@ def _run_primary(vault):
             toast(APP_NAME, label + "，请在搜索就绪后再同步。")
             return
         def work():
-            st.busy_op = "sync"
-            st.notify_ui()
+            st.begin_op("sync")
             try:
                 with st._op_lock:
                     sres = cv.sync_vault(vault, root=None, debounce=False, quiet=True)
@@ -813,9 +898,10 @@ def _run_primary(vault):
                 cv.record_ops_event(vault, "sync", "tray-sync", str(e)[:120], status="error")
                 toast(APP_NAME, f"同步失败: {str(e)[:80]}")
             finally:
-                st.busy_op = ""
-                st.notify_ui()
-        threading.Thread(target=work, daemon=True).start()
+                st.end_op("sync")
+        t = threading.Thread(target=work, name="tray-sync-now", daemon=True)
+        t.start()
+        st.track_worker(t)
 
     def toggle_sync(icon, item=None):
         if st.sync_on:
@@ -847,8 +933,22 @@ def _run_primary(vault):
 
     def restart_tray(icon, item=None):
         nonlocal restart
+        if restart:
+            return
         restart = True
-        icon.stop()
+        if st.busy_op:
+            toast(APP_NAME, "正在等待当前后台写入完成后重启…")
+
+        def _do_restart():
+            try:
+                st.stop_all()
+            finally:
+                try:
+                    icon.stop()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_do_restart, name="tray-restart", daemon=True).start()
 
     def check_update(icon, item):
         def work():
@@ -917,13 +1017,21 @@ def _run_primary(vault):
                     close_fds=True,
                 )
                 toast(APP_NAME, f"v{tag} 校验通过，正在重启应用完成替换…")
-                try:
-                    pop = popover_ref[0]
-                    if pop is not None:
+                pop = popover_ref[0]
+                if pop is not None:
+                    try:
                         pop.destroy()
+                    except Exception:
+                        pass
+                try:
+                    st.stop_all()
+                except Exception:
+                    pass
+                try:
                     icon.stop()
-                finally:
-                    os._exit(0)
+                except Exception:
+                    pass
+                return
             except Exception as e:
                 log(f"check-update error: {e}")
                 toast(APP_NAME, f"检查更新失败: {str(e)[:80]}")
@@ -1095,7 +1203,12 @@ def run_check(vault_override: Path | str | None = None, port_override: int | Non
     import urllib.request
     try:
         try:
-            srv, idx = cv.build_vault_server(vault, target_port)
+            try:
+                srv, idx = cv.build_vault_server(vault, target_port, strict_port=isolated)
+            except TypeError as exc:
+                if "strict_port" not in str(exc):
+                    raise
+                srv, idx = cv.build_vault_server(vault, target_port)
             srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
             srv_thread.start()
         except OSError as e:

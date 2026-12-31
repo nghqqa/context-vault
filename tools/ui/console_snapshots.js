@@ -1,9 +1,13 @@
 /* ================= 快照资产 & 项目树 ================= */
 const snapsSeq=seqGuard();
 let snapPage=0,snapAsc=false,snapMode="recent",snapQuery="",snapLeaves=true,snapNoDecay=false,snapTreeMode=false,snapMemMode=false,snapAgent="",snapInputTimer=null,treeTarget="antigravity",treeApply=false,treeAgent="zcode",treeArchived=false;
+function _normSnapAgent(a){
+  const s=String(a||"").trim();
+  return s.toLowerCase()==="claude"?"claude-code":s;
+}
 function setSnapAgent(a){
-  snapAgent=String(a||"");snapPage=0;snapMode="recent";
-  $$("#snap-agent-bar .pill-btn").forEach(b=>b.classList.toggle("on",(b.dataset.a||"")===snapAgent));
+  snapAgent=_normSnapAgent(a);snapPage=0;snapMode="recent";
+  $$("#snap-agent-bar .pill-btn").forEach(b=>b.classList.toggle("on",_normSnapAgent(b.dataset.a)===snapAgent));
   renderSnaps();
 }
 const projOpenState={};
@@ -113,7 +117,8 @@ async function snapSearch(keepPage){
   $("#snap-list").innerHTML='<div class="skel" style="width:40%"></div><div class="skel" style="width:70%"></div>';
   try{
     const nd=snapNoDecay?"&no_decay=1":"";
-    const d=await snapsSeq(()=>api("/search?q="+encodeURIComponent(q)+"&limit=50"+nd));
+    const ag=snapAgent?"&agent="+encodeURIComponent(snapAgent):"";
+    const d=await snapsSeq(()=>api("/search?q="+encodeURIComponent(q)+"&limit=50"+nd+ag));
     if(_inEvMode()||snapTreeMode||snapMemMode)return;
     renderSnapTable(d.hits||[],{search:q,hits:d.total!=null?d.total:(d.hits?d.hits.length:0)});
   }catch(e){
@@ -267,19 +272,19 @@ function renderProjectTree(d,q){
     const rows=(g.conversations||[]).map(c=>{
       const cleaned=cleanSummary(c.title||"(无标题)");
       const sid=c.id;
-      return '<div class="proj-row" onclick="snapDetail(\''+sid+'\',\''+esc(c.created_at||"")+'\')">'+
+      return '<div class="proj-row" data-sid="'+esc(sid)+'" data-ts="'+esc(c.created_at||"")+'" onclick="snapDetail(this.dataset.sid,this.dataset.ts)">'+
         '<div class="proj-row-main">'+
           '<div class="proj-row-t" title="'+esc(c.title||"")+'">'+esc(cleaned.text)+'</div>'+
           '<div class="proj-row-sub">'+
             agentCell(c.agent)+
             '<span class="mono">'+esc(shortSid(sid))+'</span>'+
             '<span>'+num(c.blocks_total)+' 块</span>'+
-            '<span title="'+esc(c.created_at||"")+'">'+ftime(c.created_at)+'</span>'+
+            '<span title="'+esc(c.created_at||"")+'">'+esc(ftime(c.created_at))+'</span>'+
           '</div>'+
         '</div>'+
         '<div class="proj-row-act">'+
           '<button class="btn sm" data-sid="'+esc(sid)+'" data-title="'+esc(cleaned.text)+'" onclick="event.stopPropagation();quickExportConv(this)">导出</button>'+
-          '<button class="btn sm" onclick="event.stopPropagation();snapDetail(\''+sid+'\',\''+esc(c.created_at||"")+'\')">详情</button>'+
+          '<button class="btn sm" data-sid="'+esc(sid)+'" data-ts="'+esc(c.created_at||"")+'" onclick="event.stopPropagation();snapDetail(this.dataset.sid,this.dataset.ts)">详情</button>'+
         '</div>'+
       '</div>';
     }).join("");
@@ -292,7 +297,7 @@ function renderProjectTree(d,q){
           '<span class="proj-cwd" title="'+esc(cwdDisp)+'">'+esc(cwdDisp)+'</span>'+
         '</span>'+
         '<span class="chip">'+num(g.count)+' 条</span>'+
-        '<span class="proj-time nowr" title="'+esc(g.latest||"")+'">'+frel(g.latest)+'</span>'+
+        '<span class="proj-time nowr" title="'+esc(g.latest||"")+'">'+esc(frel(g.latest))+'</span>'+
       '</summary>'+
       '<button type="button" class="btn sm proj-head-exp" data-proj="'+esc(g.cwd)+'" data-name="'+esc(g.name)+'" data-count="'+num(g.count)+'" onclick="quickExportProj(this)">导出整项（'+num(g.count)+'）</button>'+
       '<div class="proj-body">'+rows+'</div>'+
@@ -488,7 +493,7 @@ async function renderSnaps(){
     $("#snap-meta").textContent="";
   }
 }
-const sidBtn=sid=>"<button class='linklike sid' title=\""+esc(sid)+"（点击打开详情）\" onclick=\"event.stopPropagation();snapDetail('"+sid+"')\">"+esc(shortSid(sid))+"</button>";
+const sidBtn=sid=>"<button class='linklike sid' title=\""+esc(sid)+"（点击打开详情）\" data-sid=\""+esc(sid)+"\" onclick=\"event.stopPropagation();snapDetail(this.dataset.sid)\">"+esc(shortSid(sid))+"</button>";
 const copyBtn=sid=>"<button class='btn sm' title='复制完整 SID' aria-label='复制 SID' data-v=\""+esc(sid)+"\" onclick=\"event.stopPropagation();copyData(this,'已复制完整 SID')\">复制 SID</button>";
 function copyData(btn,msg){copyText(btn.dataset.v,msg||"已复制")}
 function copySid(sid){copyText(sid,"已复制完整 SID: "+sid)}
@@ -534,9 +539,9 @@ function renderSnapTable(rows,opt){
             :{t:num(r.blocks),num:1};
           const tr=['<span class="sid-wrap">'+sidBtn(r.sid)+verHtml+'</span>',
             sumCell(r.first),srcHtml,numCol,
-            '<span class="mono nowr" title="'+esc(r.created_at||"")+'">'+ftime(r.created_at)+"</span>",
+            '<span class="mono nowr" title="'+esc(r.created_at||"")+'">'+esc(ftime(r.created_at))+"</span>",
             dirCell(r.cwd,22),copyBtn(r.sid)];
-          tr.__tr='class="rowlink" onclick="snapDetail(\''+r.sid+'\',\''+(r.created_at||"")+'\')"';
+          tr.__tr='class="rowlink" data-sid="'+esc(r.sid)+'" data-ts="'+esc(r.created_at||"")+'" onclick="snapDetail(this.dataset.sid,this.dataset.ts)"';
           return tr}),"tbl-44 fixed-cols tbl-snap")+"</div>";
   }
   const pg=opt.search?"":pager(opt.total||0,opt.rows||0);

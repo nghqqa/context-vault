@@ -904,7 +904,16 @@ function chooseWindowMax(ctx, hotLim) {{
   return 512000;
 }}
 
-let cfgLoaded = false;
+let cfgDirty = false;
+let lastRefreshFailed = false;
+['cfgEnabled', 'cfgColdAuto', 'cfgHotRemind', 'cfgColdIdle', 'cfgColdMin', 'cfgHotMax', 'cfgAction'].forEach((id) => {{
+  const el = document.getElementById(id);
+  if (el) {{
+    el.addEventListener('input', () => {{ cfgDirty = true; }});
+    el.addEventListener('change', () => {{ cfgDirty = true; }});
+  }}
+}});
+
 async function refresh() {{
   try {{
     const qs = new URLSearchParams();
@@ -914,6 +923,13 @@ async function refresh() {{
     const resp = await fetch('/api/state?' + qs.toString(), {{ headers: headers(false) }});
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const data = await resp.json();
+    if (lastRefreshFailed) {{
+      lastRefreshFailed = false;
+      const statusEl = document.getElementById('statusMsg');
+      if (statusEl && statusEl.classList.contains('err')) {{
+        setFeedback('', '');
+      }}
+    }}
 
     const badge = document.getElementById('vaultBadge');
     const badgeText = document.getElementById('vaultBadgeText');
@@ -971,7 +987,11 @@ async function refresh() {{
       tag.textContent = '缓存已放凉';
       tag.className = 'state-tag cold';
       adv.className = 'advice';
-      adv.textContent = `已超过 ${{coldIdleM}} 分钟未对话，缓存大概率已过期；下次发消息将自动带进度换新对话以省额度。`;
+      if (cfg.enabled && cfg.coldAutoEnabled) {{
+        adv.textContent = `已超过 ${{coldIdleM}} 分钟未对话，缓存大概率已过期；下次发消息将自动带进度换新对话以省额度。`;
+      }} else {{
+        adv.textContent = `已超过 ${{coldIdleM}} 分钟未对话，缓存大概率已过期（未开启冷缓存自动换窗，可点下方按钮手动带进度开新对话）。`;
+      }}
     }} else if (ctx >= hotLim) {{
       bar.className = 'gauge-fill hot';
       tag.textContent = '建议换新对话';
@@ -1072,11 +1092,11 @@ async function refresh() {{
       fb.style.display = 'none';
     }}
 
-    if (!cfgLoaded) {{
+    if (!cfgDirty) {{
       fillConfig(cfg);
-      cfgLoaded = true;
     }}
   }} catch (err) {{
+    lastRefreshFailed = true;
     document.getElementById('vaultBadgeText').textContent = '连接异常';
     document.getElementById('vaultBadge').className = 'conn-pill err';
     setFeedback('状态刷新失败：' + err.message, 'err');
@@ -1101,6 +1121,7 @@ document.getElementById('saveCfgBtn').addEventListener('click', async () => {{
     }});
     const res = await resp.json();
     if (!resp.ok) throw new Error(res.error || ('HTTP ' + resp.status));
+    cfgDirty = false;
     fillConfig(res.config);
     setFeedback('设置已保存，立即生效。', 'ok');
     refresh();
@@ -1132,6 +1153,9 @@ async function triggerManualHandoff(emptyConv) {{
     }});
     const res = await resp.json();
     if (!resp.ok) throw new Error(res.error || ('HTTP ' + resp.status));
+    if (res.newConversationId) {{
+      resolvedConvId = res.newConversationId;
+    }}
     if (emptyConv) {{
       let copied = false;
       if (res.continuationPrompt && navigator.clipboard && navigator.clipboard.writeText) {{
@@ -1152,6 +1176,7 @@ async function triggerManualHandoff(emptyConv) {{
         : '已整理当前对话摘要并开启新对话';
       setFeedback(modeLabel + '。', 'ok', res.newConversationId || '');
     }}
+    refresh();
   }} catch (err) {{
     setFeedback('开新对话失败：' + err.message, 'err');
   }} finally {{

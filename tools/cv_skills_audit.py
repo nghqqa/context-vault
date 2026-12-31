@@ -572,7 +572,7 @@ def _set_scan_state(vkey: str, **updates) -> dict:
 
 
 def _snapshot_rows_in_window(conn: sqlite3.Connection, lookback_days: int) -> list[sqlite3.Row]:
-    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=max(1, int(lookback_days)))).isoformat()
+    cutoff_dt = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=max(1, int(lookback_days)))
     rows = conn.execute(
         "SELECT id, agent, created_at, path, parent_snapshot, migrated_from, cwd, summary_title FROM snapshots"
     ).fetchall()
@@ -583,7 +583,7 @@ def _snapshot_rows_in_window(conn: sqlite3.Connection, lookback_days: int) -> li
             out.append(r)
             continue
         pdt = _parse_iso_dt(ts_raw)
-        if pdt is None or pdt.isoformat() >= cutoff:
+        if pdt is None or pdt >= cutoff_dt:
             out.append(r)
     return out
 
@@ -610,20 +610,44 @@ def scan_skill_usage(
 
     # 阶段 1: 短事务建表并读取候选快照与既有水位, 立即关闭连接不占锁
     conn = _open_usage_db(vdir)
+    has_snapshots = False
     try:
         _ensure_usage_tables(conn)
-        if rescan:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("DELETE FROM skill_usage_events")
-            conn.execute("DELETE FROM skill_usage_state")
-            conn.commit()
-        snap_rows = _snapshot_rows_in_window(conn, lookback_days)
-        existing_state = {
-            r["snapshot_id"]: (int(r["mtime_ns"] or 0), int(r["size"] or 0))
-            for r in conn.execute("SELECT snapshot_id, mtime_ns, size FROM skill_usage_state").fetchall()
-        }
+        has_snapshots = bool(
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshots'").fetchone()
+        )
+        if not has_snapshots:
+            snap_rows = []
+            existing_state = {}
+        else:
+            if rescan:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("DELETE FROM skill_usage_events")
+                conn.execute("DELETE FROM skill_usage_state")
+                conn.commit()
+            snap_rows = _snapshot_rows_in_window(conn, lookback_days)
+            existing_state = {
+                r["snapshot_id"]: (int(r["mtime_ns"] or 0), int(r["size"] or 0))
+                for r in conn.execute("SELECT snapshot_id, mtime_ns, size FROM skill_usage_state").fetchall()
+            }
     finally:
         conn.close()
+    if not has_snapshots:
+        now_s = _cv().now_iso()
+        return _set_scan_state(
+            vkey,
+            status="ready",
+            total=0,
+            scanned=0,
+            skipped_prefilter=0,
+            parsed=0,
+            oversized_streamed=0,
+            events_added=0,
+            noise_filtered=0,
+            last_error="",
+            finished_at=now_s,
+            updated_at=now_s,
+        )
 
     # 阶段 2: 锁外 stat 比对水位
     pending: list[tuple[sqlite3.Row, Path, int, int]] = []

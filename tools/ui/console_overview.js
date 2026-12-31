@@ -79,8 +79,9 @@ async function loadOv(){
         const sess=a.sessions!=null?a.sessions:(a.snapshots||0);
         const sub=(a.snapshots!=null&&a.snapshots!==sess)?(num(sess)+" 会话 · "+num(a.snapshots)+" 版本"):(num(sess)+" 独立会话");
         const agRaw=String(a.agent||"");
+        const agNorm=agRaw.toLowerCase()==="claude"?"claude-code":agRaw;
         const agName=agRaw==="dsh"?"DeepSeek Harness":(agRaw||"未知");
-        return '<button type="button" class="feed-row click" data-a="'+esc(agRaw)+'" onclick="openAgentSnaps(this.dataset.a)" title="查看该来源全部快照">'+
+        return '<button type="button" class="feed-row click" data-a="'+esc(agNorm)+'" onclick="openAgentSnaps(this.dataset.a)" title="查看该来源全部快照">'+
           '<span class="feed-main">'+agentCell(agName)+'<span class="feed-txt">'+sub+'</span></span>'+
           '<span class="feed-r">'+bn(a.tokens_in||0)+' tok</span></button>';
       }).join("")
@@ -116,10 +117,10 @@ async function loadOv(){
     const arr=(rc&&rc.rows)||[];
     $("#ov-latest").innerHTML=(arr.length?table(["来源","会话摘要","位置","入库时间"],
       arr.map(s=>{const tr=[agentCell(s.agent),
-        '<button class="linklike sumbtn" title="打开快照详情" onclick="event.stopPropagation();snapDetail(\''+s.sid+'\',\''+(s.created_at||"")+'\')">'+sumCell(s.first)+"</button>",
+        '<button class="linklike sumbtn" title="打开快照详情" data-sid="'+esc(s.sid)+'" data-ts="'+esc(s.created_at||"")+'" onclick="event.stopPropagation();snapDetail(this.dataset.sid,this.dataset.ts)">'+sumCell(s.first)+"</button>",
         dirCell(s.cwd,28),
-        '<span class="nowr hint" title="'+esc(s.created_at||"")+'">'+frel(s.created_at)+"</span>"];
-        tr.__tr='class="rowlink" onclick="snapDetail(\''+s.sid+'\',\''+(s.created_at||"")+'\')"';
+        '<span class="nowr hint" title="'+esc(s.created_at||"")+'">'+esc(frel(s.created_at))+"</span>"];
+        tr.__tr='class="rowlink" data-sid="'+esc(s.sid)+'" data-ts="'+esc(s.created_at||"")+'" onclick="snapDetail(this.dataset.sid,this.dataset.ts)"';
         return tr}),"tbl-44 fixed-cols tbl-ov")
       :'<div class="empty">还没有会话入库<br>先点右上角 <b>「同步」</b> 或运行 <code>python tools/cv.py sync</code>'+
        '<br><button class="btn sm" onclick="loadOv()">重试</button></div>')+
@@ -138,7 +139,7 @@ async function loadOv(){
       const sid=m.snapshot||"";
       const validSid=/^cv_[0-9a-f]{8,64}$/i.test(sid);
       const tag=validSid?'button':'div';
-      const clickAttr=validSid?(' type="button" class="feed-row click" onclick="snapDetail(\''+sid+'\')"'):' class="feed-row"';
+      const clickAttr=validSid?(' type="button" class="feed-row click" data-sid="'+esc(sid)+'" onclick="snapDetail(this.dataset.sid)"'):' class="feed-row"';
       return '<'+tag+clickAttr+' title="'+esc(txt+(sid?(" · 来源 "+sid):""))+'"><span class="feed-main">'+
         '<span class="chip '+km.cls+'">'+esc(km.t)+'</span>'+
         '<span class="feed-txt">'+esc(txt)+'</span></span>'+

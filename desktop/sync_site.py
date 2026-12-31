@@ -8,6 +8,7 @@ Pure Python 3.9+ stdlib. Target SSH host must be provided via --host or CV_SITE_
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import os
 import posixpath
@@ -71,18 +72,21 @@ def _check_version_markers(html_text: str, ver: str, label: str) -> None:
         raise ValueError(f"{label} 缺少版本标记 {missing}")
 
 
-def _fetch_url(url: str, timeout: float = 12.0) -> tuple[int, dict[str, str], bytes]:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "ContextVault-SiteSync/1.0",
-            "Cache-Control": "no-cache",
-            "Pragma": "no-cache",
-        },
-    )
+def _fetch_url(url: str, timeout: float = 12.0, *, accept_gzip: bool = False) -> tuple[int, dict[str, str], bytes]:
+    headers = {
+        "User-Agent": "ContextVault-SiteSync/1.0",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+    if accept_gzip:
+        headers["Accept-Encoding"] = "gzip"
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         hdrs = {k.lower(): v for k, v in resp.headers.items()}
-        return resp.status, hdrs, resp.read()
+        body = resp.read()
+        if hdrs.get("content-encoding", "").strip().lower() == "gzip":
+            body = gzip.decompress(body)
+        return resp.status, hdrs, body
 
 
 def _discover_site_files(entry_file: Path) -> list[Path]:
@@ -224,11 +228,17 @@ def sync_site(
     for r in records:
         q_tmp = shlex.quote(r["remote_tmp"])
         q_dst = shlex.quote(r["remote_path"])
-        step = f"chmod 644 {q_tmp} && mv -f {q_tmp} {q_dst}"
         if r["path"].suffix.lower() in GZIP_STATIC_SUFFIXES:
             q_gz_tmp = shlex.quote(f"{r['remote_path']}.gz.tmp")
             q_gz = shlex.quote(f"{r['remote_path']}.gz")
-            step += f" && gzip -9 -c {q_dst} > {q_gz_tmp} && chmod 644 {q_gz_tmp} && mv -f {q_gz_tmp} {q_gz}"
+            step = (
+                f"chmod 644 {q_tmp} && "
+                f"(gzip -9 -c {q_tmp} > {q_gz_tmp} && chmod 644 {q_gz_tmp} && "
+                f"mv -f {q_tmp} {q_dst} && mv -f {q_gz_tmp} {q_gz} || "
+                f"{{ rm -f {q_gz_tmp} {q_gz}; false; }})"
+            )
+        else:
+            step = f"chmod 644 {q_tmp} && mv -f {q_tmp} {q_dst}"
         move_steps.append(step)
     sha_targets = " ".join(shlex.quote(r["remote_path"]) for r in records)
     ssh_script = " && ".join([*move_steps, f"sha256sum {sha_targets}"])
@@ -269,26 +279,28 @@ def sync_site(
             )
     print(f"[site-sync] remote verified: {host_clean}:{remote_dir} ({len(records)} files SHA-256 OK)")
 
+    def _normalize_live_bytes(rec: dict, data: bytes) -> tuple[bytes, str]:
+        sha = _sha256_bytes(data)
+        if rec["is_entry"] and sha != rec["raw_sha"]:
+            cmp_data = re.sub(
+                rb'<script\b[^>]*src="https://tongji\.nghqqa\.cn/pulse\.js"[^>]*></script>',
+                b"",
+                data,
+            )
+            cmp_data = re.sub(
+                rb'<meta\b[^>]*name=["\']baidu-site-verification["\'][^>]*?/?>',
+                b"",
+                cmp_data,
+            )
+            return cmp_data, _sha256_bytes(cmp_data)
+        return data, sha
+
     base_site = site_url.rstrip("/")
     live_files_info: dict[str, dict] = {}
     for r in records:
         url = site_url if r["is_entry"] else f"{base_site}/{r['name']}"
         st, hdrs, live_bytes = _fetch_url(url)
-        live_sha = _sha256_bytes(live_bytes)
-        if r["is_entry"] and live_sha != r["raw_sha"]:
-            cmp_bytes = re.sub(
-                rb'<script\b[^>]*src="https://tongji\.nghqqa\.cn/pulse\.js"[^>]*></script>',
-                b"",
-                live_bytes,
-            )
-            cmp_bytes = re.sub(
-                rb'<meta\b[^>]*name=["\']baidu-site-verification["\'][^>]*?/?>',
-                b"",
-                cmp_bytes,
-            )
-            live_sha = _sha256_bytes(cmp_bytes)
-        else:
-            cmp_bytes = live_bytes
+        cmp_bytes, live_sha = _normalize_live_bytes(r, live_bytes)
         if st != 200 or live_sha != r["raw_sha"]:
             raise RuntimeError(
                 f"线上 Nginx 校验失败 ({url}): status={st}, sha256={live_sha}, expect={r['raw_sha']}"
@@ -296,6 +308,15 @@ def sync_site(
         ct = _check_content_type(r["name"], hdrs, url, is_pages=False)
         if r["is_entry"] and expect_version:
             _check_version_markers(cmp_bytes.decode("utf-8", errors="replace"), expect_version, url)
+        if r["path"].suffix.lower() in GZIP_STATIC_SUFFIXES:
+            gz_st, gz_hdrs, gz_bytes = _fetch_url(url, accept_gzip=True)
+            _, gz_sha = _normalize_live_bytes(r, gz_bytes)
+            if gz_st != 200 or gz_sha != r["raw_sha"]:
+                raise RuntimeError(
+                    f"线上 Nginx gzip 校验失败 ({url}): status={gz_st}, "
+                    f"encoding={gz_hdrs.get('content-encoding', '-')}, "
+                    f"sha256={gz_sha}, expect={r['raw_sha']}"
+                )
         live_files_info[r["name"]] = {
             "bytes": len(live_bytes),
             "sha256": live_sha,

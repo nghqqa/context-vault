@@ -95,7 +95,7 @@ function renderSkillSources(){
   bar.innerHTML=srcs.map(s=>{
     const on=(s.agent===skSource);
     const cnt=s.standalone+(s.plugins?("+"+s.plugins):"");
-    return '<button type="button" class="pill-btn'+(on?' on':'')+'" onclick="setSkillSource(\''+esc(s.agent)+'\')">'+
+    return '<button type="button" class="pill-btn'+(on?' on':'')+'" data-ag="'+esc(s.agent)+'" onclick="setSkillSource(this.dataset.ag)">'+
       esc(names[s.agent]||s.agent)+' <span class="mono" style="opacity:.78">'+esc(String(cnt))+'</span></button>';
   }).join("");
 }
@@ -120,7 +120,7 @@ function renderSkillTargets(){
     const on=(isConn&&id===skTarget);
     const same=(isConn&&id===skSource&&!(id==="antigravity"&&skAgyMode==="plugin"));
     return '<label class="tgt-card'+(on?" on":"")+(isConn?"":" dis")+'"><input type="radio" name="sk-tgt" value="'+esc(id)+'"'+(on?" checked":"")+(isConn?"":" disabled")+
-      ' onchange="onSkillTargetChange(\''+esc(id)+'\')">'+
+      ' onchange="onSkillTargetChange(this.value)">'+
       '<span><span class="tt">'+esc(m.title)+(same?' <span class="pill muted">同源</span>':"")+(isConn?"":' <span class="pill muted">未接入 MCP</span>')+'</span><br><span class="td">'+esc(m.desc)+'</span></span></label>';
   }).join("")+(connected.length<order.length?'<div class="hint" style="grid-column:1 / -1;padding:2px 0">未接入 MCP 的客户端已灰显 · <button type="button" class="ch-link" onclick="setTab(\'ops\')">前往设置与运维接入 →</button></div>':"");
   const ab=$("#sk-agy-opts");
@@ -198,13 +198,13 @@ function renderSkillList(){
     const sm=stMeta[s.target_status]||["",s.target_status||""];
     const wTip=(s.warnings&&s.warnings.length)?(' <span class="pill warn" title="'+esc(s.warnings.join("；"))+'">'+WARN+' '+s.warnings.length+'</span>'):"";
     const gTag=s.scope==="plugin"?(' <span class="chip">'+esc(s.group||"plugin")+'</span>'):"";
-      return '<label class="sk-row"><input type="checkbox"'+ck+' onchange="toggleSkillItem(\''+esc(s.id)+'\',this.checked)">'+
+      return '<label class="sk-row"><input type="checkbox"'+ck+' data-id="'+esc(s.id)+'" onchange="toggleSkillItem(this.dataset.id,this.checked)">'+
       '<div class="sk-row-b"><div class="sk-row-top">'+
       '<span class="sk-slug">'+esc(s.slug)+'</span>'+
       '<span class="pill '+sm[0]+'">'+sm[1]+'</span>'+gTag+wTip+
       '<span class="sk-tok">~'+num(s.prompt_tokens)+' tok · '+num(s.files)+' 文件</span>'+
       '<button type="button" class="btn sm sk-inspect-btn'+(s.target_status==="conflict"?" warn":"")+
-      '" onclick="event.preventDefault();event.stopPropagation();inspectSkill(\''+esc(s.id)+'\')">'+
+      '" data-id="'+esc(s.id)+'" onclick="event.preventDefault();event.stopPropagation();inspectSkill(this.dataset.id)">'+
       (s.target_status==="conflict"?"对比差异":"预览")+'</button></div>'+
       '<div class="sk-desc">'+esc(s.description||"")+'</div></div></label>';
   }).join("");
@@ -370,7 +370,7 @@ async function inspectSkill(skillId){
       '<pre class="sk-md-pre">'+esc(d.planned_skill_md||"")+'</pre>'+
       (filesHtml?('<h3 class="sec">目录文件清单</h3><div class="dw-chips">'+filesHtml+'</div>'):"");
   }catch(e){
-    $("#sk-dw-body").innerHTML=errEmpty("Skill 详情读取失败："+e.message,"inspectSkill('"+esc(skillId)+"')");
+    $("#sk-dw-body").innerHTML=errEmpty("Skill 详情读取失败："+e.message,"inspectSkill('"+escJs(skillId)+"')");
   }
 }
 function onSkillManageToggle(open){
@@ -397,7 +397,7 @@ function renderSkillManage(){
       '<div class="sk-mg-row"><div class="sk-mg-main">'+
       '<div class="sk-mg-title">'+esc(it.slug)+' <span class="hint mono">'+num(it.files||0)+' 文件 · '+esc(String(it.size_kb||0))+' KB</span></div>'+
       '<div class="sk-mg-sub">'+esc(it.description||"")+'</div></div>'+
-      '<button type="button" class="btn sm danger" onclick="removeSkillTarget(\''+esc(it.slug)+'\')">安全移除</button></div>'
+      '<button type="button" class="btn sm danger" data-slug="'+esc(it.slug)+'" onclick="removeSkillTarget(this.dataset.slug)">安全移除</button></div>'
     ).join(""):'<div class="hint" style="padding:10px 12px">当前目标目录暂无已安装的 Skill。</div>';
   }
   const bks=skBackups||[];
@@ -414,7 +414,7 @@ function renderSkillManage(){
       bakEl.innerHTML=bks.map(b=>{
         const kindTxt=b.kind==="remove"?"移除前备份":(b.kind==="overwrite"?"覆盖前备份":"早期目录备份");
         const act=b.restorable
-          ?'<button type="button" class="btn sm" onclick="rollbackSkillBackup(\''+esc(b.id)+'\')">恢复备份</button>'
+          ?'<button type="button" class="btn sm" data-id="'+esc(b.id)+'" onclick="rollbackSkillBackup(this.dataset.id)">恢复备份</button>'
           :'<span class="pill muted">仅目录</span>';
         return '<div class="sk-mg-row"><div class="sk-mg-main">'+
           '<div class="sk-mg-title">'+esc(b.id)+' <span class="pill">'+esc(kindTxt)+'</span></div>'+

@@ -12,6 +12,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from paths import loopback_urlopen, sanitize_utf8
+
 CONVERSATION_SERVICE = "product.v1.ConversationService"
 LANGUAGE_SERVER_SERVICE = "exa.language_server_pb.LanguageServerService"
 
@@ -57,7 +59,7 @@ class LSClient:
         if not self.address:
             raise LSRPCError("ANTIGRAVITY_LS_ADDRESS is not configured")
         url = f"{self.scheme}://{self.address}/{service}/{method}"
-        data = json.dumps(body or {}, ensure_ascii=False).encode("utf-8")
+        data = json.dumps(sanitize_utf8(body or {}), ensure_ascii=False).encode("utf-8")
         headers = {
             "Content-Type": "application/json",
             "Connect-Protocol-Version": "1",
@@ -67,7 +69,7 @@ class LSClient:
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         ctx = _loopback_ssl_context() if self.scheme == "https" else None
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self.timeout, context=ctx) as resp:
+            with loopback_urlopen(req, timeout=timeout or self.timeout, context=ctx) as resp:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:

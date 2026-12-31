@@ -1,5 +1,6 @@
 /* ================= 项目与工作线管理 + 统一交接包模型 (RC2 P0-3 / P0-4) ================= */
 let contHandoffDirty=false,contHandoffState="idle",contHandoffScopeMode="recommended",contHandoffSeq=0,contHandoffOptSeq=0,contHandoffOpen=false,contHandoffOptions=null;
+const contHubSeq=seqGuard(),contHubDetSeq=seqGuard();
 let contHandoffLastParams={proj:"",ws:"",budget:4000,confOnly:false,incUnver:true,redact:true,mode:"recommended"};
 let contHandoffSelTasks=new Set(),contHandoffSelItems=new Set(),contHandoffSelEv=new Set();
 let contHandoffCustomSecs=new Set(["goal","requirements","decisions","open_tasks","blockers_and_pending","recent_done","next_steps","selected_evidence"]);
@@ -25,7 +26,7 @@ async function loadContHub(focusPid){
     return;
   }
   try{
-    const d=await api("/projects/hub?archived=1&suggestions=1");
+    const d=await contHubSeq(()=>api("/projects/hub?archived=1&suggestions=1"));
     const projs=(d&&d.projects)||[];
     const sugs=(d&&d.worktree_suggestions)||[];
     contProjects=projs.filter(p=>!p.archived);
@@ -43,14 +44,24 @@ async function loadContHub(focusPid){
       listEl.innerHTML+='<div class="cont-sug-box"><div class="cont-grp-h">Git Worktree 关联建议</div>'+sugs.map(s=>'<div class="cont-sug-item"><div class="hint">'+esc(s.basis)+'</div><div>'+s.projects.map(m=>esc(m.display_name)).join(" / ")+'</div></div>').join("")+'</div>';
     }
     await renderContHubDetail(targetPid);
-  }catch(e){listEl.innerHTML=errEmpty("加载项目中心失败："+String(e&&e.message||e),"loadContHub()");}
+  }catch(e){
+    if(e&&e.stale)return;
+    listEl.innerHTML=errEmpty("加载项目中心失败："+String(e&&e.message||e),"loadContHub()");
+  }
 }
 async function renderContHubDetail(pid){
   const detEl=$("#cont-hub-detail");
   if(!detEl||!pid)return;
   try{
-    const d=await api("/projects/hub/detail?project_id="+encodeURIComponent(pid));
+    const d=await contHubDetSeq(()=>api("/projects/hub/detail?project_id="+encodeURIComponent(pid)));
     const p=d.project,hist=d.history||[];
+    if(p&&p.project_id&&Array.isArray(p.workstreams)){
+      if(typeof contWsCache!=="undefined")contWsCache[p.project_id]=p.workstreams;
+      if(p.project_id===contCurProjId){
+        if(typeof _contRenderWsBar==="function")_contRenderWsBar(p,contCurWs);
+        if(typeof _contSyncTaskWsSelect==="function")_contSyncTaskWsSelect(p.project_id);
+      }
+    }
     const srcs=(p.sources||[]).map(s=>'<div class="cont-src-row"><span class="mono" style="word-break:break-all">'+esc(s.path)+'</span><span class="hint">'+num(s.session_count||0)+' 会话</span>'+(p.is_auto?"":'<button type="button" class="btn xs" data-pid="'+esc(p.project_id)+'" data-p="'+esc(s.path)+'" onclick="contUnlinkPath(this.dataset.pid,this.dataset.p)">解除关联</button>')+'</div>').join("")||'<div class="hint">尚未绑定目录</div>';
     const wss=(p.workstreams||[]).map(w=>'<div class="cont-src-row"><b>'+esc(w.name)+'</b><span class="chip '+(w.status==="paused"?"warn":(w.status==="completed"?"ok":""))+'">'+esc(w.status==="paused"?"已暂停":(w.status==="completed"?"已完成":"进行中"))+'</span><div class="cont-item-acts"><button type="button" class="btn xs" onclick="contSetWsStatus(\''+esc(w.workstream_id)+'\',\'active\',\''+esc(p.project_id)+'\')">活跃</button><button type="button" class="btn xs" onclick="contSetWsStatus(\''+esc(w.workstream_id)+'\',\'paused\',\''+esc(p.project_id)+'\')">暂停</button><button type="button" class="btn xs" onclick="contSetWsStatus(\''+esc(w.workstream_id)+'\',\'completed\',\''+esc(p.project_id)+'\')">完成</button></div></div>').join("")||'<div class="hint">暂无工作线（可按研发/研究/官网等拆分）</div>';
     const als=(p.aliases||[]).map(a=>'<span class="chip">'+esc(a.alias)+' <button type="button" class="xbtn" onclick="contRemoveAlias(\''+esc(p.project_id)+'\',\''+esc(a.alias_id)+'\')">×</button></span>').join(" ")||'<span class="hint">暂无别名</span>';
@@ -69,7 +80,10 @@ async function renderContHubDetail(pid){
         '<div class="cont-hub-form"><input type="text" id="ch-alias-in" placeholder="添加常用别名" aria-label="新别名"><button type="button" class="btn sm" onclick="contAddAlias(\''+esc(p.project_id)+'\')">添加别名</button></div></div>'+
       (mergeOpts?'<div class="cont-panel"><div class="cont-panel-h"><h3>合并到其他项目</h3><span class="hint">先预览影响，确认后再执行，可撤销</span></div><div class="cont-hub-form"><select id="ch-merge-tgt" aria-label="合并目标项目">'+mergeOpts+'</select><button type="button" class="btn sm" onclick="contMergePreview(\''+esc(p.project_id)+'\')">预览影响</button></div><div id="ch-merge-out" style="margin-top:8px"></div></div>':'')+
       '<div class="cont-panel"><div class="cont-panel-h"><h3>最近关联历史</h3></div>'+histHtml+'</div>';
-  }catch(e){detEl.innerHTML=errEmpty("加载项目详情失败："+String(e&&e.message||e),"loadContHub('"+esc(pid)+"')");}
+  }catch(e){
+    if(e&&e.stale)return;
+    detEl.innerHTML=errEmpty("加载项目详情失败："+String(e&&e.message||e),"loadContHub('"+escJs(pid)+"')");
+  }
 }
 async function contCreateProjSubmit(){
   if(_contDemoGuard())return;
@@ -288,11 +302,20 @@ async function _choLoadOptions(pid,ws){
     if(mySeq!==contHandoffOptSeq||!contHandoffOpen)return;
     contHandoffOptions=opts;
     const wSel=$("#cho-ws");
+    const prevWsVal=wSel?String(wSel.value||""):"";
+    let autoGen=false;
     if(wSel&&Array.isArray(opts.workstreams)){
-      const curW=ws||"";
+      if(typeof contWsCache!=="undefined")contWsCache[pid]=opts.workstreams;
+      const curW=ws||prevWsVal||"";
       wSel.innerHTML='<option value="">全部工作线</option>'+opts.workstreams.map(w=>'<option value="'+esc(w.workstream_id)+'"'+(w.workstream_id===curW?" selected":"")+'>'+esc(w.name)+'</option>').join("");
+      const hasCurW=!!(curW&&opts.workstreams.some(w=>w.workstream_id===curW));
+      wSel.value=hasCurW?curW:"";
+      if(!prevWsVal&&wSel.value&&contHandoffScopeMode==="workstream"&&contHandoffState==="empty"&&!contHandoffDirty){
+        autoGen=true;
+      }
     }
     if(contHandoffScopeMode==="custom")_choRenderCustomPicker();
+    if(autoGen)generateContHandoff();
   }catch(e){
     if(mySeq!==contHandoffOptSeq||!contHandoffOpen)return;
     contHandoffOptions=null;
@@ -380,8 +403,9 @@ function openContHandoff(){
     pSel.innerHTML=contProjects.map(p=>'<option value="'+esc(p.project_id)+'"'+(p.project_id===contCurProjId?" selected":"")+'>'+esc(p.display_name)+'</option>').join("");
   }
   if(wSel){
-    const wss=(contResumeData&&contResumeData.project&&contResumeData.project.project_id===contCurProjId&&contResumeData.project.workstreams)||[];
-    wSel.innerHTML='<option value="">全部工作线</option>'+wss.filter(w=>!w.archived).map(w=>'<option value="'+esc(w.workstream_id)+'"'+(w.workstream_id===contCurWs?" selected":"")+'>'+esc(w.name)+'</option>').join("");
+    const wss=((typeof _contGetWorkstreams==="function")?_contGetWorkstreams(contCurProjId):((contResumeData&&contResumeData.project&&contResumeData.project.project_id===contCurProjId&&contResumeData.project.workstreams)||[])).filter(w=>!w.archived);
+    wSel.innerHTML='<option value="">全部工作线</option>'+wss.map(w=>'<option value="'+esc(w.workstream_id)+'"'+(w.workstream_id===contCurWs?" selected":"")+'>'+esc(w.name)+'</option>').join("");
+    wSel.value=wss.some(w=>w.workstream_id===contCurWs)?contCurWs:"";
   }
   try{if(!dlg.open&&dlg.showModal)dlg.showModal();}catch(e){}
   if(contCurProjId){

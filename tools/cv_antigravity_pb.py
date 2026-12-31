@@ -6,11 +6,14 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
 
 from cv_core import cv_mod as _cv
+
+_ANTIGRAVITY_PROJECT_LOCK = threading.Lock()
 
 
 def _varint(v: int) -> bytes:
@@ -150,11 +153,11 @@ def _antigravity_fill_step_timestamps(db_path: Path, env: dict) -> int:
     rng = _session_epoch_range(env)
     now_ep = int(time.time())
     start, end = rng if rng else (now_ep, now_ep)
+    conn = None
     try:
         conn = sqlite3.connect(db_path, timeout=15)
         cols = {r[1] for r in conn.execute("PRAGMA table_info(steps)")}
         if not cols:
-            conn.close()
             return 0
         meta_row = None
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trajectory_meta'").fetchone():
@@ -176,7 +179,6 @@ def _antigravity_fill_step_timestamps(db_path: Path, env: dict) -> int:
         rows = conn.execute(f"SELECT {', '.join(sel_cols)} FROM steps ORDER BY CAST(idx AS INTEGER)").fetchall()
         n = len(rows)
         if not n:
-            conn.close()
             return 0
         turn_id = 0
         updates = []
@@ -206,10 +208,12 @@ def _antigravity_fill_step_timestamps(db_path: Path, env: dict) -> int:
         else:
             conn.executemany("UPDATE steps SET metadata=? WHERE idx=?", [(u[0], u[-1]) for u in updates])
         conn.commit()
-        conn.close()
         return n
     except sqlite3.Error:
         return 0
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _antigravity_normalize_steps(db_path: Path) -> int:
@@ -383,7 +387,7 @@ def export_antigravity_db(db_path: Path, drop_developer: bool = False) -> dict:
     cv_mod = _cv()
     stats = cv_mod.zero_stats()
     # 只读 URI 打开 (自动读取同目录 .db-wal, 永不修改 Antigravity 原库)
-    conn = sqlite3.connect(f"file:{dbp.resolve().as_posix()}?mode=ro", uri=True, timeout=10)
+    conn = sqlite3.connect(f"{dbp.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
     try:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "steps" not in tables:
@@ -480,7 +484,7 @@ def export_antigravity_db(db_path: Path, drop_developer: bool = False) -> dict:
                         args_obj = json.loads(args_str) if args_str else {}
                     except ValueError:
                         args_obj = {"raw": args_str}
-                    blk = {"type": "tool_call", "call_id": cid, "name": name, "args": args_obj}
+                    blk = {"type": "tool_call", "call_id": cid, "name": name, "arguments": args_obj}
                     if ts:
                         blk["ts"] = ts
                     blocks.append(blk)
@@ -502,7 +506,7 @@ def export_antigravity_db(db_path: Path, drop_developer: bool = False) -> dict:
                         rf, _ = _pb_decode(bytes(res_raw[0]))
                         out_txt = _pb_str(rf, 1)
                 clipped, _trunc = cv_mod.clip(out_txt or "(empty/binary tool output)")
-                blk = {"type": "tool_result", "call_id": cid, "name": tname or "tool", "output": clipped}
+                blk = {"type": "tool_result", "call_id": cid, "name": tname or "tool", "content": clipped}
                 if ts:
                     blk["ts"] = ts
                 blocks.append(blk)
@@ -529,15 +533,14 @@ def export_antigravity_db(db_path: Path, drop_developer: bool = False) -> dict:
 
 def _antigravity_read_cascade_id(db_path: Path) -> str:
     """从导出库读取 cascade_id (优先 trajectory_meta, 回退 blob field 6)。"""
+    conn = None
     try:
         conn = sqlite3.connect(db_path, timeout=15)
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trajectory_meta'").fetchone():
             r = conn.execute("SELECT cascade_id FROM trajectory_meta ORDER BY rowid LIMIT 1").fetchone()
             if r and r[0]:
-                conn.close()
                 return str(r[0])
         row = conn.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchone()
-        conn.close()
         if row and row[0]:
             fields, _ = _pb_decode(bytes(row[0]))
             vals = fields.get((6, 2))
@@ -545,52 +548,56 @@ def _antigravity_read_cascade_id(db_path: Path) -> str:
                 return vals[0].decode("ascii", "ignore")
     except sqlite3.Error:
         pass
+    finally:
+        if conn is not None:
+            conn.close()
     return ""
 
 
 def _antigravity_resolve_project_id(ws_folder: str, enc_uri: str, create: bool = True) -> str:
     """从 ~/.gemini/config/projects/*.json 匹配项目 UUID; 未登记且配置目录存在时仅在 create=True 时自动注册。"""
-    cfg_dir = _cv().HOME / ".gemini" / "config"
-    if not cfg_dir.exists():
-        return ""
-    proj_dir = cfg_dir / "projects"
-    proj_name = ws_folder.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or ws_folder
-    target_uri = enc_uri.rstrip("/").lower()
-    fallback_id = ""
-    if proj_dir.exists():
-        for jf in sorted(proj_dir.glob("*.json")):
-            try:
-                obj = json.loads(jf.read_text(encoding="utf-8"))
-            except (ValueError, OSError):
-                continue
-            if not isinstance(obj, dict) or not obj.get("id"):
-                continue
-            for res in (obj.get("projectResources") or {}).get("resources") or []:
-                if not isinstance(res, dict):
+    with _ANTIGRAVITY_PROJECT_LOCK:
+        cfg_dir = _cv().HOME / ".gemini" / "config"
+        if not cfg_dir.exists():
+            return ""
+        proj_dir = cfg_dir / "projects"
+        proj_name = ws_folder.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or ws_folder
+        target_uri = enc_uri.rstrip("/").lower()
+        fallback_id = ""
+        if proj_dir.exists():
+            for jf in sorted(proj_dir.glob("*.json")):
+                try:
+                    obj = json.loads(jf.read_text(encoding="utf-8"))
+                except (ValueError, OSError):
                     continue
-                uri = res.get("folderUri") or (res.get("gitFolder") or {}).get("folderUri") or ""
-                if uri and uri.rstrip("/").lower() == target_uri:
-                    return str(obj["id"])
-            if not fallback_id and obj.get("name") == proj_name:
-                fallback_id = str(obj["id"])
-    if fallback_id:
-        return fallback_id
-    if not create:
-        return ""
-    proj_dir.mkdir(parents=True, exist_ok=True)
-    pid = str(uuid.uuid4())
-    is_git = (Path(ws_folder) / ".git").exists()
-    res_entry = {"gitFolder": {"folderUri": enc_uri}} if is_git else {"folderUri": enc_uri}
-    payload = {
-        "id": pid,
-        "name": proj_name,
-        "projectResources": {"resources": [res_entry]},
-        "permissionGrants": {"v2Migrated": True},
-        "settings": {},
-        "isWorkspaceOnly": False,
-    }
-    _cv().atomic_write_text(proj_dir / f"{pid}.json", json.dumps(payload, ensure_ascii=False, indent=2))
-    return pid
+                if not isinstance(obj, dict) or not obj.get("id"):
+                    continue
+                for res in (obj.get("projectResources") or {}).get("resources") or []:
+                    if not isinstance(res, dict):
+                        continue
+                    uri = res.get("folderUri") or (res.get("gitFolder") or {}).get("folderUri") or ""
+                    if uri and uri.rstrip("/").lower() == target_uri:
+                        return str(obj["id"])
+                if not fallback_id and obj.get("name") == proj_name:
+                    fallback_id = str(obj["id"])
+        if fallback_id:
+            return fallback_id
+        if not create:
+            return ""
+        proj_dir.mkdir(parents=True, exist_ok=True)
+        pid = str(uuid.uuid4())
+        is_git = (Path(ws_folder) / ".git").exists()
+        res_entry = {"gitFolder": {"folderUri": enc_uri}} if is_git else {"folderUri": enc_uri}
+        payload = {
+            "id": pid,
+            "name": proj_name,
+            "projectResources": {"resources": [res_entry]},
+            "permissionGrants": {"v2Migrated": True},
+            "settings": {},
+            "isWorkspaceOnly": False,
+        }
+        _cv().atomic_write_text(proj_dir / f"{pid}.json", json.dumps(payload, ensure_ascii=False, indent=2))
+        return pid
 
 
 def _antigravity_set_workspace(db_path: Path, ws_folder: str, last_epoch: int, cascade: str = "",
@@ -598,39 +605,41 @@ def _antigravity_set_workspace(db_path: Path, ws_folder: str, last_epoch: int, c
     """标准化 trajectory_meta (source=1) 并将源项目目录、f3 UUID 与 project_id 写入
     trajectory_metadata_blob.main — 对齐原生结构，避免启动重整时清空元数据并归回底部未分组。"""
     conn = sqlite3.connect(db_path, timeout=15)
-    has_tm = bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trajectory_meta'").fetchone())
-    if has_tm:
-        conn.execute("UPDATE trajectory_meta SET source=1 WHERE trajectory_type=4 AND source=17")
-        if not cascade:
-            r = conn.execute("SELECT cascade_id FROM trajectory_meta ORDER BY rowid LIMIT 1").fetchone()
-            if r and r[0]:
-                cascade = str(r[0])
-    row = conn.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchone()
-    data = bytes(row[0]) if row and row[0] else b""
-    fields, tail = _pb_decode(data)
-    eff_cascade = cascade or (fields.get((6, 2), [b""])[0].decode("ascii", "ignore"))
-    if cascade:
-        fields[(6, 2)] = [cascade.encode("ascii")]
-    fields[(2, 2)] = [_pb_var(1, max(1, int(last_epoch)))]
-    if eff_cascade and ((3, 2) not in fields or fields[(3, 2)][0] == eff_cascade.encode("ascii")):
-        fields[(3, 2)] = [str(uuid.uuid5(uuid.NAMESPACE_URL, f"{eff_cascade}:meta")).encode("ascii")]
-    elif (3, 2) not in fields:
-        fields[(3, 2)] = [str(uuid.uuid4()).encode("ascii")]
-    ws_raw, enc = _antigravity_ws_uris(ws_folder)
-    if ws_raw:
-        fields[(1, 2)] = [b"\n" + _varint(len(ws_raw.encode("utf-8"))) + ws_raw.encode("utf-8") + b"\x1a\x00"]
-        fields[(7, 2)] = [enc.encode("utf-8")]
-        proj_id = _antigravity_resolve_project_id(ws_folder, enc, create=create_project)
-        fields[(18, 2)] = [(proj_id or "outside-of-project").encode("ascii")]
-    else:
-        fields[(18, 2)] = [b"outside-of-project"]
-    out = _pb_encode(fields, tail)
-    conn.execute("INSERT OR REPLACE INTO trajectory_metadata_blob(id, data) VALUES('main', ?)", (out,))
-    # 原生库 PRAGMA user_version=1; smigrate 默认写出 0，启动重整会误判未初始化并清空 main blob
-    conn.execute("PRAGMA user_version = 1")
-    conn.commit()
-    conn.close()
-    return True
+    try:
+        has_tm = bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trajectory_meta'").fetchone())
+        if has_tm:
+            conn.execute("UPDATE trajectory_meta SET source=1 WHERE trajectory_type=4 AND source=17")
+            if not cascade:
+                r = conn.execute("SELECT cascade_id FROM trajectory_meta ORDER BY rowid LIMIT 1").fetchone()
+                if r and r[0]:
+                    cascade = str(r[0])
+        row = conn.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchone()
+        data = bytes(row[0]) if row and row[0] else b""
+        fields, tail = _pb_decode(data)
+        eff_cascade = cascade or (fields.get((6, 2), [b""])[0].decode("ascii", "ignore"))
+        if cascade:
+            fields[(6, 2)] = [cascade.encode("ascii")]
+        fields[(2, 2)] = [_pb_var(1, max(1, int(last_epoch)))]
+        if eff_cascade and ((3, 2) not in fields or fields[(3, 2)][0] == eff_cascade.encode("ascii")):
+            fields[(3, 2)] = [str(uuid.uuid5(uuid.NAMESPACE_URL, f"{eff_cascade}:meta")).encode("ascii")]
+        elif (3, 2) not in fields:
+            fields[(3, 2)] = [str(uuid.uuid4()).encode("ascii")]
+        ws_raw, enc = _antigravity_ws_uris(ws_folder)
+        if ws_raw:
+            fields[(1, 2)] = [b"\n" + _varint(len(ws_raw.encode("utf-8"))) + ws_raw.encode("utf-8") + b"\x1a\x00"]
+            fields[(7, 2)] = [enc.encode("utf-8")]
+            proj_id = _antigravity_resolve_project_id(ws_folder, enc, create=create_project)
+            fields[(18, 2)] = [(proj_id or "outside-of-project").encode("ascii")]
+        else:
+            fields[(18, 2)] = [b"outside-of-project"]
+        out = _pb_encode(fields, tail)
+        conn.execute("INSERT OR REPLACE INTO trajectory_metadata_blob(id, data) VALUES('main', ?)", (out,))
+        # 原生库 PRAGMA user_version=1; smigrate 默认写出 0，启动重整会误判未初始化并清空 main blob
+        conn.execute("PRAGMA user_version = 1")
+        conn.commit()
+        return True
+    finally:
+        conn.close()
 
 
 # ------------------------------------------------- antigravity 索引行登记 (导入可见性)

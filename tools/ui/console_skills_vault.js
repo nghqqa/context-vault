@@ -163,8 +163,7 @@ function _skmCellHtml(r,ag){
   const linkTxt=c.is_link?" · 检测到软链/目录联接":"";
   const tip=stDesc+linkTxt+" · 点击"+actDesc;
   const aria=(r.slug||"")+" @ "+(SKM_TITLE[ag]||ag)+"："+tip;
-  return '<td><button type="button" class="skm-cell '+cls+'" aria-label="'+esc(aria)+'" title="'+esc(tip)+'" onclick="skmCellAction(\''+
-    esc(r.slug)+'\',\''+esc(ag)+'\',\''+esc(st)+'\')"><span aria-hidden="true">'+lbl+'</span>'+linkMark+'</button></td>';
+  return '<td><button type="button" class="skm-cell '+cls+'" aria-label="'+esc(aria)+'" title="'+esc(tip)+'" data-slug="'+esc(r.slug)+'" data-ag="'+esc(ag)+'" data-st="'+esc(st)+'" onclick="skmCellAction(this.dataset.slug,this.dataset.ag,this.dataset.st)"><span aria-hidden="true">'+lbl+'</span>'+linkMark+'</button></td>';
 }
 function renderSkmMatrix(){
   const wrap=$("#skm-matrix-wrap");if(!wrap)return;
@@ -200,17 +199,18 @@ function renderSkmMatrix(){
     const acts=[];
     if(r.in_vault){
       const tgt=driftCell||(r.external_status==="origin_ahead"?"origin":"");
-      acts.push('<button type="button" class="btn xs'+(driftCell?" warn":"")+'" onclick="skmInspect(\''+esc(r.slug)+'\',\''+esc(tgt)+'\')">'+(driftCell?"Diff":"预览")+'</button>');
+      acts.push('<button type="button" class="btn xs'+(driftCell?" warn":"")+'" data-slug="'+esc(r.slug)+'" data-tgt="'+esc(tgt)+'" onclick="skmInspect(this.dataset.slug,this.dataset.tgt)">'+(driftCell?"Diff":"预览")+'</button>');
     }
     if(r.external_status==="origin_ahead"||driftCell){
-      acts.push('<button type="button" class="btn xs" onclick="skmPull([\''+esc(r.slug)+'\'],\''+(r.external_status==="origin_ahead"?"origin":"auto")+'\',false)">回拉</button>');
+      const pullFrom=r.external_status==="origin_ahead"?"origin":"auto";
+      acts.push('<button type="button" class="btn xs" data-slug="'+esc(r.slug)+'" data-from="'+esc(pullFrom)+'" onclick="skmPull([this.dataset.slug],this.dataset.from,false)">回拉</button>');
     }
     if(r.status==="archived"){
-      acts.push('<button type="button" class="btn xs ok" onclick="skmRestore([\''+esc(r.slug)+'\'])">恢复</button>');
+      acts.push('<button type="button" class="btn xs ok" data-slug="'+esc(r.slug)+'" onclick="skmRestore([this.dataset.slug])">恢复</button>');
     }else{
-      acts.push('<button type="button" class="btn xs" onclick="skmArchive([\''+esc(r.slug)+'\'])">归档</button>');
+      acts.push('<button type="button" class="btn xs" data-slug="'+esc(r.slug)+'" onclick="skmArchive([this.dataset.slug])">归档</button>');
     }
-    return '<tr><td><input type="checkbox"'+ck+' aria-label="选择 '+esc(r.slug)+'" onchange="skmToggleRow(\''+esc(r.slug)+'\',this.checked)"></td>'+
+    return '<tr><td><input type="checkbox"'+ck+' aria-label="选择 '+esc(r.slug)+'" data-slug="'+esc(r.slug)+'" onchange="skmToggleRow(this.dataset.slug,this.checked)"></td>'+
       '<td><div class="skm-name-row"><span class="sk-slug">'+esc(r.slug)+'</span>'+stPill+extPill+
       '<span class="sk-tok">~'+num(r.prompt_tokens||0)+' tok · '+num(r.prompt_chars||0)+' ch</span></div>'+
       '<div class="skm-desc">'+esc(r.description||"")+'</div></td>'+
@@ -372,9 +372,9 @@ async function skmInspect(slug,target){
     const actBar=[];
     if(target&&d.target_status==="drift"){
       const pullSrc=target==="origin"?"origin":target;
-      actBar.push('<button type="button" class="btn sm primary" onclick="skmPull([\''+esc(sk.slug||slug)+'\'],\''+esc(pullSrc)+'\',true)">反向回拉覆盖 Vault</button>');
+      actBar.push('<button type="button" class="btn sm primary" data-slug="'+esc(sk.slug||slug)+'" data-src="'+esc(pullSrc)+'" onclick="skmPull([this.dataset.slug],this.dataset.src,true)">反向回拉覆盖 Vault</button>');
       if(target!=="origin"){
-        actBar.push('<button type="button" class="btn sm danger" onclick="closeSkillDrawer();skmSync(true,{harness:\''+esc(target)+'\',selected:[\''+esc(sk.slug||slug)+'\'],conflict:\'overwrite\'})">用 Vault 覆盖 '+esc(target)+'</button>');
+        actBar.push('<button type="button" class="btn sm danger" data-slug="'+esc(sk.slug||slug)+'" data-tgt="'+esc(target)+'" onclick="closeSkillDrawer();skmSync(true,{harness:this.dataset.tgt,selected:[this.dataset.slug],conflict:\'overwrite\'})">用 Vault 覆盖 '+esc(target)+'</button>');
       }
     }
     const filesHtml=(d.source_files||[]).map(f=>'<span class="chip">'+esc(f.rel)+' ('+num(f.size)+'B)</span>').join(" ");
@@ -386,7 +386,7 @@ async function skmInspect(slug,target){
       (target?('<h3 class="sec">与 '+esc(target)+' 差异</h3>'+_renderDiffHtml(d)):"")+
       '<h3 class="sec">Vault 原始 SKILL.md</h3><pre class="sk-md-pre">'+esc(d.source_skill_md||"")+'</pre>'+
       (filesHtml?('<h3 class="sec">目录文件清单</h3><div class="dw-chips">'+filesHtml+'</div>'):"");
-  }catch(e){$("#sk-dw-body").innerHTML=errEmpty("读取 Vault Skill 详情失败："+e.message,"skmInspect('"+esc(slug)+"','"+esc(target||"")+"')");}
+  }catch(e){$("#sk-dw-body").innerHTML=errEmpty("读取 Vault Skill 详情失败："+e.message,"skmInspect('"+escJs(slug)+"','"+escJs(target||"")+"')");}
 }
 function renderSkmAudit(){
   const box=$("#skm-audit-body");if(!box)return;
@@ -402,7 +402,7 @@ function renderSkmAudit(){
     const topRows=(h.top_heavy||[]).slice(0,8).map(t=>
       '<div class="skm-top-row"><span class="mono skm-top-slug">'+esc(t.slug)+'</span>'+
       '<span class="mono hint">'+esc(_skmFmtMetric(t.metric_value,t.unit))+' · '+esc(String(t.share_pct||0))+'%</span>'+
-      (t.in_vault?'<button type="button" class="btn xs" onclick="skmInspect(\''+esc(t.slug)+'\',\'\')">预览</button>':"")+'</div>'
+      (t.in_vault?'<button type="button" class="btn xs" data-slug="'+esc(t.slug)+'" onclick="skmInspect(this.dataset.slug,\'\')">预览</button>':"")+'</div>'
     ).join("")||'<div class="hint">当前无已安装 Skill</div>';
     return '<div class="card"><div class="card-h"><span class="ch-l">'+esc(SKM_TITLE[h.agent]||h.agent)+
       (h.mcp_connected?' <span class="pill ok">MCP</span>':' <span class="chip">仅本地</span>')+'</span>'+
@@ -506,12 +506,12 @@ function renderSkmZombies(){
         :'<span class="pill warn">'+num(z.days_since_use||0)+' 天未用</span>';
       const lastTxt=z.last_used_at?esc(String(z.last_used_at).slice(0,10)):'—';
       const ags=(z.installed_harnesses||[]).map(a=>'<span class="chip">'+esc(SKM_LABEL[a]||a)+'</span>').join(" ")||'<span class="hint">—</span>';
-      return '<tr><td><input type="checkbox"'+ck+' aria-label="选择 '+esc(z.slug)+'" onchange="skmZombieToggle(\''+esc(z.slug)+'\',this.checked)"></td>'+
+      return '<tr><td><input type="checkbox"'+ck+' aria-label="选择 '+esc(z.slug)+'" data-slug="'+esc(z.slug)+'" onchange="skmZombieToggle(this.dataset.slug,this.checked)"></td>'+
         '<td><span class="sk-slug">'+esc(z.slug)+'</span></td><td>'+lbl+'</td>'+
         '<td class="mono hint">'+lastTxt+'</td>'+
         '<td class="mono">~'+num(z.wasted_tokens||0)+' tok <span class="hint">/ '+num(z.wasted_chars||0)+' ch</span></td>'+
         '<td>'+ags+'</td>'+
-        '<td class="skm-acts"><button type="button" class="btn xs" onclick="skmArchiveZombies([\''+esc(z.slug)+'\'])">归档停用</button></td></tr>';
+        '<td class="skm-acts"><button type="button" class="btn xs" data-slug="'+esc(z.slug)+'" onclick="skmArchiveZombies([this.dataset.slug])">归档停用</button></td></tr>';
     }).join("")+'</tbody></table></div>')
     :'<div class="hint" style="padding:8px 0;display:flex;align-items:center;gap:6px">'+(sc.status==="idle"||sc.stale
       ?'<span>尚未扫描快照调用记录，点击「增量扫描」启动后台分析（不阻塞控制台）。</span>'

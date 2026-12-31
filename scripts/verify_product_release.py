@@ -401,10 +401,14 @@ def check_site_and_console() -> dict[str, Any]:
                 report[f"{label}_http_4xx5xx"] = bad_reqs
                 page.close()
 
-            # Check all 3 video tabs + actual play + track presence
+            # Check all visible video tabs + actual play + track presence (skip hidden legacy tabs)
             vp = browser.new_page(viewport={"width": 1440, "height": 900})
             vp.goto(f"http://127.0.0.1:{site_port}/", wait_until="networkidle")
-            for key in ("demo80", "promo30", "tut3m"):
+            visible_keys = vp.evaluate(
+                "() => [...document.querySelectorAll('.demo-tab:not([hidden])')]"
+                ".filter(el => !el.hidden).map(el => el.dataset.demo).filter(Boolean)"
+            )
+            for key in visible_keys:
                 vp.click(f'.demo-tab[data-demo="{key}"]')
                 vp.wait_for_timeout(150)
                 vp.click("#demo-poster-btn")
@@ -425,7 +429,8 @@ def check_site_and_console() -> dict[str, Any]:
                   };
                 }""")
                 report["site_video_tabs"][key] = info
-            report["site_video_play"] = report["site_video_tabs"]["demo80"]
+            if visible_keys:
+                report["site_video_play"] = report["site_video_tabs"][visible_keys[0]]
             vp.close()
 
             # Check 404 graceful fallback

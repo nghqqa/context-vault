@@ -105,7 +105,7 @@ def compress_brief(env: dict, budget_tokens: int | None = None,
                     err_counts[key] = [0, str(b.get("call_id") or "")]
                     err_order.append(key)
                 err_counts[key][0] += 1
-    err_lines = [f"[报错×{cnt} · {call_names.get(cid, cid[:20])}] {key[:160]}"
+    err_lines = [f"- [报错×{cnt} · {call_names.get(cid, cid[:20])}] {key[:160]}"
                  for key in err_order[:8]
                  for cnt, cid in (err_counts[key],)]
 

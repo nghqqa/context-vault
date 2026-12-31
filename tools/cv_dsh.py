@@ -340,7 +340,7 @@ def _resolve_canonical_cwd(raw_cwd: str | None) -> str:
             ws = json.loads(ws_file.read_text(encoding="utf-8"))
             def_id = (ws.get("global") or {}).get("defaultWorkspaceId")
             workspaces = (ws.get("tables") or {}).get("workspaces") or {}
-            cand = (workspaces.get(def_id) or {}).get("path") if def_id else None
+            cand = workspace_dir_path(ws, workspaces.get(def_id) or {}) if def_id else ""
             if _is_fully_qualified_cwd(cand):
                 if os.path.isdir(cand):
                     return os.path.realpath(cand)
@@ -748,7 +748,7 @@ def write_dsh_session(
 
 def invalidate_dsh_projcache(dsh_sid: str, projcache_dir: Path | None = None) -> None:
     """清理过期的投影缓存 json, 强制 DSH 下次加载从最新会话文件重建视图。"""
-    p = (Path(projcache_dir) if projcache_dir is not None else dsh_projcache_dir()) / f"{dsh_sid}.json"
+    p = (Path(projcache_dir) if projcache_dir is not None else dsh_projcache_dir()) / f"{encode_segment(dsh_sid)}.json"
     try:
         if p.exists():
             p.unlink()

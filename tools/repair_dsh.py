@@ -86,7 +86,11 @@ def repair(vault: Path, apply=False):
     original_count = len(table)
     default = gl["defaultWorkspaceId"]
     protected = set(gl.get("archivedSessionIds", [])) | set(gl.get("pinnedSessionIds", []))
-    paths = {os.path.normcase(row["path"]): wid for wid, row in table.items()}
+    paths = {
+        os.path.normcase(p): wid
+        for wid, row in table.items()
+        if (p := dsh.workspace_dir_path(ws, row))
+    }
     records = {}
     for line in log.splitlines():
         if not line.strip():
@@ -109,11 +113,11 @@ def repair(vault: Path, apply=False):
         env = cv.load_snapshot(vault, source)
         if sid != "session-" + _deterministic_session_id(env):
             continue
-        old = table[owners[sid]]["path"]
-        if path.parent.parent != root / dsh.project_key(old):
+        old = dsh.workspace_dir_path(ws, table[owners[sid]])
+        if not old or path.parent.parent != root / dsh.project_key(old):
             continue
         cap = env["capture"]
-        cwd = dsh.project_cwd(cap.get("cwd")) or table[default]["path"]
+        cwd = dsh.project_cwd(cap.get("cwd")) or dsh.workspace_dir_path(ws, table[default])
         items.append(dict(id=source, cwd=cwd, session_ref=cap.get("session_ref"), status="ready"))
         files[source] = (path, old, cwd)
     _dsh_deduplicate(vault, items, [])
@@ -163,7 +167,8 @@ def repair(vault: Path, apply=False):
             gl["workspaceIds"].append(new_id)
         row["sessionIds"].remove(sid)
         table[new_id]["sessionIds"].append(sid)
-        if old_id != default and not row["sessionIds"] and row["title"] == Path(row["path"]).name:
+        old_path = dsh.workspace_dir_path(ws, row)
+        if old_id != default and not row["sessionIds"] and old_path and row["title"] == Path(old_path).name:
             emptied.add(old_id)
         additions.append(dict(records[path], dest=cv._norm_path(dest), at=cv.now_iso(),
                               sha256=hashlib.sha256(payload).hexdigest(), target="dsh"))
@@ -239,7 +244,8 @@ def repair_titles(vault: Path, apply=False):
     if apply:
         _require_closed()
     root = dsh.dsh_sessions_root().resolve()
-    receipts = (vault / "migrations.jsonl").read_bytes()
+    receipts_path = vault / "migrations.jsonl"
+    receipts = receipts_path.read_bytes()
     sources = {}
     for line in receipts.splitlines():
         if line.strip():
@@ -248,6 +254,7 @@ def repair_titles(vault: Path, apply=False):
                 sources[Path(rec["dest"])] = rec["source"]
     backup = dsh.dsh_home() / "cv-backups" / dt.datetime.now().strftime("titles-%Y%m%d-%H%M%S-%f")
     counts = Counter()
+    updated_hashes: dict[str, str] = {}
     for path in dsh.discover_dsh_session_files(root):
         source = sources.get(path)
         sid = path.parent.name
@@ -291,9 +298,25 @@ def repair_titles(vault: Path, apply=False):
             if cache.exists() or path.read_bytes() != raw:
                 raise RuntimeError(f"会话发生变化，已停止: {sid}")
             if extra:
+                new_raw = raw + extra
                 _atomic_bytes(backup / sid / path.name, raw)
-                _atomic_bytes(path, raw + extra)
+                _atomic_bytes(path, new_raw)
+                updated_hashes[cv._norm_path(path)] = hashlib.sha256(new_raw).hexdigest()
             dsh.write_title_cache(header, events)
+    if apply and updated_hashes:
+        _atomic_bytes(backup / "migrations.jsonl", receipts)
+        new_lines = []
+        for raw_line in receipts.decode("utf-8").splitlines():
+            if not raw_line.strip():
+                continue
+            rec = json.loads(raw_line)
+            norm_dest = cv._norm_path(rec.get("dest", ""))
+            if _infer_migration_target(rec) == "dsh" and norm_dest in updated_hashes:
+                rec["sha256"] = updated_hashes[norm_dest]
+                new_lines.append(json.dumps(rec, ensure_ascii=False))
+            else:
+                new_lines.append(raw_line)
+        atomic_write_text(receipts_path, "\n".join(new_lines) + "\n", fsync=True)
     return {**counts, "backup": str(backup) if backup.exists() else None}
 
 

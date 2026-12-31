@@ -15,6 +15,7 @@ from account import normalize_account_key  # noqa: E402
 from config import load_config  # noqa: E402
 from paths import (  # noqa: E402
     append_log,
+    loopback_urlopen,
     plugin_data_dir,
     read_json,
     read_stdin_json,
@@ -80,7 +81,7 @@ def handle_post_invocation(inp: dict[str, Any], *, data_dir: Path | None = None,
                 headers={"X-Bridge-Token": bridge_tok},
                 method="GET",
             )
-            with urllib.request.urlopen(req, timeout=1.0) as resp:
+            with loopback_urlopen(req, timeout=1.0) as resp:
                 raw = resp.read().decode("utf-8")
                 account_key = normalize_account_key(json.loads(raw) if raw.strip() else {})
         except Exception:

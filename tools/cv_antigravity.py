@@ -185,7 +185,7 @@ def _antigravity_db_score(dbp: Path, entry: dict) -> tuple[int, int, int, float]
     if dbp.exists():
         try:
             mtime = dbp.stat().st_mtime
-            conn = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)
+            conn = sqlite3.connect(f"{Path(dbp).resolve().as_uri()}?mode=ro", uri=True)
             try:
                 steps = conn.execute("SELECT COUNT(*) FROM steps").fetchone()[0]
             finally:
@@ -202,7 +202,7 @@ def _antigravity_summary_ops(summary_db: Path, cids: list[str],
         return set(), None
     try:
         conn = sqlite3.connect(
-            f"file:{summary_db}?mode=ro" if not delete else str(summary_db),
+            f"{Path(summary_db).resolve().as_uri()}?mode=ro" if not delete else str(summary_db),
             uri=not delete,
             timeout=1.5,
         )
@@ -280,7 +280,7 @@ def _antigravity_find_empty_projects(
             if dbp.stem.lower() in removed_cids:
                 continue
             try:
-                dc = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True, timeout=2)
+                dc = sqlite3.connect(f"{Path(dbp).resolve().as_uri()}?mode=ro", uri=True, timeout=2)
                 try:
                     row = dc.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchone()
                     if row and row[0]:
@@ -289,9 +289,9 @@ def _antigravity_find_empty_projects(
                             pid = raw_pid.decode("utf-8", "ignore").strip().lower()
                             if pid and pid != "outside-of-project":
                                 used_pids.add(pid)
-                        for raw_ws in fields.get((3, 2), []):
+                        for raw_ws in fields.get((1, 2), []):
                             wf, _ = _pb_decode(raw_ws)
-                            for raw_u in wf.get((1, 2), []):
+                            for raw_u in wf.get((1, 2), []) + wf.get((2, 2), []):
                                 np = _uri_to_norm_path(raw_u.decode("utf-8", "ignore"))
                                 if np:
                                     used_paths.add(np)
@@ -306,7 +306,7 @@ def _antigravity_find_empty_projects(
 
     if summary_db.exists():
         try:
-            sc = sqlite3.connect(f"file:{summary_db}?mode=ro", uri=True, timeout=2)
+            sc = sqlite3.connect(f"{Path(summary_db).resolve().as_uri()}?mode=ro", uri=True, timeout=2)
             try:
                 cols = {r[1] for r in sc.execute("PRAGMA table_info(conversation_summaries)")}
                 if "conversation_id" in cols:
@@ -538,7 +538,7 @@ def _pb_collect_strings(data: bytes, depth: int = 0) -> list[str]:
 
 def _antigravity_db_fingerprint(db_path: Path) -> str:
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True, timeout=5)
         try:
             row = conn.execute("SELECT step_payload FROM steps WHERE step_type = 14 ORDER BY idx LIMIT 1").fetchone()
         finally:
@@ -605,7 +605,7 @@ def plan_antigravity_batch(
     summary_error = None
     if summary_db.exists():
         try:
-            sc = sqlite3.connect(f"file:{summary_db}?mode=ro", uri=True, timeout=15)
+            sc = sqlite3.connect(f"{Path(summary_db).resolve().as_uri()}?mode=ro", uri=True, timeout=15)
             try:
                 have_rows = {str(r[0]).lower() for r in sc.execute("SELECT conversation_id FROM conversation_summaries") if r[0]}
             finally:
@@ -873,21 +873,24 @@ def cmd_ingest(args):
     sid = _cv().snapshot_id(envelope)
     out = vault / "snapshots" / f"{sid}.json"
     conn = _cv().db(vault)
-    conn.executescript(_cv().SCHEMA + _cv().SYNC_TABLE)  # 曾只建 SCHEMA: 全新 vault 上 register 直接
-    if out.exists():                          # no such table 崩 (二轮 migrate-1)
-        print(f"已存在 (幂等跳过): {out.name}")
-        if conn.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone() is None:
-            # 库里没这行 (如 vault.db 重建过): 用磁盘文件重注册 (cmd_export 同款)
-            _cv().register_snapshot(conn, json.loads(out.read_text(encoding="utf-8")), sid, out)
-        # 已在库则不重注册: INSERT OR REPLACE 会用 parent=None 的新 envelope 抹掉链上
-        # parent_snapshot, 演进链断裂后同会话 usage 双计 (对齐 cmd_export 的 H1 守卫)
-    else:
-        _cv().atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
-        s = exported["stats"]
-        print(f"已接入 {out.name}  源={exported['capture']['source_format']}  "
-              f"块={s['blocks_total']}  入token={s['tokens_in']}")
-        _cv().register_snapshot(conn, envelope, sid, out)
-    conn.commit()
+    try:
+        conn.executescript(_cv().SCHEMA + _cv().SYNC_TABLE)  # 曾只建 SCHEMA: 全新 vault 上 register 直接
+        if out.exists():                          # no such table 崩 (二轮 migrate-1)
+            print(f"已存在 (幂等跳过): {out.name}")
+            if conn.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone() is None:
+                # 库里没这行 (如 vault.db 重建过): 用磁盘文件重注册 (cmd_export 同款)
+                _cv().register_snapshot(conn, json.loads(out.read_text(encoding="utf-8")), sid, out)
+            # 已在库则不重注册: INSERT OR REPLACE 会用 parent=None 的新 envelope 抹掉链上
+            # parent_snapshot, 演进链断裂后同会话 usage 双计 (对齐 cmd_export 的 H1 守卫)
+        else:
+            _cv().atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
+            s = exported["stats"]
+            print(f"已接入 {out.name}  源={exported['capture']['source_format']}  "
+                  f"块={s['blocks_total']}  入token={s['tokens_in']}")
+            _cv().register_snapshot(conn, envelope, sid, out)
+        conn.commit()
+    finally:
+        conn.close()
     if not args.keep_temp:
         tmp_out.unlink(missing_ok=True)
 

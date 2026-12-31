@@ -418,6 +418,8 @@ class _SnapshotView:
     """一次检索内对同一快照的只读视图 (块正文 / 角色), 避免对同一快照反复取正文。"""
 
     def __init__(self, env: dict):
+        self.capture = env.get("capture") if isinstance(env.get("capture"), dict) else {}
+        self.created_at = str(env.get("created_at") or "")
         conv = [b if isinstance(b, dict) else None for b in env.get("conversation") or []]
         self.conv = conv
         self.roles = [R.block_role(b) if b is not None and R.message_text(b).strip() else None for b in conv]
@@ -794,7 +796,15 @@ def search_index_evidence(idx, vault, query: str, *, lock=None, top_k: int = 100
             env = idx.load_env(ev.snapshot_id)
             view = _SnapshotView(env or {})
             views[ev.snapshot_id] = view
-        if not R.materialize(idx, ev, env=None if view.conv is None else {"conversation": view.conv}):
+        if not R.materialize(
+            idx,
+            ev,
+            env=None if view.conv is None else {
+                "capture": view.capture,
+                "created_at": view.created_at,
+                "conversation": view.conv,
+            },
+        ):
             continue
         if strategy == "message":
             blocks = [ev.anchor]

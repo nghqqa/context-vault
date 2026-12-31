@@ -516,6 +516,7 @@ video::cue{
   font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;
 }
 .shot-chip:hover{border-color:var(--line-strong);color:var(--ink)}
+.shot-chip[aria-pressed="true"],
 .shot-chip[aria-selected="true"]{
   background:var(--bg-inset);border-color:var(--line-strong);color:var(--ink);font-weight:600;
 }

@@ -238,17 +238,37 @@ def _call(port, method, path, body=None, headers=None):
         conn.close()
 
 
+def _snapshot_tree(root: Path) -> dict[str, tuple[int, int]]:
+    """记录目录内全部文件/子目录的相对路径与 (mtime_ns, size)，用于隔离断言。"""
+    if not root.exists():
+        return {}
+    snap: dict[str, tuple[int, int]] = {}
+    for p in root.rglob("*"):
+        try:
+            st = p.stat()
+            snap[str(p.relative_to(root))] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            pass
+    return snap
+
+
 @pytest.mark.parametrize("name", ["local", "coding"])
 def test_real_process_starts_with_profile_and_serves_the_contract(tmp_path, name):
     # coding 档强制鉴权 (凭据只经环境变量注入); local 档不设 token → 匿名可用
     env = {**CLEAN_ENV, "CV_EMBEDDINGS_URL": "http://127.0.0.1:9/x"}
     if name == "coding":
         env["CV_AML_TOKEN"] = "profile-token"
+    repo_vault = ROOT / "vault"
+    vault_existed = repo_vault.exists()
+    vault_before = _snapshot_tree(repo_vault) if vault_existed else None
     proc, port, lines = _start_with_profile(PROFILE_DIR / f"{name}.json", tmp_path / "work", env)
     try:
         vault = Path(os.path.abspath(str(tmp_path / "work" / f"vault-{name}")))
         assert any(f"Vault: {vault}" in line for line in lines), lines
-        assert not (ROOT / "vault").exists(), "不得在仓库检出目录下落任何 Vault 数据"
+        if not vault_existed:
+            assert not repo_vault.exists(), "不得在仓库检出目录下落任何 Vault 数据"
+        else:
+            assert _snapshot_tree(repo_vault) == vault_before, "不得向仓库检出目录下既有 Vault 写入新文件或修改"
         assert any("dense: 关闭" in line for line in lines), "shell 里的 CV_EMBEDDINGS_URL 不得被接上"
         assert _call(port, "GET", "/health")[0] == 200
         auth = {"Authorization": "Token profile-token"} if name == "coding" else {}
@@ -265,6 +285,10 @@ def test_real_process_starts_with_profile_and_serves_the_contract(tmp_path, name
             assert _call(port, "POST", "/search", {"query": "x", "user_id": "u", "top_k": 1})[0] == 401
         else:
             assert _call(port, "POST", "/search", {"query": "x", "user_id": "u", "top_k": 1})[0] == 200
+        if not vault_existed:
+            assert not repo_vault.exists(), "不得在仓库检出目录下落任何 Vault 数据"
+        else:
+            assert _snapshot_tree(repo_vault) == vault_before, "不得向仓库检出目录下既有 Vault 写入新文件或修改"
     finally:
         proc.terminate()
         try:

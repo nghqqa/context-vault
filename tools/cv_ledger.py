@@ -43,6 +43,7 @@ import datetime as dt
 import bisect
 import csv
 import fnmatch
+import math
 import hashlib
 import io
 import json
@@ -91,15 +92,23 @@ def _sha(s: str) -> str:
 
 
 def _num(v, default=0):
-    """int/float 宽容转换 (bool 排除, 字符串数字接受, None/坏形状回默认)。"""
-    if isinstance(v, bool):
+    """int/float 宽容转换 (bool 排除, 字符串数字含浮点接受, 非有限数/None/坏形状回默认)。"""
+    if isinstance(v, bool) or v is None:
         return default
-    if isinstance(v, (int, float)):
+    if isinstance(v, int):
         return v
+    if isinstance(v, float):
+        return v if math.isfinite(v) else default
+    s = str(v).strip()
+    if not s:
+        return default
     try:
-        return int(str(v).strip() or default)
+        f = float(s)
     except (ValueError, TypeError):
         return default
+    if not math.isfinite(f):
+        return default
+    return int(f) if (f.is_integer() and "." not in s and "e" not in s.lower()) else f
 
 
 def ts_to_epoch(v):
@@ -385,28 +394,69 @@ def fetch_remote_quota(token: str, url: str = None, timeout: float = 4.0) -> dic
     return {"ok": False, "error": f"额度接口不可用: {last_err}"}
 
 
-_REMOTE_Q = {"at": 0.0, "data": None}
+_REMOTE_Q: dict = {"at": 0.0, "data": None}
 _REMOTE_Q_LOCK = threading.Lock()
 _REMOTE_Q_INFLIGHT = False
+_REMOTE_Q_GEN: dict[str, int] = {}
+_REMOTE_Q_INFLIGHT_KEYS: set[tuple[str, str]] = set()
 
 
-def _refresh_remote_quota_async(token: str) -> None:
+def _remote_q_vault_key(vault: Path) -> str:
+    try:
+        return str(Path(vault).resolve())
+    except OSError:
+        return str(Path(vault))
+
+
+def _remote_q_cache_key(vault: Path, token: str) -> tuple[str, str]:
+    tok_h = hashlib.sha256(str(token).encode("utf-8", "replace")).hexdigest()[:16]
+    return (_remote_q_vault_key(vault), tok_h)
+
+
+def invalidate_remote_quota(vault: Path | None = None) -> None:
+    """按 vault 失效远端额度缓存并递增代数，防止在途异步刷新回写旧 token 结果。"""
+    with _REMOTE_Q_LOCK:
+        if vault is None:
+            for k in list(_REMOTE_Q.keys()):
+                if isinstance(k, tuple):
+                    _REMOTE_Q.pop(k, None)
+            for vk in list(_REMOTE_Q_GEN.keys()):
+                _REMOTE_Q_GEN[vk] = _REMOTE_Q_GEN.get(vk, 0) + 1
+        else:
+            vkey = _remote_q_vault_key(vault)
+            _REMOTE_Q_GEN[vkey] = _REMOTE_Q_GEN.get(vkey, 0) + 1
+            for k in list(_REMOTE_Q.keys()):
+                if isinstance(k, tuple) and k[0] == vkey:
+                    _REMOTE_Q.pop(k, None)
+        _REMOTE_Q["at"] = 0.0
+        _REMOTE_Q["data"] = None
+
+
+def _refresh_remote_quota_async(vault: Path, token: str, cache_key: tuple[str, str], gen: int) -> None:
     global _REMOTE_Q_INFLIGHT
     with _REMOTE_Q_LOCK:
-        if _REMOTE_Q_INFLIGHT:
+        if cache_key in _REMOTE_Q_INFLIGHT_KEYS:
             return
+        _REMOTE_Q_INFLIGHT_KEYS.add(cache_key)
         _REMOTE_Q_INFLIGHT = True
+        cache_ref = _REMOTE_Q
 
     def _bg():
         global _REMOTE_Q_INFLIGHT
         try:
             r = fetch_remote_quota(token)
-            _REMOTE_Q.update(at=time.time(), data=r)
+            ts = time.time()
+            with _REMOTE_Q_LOCK:
+                if _REMOTE_Q_GEN.get(cache_key[0], 0) == gen and load_plan_token(vault) == token:
+                    cache_ref[cache_key] = {"at": ts, "data": r}
+                    cache_ref["at"] = ts
+                    cache_ref["data"] = r
         except Exception:
             pass
         finally:
             with _REMOTE_Q_LOCK:
-                _REMOTE_Q_INFLIGHT = False
+                _REMOTE_Q_INFLIGHT_KEYS.discard(cache_key)
+                _REMOTE_Q_INFLIGHT = bool(_REMOTE_Q_INFLIGHT_KEYS)
 
     threading.Thread(target=_bg, daemon=True).start()
 
@@ -414,6 +464,7 @@ def _refresh_remote_quota_async(token: str) -> None:
 def remote_quota_cached(vault: Path, ttl: float = 60.0, now: float = None,
                         swr: bool = False, nonblocking_cold: bool = False):
     """带 TTL 缓存的远端额度 (serve 热路径每次 /ledger/usage 都调, 不能每请求打厂商)。
+    按 (vault.resolve(), token_hash) 隔离缓存，所有读写与失效均持有 _REMOTE_Q_LOCK。
     未配置 Token → None (调用方不附 remote_quota 字段)。
     swr=True: 已有旧缓存且超时时立刻返回旧值, 同时后台单飞刷新 (绝不阻塞控制台首屏)。
     nonblocking_cold=True: 首次冷启无缓存时立刻触发后台拉取并返回 {"_pending": True}。"""
@@ -421,17 +472,27 @@ def remote_quota_cached(vault: Path, ttl: float = 60.0, now: float = None,
     if not token:
         return None
     now = time.time() if now is None else float(now)
-    cur = _REMOTE_Q.get("data")
-    if cur is not None and now - float(_REMOTE_Q.get("at") or 0.0) < ttl:
+    cache_key = _remote_q_cache_key(vault, token)
+    with _REMOTE_Q_LOCK:
+        entry = _REMOTE_Q.get(cache_key)
+        cur = entry.get("data") if isinstance(entry, dict) else None
+        cur_at = float(entry.get("at") or 0.0) if isinstance(entry, dict) else 0.0
+        gen = _REMOTE_Q_GEN.get(cache_key[0], 0)
+        cache_ref = _REMOTE_Q
+    if cur is not None and now - cur_at < ttl:
         return cur
     if swr and cur is not None:
-        _refresh_remote_quota_async(token)
+        _refresh_remote_quota_async(vault, token, cache_key, gen)
         return cur
     if nonblocking_cold and cur is None:
-        _refresh_remote_quota_async(token)
+        _refresh_remote_quota_async(vault, token, cache_key, gen)
         return {"_pending": True}
     r = fetch_remote_quota(token)
-    _REMOTE_Q.update(at=now, data=r)
+    with _REMOTE_Q_LOCK:
+        if _REMOTE_Q_GEN.get(cache_key[0], 0) == gen and load_plan_token(vault) == token:
+            cache_ref[cache_key] = {"at": now, "data": r}
+            cache_ref["at"] = now
+            cache_ref["data"] = r
     return r
 
 
@@ -684,11 +745,22 @@ def _pid_alive(pid: int) -> bool:
     if os.name == "nt":
         import ctypes
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        k32.GetExitCodeProcess.restype = ctypes.c_int
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        k32.CloseHandle.restype = ctypes.c_int
+        h = k32.OpenProcess(0x1000, 0, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:
             return False
-        k32.CloseHandle(h)
-        return True
+        try:
+            code = ctypes.c_uint32(0)
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
     try:
         os.kill(int(pid), 0)
         return True
@@ -1452,6 +1524,15 @@ def usage_stats_summary(vault: Path) -> dict:
     }
 
 
+def _norm_proj_label(p) -> str:
+    if not p:
+        return "(未标注)"
+    s = str(p).strip()
+    if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
+        s = (s[0].upper() + ":" + s[2:].replace("/", "\\")).rstrip("\\")
+    return s or "(未标注)"
+
+
 def _report_rows_from_all(vault: Path, account: str | None = None) -> dict:
     """当 window=='all' 时直接汇总全量 usage_events, 口径与 usage_payload 对齐。"""
     if not (vault / "vault.db").exists():
@@ -1505,21 +1586,14 @@ def _report_rows_from_all(vault: Path, account: str | None = None) -> dict:
             cache_save += (cr * (cin - _num(rule.get("cache_read"), cin))
                            + cw * (cin - _num(rule.get("cache_write"), cin))) / 1e6
         ts = r["occurred_at"]
-        if ts is not None:
-            day = local_day(ts)
+        if ts is not None and _num(ts, 0) > 0:
+            day = local_day(float(ts))
             if day not in by_day_map:
                 by_day_map[day] = _zero_totals()
                 by_day_map[day]["estimated_events"] = 0
             _add_total(by_day_map[day], r)
             if r["is_estimated"]:
                 by_day_map[day]["estimated_events"] += 1
-
-    def _proj_name(r):
-        p = r["project"]
-        if not p:
-            return "(未知)"
-        base = Path(str(p)).name
-        return base or str(p)
 
     def _model_name(r):
         if r["model"]:
@@ -1538,7 +1612,7 @@ def _report_rows_from_all(vault: Path, account: str | None = None) -> dict:
         "events_total": n_tot,
         "totals": _round_totals(tot),
         "by_model": _agg_rows(rows, _model_name),
-        "by_project": _agg_rows(rows, _proj_name),
+        "by_project": _agg_rows(rows, lambda r: _norm_proj_label(r["project"])),
         "by_account": _agg_rows(rows, _account_of),
         "by_day": [
             {"day": d, **_round_totals(v), "estimated_events": v["estimated_events"]}

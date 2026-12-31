@@ -94,54 +94,64 @@ def resolve_key(args) -> str | None:
 def probe_once(vault: Path, profiles: list, key, baseline: dict, verbose=True) -> list:
     """单轮全 profile 探测; 更新 baseline(dict, 调用方负责持久化)并落库, 返回告警结果。"""
     conn = _cv().db(vault)
-    conn.executescript(_cv().SCHEMA)
-    alerts = []
-    global _PROBE_ALERT_STATE
     try:
-        _PROBE_ALERT_STATE
-    except NameError:
-        _PROBE_ALERT_STATE = set()  # (profile,kind,签名): 持续同样异常只首弹, 防通知轰炸
-    for p in profiles:
-        pid, url = p["id"], models_url(p["openai_api_url"])
-        status, code, ids, ms = fetch_models(url, key)
-        watched, missing = p.get("default_model"), []
-        if status == "ok":
-            if watched and watched not in ids:
-                missing.append(watched)
-            # 仅告警基线中消失的模型; 新增模型不打扰
-            if pid in baseline and baseline[pid]:
-                missing += [m for m in baseline[pid] if m not in ids]
-            missing = list(dict.fromkeys(missing))
-            baseline[pid] = ids
-            if verbose:
-                flag = "✗" if missing else "✓"
-                print(f"{flag} [{pid}] ok http={code} {ms}ms  models={len(ids)}"
-                      + (f"  消失: {missing}" if missing else ""))
-            if missing:
-                alerts.append({"profile": pid, "kind": "model_missing", "detail": missing})
-                if (pid, "missing", tuple(missing)) not in _PROBE_ALERT_STATE:
-                    _PROBE_ALERT_STATE.add((pid, "missing", tuple(missing)))
-                    notify("上游模型变动", f"[{pid}] 消失: {', '.join(missing)}")
-        else:
-            # 端点异常(网络/鉴权) ≠ 模型下架, 不进入模型消失判定, 防止狼来了效应
-            detail = ids[0] if ids else ""
-            if verbose:
-                print(f"✗ [{pid}] {status} http={code} {ms}ms  端点异常: {detail}")
-            alerts.append({"profile": pid, "kind": "endpoint", "detail": detail})
-            if (pid, "endpoint", status, code) not in _PROBE_ALERT_STATE:
-                _PROBE_ALERT_STATE.add((pid, "endpoint", status, code))
-                notify("上游端点异常", f"[{pid}] {status} http={code} — 无法判定模型状态")
-        conn.execute("INSERT INTO probe_events(ts,profile,endpoint,status,http_code,latency_ms,models,missing_models)"
-                     " VALUES(?,?,?,?,?,?,?,?)",
-                     (_cv().now_iso(), pid, url, status, code, ms, json.dumps(ids), json.dumps(missing)))
-    conn.commit()
-    return alerts
+        conn.executescript(_cv().SCHEMA)
+        alerts = []
+        global _PROBE_ALERT_STATE
+        try:
+            _PROBE_ALERT_STATE
+        except NameError:
+            _PROBE_ALERT_STATE = set()  # (profile,kind,签名): 持续同样异常只首弹, 防通知轰炸
+        for p in profiles:
+            pid, url = p["id"], models_url(p["openai_api_url"])
+            status, code, ids, ms = fetch_models(url, key)
+            watched, missing = p.get("default_model"), []
+            if status == "ok":
+                if watched and watched not in ids:
+                    missing.append(watched)
+                # 仅告警基线中消失的模型; 新增模型不打扰
+                if pid in baseline and baseline[pid]:
+                    missing += [m for m in baseline[pid] if m not in ids]
+                missing = list(dict.fromkeys(missing))
+                baseline[pid] = ids
+                if verbose:
+                    flag = "✗" if missing else "✓"
+                    print(f"{flag} [{pid}] ok http={code} {ms}ms  models={len(ids)}"
+                          + (f"  消失: {missing}" if missing else ""))
+                if missing:
+                    alerts.append({"profile": pid, "kind": "model_missing", "detail": missing})
+                    if (pid, "missing", tuple(missing)) not in _PROBE_ALERT_STATE:
+                        _PROBE_ALERT_STATE.add((pid, "missing", tuple(missing)))
+                        notify("上游模型变动", f"[{pid}] 消失: {', '.join(missing)}")
+            else:
+                # 端点异常(网络/鉴权) ≠ 模型下架, 不进入模型消失判定, 防止狼来了效应
+                detail = ids[0] if ids else ""
+                if verbose:
+                    print(f"✗ [{pid}] {status} http={code} {ms}ms  端点异常: {detail}")
+                alerts.append({"profile": pid, "kind": "endpoint", "detail": detail})
+                if (pid, "endpoint", status, code) not in _PROBE_ALERT_STATE:
+                    _PROBE_ALERT_STATE.add((pid, "endpoint", status, code))
+                    notify("上游端点异常", f"[{pid}] {status} http={code} — 无法判定模型状态")
+            conn.execute("INSERT INTO probe_events(ts,profile,endpoint,status,http_code,latency_ms,models,missing_models)"
+                         " VALUES(?,?,?,?,?,?,?,?)",
+                         (_cv().now_iso(), pid, url, status, code, ms, json.dumps(ids), json.dumps(missing)))
+        conn.commit()
+        return alerts
+    finally:
+        conn.close()
 
 
 def cmd_probe(args):
     vault = _cv().vault_dir(args)
     baseline_p = vault / "probe_baseline.json"
-    baseline = json.loads(baseline_p.read_text(encoding="utf-8")) if baseline_p.exists() else {}
+    baseline = {}
+    if baseline_p.exists():
+        try:
+            loaded = json.loads(baseline_p.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                baseline = loaded
+        except (ValueError, OSError):
+            baseline = {}
     key = resolve_key(args)
     profiles = load_profiles()
     if args.profile:
@@ -321,10 +331,10 @@ def render_dashboard_html(vault: Path) -> str:
             snaps.append(
                 f'<tr><td>{html.escape(str(r["id"] or ""))}</td>'
                 f'<td>{html.escape(str(r["agent"] or ""))}</td>'
-                f'<td>{r["blocks_total"]}</td>'
-                f'<td>{r["tokens_in"]:,}</td><td>{r["cache_read"]:,}</td>'
+                f'<td>{int(r["blocks_total"] or 0)}</td>'
+                f'<td>{int(r["tokens_in"] or 0):,}</td><td>{int(r["cache_read"] or 0):,}</td>'
                 f'<td>{html.escape(str(r["completeness"] or ""))}</td>'
-                f'<td>{html.escape(str(r["created_at"])[:19])}</td></tr>'
+                f'<td>{html.escape(str(r["created_at"] or "")[:19])}</td></tr>'
             )
     finally:
         conn.close()
@@ -1158,7 +1168,7 @@ def prune_snapshots_api(
         kept = {}
         for r in rows:
             if r["id"] in keep:
-                kept.setdefault((r["agent"], r["session_ref"]), []).append(r)
+                kept.setdefault((r["agent"], r["session_ref"], r["fork_of"] or ""), []).append(r)
                 local_path = snap_dir / f"{r['id']}.json"
                 if (local_path.parent == snap_dir and local_path.is_file()
                         and local_path.resolve() == local_path and r["path"] != str(local_path)):
@@ -1439,6 +1449,7 @@ def verify_backup_api(vault: Path, name: str | None = None, out_dir: Path | None
     db_snaps = None
     zip_snaps = 0
     files_cnt = 0
+    continuity_info = None
     err_msg = None
 
     try:
@@ -1694,6 +1705,7 @@ def write_windows_update_script(
     relaunch_line = f'if exist "%TARGET%" start "" "%TARGET%"\n' if relaunch else ""
     body = (
         "@echo off\n"
+        "@chcp 65001 >nul\n"
         "setlocal\n"
         f'set "TARGET={cur_s}"\n'
         f'set "STAGED={new_s}"\n'

@@ -2041,7 +2041,12 @@ def test_resolve_top_conversations_and_batch_import(isolated, monkeypatch, tmp_p
     assert {r["id"] for r in res_all} == {sid_v2, sid_b}
 
     res_inc = cv.resolve_top_conversations(vault, project="projA", include_subagents=True)
-    assert {r["id"] for r in res_inc} == {sid_v2, sid_sub, sid_arch}
+    assert {r["id"] for r in res_inc} == {sid_v2, sid_sub}
+
+    res_inc_all = cv.resolve_top_conversations(
+        vault, project="projA", include_subagents=True, include_archived=True
+    )
+    assert {r["id"] for r in res_inc_all} == {sid_v2, sid_sub, sid_arch}
 
     cv.main(["--vault", str(vault), "import", "--project", "projA", "--target", "markdown"])
     assert (vault / "outbox" / f"brief-{sid_v2}.md").exists()
@@ -2356,8 +2361,12 @@ def test_zcode_tasks_index_archived_filtering(isolated, monkeypatch, tmp_path):
         s_act, s_arch, s_del, s_cdel
     }
     assert {r["id"] for r in cv.resolve_top_conversations(vault, include_subagents=True)} == {
-        s_act, s_sub, s_arch, s_del, s_cdel
+        s_act, s_sub
     }
+    assert {
+        r["id"]
+        for r in cv.resolve_top_conversations(vault, include_subagents=True, include_archived=True)
+    } == {s_act, s_sub, s_arch, s_del, s_cdel}
 
 
 def test_sync_antigravity_archived_dry_run_apply_and_lock_guard(isolated, monkeypatch, tmp_path):

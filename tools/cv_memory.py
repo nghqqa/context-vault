@@ -291,7 +291,7 @@ def extract_memories(env: dict) -> list:
     project = None
     cwd = env["capture"].get("cwd")
     if cwd:
-        project = str(cwd).rstrip("\\").rsplit("\\", 1)[-1] or str(cwd)
+        project = re.split(r"[/\\]", str(cwd).rstrip("/\\"))[-1] or str(cwd)
     seen = set()
     for i, b in enumerate(env["conversation"]):
         kind, text = None, ""
@@ -342,7 +342,7 @@ def extract_memories_v2(env: dict) -> list:
     project = None
     cwd = capture.get("cwd")
     if cwd:
-        project = str(cwd).rstrip("\\").rsplit("\\", 1)[-1] or str(cwd)
+        project = re.split(r"[/\\]", str(cwd).rstrip("/\\"))[-1] or str(cwd)
     lin = env.get("lineage") or {}
     lineage_root = str(lin.get("parent_snapshot") or sid)
     env_ts = env.get("created_at") or ""
@@ -350,28 +350,28 @@ def extract_memories_v2(env: dict) -> list:
     for i, b in enumerate(env.get("conversation") or []):
         if not isinstance(b, dict):
             continue
-        kind, text = None, ""
-        if b.get("type") == "compaction":
-            kind, text = "summary", b.get("summary", "")
-        elif b.get("type") == "text" and b.get("role") == "assistant":
+        btype = b.get("type")
+        role = b.get("role")
+        fixed_kind, text = None, ""
+        if btype == "compaction":
+            fixed_kind, text = "summary", b.get("summary", "")
+        elif btype == "text" and role == "assistant":
             text = b.get("content", "")
             low_all = text.lower()
-            if any(m in low_all for m in CONSTRAINT_MARKERS):
-                kind = "constraint"
-            elif any(m in low_all for m in PITFALL_MARKERS):
-                kind = "pitfall"
-            elif any(m in low_all for m in DECISION_MARKERS):
-                kind = "decision"
-        elif b.get("type") == "text" and b.get("role") == "user":
+            if not (any(m in low_all for m in CONSTRAINT_MARKERS)
+                    or any(m in low_all for m in PITFALL_MARKERS)
+                    or any(m in low_all for m in DECISION_MARKERS)):
+                continue
+        elif btype == "text" and role == "user":
             text = _strip_injected_handoff_prefix(b.get("content", ""))
             low_all = text.lower()
-            if any(m in low_all for m in CONSTRAINT_MARKERS):
-                kind = "constraint"
-            elif any(m in low_all for m in PITFALL_MARKERS):
-                kind = "pitfall"
-            elif any(m in low_all for m in PREFERENCE_MARKERS):
-                kind = "preference"
-        if not kind or not text:
+            if not (any(m in low_all for m in CONSTRAINT_MARKERS)
+                    or any(m in low_all for m in PITFALL_MARKERS)
+                    or any(m in low_all for m in PREFERENCE_MARKERS)):
+                continue
+        else:
+            continue
+        if not text:
             continue
         block_ts = _norm_ts(b.get("ts"), env_ts)
         in_fence = False
@@ -384,27 +384,34 @@ def extract_memories_v2(env: dict) -> list:
                 continue
             if not (12 <= len(s) <= 400):
                 continue
-            if kind != "summary" and _memory_line_noise(s):
+            if fixed_kind != "summary" and _memory_line_noise(s):
                 continue
             has_file_link = "](file:///" in s
             core = _LIST_PREFIX_RE.sub("", s).strip()
             if has_file_link:
                 core = _LOCAL_FILE_LINK_RE.sub(r"`\1`", core).strip()
             low = core.lower()
-            ok = (kind == "summary"
-                  or (kind == "decision" and any(m in low[:32] for m in DECISION_MARKERS))
-                  or (kind == "preference" and any(m in low[:24] for m in PREFERENCE_MARKERS))
-                  or (kind in ("pitfall", "constraint") and any(m in low[:48] for m in
-                      (PITFALL_MARKERS if kind == "pitfall" else CONSTRAINT_MARKERS))))
-            if ok and kind == "constraint" and b.get("role") == "assistant":
-                # AI 回复中的归因/驳回诊断话术或带 file:/// 链接的代码改动汇报不得误抽为项目硬约束
-                is_strong = any(m in low[:48] for m in _STRONG_CONSTRAINT_MARKERS)
-                if not is_strong and (
-                    _ASSISTANT_DIAGNOSIS_RE.search(core[:64])
-                    or (has_file_link and _ASSISTANT_CHANGELOG_PREFIX_RE.search(core))
-                ):
-                    ok = False
-            if not ok:
+            kind = fixed_kind
+            if kind is None:
+                if any(m in low[:48] for m in CONSTRAINT_MARKERS):
+                    allow_constraint = True
+                    if role == "assistant":
+                        # AI 回复中的归因/驳回诊断话术或带 file:/// 链接的代码改动汇报不得误抽为项目硬约束
+                        is_strong = any(m in low[:48] for m in _STRONG_CONSTRAINT_MARKERS)
+                        if not is_strong and (
+                            _ASSISTANT_DIAGNOSIS_RE.search(core[:64])
+                            or (has_file_link and _ASSISTANT_CHANGELOG_PREFIX_RE.search(core))
+                        ):
+                            allow_constraint = False
+                    if allow_constraint:
+                        kind = "constraint"
+                if kind is None and any(m in low[:48] for m in PITFALL_MARKERS):
+                    kind = "pitfall"
+                if kind is None and role == "assistant" and any(m in low[:32] for m in DECISION_MARKERS):
+                    kind = "decision"
+                if kind is None and role == "user" and any(m in low[:24] for m in PREFERENCE_MARKERS):
+                    kind = "preference"
+            if not kind:
                 continue
             key = (kind, core[:120])
             if key in seen:
@@ -472,10 +479,10 @@ def supersede_pass(conn, items: list) -> int:
         if not tk or not _is_superseding(content):
             continue
         rows = conn.execute(
-            "SELECT id FROM memory_items WHERE project IS ? AND topic_key=? AND status='active'"
+            "SELECT id FROM memory_items WHERE COALESCE(project, '')=? AND topic_key=? AND status='active'"
             " AND id<>? AND COALESCE(event_ts,'')<=COALESCE(?, '')"
             " ORDER BY COALESCE(event_ts,''), id",
-            (project, tk, iid, ets or "")).fetchall()
+            (project or "", tk, iid, ets or "")).fetchall()
         for (oid,) in rows:
             conn.execute("UPDATE memory_items SET status='superseded', superseded_by=?"
                          " WHERE id=?", (iid, oid))
@@ -528,8 +535,8 @@ def recompute_supersession_slots(conn, slots, commit: bool = True) -> int:
             continue
         rows = conn.execute(
             "SELECT id, content, status, COALESCE(event_ts,'') AS ets FROM memory_items"
-            " WHERE status IN ('active','superseded') AND topic_key=? AND (project IS ?)"
-            " ORDER BY COALESCE(event_ts,''), id", (tk, project)).fetchall()
+            " WHERE status IN ('active','superseded') AND topic_key=? AND COALESCE(project, '')=?"
+            " ORDER BY COALESCE(event_ts,''), id", (tk, project or "")).fetchall()
         for r in rows:
             if r["status"] == "superseded":
                 conn.execute("UPDATE memory_items SET status='active', superseded_by=NULL WHERE id=?", (r["id"],))

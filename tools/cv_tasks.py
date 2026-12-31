@@ -177,9 +177,9 @@ def _create_task_in_conn(
     if acc_st not in ACCEPTANCE_STATUSES:
         raise ContinuityError(f"无效验收状态: {acceptance_status}")
 
-    is_user = (actor == "user")
+    is_user = (str(actor or "").strip().lower() == "user")
     if not is_user:
-        if user_confirmed:
+        if bool(user_confirmed):
             raise UserConfirmedProtectedError("Agent 无权直接将任务标记为用户已确认")
         if acc_st == "accepted":
             raise UserConfirmedProtectedError("Agent 无权将任务直接标记为用户验收通过")
@@ -417,7 +417,7 @@ def _update_task_in_conn(
     tid = str(task_id or "").strip()
     if not tid:
         raise ContinuityError("缺少 task_id")
-    is_user = (actor == "user")
+    is_user = (str(actor or "").strip().lower() == "user")
     now_ts = ts or utc_now_iso()
     row = conn.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
     if not row:
@@ -437,10 +437,13 @@ def _update_task_in_conn(
         raise UserConfirmedProtectedError(
             f"任务「{row['title']}」已由用户确认，Agent 不能静默覆盖；请补充备注或在需求追踪中提交候选汇报。"
         )
+    ver_norm = str(verification_status).strip().lower() if verification_status is not None else None
+    acc_norm = str(acceptance_status).strip().lower() if acceptance_status is not None else None
+    uc_norm = bool(user_confirmed) if user_confirmed is not None else None
     if not is_user:
-        if acceptance_status == "accepted" or user_confirmed is True:
+        if acc_norm == "accepted" or uc_norm is True:
             raise UserConfirmedProtectedError("Agent 无权伪造用户确认或验收通过")
-        if verification_status == "verified":
+        if ver_norm == "verified":
             raise UserConfirmedProtectedError("Agent 无权直接标记已验证，请记录候选执行汇报或验证证据")
 
     sets: list[str] = []

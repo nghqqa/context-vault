@@ -189,7 +189,7 @@ def _get_probe_events(h, ctx: _ServerCtx, q: dict):
     conn = _cv().db(ctx.vault)
     try:
         try:
-            plim = _parse_int_arg(q.get("limit", 100), "limit")
+            plim = _parse_int_arg(q.get("limit", 100), "limit", lo=1, hi=5000)
         except ValueError:
             return h._json({"error": "invalid limit: 需要整数"}, 400)
         try:
@@ -235,10 +235,18 @@ def _post_sync(h, ctx: _ServerCtx, body: dict):
 
 def _post_probe(h, ctx: _ServerCtx, body: dict):
     baseline_p = ctx.vault / "probe_baseline.json"
-    baseline = json.loads(baseline_p.read_text(encoding="utf-8")) if baseline_p.exists() else {}
-    alerts = _cv().probe_once(ctx.vault, _cv().load_profiles(), _cv().resolve_key(_KeyStub()), baseline, verbose=False)
-    _cv().atomic_write_text(baseline_p, json.dumps(baseline, ensure_ascii=False, indent=1))
-    ctx.cache.clear()
+    with ctx._write_lock:
+        baseline = {}
+        if baseline_p.exists():
+            try:
+                loaded = json.loads(baseline_p.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    baseline = loaded
+            except (ValueError, OSError):
+                baseline = {}
+        alerts = _cv().probe_once(ctx.vault, _cv().load_profiles(), _cv().resolve_key(_KeyStub()), baseline, verbose=False)
+        _cv().atomic_write_text(baseline_p, json.dumps(baseline, ensure_ascii=False, indent=1))
+        ctx.cache.clear()
     h._json({"alerts": alerts})
 
 
@@ -340,17 +348,19 @@ def _post_ops_cleanup(h, ctx: _ServerCtx, body: dict):
 def _post_ops_plan_token(h, ctx: _ServerCtx, body: dict):
     p = ctx.vault / "plan_token.json"
     if body.get("clear"):
-        if p.exists():
-            p.unlink()
-        ctx.cv_ledger._REMOTE_Q.update(at=0.0, data=None)
-        ctx.cache.clear()
+        with ctx._write_lock:
+            if p.exists():
+                p.unlink()
+            ctx.cv_ledger.invalidate_remote_quota(ctx.vault)
+            ctx.cache.clear()
         return h._json({"ok": True, "plan_token_set": False, "message": "已清除智谱 Coding Plan Token"})
     tok = str(body.get("token") or "").strip()
     if not tok:
         return h._json({"error": "token 不能为空 (如需清除请传 clear=true)"}, 400)
-    _cv().atomic_write_text(p, json.dumps({"token": tok, "set_at": _cv().now_iso()}, ensure_ascii=False))
-    ctx.cv_ledger._REMOTE_Q.update(at=0.0, data=None)
-    ctx.cache.clear()
+    with ctx._write_lock:
+        _cv().atomic_write_text(p, json.dumps({"token": tok, "set_at": _cv().now_iso()}, ensure_ascii=False))
+        ctx.cv_ledger.invalidate_remote_quota(ctx.vault)
+        ctx.cache.clear()
     probe = ctx.cv_ledger.remote_quota_cached(ctx.vault, ttl=0.0) if body.get("verify", True) else None
     h._json({"ok": True, "plan_token_set": True,
              "plan_token_hint": (tok[:4] + "…" + tok[-4:]) if len(tok) >= 10 else "***",

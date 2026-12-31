@@ -137,7 +137,7 @@ def _make_handler(ctx: _ServerCtx):
                 pass
 
         def _json(self, obj, code: int = 200):
-            self._send(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+            self._send(json.dumps(obj, ensure_ascii=False).encode("utf-8", "replace"),
                        "application/json; charset=utf-8", code)
 
         def _guard(self, post: bool) -> bool:
@@ -250,8 +250,8 @@ def _make_handler(ctx: _ServerCtx):
             if n > MAX_POST_BYTES:
                 self.close_connection = True
                 return self._json({"error": f"payload too large: 上限 {MAX_POST_BYTES // 1048576} MB"}, 413)
-            raw = self.rfile.read(n) if n > 0 else b""
             try:
+                raw = self.rfile.read(n) if n > 0 else b""
                 try:
                     body = json.loads(raw.decode("utf-8")) if raw else {}
                 except ValueError:

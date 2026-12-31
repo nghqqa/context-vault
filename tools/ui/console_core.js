@@ -19,7 +19,8 @@ function setTheme(v){
   try{window.addEventListener("storage",e=>{if(e&&e.key==="cv-theme")applyThemeMeta(e.newValue||"light dark")})}catch(e){}
 })();
 
-const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const escJs=s=>String(s??"").replace(/[\\'"\r\n<>&\u2028\u2029]/g,c=>({"\\":"\\\\","'":"\\x27",'"':"\\x22","\r":"\\r","\n":"\\n","<":"\\x3c",">":"\\x3e","&":"\\x26","\u2028":"\\u2028","\u2029":"\\u2029"}[c]));
 const num=v=>(+v||0).toLocaleString("en-US");
 const bn=v=>{v=+v||0;return v>=1e9?(v/1e9).toFixed(2)+"B":v>=1e6?(v/1e6).toFixed(1)+"M":v>=1e4?(v/1e3).toFixed(1)+"k":num(v)};
 const numT=v=>'<span class="num" title="'+num(v)+'">'+bn(v)+"</span>";

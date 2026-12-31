@@ -237,7 +237,7 @@ def build_project_handoff(
         try:
             import cv_memory
             proj_q = proj["display_name"]
-            mems = cv_memory.memory_search_api(vault, "", limit=24, project=proj_q)
+            mems = cv_memory.memory_search_api(vault, "", limit=24, kind="constraint", project=proj_q)
             seen_constraints: set[str] = set()
             for m in mems:
                 if m.get("kind") != "constraint":

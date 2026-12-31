@@ -354,6 +354,40 @@ def blocks_to_zcode(env: dict, strip_thinking: bool, session_id: str | None = No
             "messages": messages, "parts": parts}
 
 
+def _backup_sqlite_online(src_path: Path, dst_path: Path) -> None:
+    """使用 SQLite Online Backup API 备份数据库（WAL 安全），失败时回退 shutil.copy2。"""
+    src_conn = None
+    dst_conn = None
+    try:
+        src_conn = sqlite3.connect(str(src_path), timeout=15)
+        dst_conn = sqlite3.connect(str(dst_path))
+        src_conn.backup(dst_conn)
+    except sqlite3.Error:
+        if dst_conn is not None:
+            try:
+                dst_conn.close()
+            except sqlite3.Error:
+                pass
+            dst_conn = None
+        if dst_path.exists():
+            try:
+                dst_path.unlink()
+            except OSError:
+                pass
+        shutil.copy2(src_path, dst_path)
+    finally:
+        if dst_conn is not None:
+            try:
+                dst_conn.close()
+            except sqlite3.Error:
+                pass
+        if src_conn is not None:
+            try:
+                src_conn.close()
+            except sqlite3.Error:
+                pass
+
+
 def do_import_zcode(vault: Path, env: dict, sid: str, apply: bool,
                     session_id: str | None = None, db_path: Path | None = None,
                     skip_backup: bool = False) -> dict:
@@ -380,7 +414,7 @@ def do_import_zcode(vault: Path, env: dict, sid: str, apply: bool,
         backup_dir = vault / "backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
         backup = backup_dir / f"zcode-import-backup-{dt.datetime.now():%Y%m%d-%H%M%S}.sqlite"
-        shutil.copy2(zdb, backup)
+        _backup_sqlite_online(zdb, backup)
         backup_note = f"备份 {backup.name}; "
     conn = sqlite3.connect(zdb, timeout=15)
     try:

@@ -977,23 +977,57 @@ def recover_stale_running(vault: Path) -> int:
         conn.close()
 
 
+def _parse_iso_dt(raw: str | None) -> dt.datetime | None:
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        d = dt.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        local_tz = dt.datetime.now().astimezone().tzinfo
+        d = d.replace(tzinfo=local_tz)
+    return d
+
+
+def _now_offset_iso(delta: dt.timedelta = dt.timedelta(0)) -> str:
+    return (dt.datetime.now().astimezone() + delta).isoformat(timespec="seconds")
+
+
 def process_queue_batch(vault: Path, *, max_items: int = 5, yield_sec: float = 0.01) -> dict[str, Any]:
     """消费至多 max_items 个队列任务；原子认领防止并发重复消费，始终遵守追踪开关与项目范围。"""
     settings = get_autotrack_settings(vault)
     if settings["mode"] == "manual" or settings["paused"]:
         return {"processed": 0, "done": 0, "failed": 0, "skipped_items": 0, "events_added": 0, "skipped": "disabled_or_paused"}
 
-    now_iso = utc_now_iso()
+    now_dt = dt.datetime.now().astimezone()
+    now_iso = now_dt.isoformat(timespec="seconds")
+    batch_lim = max(1, min(int(max_items or 5), 25))
     conn = open_rw(vault)
     rows: list[sqlite3.Row] = []
     try:
         conn.execute("BEGIN IMMEDIATE")
-        cands = conn.execute(
-            "SELECT snapshot_id, reason, attempts, max_attempts FROM autotrack_queue"
-            " WHERE status='pending' AND (next_retry_at='' OR next_retry_at<=?)"
-            " ORDER BY CASE WHEN reason='backfill' THEN 1 ELSE 0 END, enqueued_at ASC LIMIT ?",
-            (now_iso, max(1, min(int(max_items or 5), 25))),
+        all_pending = conn.execute(
+            "SELECT snapshot_id, reason, attempts, max_attempts, next_retry_at FROM autotrack_queue"
+            " WHERE status='pending'"
+            " ORDER BY CASE WHEN reason='backfill' THEN 1 ELSE 0 END, enqueued_at ASC",
         ).fetchall()
+        cands: list[sqlite3.Row] = []
+        for r in all_pending:
+            nr = str(r["next_retry_at"] or "").strip()
+            if nr:
+                nr_dt = _parse_iso_dt(nr)
+                if nr_dt is not None:
+                    if nr_dt > now_dt:
+                        continue
+                elif nr > now_iso:
+                    continue
+            cands.append(r)
+            if len(cands) >= batch_lim:
+                break
         for r in cands:
             ucur = conn.execute(
                 "UPDATE autotrack_queue SET status='running', attempts=attempts+1, updated_at=?"
@@ -1071,7 +1105,7 @@ def process_queue_batch(vault: Path, *, max_items: int = 5, yield_sec: float = 0
             fail_n += 1
             err_msg = str(exc)[:300]
             retry_idx = min(attempts - 1, len(_RETRY_BACKOFF_SEC) - 1)
-            next_dt = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=_RETRY_BACKOFF_SEC[retry_idx])).isoformat(timespec="seconds").replace("+00:00", "Z")
+            next_dt = _now_offset_iso(dt.timedelta(seconds=_RETRY_BACKOFF_SEC[retry_idx]))
             new_status = "failed" if attempts >= max_att else "pending"
             c2 = open_rw(vault)
             try:
@@ -1098,16 +1132,15 @@ def process_queue_batch(vault: Path, *, max_items: int = 5, yield_sec: float = 0
 
 def _scope_cutoff_iso(scope: str) -> str:
     s = str(scope or "7d").strip().lower()
-    now = dt.datetime.now(dt.timezone.utc)
     if s == "24h":
-        return (now - dt.timedelta(hours=24)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return _now_offset_iso(-dt.timedelta(hours=24))
     if s == "7d":
-        return (now - dt.timedelta(days=7)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return _now_offset_iso(-dt.timedelta(days=7))
     if s == "30d":
-        return (now - dt.timedelta(days=30)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return _now_offset_iso(-dt.timedelta(days=30))
     if s == "all":
         return ""
-    return (now - dt.timedelta(days=7)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return _now_offset_iso(-dt.timedelta(days=7))
 
 
 def _backfill_candidate_snapshots(
@@ -1136,19 +1169,22 @@ def _backfill_candidate_snapshots(
         blocked_reason = "project_disabled"
 
     cutoff = _scope_cutoff_iso(scope)
-    conds: list[str] = []
-    params: list[Any] = []
-    if cutoff:
-        conds.append("created_at >= ?")
-        params.append(cutoff)
-    where = f"WHERE {' AND '.join(conds)}" if conds else ""
-    rows = conn.execute(f"SELECT id, cwd FROM snapshots {where} ORDER BY created_at DESC", params).fetchall()
+    cutoff_dt = _parse_iso_dt(cutoff) if cutoff else None
+    rows = conn.execute("SELECT id, cwd, created_at FROM snapshots ORDER BY created_at DESC").fetchall()
 
     ids: list[str] = []
     raw_n = 0
     excluded_n = 0
     eligible_n = 0
     for r in rows:
+        if cutoff:
+            r_ts = str(r["created_at"] or "").strip()
+            r_dt = _parse_iso_dt(r_ts)
+            if cutoff_dt is not None and r_dt is not None:
+                if r_dt < cutoff_dt:
+                    continue
+            elif r_ts < cutoff:
+                continue
         pid, _ws, _nc = _resolve_project_for_cwd(conn, str(r["cwd"] or ""))
         if not pid:
             continue
@@ -1376,6 +1412,11 @@ def submit_work_report(
                     match_action = "candidate_link"
                     match_reasons = list(match_reasons) + ["待用户确认后正式关联"]
 
+        first_block_idx = (
+            int(verified_refs[0]["block"])
+            if verified_refs and verified_refs[0].get("block") is not None
+            else 0
+        )
         conn.execute(
             "INSERT INTO work_events("
             "event_id, idempotency_key, message_uid, project_id, workstream_id, workstream_basis,"
@@ -1385,10 +1426,11 @@ def submit_work_report(
             " review_status, acceptance_status, matched_task_id, match_action, match_score,"
             " match_reasons_json, conflict_flags_json, supersedes_event_id, aggregation_key,"
             " evidence_refs_json, next_step, extractor_version, raw_flags_json, user_modified_at, created_at)"
-            " VALUES(?,?,?,?,?,?,?,?,0,0,?,?,?,?,?,?,?,?,?,0,?,1,?,?, 'pending','pending',?,?,?,?,?,'',?,?,?,?,?,?,?)",
+            " VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,0,?,1,?,?, 'pending','pending',?,?,?,?,?,'',?,?,?,?,?,?,?)",
             (
                 ev_id, idem, idem, pid, ws_id, ws_basis, f"mcp:{source_agent}",
                 verified_refs[0]["snapshot_id"] if verified_refs else "",
+                first_block_idx,
                 source_agent, ts, internal_type, origin, clean_sum[:96], clean_sum,
                 0.90, "high", json_dumps(reasons), 1 if origin == "agent_report" else 0,
                 None, ver_status, matched_tid, match_action, match_score,
@@ -1506,11 +1548,20 @@ def review_work_event(
                         f"确认加入待办「{clean_title[:28]}」", expected_rev=int(t_res["revision"]), ts=ts,
                     )
                 elif row["event_type"] == "requirement_changed" and row["supersedes_event_id"]:
+                    sup_row = conn.execute(
+                        "SELECT review_status, user_modified_at FROM work_events WHERE event_id=?",
+                        (row["supersedes_event_id"],),
+                    ).fetchone()
                     conn.execute("UPDATE work_events SET review_status='confirmed', user_modified_at=? WHERE event_id=?", (ts, event_id))
                     conn.execute("UPDATE work_events SET review_status='superseded', user_modified_at=? WHERE event_id=?", (ts, row["supersedes_event_id"]))
                     _log_undo(
                         conn, pid, "review_confirm", "event", event_id,
-                        {**before_ev, "supersedes_event_id": str(row["supersedes_event_id"])},
+                        {
+                            **before_ev,
+                            "supersedes_event_id": str(row["supersedes_event_id"]),
+                            "supersedes_before_review_status": str(sup_row["review_status"]) if sup_row else "pending",
+                            "supersedes_before_user_modified_at": str(sup_row["user_modified_at"] or "") if sup_row else "",
+                        },
                         {"review_status": "confirmed", "user_modified_at": ts},
                         f"确认需求变更「{str(row['summary'])[:28]}」", ts=ts,
                     )
@@ -1659,12 +1710,13 @@ def review_work_event(
                     "UPDATE work_events SET workstream_id=?, workstream_basis='用户手动纠正归属', user_modified_at=? WHERE event_id=?",
                     (new_ws, ts, event_id),
                 )
-                if new_ws and row["session_ref"] and row["session_ref"] != "mcp":
+                sref = str(row["session_ref"] or "").strip()
+                if new_ws and sref and sref != "mcp" and not sref.startswith("mcp:"):
                     conn.execute(
                         "INSERT OR REPLACE INTO autotrack_corrections("
                         "corr_id, project_id, scope_kind, scope_key, target_value, note, active, created_at, updated_at)"
                         " VALUES(?, ?, 'sess_ws', ?, ?, ?, 1, ?, ?)",
-                        (new_id("cor"), pid, str(row["session_ref"]), new_ws, "用户纠正工作线归属", ts, ts),
+                        (new_id("cor"), pid, sref, new_ws, "用户纠正工作线归属", ts, ts),
                     )
                 _log_undo(
                     conn, pid, "set_workstream", "event", event_id, before_ev,
@@ -1828,8 +1880,12 @@ def undo_autotrack(vault: Path, undo_id: int) -> dict[str, Any]:
                 conn.execute("DELETE FROM autotrack_task_reports WHERE event_id=?", (row["target_id"],))
             if before.get("supersedes_event_id"):
                 conn.execute(
-                    "UPDATE work_events SET review_status='pending', user_modified_at='' WHERE event_id=?",
-                    (before["supersedes_event_id"],),
+                    "UPDATE work_events SET review_status=?, user_modified_at=? WHERE event_id=?",
+                    (
+                        before.get("supersedes_before_review_status") or "pending",
+                        before.get("supersedes_before_user_modified_at", ""),
+                        before["supersedes_event_id"],
+                    ),
                 )
 
         conn.execute("UPDATE autotrack_undo_log SET undone=1 WHERE undo_id=?", (int(undo_id),))
@@ -1854,12 +1910,25 @@ def clear_derived_data(
             ev_cond = "acceptance_status!='accepted' AND review_status!='rejected'"
         if project_id:
             c1 = conn.execute(f"DELETE FROM work_events WHERE project_id=? AND {ev_cond}", (project_id,))
-            c2 = conn.execute("DELETE FROM autotrack_task_reports WHERE project_id=?", (project_id,))
+            if keep_confirmed:
+                c2 = conn.execute(
+                    "DELETE FROM autotrack_task_reports WHERE project_id=?"
+                    " AND event_id NOT IN (SELECT event_id FROM work_events WHERE project_id=?)",
+                    (project_id, project_id),
+                )
+            else:
+                c2 = conn.execute("DELETE FROM autotrack_task_reports WHERE project_id=?", (project_id,))
             c3 = conn.execute("DELETE FROM autotrack_queue WHERE project_id=?", (project_id,))
             conn.commit()
             return {"events_deleted": int(c1.rowcount or 0), "reports_deleted": int(c2.rowcount or 0), "queue_deleted": int(c3.rowcount or 0)}
         c1 = conn.execute(f"DELETE FROM work_events WHERE {ev_cond}")
-        c2 = conn.execute("DELETE FROM autotrack_task_reports")
+        if keep_confirmed:
+            c2 = conn.execute(
+                "DELETE FROM autotrack_task_reports"
+                " WHERE event_id NOT IN (SELECT event_id FROM work_events)"
+            )
+        else:
+            c2 = conn.execute("DELETE FROM autotrack_task_reports")
         c3 = conn.execute("DELETE FROM autotrack_queue")
         conn.commit()
         return {"events_deleted": int(c1.rowcount or 0), "reports_deleted": int(c2.rowcount or 0), "queue_deleted": int(c3.rowcount or 0)}

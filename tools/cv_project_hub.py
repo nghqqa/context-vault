@@ -1090,16 +1090,51 @@ def merge_projects(vault: Path, source_ref: str, target_ref: str, *, actor: str 
 
             conn.execute("UPDATE project_sources SET project_id=?, updated_at=? WHERE project_id=? AND active=1", (tid, ts, sid))
             conn.execute("UPDATE project_aliases SET project_id=? WHERE project_id=? AND active=1", (tid, sid))
-            # 处理同名工作线冲突: 给源工作线追加后缀
+            # 处理同名工作线冲突: 先截断再循环去重，避免超长截断后碰撞 UNIQUE(project_id, name)
             dst_ws_names = {r["name"] for r in conn.execute("SELECT name FROM project_workstreams WHERE project_id=?", (tid,)).fetchall()}
             for r in conn.execute("SELECT workstream_id, name FROM project_workstreams WHERE project_id=?", (sid,)).fetchall():
-                new_name = r["name"] if r["name"] not in dst_ws_names else f"{r['name']} ({src['display_name']})"
-                conn.execute("UPDATE project_workstreams SET project_id=?, name=?, updated_at=? WHERE workstream_id=?", (tid, new_name[:80], ts, r["workstream_id"]))
-                dst_ws_names.add(new_name)
+                base_name = r["name"][:80]
+                if base_name not in dst_ws_names:
+                    final_name = base_name
+                else:
+                    suffix = f" ({src['display_name']})"
+                    cand = (r["name"][:max(1, 80 - len(suffix))] + suffix)[:80]
+                    idx_n = 2
+                    while cand in dst_ws_names:
+                        tag = f" #{idx_n}"
+                        cand = (r["name"][:max(1, 80 - len(suffix) - len(tag))] + suffix + tag)[:80]
+                        idx_n += 1
+                    final_name = cand
+                conn.execute("UPDATE project_workstreams SET project_id=?, name=?, updated_at=? WHERE workstream_id=?", (tid, final_name, ts, r["workstream_id"]))
+                dst_ws_names.add(final_name)
             conn.execute("UPDATE tasks SET project_id=?, updated_at=? WHERE project_id=?", (tid, ts, sid))
             conn.execute("UPDATE task_events SET project_id=? WHERE project_id=?", (tid, sid))
             conn.execute("UPDATE progress_items SET project_id=?, updated_at=? WHERE project_id=?", (tid, ts, sid))
             conn.execute("UPDATE progress_events SET project_id=? WHERE project_id=?", (tid, sid))
+            existing_tables = {
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "autotrack_corrections" in existing_tables:
+                # 先停用源项目中与目标项目同 (scope_kind, scope_key) 冲突的活跃纠偏，防止唯一索引碰撞
+                conn.execute(
+                    "UPDATE autotrack_corrections SET active=0, updated_at=?"
+                    " WHERE project_id=? AND active=1 AND EXISTS ("
+                    "   SELECT 1 FROM autotrack_corrections d"
+                    "   WHERE d.project_id=? AND d.active=1"
+                    "     AND d.scope_kind=autotrack_corrections.scope_kind"
+                    "     AND d.scope_key=autotrack_corrections.scope_key"
+                    " )",
+                    (ts, sid, tid),
+                )
+                conn.execute("UPDATE autotrack_corrections SET project_id=?, updated_at=? WHERE project_id=?", (tid, ts, sid))
+            for tbl in (
+                "work_events",
+                "autotrack_task_reports",
+                "autotrack_queue",
+                "autotrack_undo_log",
+            ):
+                if tbl in existing_tables:
+                    conn.execute(f"UPDATE {tbl} SET project_id=? WHERE project_id=?", (tid, sid))
             conn.execute("UPDATE projects SET archived=1, status='archived', archive_reason=?, updated_at=? WHERE project_id=?", (f"merged_into:{tid}", ts, sid))
             conn.execute("UPDATE projects SET updated_at=? WHERE project_id=?", (ts, tid))
             ev_id = _record_link_event(

@@ -224,9 +224,17 @@ def deploy_media(
     target_host = host_clean or "<CV_MEDIA_HOST>"
 
     if rollback_id:
-        if not re.match(r"^[A-Za-z0-9_.-]+$", rollback_id):
+        if (
+            rollback_id in (".", "..")
+            or "/" in rollback_id
+            or "\\" in rollback_id
+            or not re.match(r"^[A-Za-z0-9_.-]+$", rollback_id)
+        ):
             raise ValueError(f"非法的 rollback_id: {rollback_id!r}")
-        bak_dir = posixpath.join(backup_root, rollback_id)
+        bak_dir = posixpath.normpath(posixpath.join(backup_root, rollback_id))
+        backup_prefix = backup_root.rstrip("/") + "/"
+        if not bak_dir.startswith(backup_prefix) or bak_dir == backup_root.rstrip("/"):
+            raise ValueError(f"非法的 rollback_id 路径穿越: {rollback_id!r}")
         rb_script = (
             f"test -d {shlex.quote(bak_dir)} && "
             f"cp -af {shlex.quote(bak_dir)}/. {shlex.quote(remote_dir)}/ && "
@@ -310,14 +318,14 @@ def deploy_media(
                     f"if [ -f {shlex.quote(dst_remote)} ]; then cp -a {shlex.quote(dst_remote)} {shlex.quote(bak_dir)}/; fi && "
                     f"chmod 644 {shlex.quote(tmp_remote)} && mv -f {shlex.quote(tmp_remote)} {shlex.quote(dst_remote)}"
                 )
+            verify_targets = " ".join(shlex.quote(posixpath.join(remote_dir, a["remote_name"])) for a in assets)
+            commit_script = " && ".join([*move_cmds, f"sha256sum {verify_targets}"])
+            out = subprocess.check_output(_ssh_args(host_clean, commit_script), text=True, encoding="utf-8", errors="replace")
         except Exception:
             if uploaded_tmps:
                 rm_targets = " ".join(shlex.quote(t) for t in uploaded_tmps)
                 subprocess.run(_ssh_args(host_clean, f"rm -f {rm_targets}"), check=False)
             raise
-        verify_targets = " ".join(shlex.quote(posixpath.join(remote_dir, a["remote_name"])) for a in assets)
-        commit_script = " && ".join([*move_cmds, f"sha256sum {verify_targets}"])
-        out = subprocess.check_output(_ssh_args(host_clean, commit_script), text=True, encoding="utf-8", errors="replace")
         final_hashes = _parse_sha256_lines(out)
         for a in assets:
             got = final_hashes.get(a["remote_name"])

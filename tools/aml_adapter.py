@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 from collections import OrderedDict
+from contextlib import contextmanager
+from dataclasses import replace as dc_replace
 import hashlib
 import json
 import logging
@@ -252,29 +254,69 @@ class TenantRouter:
         self.evidence_config = cv_evidence.EvidenceConfig.resolve(config)
         self._lock = threading.Lock()
         self._adapters: OrderedDict[str, AMLMemoryAdapter] = OrderedDict()
+        self._in_use: dict[str, int] = {}
+
+    def _evict_idle_locked(self) -> list[AMLMemoryAdapter]:
+        evicted: list[AMLMemoryAdapter] = []
+        if len(self._adapters) <= self.max_adapters:
+            return evicted
+        for k in list(self._adapters.keys()):
+            if len(self._adapters) <= self.max_adapters:
+                break
+            if self._in_use.get(k, 0) > 0:
+                continue
+            evicted.append(self._adapters.pop(k))
+        return evicted
+
+    def _get_or_create_locked(self, key: str) -> AMLMemoryAdapter:
+        ad = self._adapters.get(key)
+        if ad is not None:
+            self._adapters.move_to_end(key)
+            return ad
+        target = self.base_vault if not key else (self.base_vault / "tenants" / key)
+        shared_idx = self._default_idx if not key else None
+        ad = AMLMemoryAdapter(target, idx=shared_idx, strategy=self.strategy, config=self.evidence_config)
+        self._adapters[key] = ad
+        return ad
 
     def for_user(self, user_id: str | None = None) -> AMLMemoryAdapter:
         key = "" if not user_id else _safe_tenant_id(str(user_id))
-        evicted: AMLMemoryAdapter | None = None
         with self._lock:
-            ad = self._adapters.get(key)
-            if ad is not None:
-                self._adapters.move_to_end(key)
-                return ad
-            target = self.base_vault if not key else (self.base_vault / "tenants" / key)
-            shared_idx = self._default_idx if not key else None
-            ad = AMLMemoryAdapter(target, idx=shared_idx, strategy=self.strategy, config=self.evidence_config)
-            self._adapters[key] = ad
-            if len(self._adapters) > self.max_adapters:
-                _, evicted = self._adapters.popitem(last=False)
-        if evicted is not None:
-            evicted.close()
+            ad = self._get_or_create_locked(key)
+            evicted = self._evict_idle_locked()
+        for old in evicted:
+            old.close()
         return ad
+
+    @contextmanager
+    def borrow(self, user_id: str | None = None):
+        """借用租户适配器并在整个请求周期持有引用计数，防止 LRU 淘汰正在使用的租户。"""
+        key = "" if not user_id else _safe_tenant_id(str(user_id))
+        with self._lock:
+            ad = self._get_or_create_locked(key)
+            self._in_use[key] = self._in_use.get(key, 0) + 1
+            evicted = self._evict_idle_locked()
+        for old in evicted:
+            old.close()
+        try:
+            yield ad
+        finally:
+            evicted_after: list[AMLMemoryAdapter] = []
+            with self._lock:
+                cnt = self._in_use.get(key, 0)
+                if cnt <= 1:
+                    self._in_use.pop(key, None)
+                else:
+                    self._in_use[key] = cnt - 1
+                evicted_after = self._evict_idle_locked()
+            for old in evicted_after:
+                old.close()
 
     def close_all(self):
         with self._lock:
             adapters = list(self._adapters.values())
             self._adapters.clear()
+            self._in_use.clear()
         for ad in adapters:
             ad.close()
 
@@ -373,81 +415,130 @@ class AMLMemoryAdapter:
         倒排索引在另一个库里同步更新。此前每次 Add 有 3 个各自 fsync 的事务和 4 个短连接, 其中只有
         幂等账本是不可重建的数据; 合并之后「返回 200 即已持久化且可检索」的保证不变而更强
         (不会出现账本已落、记忆没落之类的中间态)。任何一步失败 → 关闭连接即回滚, 平台重试。"""
+        reserved_req = False
         if req_id is not None:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
             cached = self._lookup_request(req_id, req_hash, conn=conn)
             if cached is not None:
+                conn.rollback()
                 return cached
-        if snap_path.exists():
-            env = json.loads(snap_path.read_text(encoding="utf-8"))
-            src_sid = (env.get("capture") or {}).get("source_session_id") or session_id or f"aml_{uuid.uuid4().hex[:12]}"
-        else:
-            now = now_iso()
-            src_sid = session_id or f"aml_{uuid.uuid4().hex[:12]}"
-            env = {
-                "spec": "context-snapshot/0.1",
-                "id": sid,
-                "created_at": now,
-                "capture": {
-                    "agent": agent,
-                    "source_format": "aml-api",
-                    "session_ref": src_sid,
-                    "source_session_id": src_sid,
-                    "cwd": eff_cwd,
-                    "project": project,
-                    "completeness": "full",
-                },
-                "stats": {
-                    "tokens_in": 0,
-                    "tokens_out": 0,
-                    "reasoning_tokens": 0,
-                    "cache_read": 0,
-                    "cache_write": 0,
-                    "total_tokens": 0,
-                    "cost_usd": 0.0,
-                    "usage_events": 0,
-                    "blocks_total": len(blocks),
-                    "blocks_dropped": 0,
-                },
-                "conversation": blocks,
-                "lineage": {
-                    "parent_snapshot": parent_snapshot,
-                    "fork_of": None,
-                },
-            }
-            _atomic_write_text(snap_path, json.dumps(env, ensure_ascii=False, indent=1))
+            try:
+                conn.execute(
+                    "INSERT INTO aml_requests(request_id, payload_hash, response_json, created_at) "
+                    "VALUES(?,?,?,?)",
+                    (req_id, req_hash, "", now_iso()),
+                )
+                reserved_req = True
+            except sqlite3.IntegrityError:
+                conn.rollback()
+                row = conn.execute(
+                    "SELECT payload_hash, response_json FROM aml_requests WHERE request_id=?",
+                    (req_id,),
+                ).fetchone()
+                replayed = self._replay_or_conflict(row, req_id, req_hash)
+                if replayed is not None:
+                    return replayed
+                raise
 
-        cv_export.register_snapshot(conn, env, sid, snap_path)      # 未提交: 与后面的一切一起提交
-        # 同步语义: 索引与记忆更新完成后才返回 (HTTP 200 = 立即可检索)。
-        # 增量快路径: 已知刚写下的这一个文件, 直接追加索引 / 只抽取它的记忆, 不扫描目录、
-        # 不重算全部覆盖关系 (第一阶段实测 1000 快照时这两项占 Add 的 80%)。
-        fast = self._idx.index_path(snap_path)
-        # 对账: 快路径没走通 → 立即全目录扫描; 走通了 → 目录被外部改动时立即扫描, 否则至多每
-        # RECONCILE_SECONDS 扫描一次 (兜住原地改写)
-        self._idx.rebuild(stale_after=RECONCILE_SECONDS if fast else 0.0)
-        if sid not in self._idx.meta:
-            # 索引没有真正更新 (例如派生库被他进程锁住): 不能报 200 — 返回 503 让平台重试,
-            # 幂等账本尚未落账, 重试会重新走完写入
-            raise sqlite3.OperationalError("search index was not updated")
-        mem_res = {}
-        if extract_memory:
-            whole = (not fast or self._idx.dir_changed()
-                     or time.monotonic() - self._mem_reconciled >= RECONCILE_SECONDS)
-            if whole:
-                self._mem_reconciled = time.monotonic()
-            mem_res = cv_memory.extract_memories_incremental(
-                self.vault, snapshot_id=None if whole else sid,
-                conn=conn, commit=False, with_counts=False, ensure_schema=False)
-        res = {
-            "snapshot_id": sid,
-            "source_session_id": src_sid,
-            "blocks": len(blocks),
-            "memories_extracted": mem_res.get("added", 0) if isinstance(mem_res, dict) else 0,
-            "idempotent_replay": False,
-        }
-        if req_id is not None:
-            res = self._record_request(req_id, req_hash, res, conn=conn)
-        conn.commit()                                                  # 本次 Add 唯一的持久化提交
-        return res
+        created_snap = False
+        indexed_new = False
+        try:
+            if snap_path.exists():
+                env = json.loads(snap_path.read_text(encoding="utf-8"))
+                src_sid = (env.get("capture") or {}).get("source_session_id") or session_id or f"aml_{uuid.uuid4().hex[:12]}"
+            else:
+                now = now_iso()
+                src_sid = session_id or f"aml_{uuid.uuid4().hex[:12]}"
+                env = {
+                    "spec": "context-snapshot/0.1",
+                    "id": sid,
+                    "created_at": now,
+                    "capture": {
+                        "agent": agent,
+                        "source_format": "aml-api",
+                        "session_ref": src_sid,
+                        "source_session_id": src_sid,
+                        "cwd": eff_cwd,
+                        "project": project,
+                        "completeness": "full",
+                    },
+                    "stats": {
+                        "tokens_in": 0,
+                        "tokens_out": 0,
+                        "reasoning_tokens": 0,
+                        "cache_read": 0,
+                        "cache_write": 0,
+                        "total_tokens": 0,
+                        "cost_usd": 0.0,
+                        "usage_events": 0,
+                        "blocks_total": len(blocks),
+                        "blocks_dropped": 0,
+                    },
+                    "conversation": blocks,
+                    "lineage": {
+                        "parent_snapshot": parent_snapshot,
+                        "fork_of": None,
+                    },
+                }
+                _atomic_write_text(snap_path, json.dumps(env, ensure_ascii=False, indent=1))
+                created_snap = True
+
+            cv_export.register_snapshot(conn, env, sid, snap_path)      # 未提交: 与后面的一切一起提交
+            # 同步语义: 索引与记忆更新完成后才返回 (HTTP 200 = 立即可检索)。
+            # 增量快路径: 已知刚写下的这一个文件, 直接追加索引 / 只抽取它的记忆, 不扫描目录、
+            # 不重算全部覆盖关系 (第一阶段实测 1000 快照时这两项占 Add 的 80%)。
+            fast = self._idx.index_path(snap_path)
+            indexed_new = True
+            # 对账: 快路径没走通 → 立即全目录扫描; 走通了 → 目录被外部改动时立即扫描, 否则至多每
+            # RECONCILE_SECONDS 扫描一次 (兜住原地改写)
+            self._idx.rebuild(stale_after=RECONCILE_SECONDS if fast else 0.0)
+            if sid not in self._idx.meta:
+                # 索引没有真正更新 (例如派生库被他进程锁住): 不能报 200 — 返回 503 让平台重试,
+                # 幂等账本尚未落账, 重试会重新走完写入
+                raise sqlite3.OperationalError("search index was not updated")
+            mem_res = {}
+            if extract_memory:
+                whole = (not fast or self._idx.dir_changed()
+                         or time.monotonic() - self._mem_reconciled >= RECONCILE_SECONDS)
+                if whole:
+                    self._mem_reconciled = time.monotonic()
+                mem_res = cv_memory.extract_memories_incremental(
+                    self.vault, snapshot_id=None if whole else sid,
+                    conn=conn, commit=False, with_counts=False, ensure_schema=False)
+            res = {
+                "snapshot_id": sid,
+                "source_session_id": src_sid,
+                "blocks": len(blocks),
+                "memories_extracted": mem_res.get("added", 0) if isinstance(mem_res, dict) else 0,
+                "idempotent_replay": False,
+            }
+            if req_id is not None:
+                if reserved_req:
+                    conn.execute(
+                        "UPDATE aml_requests SET response_json=? WHERE request_id=?",
+                        (json.dumps(res, ensure_ascii=False), req_id),
+                    )
+                else:
+                    res = self._record_request(req_id, req_hash, res, conn=conn)
+            conn.commit()                                                  # 本次 Add 唯一的持久化提交
+            return res
+        except BaseException:
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            if created_snap:
+                try:
+                    snap_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                if indexed_new:
+                    try:
+                        self._idx.rebuild(stale_after=0.0)
+                    except Exception:
+                        pass
+            raise
 
     def _lookup_request(self, req_id: str, req_hash: str, conn=None) -> dict | None:
         """按 request_id 查幂等账本: 同 payload → 重放缓存响应; 不同 payload → 409 冲突。"""
@@ -519,18 +610,138 @@ class AMLMemoryAdapter:
         """
         if isinstance(top_k, bool):
             raise ValueError("top_k 必须为整数")
-        _parse_budget_tokens(budget_tokens)
+        parsed_budget = _parse_budget_tokens(budget_tokens)
         strat = self.strategy if strategy in (None, "") else resolve_strategy(strategy)
         if strat == "legacy":
             return self._search_legacy(query, top_k=top_k, budget_tokens=budget_tokens,
                                        include_memories=include_memories, include_history=include_history)
-        res = cv_evidence.search_evidence(self, query, top_k=top_k, budget_tokens=budget_tokens,
-                                          include_memories=include_memories, include_history=include_history,
-                                          cfg=self.evidence_config, strategy=strat)
+        top_k_int = max(1, min(int(top_k), 1000))
+        dense_active = False
+        try:
+            from cv_semantic import DenseProvider
+            dense_active = DenseProvider(vault=self.vault).available
+        except Exception:
+            dense_active = False
+
+        if dense_active:
+            # 扩大词法候选池并暂缓总预算截断, 避免高语义相关证据在 RRF 重排前被提前截掉
+            pool_k = min(1000, max(top_k_int * 3, 60))
+            pool_cfg = self.evidence_config
+            if strat == "evidence" and (self.evidence_config.total_budget or self.evidence_config.max_items):
+                pool_cfg = dc_replace(
+                    self.evidence_config,
+                    total_budget=0,
+                    max_items=max(pool_k, self.evidence_config.max_items or 0),
+                )
+            res = cv_evidence.search_evidence(self, query, top_k=pool_k, budget_tokens=None,
+                                              include_memories=include_memories, include_history=include_history,
+                                              cfg=pool_cfg, strategy=strat)
+            try:
+                default_budget = self.evidence_config.total_budget if strat == "evidence" else None
+                limit_k = (
+                    min(self.evidence_config.max_items, top_k_int)
+                    if (strat == "evidence" and self.evidence_config.max_items)
+                    else top_k_int
+                )
+                reranked, trimmed, did_rerank = self._dense_rerank_results(
+                    query, res["results"], top_k=limit_k,
+                    budget_tokens=parsed_budget, default_budget=default_budget,
+                )
+                if did_rerank:
+                    res["results"] = reranked
+                    res["total"] = len(reranked)
+                    res["trimmed"] = bool(trimmed)
+                    if isinstance(res.get("evidence"), dict):
+                        res["evidence"]["dense_reranked"] = True
+            except Exception as exc:
+                _logger().warning("aml search (%s): dense rerank failed, falling back to lexical: %s", strat, exc)
+                res = cv_evidence.search_evidence(self, query, top_k=top_k, budget_tokens=budget_tokens,
+                                                  include_memories=include_memories, include_history=include_history,
+                                                  cfg=self.evidence_config, strategy=strat)
+        else:
+            res = cv_evidence.search_evidence(self, query, top_k=top_k, budget_tokens=budget_tokens,
+                                              include_memories=include_memories, include_history=include_history,
+                                              cfg=self.evidence_config, strategy=strat)
         for item in res["results"]:      # 块级 ts 已是 UTC ISO; 非标准写法统一成官方 created_at 形态
             if item.get("created_at"):
                 item["created_at"] = to_utc_iso(item["created_at"])
         return res
+
+    def _dense_rerank_results(
+        self,
+        query: str,
+        items: list[dict],
+        *,
+        top_k: int,
+        budget_tokens: int | None = None,
+        default_budget: int | None = None,
+    ) -> tuple[list[dict], bool, bool]:
+        """当 DenseProvider 可用时，对 evidence/message 候选池做稠密向量余弦相似度 × 词法位次 RRF 重排。"""
+        if not items:
+            return items, False, False
+        from cv_semantic import HYBRID_K, DenseProvider, EmbeddingCache, rrf_fuse
+        prov = DenseProvider(vault=self.vault)
+        if not prov.available:
+            return items, False, False
+        cache = EmbeddingCache(self.vault)
+        try:
+            texts = [str(it.get("content") or "")[:2000] for it in items]
+            cached, missing = cache.get_many(prov.model, texts)
+            if missing:
+                uniq_missing = list(dict.fromkeys(missing))
+                fresh = prov.embed(uniq_missing)
+                by_text = dict(zip(uniq_missing, fresh))
+                cached = [v if v is not None else by_text[t] for v, t in zip(cached, texts)]
+                cache.put_many(prov.model, uniq_missing, [by_text[t] for t in uniq_missing])
+            qvec = prov.embed([query])[0]
+        finally:
+            cache.close()
+
+        def _dot(a, b):
+            return sum(x * y for x, y in zip(a, b))
+
+        def _norm(a):
+            return max(sum(x * x for x in a) ** 0.5, 1e-9)
+
+        qn = _norm(qvec)
+        lexical_ids = list(range(len(items)))
+        dense_ranked = sorted(
+            ((_dot(qvec, v) / (qn * _norm(v)), i) for i, v in enumerate(cached)),
+            key=lambda kv: (-kv[0], kv[1]),
+        )
+        dense_ids = [i for _, i in dense_ranked]
+        fused = rrf_fuse([lexical_ids, dense_ids], k=HYBRID_K)
+
+        reordered: list[dict] = []
+        for rank, (idx_i, _rrf_score) in enumerate(fused[:top_k]):
+            item = dict(items[idx_i])
+            item["score"] = round((HYBRID_K + 1.0) / (HYBRID_K + 1.0 + rank), 4)
+            reordered.append(item)
+
+        eff_budget = (
+            budget_tokens if (budget_tokens is not None and budget_tokens > 0)
+            else (default_budget if (default_budget is not None and default_budget > 0) else None)
+        )
+        trimmed = False
+        if eff_budget is not None:
+            budget = max(64, eff_budget)
+            kept: list[dict] = []
+            used = 0
+            for item in reordered:
+                cost = estimate_text_tokens(item["content"])
+                if kept and used + cost > budget:
+                    trimmed = True
+                    break
+                if not kept and used + cost > budget:
+                    clipped = dict(item)
+                    clipped["content"] = _truncate_to_tokens(item["content"], budget)
+                    kept.append(clipped)
+                    trimmed = True
+                    break
+                kept.append(item)
+                used += cost
+            reordered = kept
+        return reordered, trimmed, True
 
     def _search_legacy(
         self,
@@ -686,18 +897,18 @@ def add_via_http(router: TenantRouter, body: dict, headers=None) -> tuple[int, d
     """
     try:
         req = validate_add_request(body, headers)
-        adapter = router.for_user(req["user_id"])
-        res = adapter.add(
-            req["messages"],
-            session_id=req["session_id"],
-            request_id=req["request_id"],
-            project=req["project"],
-            cwd=req["cwd"],
-            agent=req["agent"],
-            parent_snapshot=req["parent_snapshot"],
-            extract_memory=req["extract_memory"],
-            redact=req["redact"],
-        )
+        with router.borrow(req["user_id"]) as adapter:
+            res = adapter.add(
+                req["messages"],
+                session_id=req["session_id"],
+                request_id=req["request_id"],
+                project=req["project"],
+                cwd=req["cwd"],
+                agent=req["agent"],
+                parent_snapshot=req["parent_snapshot"],
+                extract_memory=req["extract_memory"],
+                redact=req["redact"],
+            )
         return 200, add_response(res, req)
     except ContractError as e:
         return e.status, e.body()
@@ -717,21 +928,27 @@ def search_via_http(router: TenantRouter, body: dict) -> tuple[int, dict]:
     """校验 → 路由租户 → search → 官方 {"data": [...]} 响应。返回 (HTTP 状态码, 响应体)。"""
     try:
         req = validate_search_request(body)
-        adapter = router.for_user(req["user_id"])
-        res = adapter.search(
-            req["query"],
-            top_k=req["top_k"],
-            budget_tokens=req["budget_tokens"],
-            include_memories=req["include_memories"],
-            include_history=req["include_history"],
-            strategy=req.get("strategy"),
-        )
+        with router.borrow(req["user_id"]) as adapter:
+            res = adapter.search(
+                req["query"],
+                top_k=req["top_k"],
+                budget_tokens=req["budget_tokens"],
+                include_memories=req["include_memories"],
+                include_history=req["include_history"],
+                strategy=req.get("strategy"),
+            )
         return 200, search_response(res)
     except ContractError as e:
         return e.status, e.body()
     except ValueError as e:
         _logger().info("aml search: rejected (%s)", type(e).__name__)
-        return 422, error_body(str(e), errors=[{"loc": ["top_k"], "msg": str(e)}])
+        msg = str(e)
+        loc = (
+            ["budget_tokens"] if "budget" in msg.lower()
+            else ["strategy"] if "strategy" in msg.lower()
+            else ["top_k"]
+        )
+        return 422, error_body(msg, errors=[{"loc": loc, "msg": msg}])
     except sqlite3.OperationalError:
         _logger().exception("aml search: storage temporarily unavailable")
         return 503, error_body("storage temporarily unavailable")
@@ -813,11 +1030,16 @@ def _make_handler(svc: _AMLService):
                 body, status, reason = read_json_body(self, svc.max_body_bytes)
                 if body is None:
                     undrained = getattr(self, "_aml_undrained", False)
-                    self._send(status, error_body(reason), close=(status == 413))
+                    self._send(status, error_body(reason), close=(status in (400, 408, 413)))
                     if status == 413 and undrained:
                         lingering_close(self)
                     return
-                nbytes = int(self.headers.get("Content-Length") or 0)
+                nbytes = getattr(self, "_aml_bytes_read", None)
+                if nbytes is None:
+                    try:
+                        nbytes = int(self.headers.get("Content-Length") or 0)
+                    except ValueError:
+                        nbytes = 0
                 tenant = _tenant_label(body.get("user_id")) if isinstance(body, dict) else "-"
                 if path == "/add":
                     status, payload = add_via_http(svc.router, body, self.headers)

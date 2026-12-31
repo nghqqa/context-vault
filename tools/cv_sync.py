@@ -217,7 +217,7 @@ def backfill_zcode_usage(conn, force: bool = False) -> int:
     n = 0
     zdb_p = Path(c.ZCODE_DB)
     if zdb_p.exists():
-        zdb = sqlite3.connect(f"file:{zdb_p}?mode=ro", uri=True)
+        zdb = sqlite3.connect(f"{zdb_p.resolve().as_uri()}?mode=ro", uri=True)
         try:
             rows = conn.execute("SELECT id, session_ref, created_at FROM snapshots"
                                 " WHERE source_format='zcode-sqlite' AND COALESCE(usage_events,0)=0").fetchall()
@@ -294,45 +294,49 @@ def _sync_zcode_db(conn, vault: Path, debounce=False, *, out_ids: list[str] | No
     zdb_p = Path(c.ZCODE_DB)
     if not zdb_p.exists():
         return (0, 0, 0)
-    db_conn = sqlite3.connect(f"file:{zdb_p}?mode=ro", uri=True)
+    db_conn = sqlite3.connect(f"{zdb_p.resolve().as_uri()}?mode=ro", uri=True)
     db_conn.row_factory = sqlite3.Row
     n_new = n_upd = 0
-    for srow in db_conn.execute("SELECT * FROM session WHERE time_deleted IS NULL"
-                                " ORDER BY time_updated"):
-        key = f"zcode:{srow['id']}"
-        mtime = (srow["time_updated"] or 0) / 1000
-        prev = conn.execute("SELECT mtime, snapshot_id, synced_at FROM sync_sources WHERE path=?",
-                            (key,)).fetchone()
-        if prev and mtime <= prev["mtime"]:
-            continue  # 水位必须严格前进 (旧的 <1s 容差会吞掉秒内新消息的增量)
-        if debounce and prev and prev["snapshot_id"] and _debounced(prev["synced_at"], mtime):
-            continue  # 活跃会话限频: 30 分钟最多一版, 空闲后捕获最终态
-        try:
-            exported = export_zcode_session(db_conn, srow)
-        except Exception:
-            continue
-        if exported["stats"]["blocks_total"] == 0:
-            continue
-        envelope = c.build_envelope(exported)
-        sid = c.snapshot_id(envelope)
-        if prev and prev["snapshot_id"]:
-            if prev["snapshot_id"] == sid:
-                # 内容未变仅 time_updated 前进: 只推水位, 不挂 parent (自环会把会话从账本清零)
-                conn.execute("INSERT OR REPLACE INTO sync_sources(path,mtime,size,snapshot_id,synced_at)"
-                             " VALUES(?,?,?,?,?)", (key, mtime, 0, sid, c.now_iso()))
+    try:
+        for srow in db_conn.execute("SELECT * FROM session WHERE time_deleted IS NULL"
+                                    " ORDER BY time_updated"):
+            key = f"zcode:{srow['id']}"
+            mtime = (srow["time_updated"] or 0) / 1000
+            prev = conn.execute("SELECT mtime, snapshot_id, synced_at FROM sync_sources WHERE path=?",
+                                (key,)).fetchone()
+            if prev and mtime <= prev["mtime"]:
+                continue  # 水位必须严格前进 (旧的 <1s 容差会吞掉秒内新消息的增量)
+            if debounce and prev and prev["snapshot_id"] and _debounced(prev["synced_at"], mtime):
+                continue  # 活跃会话限频: 30 分钟最多一版, 空闲后捕获最终态
+            try:
+                exported = export_zcode_session(db_conn, srow)
+            except Exception:
                 continue
-            envelope["lineage"]["parent_snapshot"] = prev["snapshot_id"]
-        out = vault / "snapshots" / f"{sid}.json"
-        if not out.exists():
-            c.atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
-        c.register_snapshot(conn, envelope, sid, out)
-        conn.execute("INSERT OR REPLACE INTO sync_sources(path,mtime,size,snapshot_id,synced_at)"
-                     " VALUES(?,?,?,?,?)", (key, mtime, 0, sid, c.now_iso()))
-        n_upd += 1 if prev else 0
-        n_new += 0 if prev else 1
-        if out_ids is not None:
-            out_ids.append(sid)
-    db_conn.close()
+            if exported["stats"]["blocks_total"] == 0:
+                continue
+            envelope = c.build_envelope(exported)
+            sid = c.snapshot_id(envelope)
+            if prev and prev["snapshot_id"]:
+                if prev["snapshot_id"] == sid:
+                    # 内容未变仅 time_updated 前进: 只推水位, 不挂 parent (自环会把会话从账本清零)
+                    conn.execute("INSERT OR REPLACE INTO sync_sources(path,mtime,size,snapshot_id,synced_at)"
+                                 " VALUES(?,?,?,?,?)", (key, mtime, 0, sid, c.now_iso()))
+                    continue
+                envelope["lineage"]["parent_snapshot"] = prev["snapshot_id"]
+            out = vault / "snapshots" / f"{sid}.json"
+            registered = conn.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone()
+            if not out.exists():
+                c.atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
+            if not registered:
+                c.register_snapshot(conn, envelope, sid, out)
+            conn.execute("INSERT OR REPLACE INTO sync_sources(path,mtime,size,snapshot_id,synced_at)"
+                         " VALUES(?,?,?,?,?)", (key, mtime, 0, sid, c.now_iso()))
+            n_upd += 1 if prev else 0
+            n_new += 0 if prev else 1
+            if out_ids is not None:
+                out_ids.append(sid)
+    finally:
+        db_conn.close()
     return (n_new, n_upd, 0)
 
 
@@ -423,9 +427,11 @@ def _sync_antigravity_dbs(conn, vault: Path, debounce=False, *, out_ids: list[st
                 continue
             envelope["lineage"]["parent_snapshot"] = parent_sid
         out = vault / "snapshots" / f"{sid}.json"
+        registered = conn.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone()
         if not out.exists():
             c.atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
-        c.register_snapshot(conn, envelope, sid, out)
+        if not registered:
+            c.register_snapshot(conn, envelope, sid, out)
         conn.execute("INSERT OR REPLACE INTO sync_sources(path,mtime,size,snapshot_id,synced_at)"
                      " VALUES(?,?,?,?,?)", (key, eff_mtime, eff_size, sid, c.now_iso()))
         n_upd += 1 if prev and prev["snapshot_id"] else 0

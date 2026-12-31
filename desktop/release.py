@@ -278,9 +278,21 @@ def main(argv: list[str] | None = None) -> int:
             ], cwd=str(ROOT), check=True)
         return 0
 
+    if not args.skip_git:
+        branch = subprocess.check_output(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(ROOT), text=True
+        ).strip()
+        if branch != "main":
+            raise RuntimeError(f"发版必须在 main 分支执行，当前分支为: {branch!r}")
+        dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=str(ROOT), text=True).strip()
+        if dirty:
+            raise RuntimeError(f"工作区存在未提交改动，请先 commit 再执行发版:\n{dirty}")
+
     dist_dir = Path(args.distpath).resolve() if args.distpath else (ROOT / "dist")
     if not args.skip_build:
         build_cmd = [sys.executable, str(DESKTOP / "build.py"), "--version", ver, "--distpath", str(dist_dir)]
+        if (DESKTOP / "assets" / "icon.ico").is_file():
+            build_cmd.append("--no-regen-ico")
         if args.no_kill:
             build_cmd.append("--no-kill")
         subprocess.run(build_cmd, cwd=str(ROOT), check=True)
@@ -290,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_git:
         dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=str(ROOT), text=True).strip()
         if dirty:
-            raise RuntimeError(f"工作区存在未提交改动，请先 commit 再执行发版:\n{dirty}")
+            raise RuntimeError(f"构建后工作区存在未提交改动，请先清理或提交再执行发版:\n{dirty}")
         has_tag = subprocess.check_output(["git", "tag", "-l", tag], cwd=str(ROOT), text=True).strip()
         if not has_tag:
             subprocess.run(["git", "tag", "-a", tag, "-m", f"Context Vault {tag}"], cwd=str(ROOT), check=True)

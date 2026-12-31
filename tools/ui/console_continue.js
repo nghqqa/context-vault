@@ -1,6 +1,6 @@
 /* ================= 继续工作中心 (v0.19.0 Continue Work — RC2 精修版) ================= */
-let contProjects=[],contCurProjId="",contCurWs="",contSubTab="home",contResumeData=null,contTaskFilter="all",contProgKind="all",contProgShowHist=false,contHandoffRes=null,contDemoMode=false,contDemoData=null;
-const contSeq=seqGuard();
+let contProjects=[],contCurProjId="",contCurWs="",contSubTab="home",contResumeData=null,contWsCache={},contTaskFilter="all",contProgKind="all",contProgShowHist=false,contHandoffRes=null,contDemoMode=false,contDemoData=null;
+const contSeq=seqGuard(),contTasksSeq=seqGuard(),contProgSeq=seqGuard(),contWsSeq=seqGuard();
 const CONT_TASK_LBL={todo:"待处理",in_progress:"进行中",blocked:"已阻塞",paused:"已暂停",done:"已完成",cancelled:"已取消"};
 const CONT_VER_LBL={unverified:"未验证",partial:"部分验证",verified:"已验证",failed:"验证失败"};
 const CONT_ACC_LBL={pending:"待验收",accepted:"已验收",rejected:"已驳回"};
@@ -54,7 +54,8 @@ function _contDemoBanner(){
   return '<div class="cont-demo-bar" role="status"><span><b>示例体验模式</b> · 正在预览合成项目「白隅摄影工作室」，未读取或写入任何真实数据。</span>'+
     '<button type="button" class="btn sm" onclick="exitContDemoMode()">退出示例</button></div>';
 }
-function setContSubTab(tab){
+function setContSubTab(tab,opts){
+  const o=opts||{};
   const valid=["home","tasks","progress","timeline","hub"];
   contSubTab=valid.includes(tab)?tab:"home";
   valid.forEach(k=>{
@@ -66,6 +67,7 @@ function setContSubTab(tab){
   if(typeof syncTablistOf==="function"&&$("#cont-sub-"+contSubTab))syncTablistOf($("#cont-sub-"+contSubTab));
   const hh=$("#cont-hero-handoff-btn");
   if(hh)hh.hidden=(contSubTab==="home");
+  if(o.skipLoad)return;
   if(contSubTab==="home")loadContinueHome();
   else if(contSubTab==="tasks")loadContTasks();
   else if(contSubTab==="progress")loadContProgress();
@@ -107,19 +109,69 @@ async function loadContinueBoot(keepProject){
   }
   _contSyncProjSelect();
   if(contSubTab==="home")await loadContinueHome();
-  else if(contSubTab==="tasks")await loadContTasks();
-  else if(contSubTab==="progress")await loadContProgress();
-  else if(contSubTab==="timeline"){if(typeof loadAutotrackTimeline==="function")await loadAutotrackTimeline();}
+  else if(contSubTab==="tasks"){_contRefreshProjectWs(contCurProjId);await loadContTasks();}
+  else if(contSubTab==="progress"){_contRefreshProjectWs(contCurProjId);await loadContProgress();}
+  else if(contSubTab==="timeline"){_contRefreshProjectWs(contCurProjId);if(typeof loadAutotrackTimeline==="function")await loadAutotrackTimeline();}
   else if(contSubTab==="hub")await loadContHub();
+}
+function _contGetWorkstreams(pid){
+  if(contDemoMode&&contDemoData&&contDemoData.project&&Array.isArray(contDemoData.project.workstreams)){
+    return contDemoData.project.workstreams;
+  }
+  const p=String(pid||"");
+  if(!p)return [];
+  if(contResumeData&&contResumeData.project&&contResumeData.project.project_id===p&&Array.isArray(contResumeData.project.workstreams)){
+    return contResumeData.project.workstreams;
+  }
+  if(Array.isArray(contWsCache[p]))return contWsCache[p];
+  return [];
+}
+function _contSyncTaskWsSelect(pid){
+  const wsSel=$("#cont-new-task-ws");
+  if(!wsSel)return;
+  const prev=String(wsSel.value||"");
+  const wss=_contGetWorkstreams(pid).filter(w=>!w.archived);
+  wsSel.innerHTML='<option value="">不限工作线</option>'+wss.map(w=>'<option value="'+esc(w.workstream_id)+'">'+esc(w.name)+'</option>').join("");
+  wsSel.value=wss.some(w=>w.workstream_id===prev)?prev:"";
+}
+async function _contRefreshProjectWs(pid){
+  const p=String(pid||"");
+  if(contDemoMode)return;
+  if(!p){_contRenderWsBar(null,"");_contSyncTaskWsSelect("");return;}
+  if(Array.isArray(contWsCache[p])){
+    _contRenderWsBar({workstreams:contWsCache[p]},contCurWs);
+    _contSyncTaskWsSelect(p);
+  }else{
+    _contRenderWsBar(null,"");
+    _contSyncTaskWsSelect(p);
+  }
+  try{
+    const d=await contWsSeq(()=>api("/projects/hub/detail?project_id="+encodeURIComponent(p)));
+    if(contDemoMode||p!==contCurProjId)return;
+    const wss=(d&&d.project&&Array.isArray(d.project.workstreams))?d.project.workstreams:[];
+    contWsCache[p]=wss;
+    if(contResumeData&&contResumeData.project&&contResumeData.project.project_id===p){
+      contResumeData.project.workstreams=wss;
+    }
+    _contRenderWsBar({workstreams:wss},contCurWs);
+    _contSyncTaskWsSelect(p);
+  }catch(e){
+    if(e&&e.stale)return;
+  }
 }
 function onContProjectChange(pid){
   if(contDemoMode)return;
   contCurProjId=String(pid||"");
   contCurWs="";
+  if(contResumeData&&contResumeData.project&&contResumeData.project.project_id!==contCurProjId){
+    contResumeData=null;
+  }
+  _contRenderWsBar(contCurProjId&&Array.isArray(contWsCache[contCurProjId])?{workstreams:contWsCache[contCurProjId]}:null,"");
+  _contSyncTaskWsSelect(contCurProjId);
   if(contSubTab==="home")loadContinueHome();
-  else if(contSubTab==="tasks")loadContTasks();
-  else if(contSubTab==="progress")loadContProgress();
-  else if(contSubTab==="timeline"){if(typeof loadAutotrackTimeline==="function")loadAutotrackTimeline();}
+  else if(contSubTab==="tasks"){_contRefreshProjectWs(contCurProjId);loadContTasks();}
+  else if(contSubTab==="progress"){_contRefreshProjectWs(contCurProjId);loadContProgress();}
+  else if(contSubTab==="timeline"){_contRefreshProjectWs(contCurProjId);if(typeof loadAutotrackTimeline==="function")loadAutotrackTimeline();}
   else if(contSubTab==="hub")loadContHub(contCurProjId);
 }
 function onContWsChange(wsId){
@@ -182,7 +234,11 @@ function _contRenderHomeFromState(d){
   if(!box)return;
   contResumeData=d;
   const proj=d.project,c=d.counts||{};
+  if(proj&&proj.project_id&&Array.isArray(proj.workstreams)){
+    contWsCache[proj.project_id]=proj.workstreams;
+  }
   _contRenderWsBar(proj,contCurWs);
+  _contSyncTaskWsSelect(proj&&proj.project_id);
   const metaParts=[
     d.last_activity_at?("最近活动 "+esc(frel(d.last_activity_at))):"暂无活动时间",
     num(c.sessions||0)+" 个会话",
@@ -390,16 +446,15 @@ async function loadContTasks(){
     return;
   }
   if(!contCurProjId){box.innerHTML='<div class="empty">请先选择或创建一个项目</div>';return;}
-  const wsSel=$("#cont-new-task-ws");
-  if(wsSel){
-    const wss=(contResumeData&&contResumeData.project&&contResumeData.project.project_id===contCurProjId&&contResumeData.project.workstreams)||[];
-    wsSel.innerHTML='<option value="">不限工作线</option>'+wss.filter(w=>!w.archived).map(w=>'<option value="'+esc(w.workstream_id)+'">'+esc(w.name)+'</option>').join("");
-  }
+  _contSyncTaskWsSelect(contCurProjId);
   const qs="project="+encodeURIComponent(contCurProjId)+(contCurWs?"&workstream="+encodeURIComponent(contCurWs):"")+(contTaskFilter!=="all"?"&status="+encodeURIComponent(contTaskFilter):"");
   try{
-    const d=await api("/tasks?"+qs);
+    const d=await contTasksSeq(()=>api("/tasks?"+qs));
     _contRenderTaskRows(box,(d&&d.tasks)||[]);
-  }catch(e){box.innerHTML=errEmpty("读取待办失败："+String(e&&e.message||e),"loadContTasks()");}
+  }catch(e){
+    if(e&&e.stale)return;
+    box.innerHTML=errEmpty("读取待办失败："+String(e&&e.message||e),"loadContTasks()");
+  }
 }
 async function contCreateTaskSubmit(){
   if(_contDemoGuard())return;
@@ -480,9 +535,12 @@ async function loadContProgress(){
   if(!contCurProjId){box.innerHTML='<div class="empty">请先选择项目</div>';return;}
   const qs="project="+encodeURIComponent(contCurProjId)+(contCurWs?"&workstream="+encodeURIComponent(contCurWs):"")+(contProgKind!=="all"?"&kind="+encodeURIComponent(contProgKind):"")+(contProgShowHist?"&include_superseded=1&include_rejected=1":"");
   try{
-    const d=await api("/progress?"+qs);
+    const d=await contProgSeq(()=>api("/progress?"+qs));
     _contRenderProgRows(box,(d&&d.items)||[]);
-  }catch(e){box.innerHTML=errEmpty("加载需求追踪失败："+String(e&&e.message||e),"loadContProgress()");}
+  }catch(e){
+    if(e&&e.stale)return;
+    box.innerHTML=errEmpty("加载需求追踪失败："+String(e&&e.message||e),"loadContProgress()");
+  }
 }
 async function contAddProgSubmit(){
   if(_contDemoGuard())return;

@@ -134,7 +134,7 @@ def atomic_write_text(path: Path, text: str) -> None:
 
 
 def atomic_write_json(path: Path, data: Any) -> None:
-    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    atomic_write_text(path, json.dumps(sanitize_utf8(data), ensure_ascii=False, indent=2) + "\n")
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -230,6 +230,19 @@ def write_stdout_json(obj: Any) -> None:
     else:
         sys.stdout.write(payload.decode("ascii"))
         sys.stdout.flush()
+
+
+def loopback_urlopen(req: Any, *, timeout: float | None = 10.0, context: Any = None) -> Any:
+    """Open a loopback HTTP/HTTPS request bypassing OS and environment proxy settings."""
+    import urllib.request
+
+    handlers: list[Any] = [urllib.request.ProxyHandler({})]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    opener = urllib.request.build_opener(*handlers)
+    if timeout is None:
+        return opener.open(req)
+    return opener.open(req, timeout=timeout)
 
 
 def resolve_transcript_path(conv_id: str, explicit_path: str | Path | None = "") -> str:

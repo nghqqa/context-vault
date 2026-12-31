@@ -29,6 +29,7 @@ WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
 WM_DESTROY = 0x0002
 WM_ACTIVATE = 0x0006
+WM_CLOSE = 0x0010
 WM_SETCURSOR = 0x0020
 WM_KEYDOWN = 0x0100
 WM_MOUSEMOVE = 0x0200
@@ -170,9 +171,13 @@ def _init_win32():
 
     k.GetModuleHandleW.argtypes = [wt.LPCWSTR]
     k.GetModuleHandleW.restype = wt.HINSTANCE
+    k.GetCurrentThreadId.argtypes = []
+    k.GetCurrentThreadId.restype = wt.DWORD
 
     u.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
     u.RegisterClassExW.restype = wt.ATOM
+    u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+    u.GetWindowThreadProcessId.restype = wt.DWORD
     u.CreateWindowExW.argtypes = [
         wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
         ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -1197,13 +1202,26 @@ class TrayPopoverWindow:
     def destroy(self) -> None:
         self._visible = False
         hwnd = self._hwnd
-        self._hwnd = None
-        if hwnd:
-            self._INSTANCES.pop(hwnd, None)
+        if not hwnd:
+            return
+        try:
+            owner_tid = _USER32.GetWindowThreadProcessId(hwnd, None)
+            cur_tid = _KERNEL32.GetCurrentThreadId()
+        except Exception:
+            owner_tid = 0
+            cur_tid = 0
+        if owner_tid and cur_tid and owner_tid != cur_tid:
             try:
-                _USER32.DestroyWindow(hwnd)
+                _USER32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
             except Exception:
                 pass
+            return
+        self._hwnd = None
+        self._INSTANCES.pop(hwnd, None)
+        try:
+            _USER32.DestroyWindow(hwnd)
+        except Exception:
+            pass
 
     def _activate(self, action_id: str) -> None:
         if action_id in ("toggle_sync", "toggle_autostart"):
@@ -1305,6 +1323,11 @@ class TrayPopoverWindow:
                 if target:
                     self._activate(target)
                 return 0
+
+        if msg == WM_CLOSE:
+            self._visible = False
+            _USER32.DestroyWindow(hwnd)
+            return 0
 
         if msg == WM_DESTROY:
             self._visible = False

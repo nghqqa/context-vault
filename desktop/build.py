@@ -214,6 +214,7 @@ def build_pyinstaller_cmd(
            "--paths", str(ROOT / "tools")]
     for mod in hidden_imports:
         cmd.extend(["--hidden-import", mod])
+    sep = ";" if sys.platform.startswith("win") else ":"
     cmd.extend([
            # 排除 Pillow/环境误带入的重型科学计算与测试库, 体积减半并加快冷启解压
            "--exclude-module", "numpy",
@@ -225,7 +226,7 @@ def build_pyinstaller_cmd(
            "--exclude-module", "IPython",
            "--exclude-module", "PIL.ImageQt",
            "--exclude-module", "PIL.ImageTk",
-           f"--add-data={ROOT / 'tools' / 'ui'}{';' if sys.platform.startswith('win') else ':'}ui",
+           f"--add-data={ROOT / 'tools' / 'ui'}{sep}ui",
            "--distpath", str(distpath),
            "--workpath", str(workpath),
            "--specpath", str(specpath),
@@ -235,7 +236,7 @@ def build_pyinstaller_cmd(
         for cand in (CONDA_BIN / dll, Path(sys.executable).parent / "DLLs" / dll):
             if cand.exists() and cand.name.lower() not in seen_dlls:
                 seen_dlls.add(cand.name.lower())
-                cmd.insert(-1, f"--add-binary={cand};.")
+                cmd.insert(-1, f"--add-binary={cand}{sep}.")
                 break
     for pat in DLL_GLOBS:
         for base in (CONDA_BIN, Path(sys.executable).parent / "DLLs"):
@@ -243,7 +244,7 @@ def build_pyinstaller_cmd(
                 for cand in sorted(base.glob(pat)):
                     if cand.name.lower() not in seen_dlls:
                         seen_dlls.add(cand.name.lower())
-                        cmd.insert(-1, f"--add-binary={cand};.")
+                        cmd.insert(-1, f"--add-binary={cand}{sep}.")
     return cmd
 
 

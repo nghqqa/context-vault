@@ -173,12 +173,13 @@ def check_codex_desktop_running(home: Path | None = None) -> list[str]:
                 capture_output=True,
                 text=True,
                 timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             for line in (proc.stdout or "").splitlines():
                 if line.strip().lower().startswith('"chatgpt.exe"'):
                     found.append("ChatGPT.exe")
                     break
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             pass
     else:
         try:
@@ -190,7 +191,7 @@ def check_codex_desktop_running(home: Path | None = None) -> list[str]:
             )
             if proc.returncode == 0 and (proc.stdout or "").strip():
                 found.append("Codex")
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             pass
     return found
 
@@ -820,7 +821,7 @@ class CodexDesktopSession:
                     src = str(e.get("source") or "").strip()
                     dest = str(e.get("dest") or "").strip()
                     if src and dest:
-                        self._receipts[dest] = e
+                        self._receipts[_cv()._norm_path(dest)] = e
                 except ValueError:
                     pass
 

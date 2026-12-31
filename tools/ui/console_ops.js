@@ -330,12 +330,19 @@ async function opsSemanticRun(kind,btn){
     try{
       const url=kind==="titles"?"/semantic/titles":"/semantic/refine";
       const r=await api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({limit:15})});
-      const sum=kind==="titles"
-        ?("生成会话标题：处理 "+num((r&&(r.processed||r.updated))||0)+" 条"+(r&&r.skipped!=null?" · 跳过 "+num(r.skipped):"")+(r&&r.errors?" · 失败 "+num(r.errors):""))
-        :("语义记忆精炼：处理 "+num((r&&(r.refined||r.updated||r.processed||r.memories))||0)+" 条"+(r&&r.errors?" · 失败 "+num(r.errors):""));
       const raw=JSON.stringify(r,null,2);
+      if(r&&r.ok===false){
+        const errMsg=String(r.error||"语义服务未就绪或执行失败");
+        if(out)out.innerHTML='<div class="ops-out"><div style="color:var(--err)">执行未完成：'+esc(errMsg)+'</div><details style="margin-top:6px"><summary style="cursor:pointer;color:var(--ink-3)">查看详细返回 JSON</summary><pre style="margin:6px 0 0;white-space:pre-wrap;word-break:break-word">'+esc(raw)+'</pre></details></div>';
+        toast(errMsg,1);
+        return;
+      }
+      const errCnt=r&&Array.isArray(r.errors)?r.errors.length:(+(r&&r.errors)||0);
+      const sum=kind==="titles"
+        ?("生成会话标题：处理 "+num((r&&(r.updated??r.processed))||0)+" 条"+(r&&r.skipped!=null?" · 跳过 "+num(r.skipped):"")+(errCnt>0?" · 失败 "+num(errCnt):""))
+        :("语义记忆精炼：扫描 "+num((r&&(r.scanned??r.processed))||0)+" 份快照 · 新增 "+num((r&&(r.added??r.refined??r.updated??r.memories))||0)+" 条"+(r&&r.superseded!=null?" · 替代旧记忆 "+num(r.superseded)+" 条":"")+(errCnt>0?" · 失败 "+num(errCnt):""));
       if(out)out.innerHTML='<div class="ops-out"><div>'+esc(sum)+'</div><details style="margin-top:6px"><summary style="cursor:pointer;color:var(--ink-3)">查看详细返回 JSON</summary><pre style="margin:6px 0 0;white-space:pre-wrap;word-break:break-word">'+esc(raw)+'</pre></details></div>';
-      toast(kind==="titles"?"会话标题生成完成":"语义记忆精炼完成");
+      toast(errCnt>0?(kind==="titles"?"会话标题生成完成（含 "+num(errCnt)+" 条失败）":"语义记忆精炼完成（含 "+num(errCnt)+" 条失败）"):(kind==="titles"?"会话标题生成完成":"语义记忆精炼完成"),errCnt>0);
       loadOv();
     }catch(e){
       const hint="排查建议：请确认本机 Ollama 服务已启动（默认监听 127.0.0.1:11434），且所填模型已执行过 ollama pull；点击右上角「探测连接」可验证连通性。";

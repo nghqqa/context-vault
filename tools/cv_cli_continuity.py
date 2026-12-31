@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 
 from cv_continuity_db import ContinuityError, ProjectAmbiguityError, ProjectNotFoundError, RevisionConflictError
-from cv_core import vault_dir
+from cv_core import atomic_write_text, vault_dir
 
 
 def _print_json(obj) -> None:
@@ -195,31 +196,38 @@ def cmd_mcp_policy(args) -> None:
 
 def cmd_project_handoff_from_cli(args) -> None:
     import cv_handoff_project as HP
+    from pathlib import Path
 
     vault = vault_dir(args)
-    res = HP.build_project_handoff(
-        vault,
-        args.project_id,
-        workstream_ref=getattr(args, "workstream", None),
-        task_id=getattr(args, "task_id", None),
-        confirmed_only=bool(getattr(args, "confirmed_only", False)),
-        include_unverified=not bool(getattr(args, "confirmed_only", False)),
-        include_memories=not bool(getattr(args, "no_memories", False)),
-        budget_tokens=args.budget_tokens,
-        redact=True if getattr(args, "redact", False) else True,
-        fmt=args.format,
-    )
-    out_text = json.dumps(res, ensure_ascii=False, indent=2) if args.format == "json" else res["brief"]
-    if args.output:
-        from pathlib import Path
-        out_p = Path(args.output)
-        if out_p.exists() and not args.force:
-            raise SystemExit(f"目标文件已存在（加 --force 覆盖）: {out_p}")
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        out_p.write_text(out_text, encoding="utf-8")
-        print(f"已写入交接包: {out_p}")
+    if getattr(args, "no_redact", False):
+        redact_flag = False
     else:
-        print(out_text)
+        redact_flag = bool(getattr(args, "redact", False)) or (os.environ.get("CV_REDACT_SECRETS") == "1")
+    try:
+        res = HP.build_project_handoff(
+            vault,
+            args.project_id,
+            workstream_ref=getattr(args, "workstream", None),
+            task_id=getattr(args, "task_id", None),
+            confirmed_only=bool(getattr(args, "confirmed_only", False)),
+            include_unverified=not bool(getattr(args, "confirmed_only", False)),
+            include_memories=not bool(getattr(args, "no_memories", False)),
+            budget_tokens=args.budget_tokens,
+            redact=redact_flag,
+            fmt=args.format,
+        )
+        out_text = json.dumps(res, ensure_ascii=False, indent=2) if args.format == "json" else res["brief"]
+        if args.output:
+            out_p = Path(args.output)
+            if out_p.exists() and not args.force:
+                raise SystemExit(f"目标文件已存在（加 --force 覆盖）: {out_p}")
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(out_p, out_text)
+            print(f"已写入交接包: {out_p}")
+        else:
+            print(out_text)
+    except (ContinuityError, ProjectNotFoundError, ProjectAmbiguityError, ValueError, sqlite3.Error, OSError) as exc:
+        raise SystemExit(f"错误: {exc}") from exc
 
 
 def register_continuity_cli(sub) -> None:

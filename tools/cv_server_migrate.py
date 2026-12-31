@@ -358,11 +358,20 @@ def _post_migrate_batch(h, ctx: _ServerCtx, body: dict):
 
 def _post_agy_sync(h, ctx: _ServerCtx, body: dict):
     only_ag = str(body["only_agent"]).strip() or None if "only_agent" in body else "zcode"
+    apply_flag = bool(body.get("apply"))
     try:
-        res = _cv().sync_antigravity_archived(
-            ctx.vault, project=str(body.get("project") or "").strip() or None,
-            apply=bool(body.get("apply")), dedup=bool(body.get("dedup", True)), only_agent=only_ag,
-        )
+        if apply_flag:
+            with ctx._write_lock:
+                res = _cv().sync_antigravity_archived(
+                    ctx.vault, project=str(body.get("project") or "").strip() or None,
+                    apply=True, dedup=bool(body.get("dedup", True)), only_agent=only_ag,
+                )
+                ctx.cache.clear()
+        else:
+            res = _cv().sync_antigravity_archived(
+                ctx.vault, project=str(body.get("project") or "").strip() or None,
+                apply=False, dedup=bool(body.get("dedup", True)), only_agent=only_ag,
+            )
     except _cv().BadMigrateTarget as e:
         return h._json({"error": str(e)}, 400)
     h._json(_agy_sync_json(res))
@@ -374,11 +383,20 @@ def _post_agy_batch(h, ctx: _ServerCtx, body: dict):
     except ValueError:
         return h._json({"error": "invalid limit: 需要整数"}, 400)
     ag = str(body.get("agent") if "agent" in body else "zcode").strip()
+    apply_flag = bool(body.get("apply"))
     try:
-        res = _cv().sync_to_antigravity_batch(
-            ctx.vault, agent=ag, project=str(body.get("project") or "").strip() or None,
-            include_archived=bool(body.get("archived")), limit=lim, apply=bool(body.get("apply")),
-        )
+        if apply_flag:
+            with ctx._write_lock:
+                res = _cv().sync_to_antigravity_batch(
+                    ctx.vault, agent=ag, project=str(body.get("project") or "").strip() or None,
+                    include_archived=bool(body.get("archived")), limit=lim, apply=True,
+                )
+                ctx.cache.clear()
+        else:
+            res = _cv().sync_to_antigravity_batch(
+                ctx.vault, agent=ag, project=str(body.get("project") or "").strip() or None,
+                include_archived=bool(body.get("archived")), limit=lim, apply=False,
+            )
     except _cv().BadMigrateTarget as e:
         return h._json({"error": str(e)}, 400)
     h._json(res)

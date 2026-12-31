@@ -296,23 +296,38 @@ def add_progress_item(
         raise ContinuityError("内容不能为空")
     text = text[:2000]
 
-    is_user = (actor == "user" and origin == "user")
+    actor_norm = str(actor or "").strip().lower()
+    origin_norm = str(origin or "").strip().lower()
+    vs = str(verification_status or "unverified").strip().lower()
+    if vs not in VERIFICATION_STATUSES:
+        raise ContinuityError(f"无效验证状态: {verification_status}")
+    acs = str(acceptance_status or "pending").strip().lower()
+    if acs not in ACCEPTANCE_STATUSES:
+        raise ContinuityError(f"无效验收状态: {acceptance_status}")
+    rs_in = str(review_status).strip().lower() if review_status is not None and str(review_status).strip() else None
+
+    is_user = (actor_norm == "user" and origin_norm == "user")
     if not is_user:
         if k == "acceptance":
             raise UserConfirmedProtectedError("AI 或自动提取无权创建用户验收记录")
-        if review_status == "confirmed":
+        if rs_in == "confirmed":
             raise UserConfirmedProtectedError("AI 或自动提取只能创建候选记录 (candidate)，需用户显式确认")
-        if acceptance_status == "accepted":
+        if acs == "accepted":
             raise UserConfirmedProtectedError("AI 或自动提取无权标记用户验收通过")
+        if vs == "verified":
+            raise UserConfirmedProtectedError("AI 或自动提取无权直接标记已验证")
         rs = "candidate"
     else:
-        rs = str(review_status or "confirmed").strip().lower()
+        rs = rs_in or "confirmed"
         if rs not in REVIEW_STATUSES:
             raise ContinuityError(f"无效审核状态: {rs}")
-        if k == "acceptance" and acceptance_status == "pending":
-            acceptance_status = "accepted"
-        if k == "verification" and verification_status == "unverified":
-            verification_status = "verified"
+        if k == "acceptance" and acs == "pending":
+            acs = "accepted"
+        if k == "verification" and vs == "unverified":
+            vs = "verified"
+    verification_status = vs
+    acceptance_status = acs
+    origin = origin_norm or "user"
 
     proj = materialize_project(vault, project_ref)
     pid = proj["project_id"]
@@ -392,7 +407,7 @@ def review_progress_item(
     actor: str = "user",
 ) -> dict:
     """用户审核/驳回/回退错误确认/标记验证或验收状态；保留完整操作历史。"""
-    if actor != "user":
+    if str(actor or "").strip().lower() != "user":
         raise UserConfirmedProtectedError("仅用户本人可以确认、驳回、回退或验收记录")
     act = str(action or "").strip().lower()
     if act not in ("confirm", "reject", "revert", "set_verification", "set_acceptance"):

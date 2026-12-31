@@ -30,7 +30,7 @@ _REQUIRED_KEYS = ("profile", "version", "description", "rules_baseline",
 _COMPONENTS = ("dense", "llm", "reranker")
 # 组件实现状态: 声明 enabled 之前代码必须真的会执行; 未实现组件被启用 → 直接拒绝启动
 IMPLEMENTED = {
-    "dense": "BM25 候选池上的稠密 RRF 重排 (cv_semantic.hybrid_search); 无独立稠密召回",
+    "dense": "BM25 候选池上的稠密 RRF 重排 (覆盖 evidence / message / legacy 策略); 无独立稠密召回",
     "llm": "",
     "reranker": "",
 }

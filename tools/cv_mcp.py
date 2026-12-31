@@ -118,14 +118,20 @@ def _install_mcp_claude(vault: Path) -> str:
     if not exe:
         return "未找到 claude CLI (跳过)"
     c = _cv()
-    r = c.subprocess.run([exe, "mcp", "list"], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace", creationflags=c.NO_WINDOW)
+    try:
+        r = c.subprocess.run([exe, "mcp", "list"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=15, creationflags=c.NO_WINDOW)
+    except c.subprocess.TimeoutExpired:
+        return "失败: claude mcp list 超时 (15s)"
     if "context-vault" in (r.stdout or ""):
         return "已安装 (跳过)"
     py, args = _mcp_cmd_parts(vault)
-    r = c.subprocess.run([exe, "mcp", "add", "context-vault", "-s", "user", "--", py] + args,
-                         capture_output=True, text=True, encoding="utf-8", errors="replace",
-                         creationflags=c.NO_WINDOW)
+    try:
+        r = c.subprocess.run([exe, "mcp", "add", "context-vault", "-s", "user", "--", py] + args,
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=15, creationflags=c.NO_WINDOW)
+    except c.subprocess.TimeoutExpired:
+        return "失败: claude mcp add 超时 (15s)"
     return "已写入 ~/.claude.json (user scope)" if r.returncode == 0 else f"失败: {(r.stderr or r.stdout)[:120]}"
 
 

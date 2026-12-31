@@ -31,7 +31,7 @@ def _zcode_refs_matching(db_path: Path, table: str, id_col: str,
     if not db_path.exists():
         return set()
     try:
-        zdb = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        zdb = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
         try:
             cols = {r[1] for r in zdb.execute(f"PRAGMA table_info({table})")}
             if id_col not in cols:
@@ -57,7 +57,7 @@ def _zcode_deleted_project_task_refs(db_path: Path) -> set[str]:
     if not db_path.exists():
         return set()
     try:
-        zdb = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        zdb = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
         try:
             tables = {r[0] for r in zdb.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "tasks" not in tables or "projects" not in tables:
@@ -216,7 +216,7 @@ def resolve_top_conversations(
     if not include_subagents:
         hidden_zcode_refs |= _zcode_subagent_refs()
         hidden_agv_refs |= _antigravity_subagent_refs()
-    if not include_subagents and not include_archived:
+    if not include_archived:
         hidden_zcode_refs |= _zcode_archived_refs()
 
     items = []

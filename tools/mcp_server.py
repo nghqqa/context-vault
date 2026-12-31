@@ -39,7 +39,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.21.10"
+SERVER_VERSION = "0.21.11"
 PROTO = "2025-06-18"
 SERVER_INSTRUCTIONS = (
     "Context Vault is a local-first, privacy-preserving cross-agent memory, session history, "
@@ -2017,9 +2017,15 @@ def handle(msg: dict, vault: Path) -> dict | None:
     return None
 
 
+def _safe_json_dumps(obj) -> str:
+    """将响应序列化为合法 UTF-8 JSON 字符串（清理孤立 UTF-16 代理字符，防止 stdout 编码异常杀死进程）。"""
+    raw = json.dumps(obj, ensure_ascii=False)
+    return raw.encode("utf-8", "replace").decode("utf-8")
+
+
 def main():
     try:  # 中文 Windows 管道默认 GBK, MCP 规范要求 UTF-8
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
         # stdin 同样必须 UTF-8: 按 cp936 解码 UTF-8 中文 query 会产生孤立代理字符,
         # 响应写回 UnicodeEncodeError 直接杀死 server (全面测试 H3); 坏字节替换为
@@ -2039,19 +2045,38 @@ def main():
             msg = json.loads(line)
         except ValueError:
             continue
+        mid = msg.get("id") if isinstance(msg, dict) else None
         # server 无状态: 每次调用即时重扫快照目录, cv CLI 与 MCP 永远看到同一份资产
         try:
             resp = handle(msg, vault)
         except Exception as e:  # 修复1: 帧级异常兜底 — 任何单帧异常都不终止进程
-            mid = msg.get("id") if isinstance(msg, dict) else None
             if mid is None:  # 无 id 可回显 (通知/坏帧): 静默忽略
                 print(f"mcp_server: 已忽略无法处理的帧: {e}", file=sys.stderr)
                 continue
             resp = {"jsonrpc": "2.0", "id": mid,
                     "error": {"code": -32603, "message": f"internal error: {e}"}}
         if resp is not None:
-            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            try:
+                out_line = _safe_json_dumps(resp) + "\n"
+                sys.stdout.write(out_line)
+                sys.stdout.flush()
+            except (BrokenPipeError, OSError):
+                break
+            except Exception as e:
+                print(f"mcp_server: 响应编码/写入失败: {e}", file=sys.stderr)
+                if mid is not None:
+                    try:
+                        fallback = json.dumps(
+                            {"jsonrpc": "2.0", "id": mid,
+                             "error": {"code": -32603, "message": f"response serialization error: {e}"}},
+                            ensure_ascii=True,
+                        )
+                        sys.stdout.write(fallback + "\n")
+                        sys.stdout.flush()
+                    except (BrokenPipeError, OSError):
+                        break
+                    except Exception:
+                        pass
 
 
 if __name__ == "__main__":

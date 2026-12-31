@@ -8,6 +8,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -20,13 +21,23 @@ from account import effective_idle_minutes, normalize_account_key
 from config import load_config, save_config
 from handoff_fallback import build_offline_handoff, rescue_attachments
 from ls_client import LSClient, LSRPCError, extract_conversation_meta, extract_planner_step_count
-from paths import append_log, atomic_write_json, plugin_data_dir, resolve_transcript_path
+from paths import append_log, atomic_write_json, plugin_data_dir, resolve_transcript_path, sanitize_utf8
 from sidecar_ui import render_aux_pane_html
 from state import latest_active_session, load_state, now_ms, record_session_meta, update_state
 from transcript import parse_transcript, parse_transcript_cached
 from vault_client import VaultClient
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
+
+_HANDOFF_CMD_RE = re.compile(
+    r"^(?:/(?:compact|handoff|new|reset)\b|(?:请|帮我|直接|现在|马上|立即)?(?:确认交接|执行交接|开始交接|交接吧|确认换窗|立即换窗|马上换窗|换窗|换新窗|开新窗|开新对话|新开对话|带着进度开新对话|confirm\s*handoff|handoff)(?:[。！!？?,.，\s]*))$",
+    re.IGNORECASE,
+)
+
+
+def _is_handoff_command(text: str) -> bool:
+    s = str(text or "").strip()
+    return bool(s and _HANDOFF_CMD_RE.match(s))
 
 
 class SidecarContext:
@@ -153,12 +164,18 @@ class SidecarContext:
                     "transcriptPath": transcript_path,
                 }
             tx = parse_transcript(transcript_path) if transcript_path else {}
-            if not attached_files:
+            tx_last_input = str(tx.get("lastUserInput") or "").strip()
+            tx_user_replied = bool(tx.get("lastUserReplied"))
+            allow_tx_backfill = (
+                trigger_type == "cold"
+                or (not tx_user_replied and bool(tx_last_input) and not _is_handoff_command(tx_last_input))
+            )
+            if not attached_files and allow_tx_backfill:
                 attached_files = list(((tx.get("latestUserInput") or {}).get("attachedPaths")) or [])
             # Always rescue .user_uploaded/ attachments before handing off
             rescued_files = rescue_attachments(conv_id, attached_files, data_dir=self.data_dir)
-            if not current_user_input:
-                current_user_input = str(tx.get("lastUserInput") or "").strip()
+            if not current_user_input and allow_tx_backfill and not _is_handoff_command(tx_last_input):
+                current_user_input = tx_last_input
             context_tokens = int(body.get("contextTokens") or tx.get("contextTokens") or 0)
             idle_minutes = float(body.get("idleMinutes") or 0.0)
             if idle_minutes <= 0 and tx.get("lastAssistantTimestampMs"):
@@ -180,7 +197,7 @@ class SidecarContext:
                     append_log("sidecar.log", f"GetConversation failed for {conv_id}: {exc}", self.data_dir)
 
             # 2. Request Vault handoff package; fall back cleanly if Vault is offline
-            # Keep total worst-case budget (3s + 12s + 8s + 3s = 26s) under hook_pre's 28s timeout
+            # Keep total worst-case budget (3s + 11s + 0.4s + 6s + 8s + 3s = 31.4s) under hook_pre's 35s timeout
             vault_payload = {
                 "conversation_id": conv_id,
                 "workspace_paths": ws_paths,
@@ -440,7 +457,7 @@ def _make_handler(ctx: SidecarContext):
                 pass
 
         def _json(self, obj: Any, code: int = 200) -> None:
-            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            raw = json.dumps(sanitize_utf8(obj), ensure_ascii=False).encode("utf-8")
             self._send(raw, "application/json; charset=utf-8", code)
 
         def _host_ok(self) -> bool:
@@ -450,6 +467,50 @@ def _make_handler(ctx: SidecarContext):
             except ValueError:
                 hn = ""
             return hn in ("127.0.0.1", "localhost", "::1")
+
+        def _origin_matches_host(self, raw_url: str) -> bool:
+            s = str(raw_url or "").strip()
+            if not s or s.lower() == "null":
+                return False
+            try:
+                u = urllib.parse.urlsplit(s)
+            except ValueError:
+                return False
+            if u.scheme.lower() not in ("http", "https"):
+                return False
+            hn = (u.hostname or "").strip().lower()
+            if hn not in ("127.0.0.1", "localhost", "::1"):
+                return False
+            host = (self.headers.get("Host") or "").strip().lower()
+            try:
+                hu = urllib.parse.urlsplit("//" + host) if host else None
+            except ValueError:
+                return False
+            if hu is None:
+                return False
+            host_hn = (hu.hostname or "").strip().lower()
+            if host_hn not in ("127.0.0.1", "localhost", "::1"):
+                return False
+            try:
+                u_port = u.port or (443 if u.scheme.lower() == "https" else 80)
+                h_port = hu.port or 80
+            except ValueError:
+                return False
+            return hn == host_hn and u_port == h_port
+
+        def _csrf_origin_ok(self) -> bool:
+            if "Origin" in self.headers:
+                if not self._origin_matches_host(self.headers.get("Origin") or ""):
+                    return False
+            if "Referer" in self.headers:
+                if not self._origin_matches_host(self.headers.get("Referer") or ""):
+                    return False
+            return True
+
+        def _json_content_type_ok(self) -> bool:
+            ct = (self.headers.get("Content-Type") or "").strip()
+            media_type = ct.split(";", 1)[0].strip().lower()
+            return media_type == "application/json"
 
         def _check_bridge_token(self) -> bool:
             cand = (self.headers.get("X-Bridge-Token") or "").strip()
@@ -556,6 +617,11 @@ def _make_handler(ctx: SidecarContext):
                 return self._json({"error": "forbidden host"}, 403)
             u = urllib.parse.urlparse(self.path)
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            if u.path.startswith("/api/"):
+                if not self._csrf_origin_ok():
+                    return self._json({"error": "forbidden origin"}, 403)
+                if not self._json_content_type_ok():
+                    return self._json({"error": "Content-Type must be application/json"}, 415)
             try:
                 body = self._read_body()
             except ValueError as exc:

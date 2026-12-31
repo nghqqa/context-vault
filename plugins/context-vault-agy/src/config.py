@@ -1,6 +1,7 @@
 """Plugin configuration load, validation, and atomic persistence."""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -26,21 +27,26 @@ _ALLOWED_HOT_MODES = ("confirm_card", "off")
 
 
 def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
-    if isinstance(val, bool):
+    if isinstance(val, bool) or val is None:
         return default
     try:
-        n = int(float(val))
-    except (TypeError, ValueError):
+        f = float(val)
+        if not math.isfinite(f):
+            return default
+        n = int(f)
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(lo, min(hi, n))
 
 
 def _clamp_float(val: Any, default: float, lo: float, hi: float) -> float:
-    if isinstance(val, bool):
+    if isinstance(val, bool) or val is None:
         return default
     try:
         n = float(val)
-    except (TypeError, ValueError):
+        if not math.isfinite(n):
+            return default
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(lo, min(hi, n))
 

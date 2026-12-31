@@ -10,6 +10,7 @@ from pathlib import Path
 
 from cv_core import cv_mod as _cv
 from cv_index import VaultIndex, block_text, format_snapshot_messages
+from cv_rank import match_agent_scope
 from cv_server_common import (
     _ServerCtx,
     _db_stamp,
@@ -473,7 +474,7 @@ def _get_recent(h, ctx: _ServerCtx, q: dict):
     agent_f = (q.get("agent") or "").strip().lower()
     pairs = [(sid, meta[sid]) for sid in sids]
     if agent_f:
-        pairs = [(sid, m) for sid, m in pairs if str(m.get("agent") or "").lower() == agent_f]
+        pairs = [(sid, m) for sid, m in pairs if match_agent_scope(m.get("agent"), agent_f)]
         total = len(pairs)
     versions = {}
     if q.get("leaves") == "1":
@@ -698,14 +699,20 @@ def _post_fork(h, ctx: _ServerCtx, body: dict):
 
 def _post_semantic_config(h, ctx: _ServerCtx, body: dict):
     import cv_semantic as _sem
-    if body.get("ollama"):
-        return h._json(_sem.configure_ollama(
-            ctx.vault, host=str(body.get("host") or "http://127.0.0.1:11434"),
-            embed_model=body.get("embeddings_model") or body.get("embed_model"),
-            llm_model=body.get("llm_model"), enable_llm=bool(body.get("enable_llm", True)),
-        ))
-    _sem.save_ai_config(ctx.vault, body)
-    h._json(_sem.semantic_status(ctx.vault, probe=False))
+    try:
+        if body.get("ollama"):
+            with ctx._write_lock:
+                res = _sem.configure_ollama(
+                    ctx.vault, host=str(body.get("host") or "http://127.0.0.1:11434"),
+                    embed_model=body.get("embeddings_model") or body.get("embed_model"),
+                    llm_model=body.get("llm_model"), enable_llm=bool(body.get("enable_llm", True)),
+                )
+            return h._json(res)
+        with ctx._write_lock:
+            _sem.save_ai_config(ctx.vault, body)
+        h._json(_sem.semantic_status(ctx.vault, probe=False))
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
 
 
 def _post_semantic_refine(h, ctx: _ServerCtx, body: dict):

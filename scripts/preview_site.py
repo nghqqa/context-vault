@@ -50,12 +50,12 @@ class SitePreviewHandler(BaseHTTPRequestHandler):
                 (ROOT / "dist" / "product-demo-v0.18.0" / "posters").resolve(),
             ):
                 cand = (candidate_base / rel).resolve()
-                if str(cand).startswith(str(candidate_base)) and cand.is_file():
+                if cand.is_relative_to(candidate_base) and cand.is_file():
                     return cand
                 m_fp = re.match(r"^(.+?)\.v\d+\.\d+\.\d+\.[0-9a-f]{8}(\.[^.]+)$", rel)
                 if m_fp:
                     unfp = (candidate_base / (m_fp.group(1) + m_fp.group(2))).resolve()
-                    if str(unfp).startswith(str(candidate_base)) and unfp.is_file():
+                    if unfp.is_relative_to(candidate_base) and unfp.is_file():
                         return unfp
             return None
         else:
@@ -64,7 +64,7 @@ class SitePreviewHandler(BaseHTTPRequestHandler):
                 rel += "index.html"
             base = SITE_DIR.resolve()
         target = (base / rel).resolve()
-        if not str(target).startswith(str(base)) or not target.is_file():
+        if not target.is_relative_to(base) or not target.is_file():
             return None
         return target
 
@@ -77,13 +77,29 @@ class SitePreviewHandler(BaseHTTPRequestHandler):
         range_hdr = self.headers.get("Range")
         start, end, status = 0, size - 1, 200
         if range_hdr and size > 0:
-            m = re.match(r"bytes=(\d*)-(\d*)", range_hdr.strip())
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", range_hdr.strip())
             if m:
                 s_str, e_str = m.groups()
-                if s_str:
+                if not s_str and not e_str:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if not s_str:
+                    suffix_len = int(e_str)
+                    if suffix_len <= 0:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    start = max(0, size - suffix_len)
+                    end = size - 1
+                else:
                     start = int(s_str)
-                if e_str:
-                    end = min(size - 1, int(e_str))
+                    if e_str:
+                        end = min(size - 1, int(e_str))
                 if start > end or start >= size:
                     self.send_response(416)
                     self.send_header("Content-Range", f"bytes */{size}")

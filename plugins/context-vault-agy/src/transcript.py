@@ -10,6 +10,7 @@ from collections import OrderedDict
 import copy
 import datetime as dt
 import json
+import math
 import re
 import threading
 from pathlib import Path
@@ -28,26 +29,40 @@ def parse_timestamp_ms(raw: Any) -> int | None:
     if raw is None or raw == "" or isinstance(raw, bool):
         return None
     if isinstance(raw, (int, float)):
-        val = float(raw)
-        if val <= 0:
+        try:
+            val = float(raw)
+            if not math.isfinite(val) or val <= 0:
+                return None
+            scaled = val if val >= 1e12 else val * 1000.0
+            if not math.isfinite(scaled):
+                return None
+            return int(scaled)
+        except (TypeError, ValueError, OverflowError):
             return None
-        return int(val if val >= 1e12 else val * 1000.0)
     s = str(raw).strip()
     if not s:
         return None
     try:
         num = float(s)
+        if not math.isfinite(num):
+            return None
         if num > 0:
-            return int(num if num >= 1e12 else num * 1000.0)
-    except ValueError:
+            scaled = num if num >= 1e12 else num * 1000.0
+            if not math.isfinite(scaled):
+                return None
+            return int(scaled)
+    except (TypeError, ValueError, OverflowError):
         pass
     try:
         norm = s[:-1] + "+00:00" if s.endswith(("Z", "z")) else s
         parsed = dt.datetime.fromisoformat(norm)
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=dt.timezone.utc)
-        return int(parsed.timestamp() * 1000.0)
-    except ValueError:
+        ts = parsed.timestamp() * 1000.0
+        if not math.isfinite(ts):
+            return None
+        return int(ts)
+    except (ValueError, TypeError, OverflowError, OSError):
         return None
 
 
@@ -55,9 +70,21 @@ def _to_int(val: Any) -> int:
     if isinstance(val, bool) or val is None:
         return 0
     try:
-        return max(0, int(val))
-    except (TypeError, ValueError):
+        if isinstance(val, int):
+            return max(0, val)
+        f = float(val)
+        if not math.isfinite(f):
+            return 0
+        return max(0, int(f))
+    except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def _first_present(*vals: Any) -> Any:
+    for v in vals:
+        if v is not None:
+            return v
+    return None
 
 
 def _extract_tokens(obj: dict[str, Any]) -> tuple[int, int, int, int]:
@@ -65,35 +92,55 @@ def _extract_tokens(obj: dict[str, Any]) -> tuple[int, int, int, int]:
     usage = obj.get("usage") or obj.get("token_usage") or obj.get("tokenUsage") or {}
     if not isinstance(usage, dict):
         usage = {}
-    t_in = _to_int(
-        obj.get("input_tokens")
-        or obj.get("inputTokens")
-        or usage.get("input_tokens")
-        or usage.get("inputTokens")
-        or usage.get("prompt_tokens")
+    prompt_details = usage.get("prompt_tokens_details") or usage.get("promptTokensDetails") or {}
+    if not isinstance(prompt_details, dict):
+        prompt_details = {}
+
+    c_read = _to_int(_first_present(
+        obj.get("cache_read_tokens"),
+        obj.get("cacheReadTokens"),
+        usage.get("cache_read_tokens"),
+        usage.get("cache_read_input_tokens"),
+        usage.get("cacheReadTokens"),
+        usage.get("cached_tokens"),
+        prompt_details.get("cached_tokens"),
+    ))
+    c_write = _to_int(_first_present(
+        obj.get("cache_write_tokens"),
+        obj.get("cacheWriteTokens"),
+        usage.get("cache_write_tokens"),
+        usage.get("cache_creation_input_tokens"),
+        usage.get("cacheWriteTokens"),
+    ))
+    t_out = _to_int(_first_present(
+        obj.get("output_tokens"),
+        obj.get("outputTokens"),
+        usage.get("output_tokens"),
+        usage.get("outputTokens"),
+        usage.get("completion_tokens"),
+    ))
+
+    # Anthropic/Antigravity `input_tokens` excludes cache_read/cache_write,
+    # whereas OpenAI/Gemini `prompt_tokens` already includes `cached_tokens`.
+    in_raw = _first_present(
+        obj.get("input_tokens"),
+        obj.get("inputTokens"),
+        usage.get("input_tokens"),
+        usage.get("inputTokens"),
     )
-    c_read = _to_int(
-        obj.get("cache_read_tokens")
-        or obj.get("cacheReadTokens")
-        or usage.get("cache_read_tokens")
-        or usage.get("cache_read_input_tokens")
-        or usage.get("cacheReadTokens")
-        or usage.get("cached_tokens")
-    )
-    c_write = _to_int(
-        obj.get("cache_write_tokens")
-        or obj.get("cacheWriteTokens")
-        or usage.get("cache_write_tokens")
-        or usage.get("cache_creation_input_tokens")
-        or usage.get("cacheWriteTokens")
-    )
-    t_out = _to_int(
-        obj.get("output_tokens")
-        or obj.get("outputTokens")
-        or usage.get("output_tokens")
-        or usage.get("outputTokens")
-        or usage.get("completion_tokens")
-    )
+    if in_raw is not None:
+        t_in = _to_int(in_raw)
+    else:
+        prompt_raw = _first_present(
+            obj.get("prompt_tokens"),
+            obj.get("promptTokens"),
+            usage.get("prompt_tokens"),
+            usage.get("promptTokens"),
+        )
+        if prompt_raw is not None:
+            t_in = max(0, _to_int(prompt_raw) - c_read - c_write)
+        else:
+            t_in = 0
     return t_in, c_read, c_write, t_out
 
 
@@ -122,7 +169,7 @@ def _extract_user_media(obj: dict[str, Any]) -> tuple[list[dict[str, Any]], list
 
     def _add_path(raw: Any) -> bool:
         s = str(raw or "").strip()
-        if not s:
+        if not s or s.lower().startswith("data:"):
             return False
         if s.lower().startswith("file://"):
             from urllib.parse import unquote, urlparse
@@ -157,9 +204,7 @@ def _extract_user_media(obj: dict[str, Any]) -> tuple[list[dict[str, Any]], list
                     or item.get("local_path")
                     or item.get("localPath")
                 )
-                if cand:
-                    _add_path(cand)
-                else:
+                if not _add_path(cand):
                     unresolved = True
 
     content = obj.get("content")
@@ -168,12 +213,17 @@ def _extract_user_media(obj: dict[str, Any]) -> tuple[list[dict[str, Any]], list
             if not isinstance(item, dict):
                 continue
             itype = str(item.get("type") or "").lower()
-            if itype in ("image", "file", "media", "attachment"):
+            if itype in ("image", "file", "media", "attachment", "image_url"):
                 media_items.append(item)
-                cand = item.get("path") or item.get("file_path") or item.get("uri")
-                if cand and not str(cand).startswith("data:"):
-                    _add_path(cand)
-                elif not cand:
+                cand = (
+                    item.get("path")
+                    or item.get("file_path")
+                    or item.get("filePath")
+                    or item.get("uri")
+                    or item.get("local_path")
+                    or item.get("localPath")
+                )
+                if not _add_path(cand):
                     unresolved = True
 
     # Also detect `.user_uploaded/` paths embedded directly in user text
@@ -227,6 +277,7 @@ def empty_transcript_summary() -> dict[str, Any]:
         "lastModel": "",
         "lastAssistantTimestampMs": None,
         "lastUserInput": "",
+        "lastUserReplied": False,
         "latestUserInput": {
             "text": "",
             "media": [],
@@ -247,12 +298,13 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
         return summary
     summary["exists"] = True
 
-    planner_steps: list[dict[str, Any]] = []
+    planner_steps_by_idx: "OrderedDict[int, dict[str, Any]]" = OrderedDict()
     checkpoints: list[dict[str, Any]] = []
     recent_files: list[str] = []
     seen_files: set[str] = set()
-    recent_turns: list[dict[str, str]] = []
+    recent_turns: list[dict[str, Any]] = []
     step_latest_status: dict[int, tuple[str, str]] = {}
+    last_user_idx = -1
     last_planner_idx = -1
     last_checkpoint_idx = -1
     latest_user: dict[str, Any] = {
@@ -262,9 +314,6 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
         "hasUnresolvedAttachment": False,
     }
     step_count = 0
-    total_in = 0
-    total_cr = 0
-    total_out = 0
     last_model = ""
     last_assistant_ms: int | None = None
 
@@ -296,6 +345,7 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
                     continue
 
                 if stype == "USER_INPUT":
+                    last_user_idx = eff_idx
                     txt = _extract_content_text(obj)
                     media, attached, unresolved = _extract_user_media(obj)
                     latest_user = {
@@ -305,20 +355,22 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
                         "hasUnresolvedAttachment": unresolved,
                     }
                     if txt:
-                        recent_turns.append({
+                        turn = {
                             "role": "user",
                             "text": txt[:600],
                             "ts": str(obj.get("created_at") or obj.get("timestamp") or ""),
-                        })
+                            "_idx": eff_idx,
+                        }
+                        if recent_turns and recent_turns[-1]["role"] == "user" and recent_turns[-1].get("_idx") == eff_idx:
+                            recent_turns[-1] = turn
+                        else:
+                            recent_turns.append(turn)
                     continue
 
                 if stype == "PLANNER_RESPONSE":
                     last_planner_idx = eff_idx
                     t_in, c_read, c_write, t_out = _extract_tokens(obj)
                     step_in = t_in + c_read + c_write
-                    total_in += step_in
-                    total_cr += c_read
-                    total_out += t_out
                     model = str(obj.get("model") or "").strip()
                     if model:
                         last_model = model
@@ -332,21 +384,40 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
                             recent_files.append(fp)
                     txt = _extract_content_text(obj)
                     if txt:
-                        recent_turns.append({
+                        turn = {
                             "role": "assistant",
                             "text": txt[:600],
                             "ts": str(obj.get("created_at") or obj.get("timestamp") or ""),
-                        })
+                            "_idx": eff_idx,
+                        }
+                        if recent_turns and recent_turns[-1]["role"] == "assistant" and recent_turns[-1].get("_idx") == eff_idx:
+                            recent_turns[-1] = turn
+                        else:
+                            recent_turns.append(turn)
                     step_hit = (c_read / step_in) if step_in > 0 else None
-                    planner_steps.append({
+                    step_rec = {
                         "stepIndex": eff_idx,
                         "stepIn": step_in,
                         "cacheRead": c_read,
+                        "outputTokens": t_out,
                         "hitRate": step_hit,
                         "hasToolCalls": has_tcs,
-                    })
+                    }
+                    prev_rec = planner_steps_by_idx.get(eff_idx)
+                    if prev_rec is not None and step_in == 0 and t_out == 0 and (prev_rec["stepIn"] > 0 or prev_rec["outputTokens"] > 0):
+                        step_rec["stepIn"] = prev_rec["stepIn"]
+                        step_rec["cacheRead"] = prev_rec["cacheRead"]
+                        step_rec["outputTokens"] = prev_rec["outputTokens"]
+                        step_rec["hitRate"] = prev_rec["hitRate"]
+                    planner_steps_by_idx[eff_idx] = step_rec
+                    planner_steps_by_idx.move_to_end(eff_idx)
     except OSError:
         return summary
+
+    planner_steps = list(planner_steps_by_idx.values())
+    total_in = sum(s["stepIn"] for s in planner_steps)
+    total_cr = sum(s["cacheRead"] for s in planner_steps)
+    total_out = sum(s["outputTokens"] for s in planner_steps)
 
     # Determine latest contextTokens (prefer most recent planner step with token data)
     context_tokens = 0
@@ -402,9 +473,10 @@ def parse_transcript(transcript_path: str | Path | None) -> dict[str, Any]:
         "lastModel": last_model,
         "lastAssistantTimestampMs": last_assistant_ms,
         "lastUserInput": latest_user["text"],
+        "lastUserReplied": bool(last_user_idx >= 0 and last_planner_idx > last_user_idx),
         "latestUserInput": latest_user,
         "recentFiles": recent_files[-20:],
-        "recentTurns": recent_turns[-8:],
+        "recentTurns": [{"role": t["role"], "text": t["text"], "ts": t["ts"]} for t in recent_turns[-8:]],
     })
     return summary
 

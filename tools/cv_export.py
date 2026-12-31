@@ -552,46 +552,49 @@ def cmd_export(args):
     (vault / "snapshots").mkdir(parents=True, exist_ok=True)
     out = vault / "snapshots" / f"{sid}.json"
     conn = c.db(vault)
-    conn.executescript(c.SCHEMA + c.SYNC_TABLE)
-    if out.exists():
-        print(f"已存在 (幂等跳过): {out.name}")
-        if conn.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone() is None:
-            register_snapshot(conn, json.loads(out.read_text(encoding="utf-8")), sid, out)
-    else:
-        c.atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
-        s = exported["stats"]
-        print(f"已导出 {out.name}  格式={fmt}  块={s['blocks_total']}  入token={s['tokens_in']}  cache读={s['cache_read']}")
-        register_snapshot(conn, envelope, sid, out)
     try:
-        st = src.stat()
-        conn.execute(
-            "INSERT OR REPLACE INTO sync_sources(path,mtime,size,snapshot_id,synced_at) VALUES(?,?,?,?,?)",
-            (c._norm_path(src), st.st_mtime, st.st_size, sid, c.now_iso()),
-        )
-    except OSError:
-        pass
-    try:
-        c0 = envelope["capture"]
-        if c0.get("session_ref") and c0.get("agent"):
-            sib = conn.execute(
-                "SELECT id, created_at FROM snapshots WHERE agent=? AND session_ref=? AND id<>?"
-                " ORDER BY created_at DESC LIMIT 1",
-                (c0.get("agent"), c0.get("session_ref"), sid),
-            ).fetchone()
-            row = conn.execute("SELECT parent_snapshot, created_at FROM snapshots WHERE id=?", (sid,)).fetchone()
-            if sib and row and not row[0]:
-                if ((sib[1] or "", sib[0]) < (row[1] or "", sid)
-                        and not _parent_chain_reaches(conn, sib[0], sid)):
-                    conn.execute("UPDATE snapshots SET parent_snapshot=? WHERE id=?", (sib[0], sid))
-                    envelope["lineage"]["parent_snapshot"] = sib[0]
-                elif sib[0] != sid:
-                    print(
-                        f"提示: 同会话已有更新版本 {sib[0]} ({(sib[1] or '')[:19]}),"
-                        f" 本次导出内容较旧 → 不挂链, 保留为独立快照 (防演进链成环)"
-                    )
-    except sqlite3.Error:
-        pass
-    conn.commit()
+        conn.executescript(c.SCHEMA + c.SYNC_TABLE)
+        if out.exists():
+            print(f"已存在 (幂等跳过): {out.name}")
+            if conn.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone() is None:
+                register_snapshot(conn, json.loads(out.read_text(encoding="utf-8")), sid, out)
+        else:
+            c.atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
+            s = exported["stats"]
+            print(f"已导出 {out.name}  格式={fmt}  块={s['blocks_total']}  入token={s['tokens_in']}  cache读={s['cache_read']}")
+            register_snapshot(conn, envelope, sid, out)
+        try:
+            st = src.stat()
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_sources(path,mtime,size,snapshot_id,synced_at) VALUES(?,?,?,?,?)",
+                (c._norm_path(src), st.st_mtime, st.st_size, sid, c.now_iso()),
+            )
+        except OSError:
+            pass
+        try:
+            c0 = envelope["capture"]
+            if c0.get("session_ref") and c0.get("agent"):
+                sib = conn.execute(
+                    "SELECT id, created_at FROM snapshots WHERE agent=? AND session_ref=? AND id<>?"
+                    " ORDER BY created_at DESC LIMIT 1",
+                    (c0.get("agent"), c0.get("session_ref"), sid),
+                ).fetchone()
+                row = conn.execute("SELECT parent_snapshot, created_at FROM snapshots WHERE id=?", (sid,)).fetchone()
+                if sib and row and not row[0]:
+                    if ((sib[1] or "", sib[0]) < (row[1] or "", sid)
+                            and not _parent_chain_reaches(conn, sib[0], sid)):
+                        conn.execute("UPDATE snapshots SET parent_snapshot=? WHERE id=?", (sib[0], sid))
+                        envelope["lineage"]["parent_snapshot"] = sib[0]
+                    elif sib[0] != sid:
+                        print(
+                            f"提示: 同会话已有更新版本 {sib[0]} ({(sib[1] or '')[:19]}),"
+                            f" 本次导出内容较旧 → 不挂链, 保留为独立快照 (防演进链成环)"
+                        )
+        except sqlite3.Error:
+            pass
+        conn.commit()
+    finally:
+        conn.close()
     return sid
 
 

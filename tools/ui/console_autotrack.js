@@ -1,5 +1,6 @@
 /* ================= 自动工作追踪 (v0.20.0 RC2 精修版) ================= */
 let atTimelineEvents=[],atTlFilterAgent="",atTlFilterType="",atTlConflictOnly=false,atTlShowAll=false,atTlOffset=0,atTlHasMore=false,atTlTotalMatching=0,atCurEvDetail=null,atLastFocusEl=null,atSettingsData=null,atSelIds=new Set(),atHomeShowAll=false,atLastUndoId=null;
+const atTlSeq=seqGuard();
 const AT_ORIGIN_LBL={user_direct:"用户直接表达",agent_proposal:"AI 建议（未批准）",agent_report:"AI 汇报（未验证）",tool_structured:"工具执行结果",user_pasted:"引用 / 粘贴",rule_inferred:"规则推断"};
 const AT_VER_LBL={unverified:"等待验证",unknown:"状态未知",evidence_recorded:"已有证据",passed:"验证通过",failed:"验证失败"};
 const AT_PRIMARY_MODES=[
@@ -94,7 +95,7 @@ function _atRenderHomeSection(d){
     '</div>';
   }).join("");
 
-  const moreBtn=(at.pending_count>5)?'<button type="button" class="ch-link" onclick="setContSubTab(\'timeline\');setAtTlFilter(\'type\',\'task_requested\')">查看全部 '+num(at.pending_count)+' 项 →</button>':'<button type="button" class="ch-link" onclick="setContSubTab(\'timeline\')">全部工作记录 →</button>';
+  const moreBtn=(at.pending_count>5)?'<button type="button" class="ch-link" onclick="setContSubTab(\'timeline\',{skipLoad:true});setAtTlFilter(\'type\',\'task_requested\')">查看全部 '+num(at.pending_count)+' 项 →</button>':'<button type="button" class="ch-link" onclick="setContSubTab(\'timeline\')">全部工作记录 →</button>';
   return digestBar+
     '<section class="cont-panel at-pend-panel" aria-label="需要你确认的事情">'+
       '<div class="cont-panel-h">'+
@@ -187,15 +188,18 @@ async function atReview(eventId,action,extra){
 /* ---------- 自动工作时间线子视图 ---------- */
 function setAtTlFilter(kind,val){
   atTlOffset=0;
-  if(kind==="agent")atTlFilterAgent=String(val||"");
-  else if(kind==="type")atTlFilterType=String(val||"");
-  else if(kind==="conflict")atTlConflictOnly=!!val;
+  if(kind==="agent"){
+    atTlFilterAgent=String(val||"");
+    const sel=$("#at-tl-agent");if(sel)sel.value=atTlFilterAgent;
+  }else if(kind==="type"){
+    atTlFilterType=String(val||"");
+    const sel=$("#at-tl-type");if(sel)sel.value=atTlFilterType;
+  }else if(kind==="conflict")atTlConflictOnly=!!val;
   else if(kind==="all")atTlShowAll=!!val;
   loadAutotrackTimeline();
 }
 function atTlLoadMore(){
-  atTlOffset+=80;
-  loadAutotrackTimeline(true);
+  return loadAutotrackTimeline(true);
 }
 function toggleAtSelect(id,on){
   if(on)atSelIds.add(id);else atSelIds.delete(id);
@@ -223,17 +227,19 @@ async function loadAutotrackTimeline(append){
   if(!box)return;
   if(contDemoMode){box.innerHTML=_contDemoBanner()+'<div class="cont-quiet-empty">示例体验模式暂不包含自动追踪时间线</div>';return;}
   if(!contCurProjId){box.innerHTML='<div class="empty">请先选择或创建一个项目</div>';return;}
+  const nextOffset=append?(atTlOffset+80):0;
   if(!append){
     atTlOffset=0;
     box.innerHTML='<div class="skel" style="width:60%;height:20px;margin-bottom:10px"></div><div class="skel" style="width:100%;height:110px"></div>';
   }
-  const params=["project_id="+encodeURIComponent(contCurProjId),"limit=80","offset="+atTlOffset,"aggregate=1"];
+  const params=["project_id="+encodeURIComponent(contCurProjId),"limit=80","offset="+nextOffset,"aggregate=1"];
   if(contCurWs)params.push("workstream_id="+encodeURIComponent(contCurWs));
   if(atTlFilterAgent)params.push("agent="+encodeURIComponent(atTlFilterAgent));
   if(atTlFilterType)params.push("event_type="+encodeURIComponent(atTlFilterType));
   if(atTlConflictOnly)params.push("conflict_only=1");
   try{
-    const d=await api("/autotrack/events?"+params.join("&"));
+    const d=await atTlSeq(()=>api("/autotrack/events?"+params.join("&")));
+    atTlOffset=nextOffset;
     let evs=(d&&d.events)||[];
     atTlHasMore=!!(d&&d.has_more);
     atTlTotalMatching=+(d&&d.total_matching||evs.length);
@@ -286,7 +292,14 @@ async function loadAutotrackTimeline(append){
     }).join("");
     const pager=atTlHasMore?'<div style="text-align:center;margin:10px 0"><button type="button" class="btn sm" onclick="atTlLoadMore()">加载更多（共约 '+num(atTlTotalMatching)+' 条）</button></div>':"";
     box.innerHTML=html+pager;
-  }catch(e){box.innerHTML=errEmpty("加载自动追踪时间线失败："+String(e&&e.message||e),"loadAutotrackTimeline()");}
+  }catch(e){
+    if(e&&e.stale)return;
+    if(append){
+      toast("加载更多失败："+String(e&&e.message||e),1);
+      return;
+    }
+    box.innerHTML=errEmpty("加载自动追踪时间线失败："+String(e&&e.message||e),"loadAutotrackTimeline()");
+  }
 }
 
 /* ---------- 原始证据与纠偏弹窗 (居中 modal, Esc & 焦点恢复) ---------- */

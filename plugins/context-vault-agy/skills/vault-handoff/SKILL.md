@@ -51,7 +51,8 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json", "X-Bridge-Token": b["bridgeToken"]},
     method="POST",
 )
-print(urllib.request.urlopen(req, timeout=20).read().decode("utf-8"))
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+print(opener.open(req, timeout=35).read().decode("utf-8"))
 ```
 成功后，将返回的 `[进入新会话](conversation://<newConversationId>)` 可点击链接展示给用户。
 

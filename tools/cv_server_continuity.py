@@ -1119,6 +1119,96 @@ def _extract_text_abs_paths(text: str) -> list[str]:
     return found
 
 
+def _safe_nonneg_int(val) -> int:
+    """宽容解析非负整数（兼容浮点字符串/非有限数/脏值归 0）。"""
+    import math
+    if val is None or isinstance(val, bool):
+        return 0
+    if isinstance(val, int):
+        return max(0, val)
+    if isinstance(val, float):
+        return max(0, int(val)) if math.isfinite(val) else 0
+    try:
+        f = float(str(val).strip())
+    except (ValueError, TypeError):
+        return 0
+    return max(0, int(f)) if math.isfinite(f) else 0
+
+
+def _validate_agy_conversation_id(conversation_id: str) -> str:
+    """校验 Antigravity conversation_id，阻断路径分隔符与 .. 遍历。"""
+    import re
+    cid = str(conversation_id or "").strip()
+    if not cid:
+        return ""
+    if ".." in cid or not re.fullmatch(r"[A-Za-z0-9_.-]+", cid):
+        raise ValueError(f"非法的 conversation_id: {cid[:64]}")
+    return cid
+
+
+def _path_is_within(child, parent) -> bool:
+    try:
+        return child.resolve().is_relative_to(parent.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _validate_agy_transcript_path(transcript_path: str | None, vault=None) -> str:
+    """校验 transcript_path 必须为允许白名单目录内的 .jsonl 文件，防任意文件读取。"""
+    import os
+    import tempfile
+    from pathlib import Path
+    from cv_core import cv_mod as _cv
+
+    tp = str(transcript_path or "").strip()
+    if not tp:
+        return ""
+    if "\x00" in tp:
+        raise ValueError("非法的 transcript_path")
+    p = Path(tp)
+    if p.suffix.lower() != ".jsonl":
+        raise ValueError("transcript_path 必须指向 .jsonl 文件")
+    try:
+        resolved = p.resolve()
+    except OSError as exc:
+        raise ValueError(f"无法解析 transcript_path: {exc}") from exc
+
+    allowed_roots: list[Path] = []
+    try:
+        allowed_roots.append(Path.home() / ".gemini" / "antigravity")
+    except Exception:
+        pass
+    try:
+        c = _cv()
+        home_p = getattr(c, "HOME", None)
+        if home_p:
+            allowed_roots.append(Path(home_p) / ".gemini" / "antigravity")
+        agy_dir = getattr(c, "ANTIGRAVITY_CONV_DIR", None)
+        if agy_dir:
+            allowed_roots.append(Path(agy_dir).parent)
+    except Exception:
+        pass
+    for env_key in ("AGY_BRAIN_DIR", "CV_TRANSCRIPT_ALLOW_DIRS"):
+        raw_env = (os.environ.get(env_key) or "").strip()
+        if raw_env:
+            for seg in raw_env.split(os.pathsep):
+                seg = seg.strip()
+                if seg:
+                    allowed_roots.append(Path(seg))
+    if vault is not None:
+        try:
+            v_res = Path(vault).resolve()
+            tmp_res = Path(tempfile.gettempdir()).resolve()
+            if v_res.is_relative_to(tmp_res):
+                allowed_roots.append(v_res.parent)
+        except (OSError, ValueError):
+            pass
+
+    if not any(_path_is_within(resolved, root) for root in allowed_roots):
+        raise ValueError("transcript_path 不在允许的目录白名单内")
+    return str(resolved)
+
+
 def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
     """轻量读取传入的 transcript.jsonl，提取近期对话块与按最近访问排序的文件动作（零外部依赖，失败容错）。"""
     import json
@@ -1188,64 +1278,75 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
                     continue
                 if not isinstance(obj, dict):
                     continue
-                stype = str(obj.get("type") or "").upper()
-                ts = str(obj.get("created_at") or obj.get("timestamp") or "")
-                content = obj.get("content")
-                if isinstance(content, list):
-                    parts = [
-                        str(x.get("text") or "") if isinstance(x, dict) else str(x)
-                        for x in content
-                    ]
-                    text = "\n".join(pt for pt in parts if pt).strip()
-                else:
-                    text = str(content or "").strip()
-                if stype == "USER_INPUT" and text:
-                    blocks.append({"type": "text", "role": "user", "content": text[:8000], "ts": ts})
-                    turns.append({"role": "user", "text": text[:600], "ts": ts})
-                    for mp in _extract_text_abs_paths(_strip_agy_handoff_wrapper(text)):
-                        _add_mentioned(mp)
-                elif stype == "PLANNER_RESPONSE":
-                    u_obj = obj.get("usage") or obj.get("token_usage") or {}
-                    if not isinstance(u_obj, dict):
-                        u_obj = {}
-                    s_uncached = max(0, int(obj.get("input_tokens") or u_obj.get("input_tokens") or 0))
-                    s_cr = max(0, int(obj.get("cache_read_tokens") or u_obj.get("cache_read_tokens") or u_obj.get("cache_read_input_tokens") or 0))
-                    s_cw = max(0, int(obj.get("cache_write_tokens") or u_obj.get("cache_write_tokens") or u_obj.get("cache_creation_input_tokens") or 0))
-                    s_out = max(0, int(obj.get("output_tokens") or u_obj.get("output_tokens") or 0))
-                    s_rt = max(0, int(obj.get("thinking_tokens") or u_obj.get("thinking_tokens") or 0))
-                    s_in = s_uncached + s_cr + s_cw
-                    if s_in + s_out > 0:
-                        u_in += s_in
-                        u_out += s_out
-                        u_cr += s_cr
-                        u_cw += s_cw
-                        u_rt += s_rt
-                        u_ev += 1
-                    if text:
-                        blocks.append({"type": "text", "role": "assistant", "content": text[:8000], "ts": ts})
-                        turns.append({"role": "assistant", "text": text[:600], "ts": ts})
+                try:
+                    stype = str(obj.get("type") or "").upper()
+                    ts = str(obj.get("created_at") or obj.get("timestamp") or "")
+                    content = obj.get("content")
+                    if isinstance(content, list):
+                        parts = [
+                            str(x.get("text") or "") if isinstance(x, dict) else str(x)
+                            for x in content
+                        ]
+                        text = "\n".join(pt for pt in parts if pt).strip()
+                    else:
+                        text = str(content or "").strip()
+                    if stype == "USER_INPUT" and text:
+                        blocks.append({"type": "text", "role": "user", "content": text[:8000], "ts": ts})
+                        turns.append({"role": "user", "text": text[:600], "ts": ts})
                         for mp in _extract_text_abs_paths(_strip_agy_handoff_wrapper(text)):
                             _add_mentioned(mp)
-                    tcs = obj.get("tool_calls") or []
-                    if isinstance(tcs, list):
-                        for tc in tcs:
-                            if not isinstance(tc, dict):
-                                continue
-                            tool_name = str(tc.get("name") or tc.get("tool") or "")
-                            args = tc.get("arguments") or tc.get("args") or tc.get("input") or {}
-                            if isinstance(args, str):
-                                try:
-                                    args = json.loads(args)
-                                except ValueError:
-                                    args = {}
-                            if isinstance(args, dict):
-                                for k in ("Path", "path", "TargetFile", "file_path", "file", "AbsolutePath"):
-                                    if args.get(k):
-                                        _add_file(args.get(k), _classify_tool_file_action(tool_name, k))
-                                for k in ("CommandLine", "command", "cmd"):
-                                    if args.get(k):
-                                        for mp in _extract_text_abs_paths(str(args.get(k))):
-                                            _add_mentioned(mp)
+                    elif stype == "PLANNER_RESPONSE":
+                        u_obj = obj.get("usage") or obj.get("token_usage") or {}
+                        if not isinstance(u_obj, dict):
+                            u_obj = {}
+                        s_uncached = _safe_nonneg_int(obj.get("input_tokens") if obj.get("input_tokens") is not None else u_obj.get("input_tokens"))
+                        s_cr = _safe_nonneg_int(
+                            obj.get("cache_read_tokens")
+                            if obj.get("cache_read_tokens") is not None
+                            else (u_obj.get("cache_read_tokens") if u_obj.get("cache_read_tokens") is not None else u_obj.get("cache_read_input_tokens"))
+                        )
+                        s_cw = _safe_nonneg_int(
+                            obj.get("cache_write_tokens")
+                            if obj.get("cache_write_tokens") is not None
+                            else (u_obj.get("cache_write_tokens") if u_obj.get("cache_write_tokens") is not None else u_obj.get("cache_creation_input_tokens"))
+                        )
+                        s_out = _safe_nonneg_int(obj.get("output_tokens") if obj.get("output_tokens") is not None else u_obj.get("output_tokens"))
+                        s_rt = _safe_nonneg_int(obj.get("thinking_tokens") if obj.get("thinking_tokens") is not None else u_obj.get("thinking_tokens"))
+                        s_in = s_uncached + s_cr + s_cw
+                        if s_in + s_out > 0:
+                            u_in += s_in
+                            u_out += s_out
+                            u_cr += s_cr
+                            u_cw += s_cw
+                            u_rt += s_rt
+                            u_ev += 1
+                        if text:
+                            blocks.append({"type": "text", "role": "assistant", "content": text[:8000], "ts": ts})
+                            turns.append({"role": "assistant", "text": text[:600], "ts": ts})
+                            for mp in _extract_text_abs_paths(_strip_agy_handoff_wrapper(text)):
+                                _add_mentioned(mp)
+                        tcs = obj.get("tool_calls") or []
+                        if isinstance(tcs, list):
+                            for tc in tcs:
+                                if not isinstance(tc, dict):
+                                    continue
+                                tool_name = str(tc.get("name") or tc.get("tool") or "")
+                                args = tc.get("arguments") or tc.get("args") or tc.get("input") or {}
+                                if isinstance(args, str):
+                                    try:
+                                        args = json.loads(args)
+                                    except ValueError:
+                                        args = {}
+                                if isinstance(args, dict):
+                                    for k in ("Path", "path", "TargetFile", "file_path", "file", "AbsolutePath"):
+                                        if args.get(k):
+                                            _add_file(args.get(k), _classify_tool_file_action(tool_name, k))
+                                    for k in ("CommandLine", "command", "cmd"):
+                                        if args.get(k):
+                                            for mp in _extract_text_abs_paths(str(args.get(k))):
+                                                _add_mentioned(mp)
+                except Exception:
+                    continue
     except OSError:
         return res
     recent_files = file_order[-20:]
@@ -1297,15 +1398,16 @@ def _sync_agy_conversation_light(ctx: _ServerCtx, conversation_id: str, workspac
     from pathlib import Path
     from cv_core import cv_mod as _cv
 
-    cid = str(conversation_id or "").strip()
+    cid = _validate_agy_conversation_id(conversation_id)
     if not cid:
         return False, "缺少 conversation_id"
+    safe_tp = _validate_agy_transcript_path(transcript_path, vault=ctx.vault)
     c = _cv()
     vault = ctx.vault
     exported_db = None
     exported_tx = None
     # 1. 若传入了实时 transcript.jsonl，先提取其对话块（Antigravity 2.0 实时真相源）
-    parsed_tx = _parse_agy_transcript_summary(transcript_path)
+    parsed_tx = _parse_agy_transcript_summary(safe_tp)
     tx_blocks = parsed_tx["blocks"]
     if tx_blocks:
         tx_stats = c.zero_stats()
@@ -1335,8 +1437,9 @@ def _sync_agy_conversation_light(ctx: _ServerCtx, conversation_id: str, workspac
     try:
         agy_dir = getattr(c, "ANTIGRAVITY_CONV_DIR", None)
         if agy_dir is not None:
-            dbp = Path(agy_dir) / f"{cid}.db"
-            if dbp.is_file():
+            agy_root = Path(agy_dir).resolve()
+            dbp = (agy_root / f"{cid}.db").resolve()
+            if dbp.is_relative_to(agy_root) and dbp.is_file():
                 cand = c.export_antigravity_db(dbp, False)
                 if cand and cand.get("stats", {}).get("blocks_total", 0) > 0:
                     exported_db = cand
@@ -1822,9 +1925,9 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
         return out
 
     try:
-        conv_id = str(body.get("conversation_id") or "").strip()
+        conv_id = _validate_agy_conversation_id(body.get("conversation_id") or "")
         ws_paths = _norm_ws_list(body.get("workspace_paths"))
-        transcript_path = str(body.get("transcript_path") or "").strip()
+        transcript_path = _validate_agy_transcript_path(body.get("transcript_path") or "", vault=ctx.vault)
         trigger_type = str(body.get("trigger_type") or "cold").strip().lower()
         if trigger_type not in ("cold", "hot_confirmed", "manual"):
             trigger_type = "manual"

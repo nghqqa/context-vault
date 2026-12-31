@@ -144,10 +144,11 @@ def govern(cands: list, adapter, profile, cfg) -> list:
     """给候选打标记并按 GOVERN_WEIGHTS 调整排序分。返回新的 (已排序) 候选列表; 每条的 features 里带 flags。"""
     import cv_retrieval as R
     ledger = supersede_ledger(adapter) if cands else []
+    idx = getattr(adapter, "_idx", adapter)
     for ev in cands:
         if ev.source_type != "message":
             continue
-        if not R.materialize(adapter._idx, ev):
+        if not R.materialize(idx, ev):
             continue
         flags = message_flags(ev.content, ev.role)
         if ledger and "supersedes" not in flags:
