@@ -29,8 +29,9 @@ DEFAULT_SITE_URL = os.environ.get("CV_SITE_URL", "https://vault.nghqqa.cn/")
 DEFAULT_PAGES_URL = os.environ.get("CV_PAGES_URL", "https://nghqqa.github.io/context-vault/")
 
 TEXT_SUFFIXES = {".html", ".htm", ".txt", ".xml", ".css", ".js", ".json", ".svg", ".vtt", ".srt"}
-ALLOWED_SUBDIRS = ("media",)
-MEDIA_ALLOWED_SUFFIXES = {".mp4", ".vtt", ".srt", ".webp", ".png", ".jpg", ".jpeg", ".svg", ".json", ".txt"}
+GZIP_STATIC_SUFFIXES = {".html", ".htm", ".txt", ".xml", ".css", ".js", ".json", ".svg", ".vtt", ".srt"}
+ALLOWED_SUBDIRS = ("media", "assets")
+MEDIA_ALLOWED_SUFFIXES = {".mp4", ".vtt", ".srt", ".webp", ".png", ".jpg", ".jpeg", ".svg", ".json", ".txt", ".css", ".js"}
 EXPECTED_MEDIA_TYPES = {
     ".html": ("text/html",),
     ".htm": ("text/html",),
@@ -219,10 +220,16 @@ def sync_site(
         ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", str(r["path"]), f"{target_host}:{r['remote_tmp']}"]
         for r in records
     ]
-    move_steps = [
-        f"chmod 644 {shlex.quote(r['remote_tmp'])} && mv -f {shlex.quote(r['remote_tmp'])} {shlex.quote(r['remote_path'])}"
-        for r in records
-    ]
+    move_steps = []
+    for r in records:
+        q_tmp = shlex.quote(r["remote_tmp"])
+        q_dst = shlex.quote(r["remote_path"])
+        step = f"chmod 644 {q_tmp} && mv -f {q_tmp} {q_dst}"
+        if r["path"].suffix.lower() in GZIP_STATIC_SUFFIXES:
+            q_gz_tmp = shlex.quote(f"{r['remote_path']}.gz.tmp")
+            q_gz = shlex.quote(f"{r['remote_path']}.gz")
+            step += f" && gzip -9 -c {q_dst} > {q_gz_tmp} && chmod 644 {q_gz_tmp} && mv -f {q_gz_tmp} {q_gz}"
+        move_steps.append(step)
     sha_targets = " ".join(shlex.quote(r["remote_path"]) for r in records)
     ssh_script = " && ".join([*move_steps, f"sha256sum {sha_targets}"])
     ssh_cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", target_host, ssh_script]
@@ -267,19 +274,21 @@ def sync_site(
     for r in records:
         url = site_url if r["is_entry"] else f"{base_site}/{r['name']}"
         st, hdrs, live_bytes = _fetch_url(url)
-        cmp_bytes = live_bytes
-        if r["is_entry"]:
+        live_sha = _sha256_bytes(live_bytes)
+        if r["is_entry"] and live_sha != r["raw_sha"]:
             cmp_bytes = re.sub(
                 rb'<script\b[^>]*src="https://tongji\.nghqqa\.cn/pulse\.js"[^>]*></script>',
                 b"",
-                cmp_bytes,
+                live_bytes,
             )
             cmp_bytes = re.sub(
                 rb'<meta\b[^>]*name=["\']baidu-site-verification["\'][^>]*?/?>',
                 b"",
                 cmp_bytes,
             )
-        live_sha = _sha256_bytes(cmp_bytes)
+            live_sha = _sha256_bytes(cmp_bytes)
+        else:
+            cmp_bytes = live_bytes
         if st != 200 or live_sha != r["raw_sha"]:
             raise RuntimeError(
                 f"线上 Nginx 校验失败 ({url}): status={st}, sha256={live_sha}, expect={r['raw_sha']}"

@@ -46,6 +46,14 @@ def _run_matrix_page(playwright, port: int, *, hostname_override: bool, demos_ov
         page.route("https://vault.test/", lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=html_bytes))
         page.route("https://vault.test/*.webp", lambda r: r.fulfill(status=200, content_type="image/webp", body=(SITE_DIR / Path(r.request.url).name).read_bytes() if (SITE_DIR / Path(r.request.url).name).is_file() else b""))
         page.route("https://vault.test/media/*.webp", lambda r: r.fulfill(status=200, content_type="image/webp", body=(MEDIA_DIR / Path(r.request.url).name).read_bytes() if (MEDIA_DIR / Path(r.request.url).name).is_file() else b""))
+        page.route(
+            "https://vault.test/assets/*",
+            lambda r: r.fulfill(
+                status=200,
+                content_type="text/css; charset=utf-8" if r.request.url.endswith(".css") else "application/javascript; charset=utf-8",
+                body=(SITE_DIR / "assets" / Path(r.request.url).name).read_bytes() if (SITE_DIR / "assets" / Path(r.request.url).name).is_file() else b"",
+            ),
+        )
         url = "https://vault.test/"
 
     page.goto(url, wait_until="domcontentloaded")
