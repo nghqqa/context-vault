@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -10,10 +11,12 @@ SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from account import normalize_account_key  # noqa: E402
 from config import load_config  # noqa: E402
 from paths import (  # noqa: E402
     append_log,
     plugin_data_dir,
+    read_json,
     read_stdin_json,
     resolve_transcript_path,
     write_stdout_json,
@@ -66,7 +69,24 @@ def handle_post_invocation(inp: dict[str, Any], *, data_dir: Path | None = None,
     tx = parse_transcript(tx_path) if tx_path else {}
     ts = int(cur_ms if cur_ms is not None else now_ms())
 
-    decision = evaluate_post_hot_reminder(inp, cfg, state, tx, now_ms=ts)
+    account_key = "default"
+    bridge = read_json(dd / "bridge.json", default=None)
+    bridge_url = str((bridge or {}).get("url") or "").strip()
+    bridge_tok = str((bridge or {}).get("bridgeToken") or "").strip()
+    if bridge_url and bridge_tok:
+        try:
+            req = urllib.request.Request(
+                f"{bridge_url.rstrip('/')}/_internal/account",
+                headers={"X-Bridge-Token": bridge_tok},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=1.0) as resp:
+                raw = resp.read().decode("utf-8")
+                account_key = normalize_account_key(json.loads(raw) if raw.strip() else {})
+        except Exception:
+            account_key = "default"
+
+    decision = evaluate_post_hot_reminder(inp, cfg, state, tx, account_key=account_key, now_ms=ts)
     if decision.get("action") != "hot_confirm_card":
         return {}
 

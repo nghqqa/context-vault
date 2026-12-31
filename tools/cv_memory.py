@@ -117,6 +117,11 @@ _ASSISTANT_DIAGNOSIS_RE = re.compile(
     r"(?:这条驳回|驳回原因|被驳回|审核驳回|原因是|报错原因|失败原因|提示如下|原因如下|目前.{0,12}命中了)",
     re.I,
 )
+_LOCAL_FILE_LINK_RE = re.compile(r"\[([^\]]{1,120})\]\(file:///[^)\s]+\)")
+_ASSISTANT_CHANGELOG_PREFIX_RE = re.compile(
+    r"^(?:\*\*)?(?:已)?(?:阻断|修复|新增|优化|重构|移除|清理|对齐|补齐|更新|升级|替换|发布|支持|改进)",
+    re.I,
+)
 
 
 def _strip_injected_handoff_prefix(text: str) -> str:
@@ -377,7 +382,10 @@ def extract_memories_v2(env: dict) -> list:
                 continue
             if kind != "summary" and _memory_line_noise(s):
                 continue
+            has_file_link = "](file:///" in s
             core = _LIST_PREFIX_RE.sub("", s).strip()
+            if has_file_link:
+                core = _LOCAL_FILE_LINK_RE.sub(r"`\1`", core).strip()
             low = core.lower()
             ok = (kind == "summary"
                   or (kind == "decision" and any(m in low[:32] for m in DECISION_MARKERS))
@@ -385,9 +393,11 @@ def extract_memories_v2(env: dict) -> list:
                   or (kind in ("pitfall", "constraint") and any(m in low[:48] for m in
                       (PITFALL_MARKERS if kind == "pitfall" else CONSTRAINT_MARKERS))))
             if ok and kind == "constraint" and b.get("role") == "assistant":
-                # AI 回复中的归因/驳回诊断话术（如「这条驳回非常典型，原因是...禁止...」）不得误抽为项目硬约束
-                if _ASSISTANT_DIAGNOSIS_RE.search(core[:64]) and not any(
-                    m in low[:48] for m in _STRONG_CONSTRAINT_MARKERS
+                # AI 回复中的归因/驳回诊断话术或带 file:/// 链接的代码改动汇报不得误抽为项目硬约束
+                is_strong = any(m in low[:48] for m in _STRONG_CONSTRAINT_MARKERS)
+                if not is_strong and (
+                    _ASSISTANT_DIAGNOSIS_RE.search(core[:64])
+                    or (has_file_link and _ASSISTANT_CHANGELOG_PREFIX_RE.search(core))
                 ):
                     ok = False
             if not ok:
@@ -604,8 +614,8 @@ def extract_memories_incremental(
                                            (dup["id"],)).fetchone()
                         if row is not None:
                             _touch_slot(slots, row["project"], row["topic_key"])
-                    conn.execute("UPDATE memory_items SET confidence=MIN(COALESCE(confidence,1.0)"
-                                 "+0.1, 5.0) WHERE id=?", (dup["id"],))
+                    conn.execute("UPDATE memory_items SET confidence=ROUND(MIN(COALESCE(confidence,1.0)"
+                                 "+0.1, 5.0), 2) WHERE id=?", (dup["id"],))
                     reaffirmed += 1
                     continue
                 ets = _norm_ts(it.get("event_ts"), env.get("created_at") or "")

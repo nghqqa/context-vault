@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from cv_core import cv_mod as _cv
-from cv_server_common import CONSOLE_HTML, _KeyStub, _ServerCtx, _db_stamp, _parse_int_arg
+from cv_server_common import CONSOLE_HTML, _CLIENT_DISCONNECT, _KeyStub, _ServerCtx, _db_stamp, _parse_int_arg
 from cv_ui import load_console_html as _load_console_html
 
 
@@ -89,11 +89,34 @@ def _get_ops_backup_download(h, ctx: _ServerCtx, q: dict):
         h._json({"error": str(e)}, 404)
         return
     safe_name = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in p.name)
-    h._send(
-        p.read_bytes(),
-        "application/zip",
-        extra_headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
-    )
+    try:
+        file_size = p.stat().st_size
+    except OSError as e:
+        h._json({"error": str(e)}, 404)
+        return
+    h.send_response(200)
+    nc = getattr(h, "_new_cookie", None)
+    if nc:
+        h.send_header("Set-Cookie", nc)
+        h.send_header("Cache-Control", "no-store")
+    h.send_header("Content-Type", "application/zip")
+    h.send_header("X-Content-Type-Options", "nosniff")
+    h.send_header("X-Frame-Options", "DENY")
+    h.send_header("Referrer-Policy", "no-referrer")
+    h.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+    if getattr(h, "close_connection", False):
+        h.send_header("Connection", "close")
+    h.send_header("Content-Length", str(file_size))
+    h.end_headers()
+    try:
+        with p.open("rb") as fh:
+            while True:
+                chunk = fh.read(262144)
+                if not chunk:
+                    break
+                h.wfile.write(chunk)
+    except _CLIENT_DISCONNECT:
+        pass
 
 
 def _get_ops_mcp(h, ctx: _ServerCtx, q: dict):
@@ -252,8 +275,8 @@ def _post_ops_backup(h, ctx: _ServerCtx, body: dict):
     except ValueError:
         return h._json({"error": "invalid keep"}, 400)
     try:
-        with ctx._write_lock:
-            res = _cv().backup_vault_api(ctx.vault, keep=keep_n)
+        with ctx._backup_lock:
+            res = _cv().backup_vault_api(ctx.vault, keep=keep_n, snapshot_lock=ctx._write_lock)
         h._json(res)
     except (SystemExit, ValueError, FileNotFoundError) as e:
         h._json({"error": str(e)}, 400)

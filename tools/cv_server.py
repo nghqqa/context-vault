@@ -384,6 +384,7 @@ def build_vault_server(vault: Path, port: int, token: str | None = None, *, defe
     srv.server_close = _close_with_resources
     srv.warm_async = _warm_async
     srv.clear_cache = ctx.cache.clear
+    srv.write_lock = ctx._write_lock
     return srv, ctx.idx
 
 

@@ -954,9 +954,11 @@ def cmd_audit(args):
             print(f"    … 其余 {len(day['events']) - 8} 条 (cv audit --days 更多)")
 
 
-def backup_vault_api(vault: Path, keep: int = 10, out_dir: Path | None = None) -> dict:
-    """结构化一致性备份接口: sqlite 在线快照 + snapshots + 配置文件打包 + 轮换保留 (不写 stdout)。"""
+def backup_vault_api(vault: Path, keep: int = 10, out_dir: Path | None = None, *, snapshot_lock=None) -> dict:
+    """结构化一致性备份接口: sqlite 在线快照 + snapshots + 配置文件打包 + 轮换保留 (不写 stdout)。
+    当提供 snapshot_lock 时，仅在 SQLite 在线备份快照阶段持锁（通常 <1s），避免后续数分钟 zip 压缩阻塞常驻写操作。"""
     import zipfile
+    from contextlib import nullcontext
     c = _cv()
     if not (vault / "vault.db").exists():
         raise ValueError(f"vault 未初始化: {vault} (先 cv init / cv export)")
@@ -968,15 +970,16 @@ def backup_vault_api(vault: Path, keep: int = 10, out_dir: Path | None = None) -
     tmp_db = dest_dir / f".backup-tmp-{os.getpid()}-{threading.get_ident()}.db"
     n_snap = 0
     try:
-        src = c.db(vault)
-        try:
-            dst = sqlite3.connect(tmp_db)
+        with (snapshot_lock if snapshot_lock is not None else nullcontext()):
+            src = c.db(vault)
             try:
-                src.backup(dst)
+                dst = sqlite3.connect(tmp_db)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
             finally:
-                dst.close()
-        finally:
-            src.close()
+                src.close()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(tmp_db, "vault.db")
             snaps_dir = vault / "snapshots"

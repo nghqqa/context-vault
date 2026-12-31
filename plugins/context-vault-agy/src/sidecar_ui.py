@@ -409,6 +409,32 @@ html, body {{
   gap: 7px;
   margin-top: 9px;
 }}
+.cand-box {{
+  display: none;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--cv-surface-2);
+  border: 1px solid var(--cv-border);
+  font-size: 12px;
+  color: var(--cv-fg-2);
+  line-height: 1.5;
+}}
+.cand-box.show {{ display: block; }}
+.cand-btn {{
+  margin-top: 7px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cv-border-strong);
+  background: var(--cv-surface);
+  color: var(--cv-fg);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}}
+.cand-btn:hover:not(:disabled) {{ filter: brightness(1.06); }}
+.cand-btn:disabled {{ opacity: 0.6; cursor: wait; }}
 .chip {{
   font-size: 12px;
   padding: 4px 9px;
@@ -684,6 +710,10 @@ select.sel {{
           <span class="chip">待办 <strong id="taskCnt">0</strong> 项</span>
           <span class="chip">阻塞 <strong id="blkCnt">0</strong> 项</span>
         </div>
+        <div id="candBox" class="cand-box">
+          <div id="candText"></div>
+          <button id="registerProjBtn" type="button" class="cand-btn">一键建档当前目录以启用记忆注入</button>
+        </div>
         <ul id="taskList" class="task-list"></ul>
 
         <div id="fileBlock" class="file-block" style="display:none">
@@ -780,6 +810,7 @@ const TX_PARAM = getParam('transcriptPath', 'transcript_path');
 let resolvedConvId = CONV_ID;
 let resolvedCwd = CWD_PARAM;
 let lastVaultUrl = '';
+let latestCandidate = null;
 
 // Open settings automatically in wide split-pane so right column feels balanced
 if (window.innerWidth >= 640) {{
@@ -985,9 +1016,14 @@ async function refresh() {{
       : '—';
 
     const proj = vp.project;
+    const cand = vp.auto_candidate || null;
+    latestCandidate = cand;
     const tl = document.getElementById('taskList');
+    const candBox = document.getElementById('candBox');
+    const candText = document.getElementById('candText');
     tl.innerHTML = '';
     if (proj) {{
+      candBox.className = 'cand-box';
       document.getElementById('projName').textContent = proj.name || proj.project_id;
       document.getElementById('projTag').textContent = proj.is_auto ? '按目录匹配（未建档）' : '已命中项目';
       document.getElementById('memCnt').textContent = String(proj.active_memories_count ?? 0);
@@ -999,11 +1035,21 @@ async function refresh() {{
         tl.appendChild(li);
       }});
     }} else {{
-      document.getElementById('projName').textContent = '未匹配项目（将按当前对话摘要续接）';
+      document.getElementById('projName').textContent = cand
+        ? `${{cand.name}}（未建档 · 轻量模式）`
+        : '未匹配项目（将按当前对话摘要续接）';
       document.getElementById('projTag').textContent = '轻量模式';
       document.getElementById('memCnt').textContent = '0';
       document.getElementById('taskCnt').textContent = '0';
       document.getElementById('blkCnt').textContent = '0';
+      if (cand && data.vaultOnline) {{
+        candText.textContent = cand.has_history
+          ? `检测到该目录已有 ${{cand.session_count || 0}} 次历史会话、${{cand.active_memories_count || 0}} 条记忆；建档后自动续接即可带入项目记忆与任务。`
+          : `当前目录「${{cand.name}}」尚未在 Vault 建档；建档后即可关联项目记忆与待办。`;
+        candBox.className = 'cand-box show';
+      }} else {{
+        candBox.className = 'cand-box';
+      }}
     }}
 
     const files = Array.isArray(tx.recentFiles) ? tx.recentFiles.slice(-5).reverse() : [];
@@ -1088,6 +1134,36 @@ document.getElementById('handoffBtn').addEventListener('click', async () => {{
     setFeedback(modeLabel + '。', 'ok', res.newConversationId || '');
   }} catch (err) {{
     setFeedback('开新对话失败：' + err.message, 'err');
+  }} finally {{
+    btn.disabled = false;
+  }}
+}});
+
+document.getElementById('registerProjBtn').addEventListener('click', async () => {{
+  const btn = document.getElementById('registerProjBtn');
+  const effCwd = (latestCandidate && latestCandidate.path) || CWD_PARAM || resolvedCwd || '';
+  const effName = (latestCandidate && latestCandidate.name) || '';
+  if (!effCwd) {{
+    setFeedback('未检测到当前工作区路径，请在项目中心手动建档。', 'err');
+    return;
+  }}
+  btn.disabled = true;
+  try {{
+    const resp = await fetch('/api/project/register', {{
+      method: 'POST',
+      headers: headers(true),
+      body: JSON.stringify({{
+        path: effCwd,
+        name: effName,
+        conversationId: CONV_ID || resolvedConvId || '',
+      }}),
+    }});
+    const res = await resp.json();
+    if (!resp.ok || !res.ok) throw new Error(res.error || ('HTTP ' + resp.status));
+    setFeedback(`已建档项目「${{(res.project && res.project.display_name) || effName || effCwd}}」，后续续接将自动注入记忆。`, 'ok');
+    refresh();
+  }} catch (err) {{
+    setFeedback('一键建档失败：' + err.message, 'err');
   }} finally {{
     btn.disabled = false;
   }}

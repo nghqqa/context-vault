@@ -356,6 +356,42 @@ def build_envelope(exported: dict) -> dict:
     }
 
 
+_HANDOFF_TITLE_META_RE = re.compile(
+    r"<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>",
+    re.S | re.I,
+)
+_HANDOFF_TITLE_REQ_TAG_RE = re.compile(r"</?USER_REQUEST>", re.I)
+
+
+def _strip_handoff_title_wrapper(text: str) -> str:
+    """从用户输入中剥离 Context Vault 自动续接交接包外壳，还原真实用户请求用于会话标题。"""
+    s = _HANDOFF_TITLE_META_RE.sub(" ", str(text or "")).strip()
+    if not s:
+        return ""
+    if (
+        "以下是来自 Context Vault 的自动续接交接包" in s
+        or ("# 当前会话续接上下文" in s and "## 项目背景参考" in s)
+        or "# 会话续接摘要（未匹配到已建项目）" in s
+        or "# 项目工作交接 —" in s
+    ):
+        marker = "请直接回应用户本轮最新请求："
+        idx = s.rfind(marker)
+        if idx >= 0:
+            tail = s[idx + len(marker):].strip()
+            tail = re.sub(r"（请先读取上述附件路径以获取完整上下文。）\s*$", "", tail).strip()
+            tail = _HANDOFF_TITLE_REQ_TAG_RE.sub(" ", tail).strip()
+            return tail
+        req_marker = "## 当轮用户新诉求"
+        idx2 = s.rfind(req_marker)
+        if idx2 >= 0:
+            tail2 = s[idx2 + len(req_marker):].strip()
+            tail2 = tail2.split("\n## ", 1)[0].strip()
+            tail2 = _HANDOFF_TITLE_REQ_TAG_RE.sub(" ", tail2).strip()
+            return tail2
+        return ""
+    return _HANDOFF_TITLE_REQ_TAG_RE.sub(" ", s).strip()
+
+
 def _derive_summary_title(envelope: dict) -> str:
     c = envelope.get("capture") or {}
     orig = str(c.get("originator") or "").strip()
@@ -364,8 +400,11 @@ def _derive_summary_title(envelope: dict) -> str:
     for b in envelope.get("conversation") or []:
         if not isinstance(b, dict) or b.get("role") != "user":
             continue
-        txt = str(b.get("content") or b.get("summary") or "").strip()
-        if not txt or txt.startswith(("<environment_context>", "<permissions instructions>")):
+        raw_txt = str(b.get("content") or b.get("summary") or "").strip()
+        if not raw_txt or raw_txt.startswith(("<environment_context>", "<permissions instructions>")):
+            continue
+        txt = _strip_handoff_title_wrapper(raw_txt)
+        if not txt:
             continue
         return " ".join(txt.split())[:100]
     return orig[:100]

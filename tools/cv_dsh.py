@@ -787,6 +787,39 @@ def register_dsh_workspace(
     return True
 
 
+def workspace_dir_path(ws: dict, row: dict) -> str:
+    """兼容新旧 DeepSeek Harness workspace.json schema 提取工作区目录路径。
+    旧版直接存 row['path']；新版改为 row['defaultEnvironmentId'] -> tables.environments[env_id].resources[].path。"""
+    if not isinstance(row, dict):
+        return ""
+    direct = row.get("path")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    env_id = row.get("defaultEnvironmentId")
+    if not env_id or not isinstance(ws, dict):
+        return ""
+    envs = (ws.get("tables") or {}).get("environments")
+    if not isinstance(envs, dict):
+        return ""
+    env_rec = envs.get(env_id)
+    if not isinstance(env_rec, dict):
+        return ""
+    resources = env_rec.get("resources")
+    if not isinstance(resources, list):
+        return ""
+    fallback = ""
+    for item in resources:
+        if not isinstance(item, dict):
+            continue
+        p = item.get("path")
+        if isinstance(p, str) and p.strip():
+            if str(item.get("kind") or "").lower() == "dir":
+                return p.strip()
+            if not fallback:
+                fallback = p.strip()
+    return fallback
+
+
 def attach_workspace(ws: dict, dsh_sid: str, canonical_cwd: str) -> None:
     """只修改内存中的注册表，供单次登记及批量事务共用。"""
     gl = ws["global"]
@@ -800,8 +833,8 @@ def attach_workspace(ws: dict, dsh_sid: str, canonical_cwd: str) -> None:
     for wid, rec in list(workspaces.items()):
         if not isinstance(rec, dict):
             continue
-        rpath = rec.get("path")
-        if isinstance(rpath, str) and _norm_ws_path(rpath) == target_norm:
+        rpath = workspace_dir_path(ws, rec)
+        if rpath and _norm_ws_path(rpath) == target_norm:
             matched_id = wid
             break
 

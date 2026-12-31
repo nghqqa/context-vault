@@ -80,8 +80,8 @@ class LSClient:
         except Exception as exc:
             raise LSRPCError(f"{service}/{method} failed: {exc}") from exc
 
-    def get_conversation(self, conversation_id: str) -> dict[str, Any]:
-        return self._call(CONVERSATION_SERVICE, "GetConversation", {"conversationId": conversation_id})
+    def get_conversation(self, conversation_id: str, *, timeout: float | None = None) -> dict[str, Any]:
+        return self._call(CONVERSATION_SERVICE, "GetConversation", {"conversationId": conversation_id}, timeout=timeout)
 
     def create_conversation(
         self,
@@ -92,6 +92,7 @@ class LSClient:
         environment_id: str = "",
         model: str = "",
         tags: list[str] | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "prompt": [{"text": str(initial_prompt or "")}],
@@ -108,9 +109,9 @@ class LSClient:
         mdl = str(model or "").strip()
         if mdl and mdl.lower() != "auto":
             payload["model"] = mdl
-        return self._call(CONVERSATION_SERVICE, "CreateConversation", payload)
+        return self._call(CONVERSATION_SERVICE, "CreateConversation", payload, timeout=timeout)
 
-    def update_conversation(self, conversation_id: str, annotations: dict[str, Any]) -> dict[str, Any]:
+    def update_conversation(self, conversation_id: str, annotations: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         return self._call(
             CONVERSATION_SERVICE,
             "UpdateConversation",
@@ -118,6 +119,7 @@ class LSClient:
                 "conversationId": conversation_id,
                 "annotations": dict(annotations or {}),
             },
+            timeout=timeout,
         )
 
     def archive_conversation(self, conversation_id: str) -> dict[str, Any]:

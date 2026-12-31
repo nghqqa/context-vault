@@ -13,7 +13,7 @@ import tempfile
 import cv_dsh as dsh
 from cv_codex import MigrationConflict, _atomic_bytes
 from cv_core import BadMigrateTarget, cv_mod as _cv, writer_lock
-from cv_sync import load_migrations
+from cv_sync import _norm_path, load_migrations
 
 
 def require_closed():
@@ -63,12 +63,21 @@ def audit_imports(vault):
     archived = set()
     if ws_data is not None:
         ws = json.loads(ws_data)
-        archived.update(ws["global"].get("archivedSessionIds", []))
-        for row in ws["tables"]["workspaces"].values():
-            for sid in row["sessionIds"]:
-                owners[sid] = row["path"]
+        if isinstance(ws, dict):
+            gl = ws.get("global")
+            if isinstance(gl, dict):
+                archived.update(gl.get("archivedSessionIds") or [])
+            workspaces = (ws.get("tables") or {}).get("workspaces")
+            if isinstance(workspaces, dict):
+                for row in workspaces.values():
+                    if not isinstance(row, dict):
+                        continue
+                    wpath = dsh.workspace_dir_path(ws, row)
+                    for sid in (row.get("sessionIds") or []):
+                        if sid and wpath:
+                            owners[sid] = wpath
     for path in dsh.discover_dsh_session_files(root):
-        record = records.get(_cv()._norm_path(path))
+        record = records.get(_norm_path(path))
         if not record or path.resolve() != path:
             continue
         counts["checked"] += 1

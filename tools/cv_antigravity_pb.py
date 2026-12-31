@@ -315,6 +315,66 @@ def _agv_uri_to_cwd(uri: str) -> str:
     return s
 
 
+def _merge_agv_transcript_usage(db_path: Path, cascade_id: str, stats: dict) -> None:
+    """尝试只读读取同目录下 brain/<cascade_id>/.system_generated/logs/transcript.jsonl，
+    回填 Antigravity 2.0 精确 token 用量（与 owned_stats 口径一致：tokens_in 包含 cache_read/cache_write）。"""
+    cid = str(cascade_id or "").strip()
+    if not cid or "/" in cid or "\\" in cid or ".." in cid:
+        return
+    tx_path = db_path.parent.parent / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
+    if not tx_path.is_file():
+        return
+    tin_total = tout_total = cr_total = cw_total = rt_total = ev_cnt = 0
+    try:
+        with tx_path.open("r", encoding="utf-8", errors="replace") as fh:
+            for raw_line in fh:
+                s = raw_line.strip()
+                if not s or not s.startswith("{"):
+                    continue
+                try:
+                    obj = json.loads(s)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                etype = str(obj.get("type") or "").upper()
+                is_planner = (
+                    etype == "PLANNER_RESPONSE"
+                    or (str(obj.get("source") or "").upper() == "MODEL"
+                        and ("input_tokens" in obj or "cache_read_tokens" in obj or "output_tokens" in obj))
+                )
+                is_done_cp = etype == "CHECKPOINT" and str(obj.get("status") or "").upper() == "DONE"
+                if not (is_planner or is_done_cp):
+                    continue
+                u = obj.get("usage") or obj.get("token_usage") or {}
+                if not isinstance(u, dict):
+                    u = {}
+                uncached = max(0, int(obj.get("input_tokens") or u.get("input_tokens") or 0))
+                cr = max(0, int(obj.get("cache_read_tokens") or u.get("cache_read_tokens") or u.get("cache_read_input_tokens") or 0))
+                cw = max(0, int(obj.get("cache_write_tokens") or u.get("cache_write_tokens") or u.get("cache_creation_input_tokens") or 0))
+                tout = max(0, int(obj.get("output_tokens") or u.get("output_tokens") or 0))
+                rt = max(0, int(obj.get("thinking_tokens") or u.get("thinking_tokens") or 0))
+                step_in = uncached + cr + cw
+                if step_in + tout <= 0:
+                    continue
+                tin_total += step_in
+                tout_total += tout
+                cr_total += cr
+                cw_total += cw
+                rt_total += rt
+                ev_cnt += 1
+    except OSError:
+        return
+    if ev_cnt > 0:
+        stats["tokens_in"] = tin_total
+        stats["tokens_out"] = tout_total
+        stats["reasoning_tokens"] = rt_total
+        stats["cache_read"] = cr_total
+        stats["cache_write"] = cw_total
+        stats["total_tokens"] = tin_total + tout_total
+        stats["usage_events"] = ev_cnt
+
+
 def export_antigravity_db(db_path: Path, drop_developer: bool = False) -> dict:
     """零依赖原生只读解析 Antigravity conversations/*.db (含 WAL 模式):
     直接解码 trajectory_metadata_blob + steps protobuf, 无需外部 smigrate,
@@ -447,6 +507,7 @@ def export_antigravity_db(db_path: Path, drop_developer: bool = False) -> dict:
                     blk["ts"] = ts
                 blocks.append(blk)
         stats["blocks_total"] = len(blocks)
+        _merge_agv_transcript_usage(dbp, cascade_id, stats)
         completeness = "full" if has_assistant else ("no_assistant_text" if blocks else "empty")
         return {
             "capture": {

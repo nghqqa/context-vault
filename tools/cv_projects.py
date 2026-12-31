@@ -243,11 +243,18 @@ def resolve_top_conversations(
             if not alt.exists():
                 continue
             p = alt
-        if r["cwd"] is not None and r["parent_session_ref"] is not None and r["summary_title"] is not None:
+        cached_title = str(r["summary_title"] or "")
+        title_polluted = "以下是来自 Context Vault 的自动续接交接包" in cached_title
+        if (
+            r["cwd"] is not None
+            and r["parent_session_ref"] is not None
+            and r["summary_title"] is not None
+            and not title_polluted
+        ):
             cwd = r["cwd"]
             parent_sref = r["parent_session_ref"]
             raw_orig = str(r["originator"] or "")
-            title = r["summary_title"] or raw_orig
+            title = cached_title or raw_orig
         else:
             try:
                 env = json.loads(p.read_text(encoding="utf-8"))

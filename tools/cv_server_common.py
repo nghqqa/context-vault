@@ -131,6 +131,7 @@ class _ServerCtx:
         self._aml_router = None
         self._aml_router_lock = threading.Lock()  # 懒初始化: 并发首请求不得各建一个路由器 (同租户双适配器)
         self._write_lock = threading.Lock()
+        self._backup_lock = threading.Lock()
         self.http_logger = _make_http_logger(vault / "serve_http.log")
 
     def _zcode_usage_source(self) -> tuple[str, Path | None]:

@@ -1124,7 +1124,22 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
     import json
     from pathlib import Path
 
-    res: dict = {"turns": [], "files": [], "file_actions": [], "mentioned_paths": [], "blocks": []}
+    res: dict = {
+        "turns": [],
+        "files": [],
+        "file_actions": [],
+        "mentioned_paths": [],
+        "blocks": [],
+        "usage": {
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "reasoning_tokens": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+            "total_tokens": 0,
+            "usage_events": 0,
+        },
+    }
     tp = str(transcript_path or "").strip()
     if not tp:
         return res
@@ -1137,6 +1152,7 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
     mentioned_seen: set[str] = set()
     turns: list[dict] = []
     blocks: list[dict] = []
+    u_in = u_out = u_cr = u_cw = u_rt = u_ev = 0
 
     def _add_mentioned(val):
         s = str(val or "").strip()
@@ -1189,6 +1205,22 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
                     for mp in _extract_text_abs_paths(_strip_agy_handoff_wrapper(text)):
                         _add_mentioned(mp)
                 elif stype == "PLANNER_RESPONSE":
+                    u_obj = obj.get("usage") or obj.get("token_usage") or {}
+                    if not isinstance(u_obj, dict):
+                        u_obj = {}
+                    s_uncached = max(0, int(obj.get("input_tokens") or u_obj.get("input_tokens") or 0))
+                    s_cr = max(0, int(obj.get("cache_read_tokens") or u_obj.get("cache_read_tokens") or u_obj.get("cache_read_input_tokens") or 0))
+                    s_cw = max(0, int(obj.get("cache_write_tokens") or u_obj.get("cache_write_tokens") or u_obj.get("cache_creation_input_tokens") or 0))
+                    s_out = max(0, int(obj.get("output_tokens") or u_obj.get("output_tokens") or 0))
+                    s_rt = max(0, int(obj.get("thinking_tokens") or u_obj.get("thinking_tokens") or 0))
+                    s_in = s_uncached + s_cr + s_cw
+                    if s_in + s_out > 0:
+                        u_in += s_in
+                        u_out += s_out
+                        u_cr += s_cr
+                        u_cw += s_cw
+                        u_rt += s_rt
+                        u_ev += 1
                     if text:
                         blocks.append({"type": "text", "role": "assistant", "content": text[:8000], "ts": ts})
                         turns.append({"role": "assistant", "text": text[:600], "ts": ts})
@@ -1225,6 +1257,15 @@ def _parse_agy_transcript_summary(transcript_path: str | None) -> dict:
     ]
     res["mentioned_paths"] = mentioned_paths[-60:]
     res["blocks"] = blocks
+    res["usage"] = {
+        "tokens_in": u_in,
+        "tokens_out": u_out,
+        "reasoning_tokens": u_rt,
+        "cache_read": u_cr,
+        "cache_write": u_cw,
+        "total_tokens": u_in + u_out,
+        "usage_events": u_ev,
+    }
     return res
 
 
@@ -1269,6 +1310,15 @@ def _sync_agy_conversation_light(ctx: _ServerCtx, conversation_id: str, workspac
     if tx_blocks:
         tx_stats = c.zero_stats()
         tx_stats["blocks_total"] = len(tx_blocks)
+        tx_u = parsed_tx.get("usage") or {}
+        if int(tx_u.get("usage_events") or 0) > 0:
+            tx_stats["tokens_in"] = int(tx_u.get("tokens_in") or 0)
+            tx_stats["tokens_out"] = int(tx_u.get("tokens_out") or 0)
+            tx_stats["reasoning_tokens"] = int(tx_u.get("reasoning_tokens") or 0)
+            tx_stats["cache_read"] = int(tx_u.get("cache_read") or 0)
+            tx_stats["cache_write"] = int(tx_u.get("cache_write") or 0)
+            tx_stats["total_tokens"] = int(tx_u.get("total_tokens") or 0)
+            tx_stats["usage_events"] = int(tx_u.get("usage_events") or 0)
         exported_tx = {
             "capture": {
                 "agent": "antigravity",
@@ -1312,6 +1362,7 @@ def _sync_agy_conversation_light(ctx: _ServerCtx, conversation_id: str, workspac
     if workspace_paths and not exported["capture"].get("cwd"):
         exported["capture"]["cwd"] = workspace_paths[0]
 
+    wrote_new = False
     with ctx._write_lock:
         (vault / "snapshots").mkdir(parents=True, exist_ok=True)
         conn = c.db(vault)
@@ -1321,24 +1372,53 @@ def _sync_agy_conversation_light(ctx: _ServerCtx, conversation_id: str, workspac
             if exported.get("created_at"):
                 envelope["created_at"] = exported["created_at"]
             sid = c.snapshot_id(envelope)
+            prev_row = conn.execute(
+                "SELECT id FROM snapshots WHERE agent='antigravity' AND lower(session_ref)=lower(?)"
+                " AND id NOT IN (SELECT parent_snapshot FROM snapshots WHERE parent_snapshot IS NOT NULL)"
+                " ORDER BY created_at DESC, id DESC LIMIT 1",
+                (cid,),
+            ).fetchone()
+            prev_sid = str(prev_row["id"]) if (prev_row and prev_row["id"]) else ""
+            if prev_sid == sid:
+                return True, None
+            if prev_sid:
+                envelope["lineage"]["parent_snapshot"] = prev_sid
             out = vault / "snapshots" / f"{sid}.json"
             if not out.exists():
                 c.atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))
             c.register_snapshot(conn, envelope, sid, out)
             conn.commit()
+            wrote_new = True
         finally:
             conn.close()
         ctx.cache.clear()
+        if wrote_new and ctx.idx is not None:
+            try:
+                ctx.idx.request_rebuild(0)
+            except Exception:
+                pass
     return True, None
 
 
 def _count_active_memories(vault, project_name: str) -> int:
-    try:
-        import cv_memory
-        mems = cv_memory.memory_search_api(vault, "", limit=100, project=project_name)
-        return len(mems) if isinstance(mems, list) else 0
-    except Exception:
+    """精确统计项目活跃记忆数（直接查单列 project，避免 limit=100 截断与全量反序列化）。"""
+    import sqlite3
+    from cv_continuity_db import open_ro
+    from cv_index import match_project_scope
+
+    pname = str(project_name or "").strip()
+    if not pname:
         return 0
+    conn = open_ro(vault)
+    if conn is None:
+        return 0
+    try:
+        rows = conn.execute("SELECT project FROM memory_items WHERE status='active'").fetchall()
+        return sum(1 for r in rows if match_project_scope(r[0] or "", pname))
+    except sqlite3.OperationalError:
+        return 0
+    finally:
+        conn.close()
 
 
 _AGY_REL_STOP_EN = frozenset({
@@ -1783,26 +1863,18 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
         if proj is not None:
             project_id = proj["project_id"]
             project_name = proj["display_name"]
-            project_is_auto = bool(proj.get("is_auto"))
+            project_is_auto = False
             if has_session_ctx:
                 proj_bt = max(200, min(bt, int(bt * 0.30)))
-                auto_include_memories = True
-                auto_c_filter = None
-                if project_is_auto:
-                    if _session_files_outside_workspace(tx_summary, current_user_input, attached_files, ws_paths):
-                        auto_include_memories = False
-                    else:
-                        auto_c_filter = _build_auto_constraint_filter(tx_summary, current_user_input)
                 hp_res = HP.build_project_handoff(
                     ctx.vault,
                     project_id,
-                    include_memories=auto_include_memories,
+                    include_memories=True,
                     include_unverified=False,
                     include_sections=_AGY_PROJECT_HANDOFF_SECTIONS,
                     budget_tokens=proj_bt,
                     redact=True,
                     fmt="markdown",
-                    constraint_filter=auto_c_filter,
                 )
             else:
                 hp_res = HP.build_project_handoff(
@@ -1815,67 +1887,46 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
                 )
             counts = hp_res.get("counts") or {}
             sections = hp_res.get("sections") or {}
-            mem_cnt = _count_active_memories(ctx.vault, project_name)
-            blocker_cnt = len(sections.get("blockers_and_pending") or [])
-            open_cnt = int(counts.get("open_tasks") or 0)
-            has_proj_content = (
-                (not proj.get("is_auto"))
-                or mem_cnt > 0
-                or open_cnt > 0
-                or blocker_cnt > 0
-                or int(counts.get("constraints") or 0) > 0
-            )
-            if has_proj_content:
-                use_project_handoff = True
-                mode = "project_handoff"
-                if project_is_auto and has_session_ctx:
-                    remaining_useful = (
-                        int(counts.get("constraints") or 0)
-                        + int(counts.get("decisions") or 0)
-                        + int(counts.get("open_tasks") or 0)
-                        + len(sections.get("blockers_and_pending") or [])
-                    )
-                    if remaining_useful == 0:
-                        # 保留按目录匹配（未建档 · 未注入记忆）的元信息，但不把空项目外壳塞进 handoff_md 浪费 token
-                        hp_res["brief"] = ""
-                proj_brief = str(hp_res.get("brief") or "").strip()
-                injected_proj_md = ""
-                if has_session_ctx:
-                    # 主槽（~70% 预算）：当前会话上下文放在最前；辅槽（~30% 预算）：精简项目硬信息参考
-                    session_bt = max(80, bt - proj_bt) if bt > 300 else max(80, int(bt * 0.70))
-                    primary_md = _build_session_primary_md(
-                        conv_id,
-                        ws_paths,
-                        tx_summary,
-                        trigger_type=trigger_type,
-                        context_tokens=context_tokens,
-                        idle_minutes=idle_minutes,
-                        attached_files=attached_files,
-                        budget_tokens=session_bt,
-                        redact_fn=_redact,
-                    )
-                    rem_proj_bt = max(0, bt - estimate_text_tokens(primary_md) - 12)
-                    if proj_brief and rem_proj_bt >= 24:
-                        aux_md = f"## 项目背景参考（{project_name}）\n\n{proj_brief}"
-                        if estimate_text_tokens(aux_md) > rem_proj_bt:
-                            aux_md = truncate_to_tokens(aux_md, rem_proj_bt)
-                        injected_proj_md = aux_md
-                        handoff_md = f"{primary_md}\n\n---\n\n{aux_md}"
-                    else:
-                        handoff_md = primary_md
-                    if estimate_text_tokens(handoff_md) > bt:
-                        handoff_md = truncate_to_tokens(handoff_md, bt)
+            use_project_handoff = True
+            mode = "project_handoff"
+            proj_brief = str(hp_res.get("brief") or "").strip()
+            injected_proj_md = ""
+            if has_session_ctx:
+                # 主槽（~70% 预算）：当前会话上下文放在最前；辅槽（~30% 预算）：精简项目硬信息参考
+                session_bt = max(80, bt - proj_bt) if bt > 300 else max(80, int(bt * 0.70))
+                primary_md = _build_session_primary_md(
+                    conv_id,
+                    ws_paths,
+                    tx_summary,
+                    trigger_type=trigger_type,
+                    context_tokens=context_tokens,
+                    idle_minutes=idle_minutes,
+                    attached_files=attached_files,
+                    budget_tokens=session_bt,
+                    redact_fn=_redact,
+                )
+                rem_proj_bt = max(0, bt - estimate_text_tokens(primary_md) - 12)
+                if proj_brief and rem_proj_bt >= 24:
+                    aux_md = f"## 项目背景参考（{project_name}）\n\n{proj_brief}"
+                    if estimate_text_tokens(aux_md) > rem_proj_bt:
+                        aux_md = truncate_to_tokens(aux_md, rem_proj_bt)
+                    injected_proj_md = aux_md
+                    handoff_md = f"{primary_md}\n\n---\n\n{aux_md}"
                 else:
-                    injected_proj_md = proj_brief
-                    tail: list[str] = [
-                        "",
-                        "## 本次续接补充",
-                        f"- 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conv_id or '未知'}`",
-                    ]
-                    if attached_files:
-                        tail.append("- 当轮附件：" + "、".join(f"`{_redact(af)}`" for af in attached_files))
-                    handoff_md = proj_brief + "\n" + "\n".join(tail)
-                summary_stats = _count_injected_project_stats(injected_proj_md, counts, sections)
+                    handoff_md = primary_md
+                if estimate_text_tokens(handoff_md) > bt:
+                    handoff_md = truncate_to_tokens(handoff_md, bt)
+            else:
+                injected_proj_md = proj_brief
+                tail: list[str] = [
+                    "",
+                    "## 本次续接补充",
+                    f"- 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conv_id or '未知'}`",
+                ]
+                if attached_files:
+                    tail.append("- 当轮附件：" + "、".join(f"`{_redact(af)}`" for af in attached_files))
+                handoff_md = proj_brief + "\n" + "\n".join(tail)
+            summary_stats = _count_injected_project_stats(injected_proj_md, counts, sections)
 
         if not use_project_handoff:
             mode = "session_fallback"
@@ -1940,6 +1991,7 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
         vault_url = f"http://127.0.0.1:{port}/"
         cwd = str(q.get("cwd") or "").strip()
         proj_out = None
+        auto_candidate = None
         if cwd:
             proj = _match_project_by_workspace(ctx.vault, [cwd], allow_auto=False)
             if proj is not None:
@@ -1954,23 +2006,43 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                     key=lambda t: (priority_order.get(t.get("status") or "", 9), t.get("task_id") or ""),
                 )
                 mem_cnt = _count_active_memories(ctx.vault, pname)
-                if (not proj.get("is_auto")) or mem_cnt > 0 or len(open_tasks) > 0 or len(blocked_tasks) > 0:
-                    proj_out = {
-                        "project_id": pid,
-                        "name": pname,
-                        "is_auto": bool(proj.get("is_auto")),
-                        "open_tasks_count": len(open_tasks),
-                        "blockers_count": len(blocked_tasks),
-                        "active_memories_count": mem_cnt,
-                        "top_tasks": [
-                            {
-                                "task_id": t["task_id"],
-                                "title": t["title"],
-                                "status": t["status"],
-                                "priority": t.get("priority") or "normal",
-                            }
-                            for t in top_sorted[:3]
-                        ],
+                proj_out = {
+                    "project_id": pid,
+                    "name": pname,
+                    "is_auto": False,
+                    "open_tasks_count": len(open_tasks),
+                    "blockers_count": len(blocked_tasks),
+                    "active_memories_count": mem_cnt,
+                    "top_tasks": [
+                        {
+                            "task_id": t["task_id"],
+                            "title": t["title"],
+                            "status": t["status"],
+                            "priority": t.get("priority") or "normal",
+                        }
+                        for t in top_sorted[:3]
+                    ],
+                }
+            elif not _is_generic_workspace_path(cwd):
+                from pathlib import Path
+                cand = _match_project_by_workspace(ctx.vault, [cwd], allow_auto=True)
+                if cand is not None:
+                    cname = str(cand.get("display_name") or Path(cwd).name or cwd)
+                    auto_candidate = {
+                        "name": cname,
+                        "path": cwd,
+                        "session_count": int(cand.get("session_count") or 0),
+                        "active_memories_count": _count_active_memories(ctx.vault, cname),
+                        "has_history": True,
+                    }
+                else:
+                    cname = Path(cwd).name or cwd
+                    auto_candidate = {
+                        "name": cname,
+                        "path": cwd,
+                        "session_count": 0,
+                        "active_memories_count": 0,
+                        "has_history": False,
                     }
         quota_5h = None
         agv_5h = None
@@ -2012,6 +2084,7 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
         h._json({
             "vault_url": vault_url,
             "project": proj_out,
+            "auto_candidate": auto_candidate,
             "quota_5h": quota_5h,
             "agv_5h": agv_5h,
         })

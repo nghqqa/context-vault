@@ -358,13 +358,26 @@ def _sync_antigravity_dbs(conn, vault: Path, debounce=False, *, out_ids: list[st
         if exported.get("created_at"):
             envelope["created_at"] = exported["created_at"]
         sid = c.snapshot_id(envelope)
-        if prev and prev["snapshot_id"]:
-            if prev["snapshot_id"] == sid:
+        parent_sid = (prev["snapshot_id"] if prev and prev["snapshot_id"] else "")
+        if not parent_sid:
+            # 兼容由 /handoff/agy-auto 轻同步提前入库的同会话快照，防止产生双叶子断链
+            sref = str((exported.get("capture") or {}).get("session_ref") or cascade).strip()
+            if sref:
+                leaf_row = conn.execute(
+                    "SELECT id FROM snapshots WHERE agent='antigravity' AND lower(session_ref)=lower(?)"
+                    " AND id NOT IN (SELECT parent_snapshot FROM snapshots WHERE parent_snapshot IS NOT NULL)"
+                    " ORDER BY created_at DESC, id DESC LIMIT 1",
+                    (sref,),
+                ).fetchone()
+                if leaf_row and leaf_row["id"]:
+                    parent_sid = str(leaf_row["id"])
+        if parent_sid:
+            if parent_sid == sid:
                 conn.execute("INSERT OR REPLACE INTO sync_sources"
                              "(path,mtime,size,snapshot_id,synced_at) VALUES(?,?,?,?,?)",
                              (key, eff_mtime, eff_size, sid, c.now_iso()))
                 continue
-            envelope["lineage"]["parent_snapshot"] = prev["snapshot_id"]
+            envelope["lineage"]["parent_snapshot"] = parent_sid
         out = vault / "snapshots" / f"{sid}.json"
         if not out.exists():
             c.atomic_write_text(out, json.dumps(envelope, ensure_ascii=False, indent=1))

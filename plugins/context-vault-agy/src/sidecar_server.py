@@ -167,16 +167,20 @@ class SidecarContext:
                     st, acct, str(tx.get("lastModel") or "unknown"), tx.get("lastAssistantTimestampMs")
                 )
 
-            # 1. Fetch source conversation metadata from LS RPC (best-effort)
+            # 1. Fetch source conversation metadata from LS RPC (best-effort, bounded timeout)
             src_meta: dict[str, Any] = {}
             if conv_id and self.ls.configured:
                 try:
-                    src_conv = self.ls.get_conversation(conv_id)
+                    try:
+                        src_conv = self.ls.get_conversation(conv_id, timeout=3.0)
+                    except TypeError:
+                        src_conv = self.ls.get_conversation(conv_id)
                     src_meta = extract_conversation_meta(src_conv)
                 except Exception as exc:
                     append_log("sidecar.log", f"GetConversation failed for {conv_id}: {exc}", self.data_dir)
 
             # 2. Request Vault handoff package; fall back cleanly if Vault is offline
+            # Keep total worst-case budget (3s + 12s + 8s + 3s = 26s) under hook_pre's 28s timeout
             vault_payload = {
                 "conversation_id": conv_id,
                 "workspace_paths": ws_paths,
@@ -192,7 +196,7 @@ class SidecarContext:
             vault_res: dict[str, Any] | None = None
             vault_error: str | None = None
             try:
-                vault_res = self.vault.auto_handoff(vault_payload, timeout=18.0)
+                vault_res = self.vault.auto_handoff(vault_payload, timeout=12.0)
                 if not isinstance(vault_res, dict) or not vault_res.get("ok"):
                     vault_error = str((vault_res or {}).get("error") or "Vault returned non-ok")
                     vault_res = None
@@ -228,14 +232,25 @@ class SidecarContext:
             base_title = src_meta.get("title") or (f"{proj_name}" if proj_name else "续接会话")
             new_title = f"{base_title} (续接)" if "(续接)" not in base_title else base_title
             model = str(src_meta.get("model") or tx.get("lastModel") or body.get("model") or "")
-            created = self.ls.create_conversation(
-                initial_prompt=continuation_prompt,
-                title=new_title,
-                project_id=str(src_meta.get("projectId") or ""),
-                environment_id=str(src_meta.get("environmentId") or ""),
-                model=model,
-                tags=["context-vault-handoff"],
-            )
+            try:
+                created = self.ls.create_conversation(
+                    initial_prompt=continuation_prompt,
+                    title=new_title,
+                    project_id=str(src_meta.get("projectId") or ""),
+                    environment_id=str(src_meta.get("environmentId") or ""),
+                    model=model,
+                    tags=["context-vault-handoff"],
+                    timeout=8.0,
+                )
+            except TypeError:
+                created = self.ls.create_conversation(
+                    initial_prompt=continuation_prompt,
+                    title=new_title,
+                    project_id=str(src_meta.get("projectId") or ""),
+                    environment_id=str(src_meta.get("environmentId") or ""),
+                    model=model,
+                    tags=["context-vault-handoff"],
+                )
             new_conv_id = str(
                 created.get("conversationId")
                 or created.get("conversation_id")
@@ -257,7 +272,10 @@ class SidecarContext:
                 inherit_ann["conversationGroupId"] = str(src_meta["conversationGroupId"])
             if inherit_ann and self.ls.configured:
                 try:
-                    self.ls.update_conversation(new_conv_id, inherit_ann)
+                    try:
+                        self.ls.update_conversation(new_conv_id, inherit_ann, timeout=3.0)
+                    except TypeError:
+                        self.ls.update_conversation(new_conv_id, inherit_ann)
                 except Exception as exc:
                     append_log("sidecar.log", f"UpdateConversation inherit annotations failed for {new_conv_id}: {exc}", self.data_dir)
 
@@ -536,6 +554,30 @@ def _make_handler(ctx: SidecarContext):
                     return self._json({"ok": True, "config": updated})
                 except ValueError as exc:
                     return self._json({"error": str(exc)}, 400)
+
+            if u.path == "/api/project/register":
+                if not self._check_api_token(q):
+                    return self._json({"error": "unauthorized"}, 401)
+                path = str(body.get("path") or body.get("cwd") or body.get("workspacePath") or "").strip()
+                if not path:
+                    st = load_state(ctx.data_dir)
+                    conv_id = ctx._resolve_active_conv_id(
+                        str(body.get("conversationId") or body.get("conversation_id") or ""),
+                        st,
+                    )
+                    eff_ws, _ = ctx._resolve_session_inputs(
+                        conv_id=conv_id, ws_paths=[], transcript_path="", state=st
+                    )
+                    path = eff_ws[0] if eff_ws else ""
+                if not path:
+                    return self._json({"ok": False, "error": "缺少工作区路径"}, 400)
+                name = str(body.get("name") or body.get("display_name") or "").strip() or Path(path).name or path
+                try:
+                    created = ctx.vault.create_project(name, path, timeout=6.0)
+                    return self._json({"ok": True, "project": created.get("project") or created})
+                except Exception as exc:
+                    append_log("sidecar.log", f"/api/project/register failed: {exc}", ctx.data_dir)
+                    return self._json({"ok": False, "error": str(exc)}, 500)
 
             if u.path == "/api/handoff":
                 if not self._check_api_token(q):

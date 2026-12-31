@@ -121,3 +121,12 @@ class VaultClient:
     def get_pane_state(self, cwd: str, conversation_id: str = "", *, timeout: float = 5.0) -> dict[str, Any]:
         q = urllib.parse.urlencode({"cwd": cwd or "", "conversation_id": conversation_id or ""})
         return self._request_json("GET", f"/agy/pane-state?{q}", timeout=timeout)
+
+    def create_project(self, name: str, path: str, *, description: str = "", timeout: float = 5.0) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "display_name": str(name or "").strip(),
+            "paths": [str(path).strip()] if str(path or "").strip() else [],
+        }
+        if description:
+            payload["description"] = str(description).strip()
+        return self._request_json("POST", "/projects/hub/create", payload, timeout=timeout)

@@ -40,7 +40,10 @@ def toast(title: str, msg: str):
             return
         except Exception:
             pass
-    cv.toast(title, msg)  # CLI/无托盘回退 (cv.toast 已带 CREATE_NO_WINDOW)
+    try:
+        cv.toast(title, msg)  # CLI/无托盘回退 (cv.toast 已带 CREATE_NO_WINDOW)
+    except Exception as e:
+        log(f"toast error: {e}")
 SYNC_INTERVAL = 120    # 自动入库周期 (秒): 会话资产近实时入库
 MEMORY_EVERY = 5      # 记忆提取每 N 轮 sync 跑一次 (较贵的全量重扫, ~10 分钟)
 SERVICE_PORT = 8791
@@ -380,6 +383,9 @@ class TrayState:
             if sys.platform == "win32" and not iso:
                 srv.manage_autostart = manage_autostart
             self._srv = srv
+            srv_lock = getattr(srv, "write_lock", None)
+            if srv_lock is not None:
+                self._op_lock = srv_lock
         except OSError as e:
             # build_vault_server 只在首选端口上探活到另一个 Context Vault 实例时才抛:
             # 端口被系统保留 (WinError 10013) 会自动退到备用端口, 不再误判成重复实例退出
@@ -529,11 +535,10 @@ class TrayState:
                 finally:
                     self.busy_op = ""
                     self.notify_ui()
-                try:  # 每日自动备份: 当天尚无备份文件时补一份 (独立 try, 失败只记日志)
+                try:  # 每日自动备份: 当天尚无备份文件时补一份 (独立 try, 失败只记日志; 仅 SQLite 快照阶段持写锁)
                     if not list((self.vault / "backups").glob(
                             f"cv-backup-{time.strftime('%Y%m%d')}-*.zip")):
-                        with self._op_lock:
-                            bres = cv.backup_vault_api(self.vault, keep=10)
+                        bres = cv.backup_vault_api(self.vault, keep=10, snapshot_lock=self._op_lock)
                         log("backup: " + str(bres.get("message", ""))[:100])
                 except Exception as e:
                     log(f"backup error: {e}")
@@ -762,8 +767,7 @@ def _run_primary(vault):
             st.busy_op = "backup"
             st.notify_ui()
             try:
-                with st._op_lock:
-                    bres = cv.backup_vault_api(vault, keep=10)
+                bres = cv.backup_vault_api(vault, keep=10, snapshot_lock=st._op_lock)
                 toast(APP_NAME, "备份完成: " + str(bres.get("message", ""))[:90])
             except Exception as e:
                 log(f"backup-now error: {e}")
