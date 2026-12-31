@@ -12,7 +12,7 @@ def normalize_account_key(account_info: dict[str, Any] | str | None) -> str:
         return raw or "default"
     if not isinstance(account_info, dict):
         return "default"
-    for key in ("email", "account", "userEmail", "user_email", "id", "fingerprint"):
+    for key in ("accountKey", "account_key", "email", "account", "userEmail", "user_email", "id", "fingerprint"):
         val = str(account_info.get(key) or "").strip().lower()
         if val:
             if key in ("email", "account", "userEmail", "user_email") and "@" in val:

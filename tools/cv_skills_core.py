@@ -45,7 +45,8 @@ _SAMPLE_CHUNK = 16384
 _SUMMARY_TTL = 30.0
 _INSPECT_MAX_CHARS = 65536
 _DIFF_MAX_LINES = 400
-_SKILL_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SKILL_SLUG_BAD_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_SKILL_SLUG_RE = re.compile(r"^[^<>:\"/\\|?*\x00-\x1f]+$")
 _BACKUP_ID_RE = re.compile(r"^skills-[A-Za-z0-9._-]+$")
 
 _CACHE_LOCK = threading.RLock()
@@ -208,15 +209,52 @@ def normalize_skill_md(text: str, target_slug: str) -> tuple[str, list[str]]:
 
     # 用 JSON 双引号安全转义单行字符串 (YAML 1.2 完全兼容 JSON 字符串字面量, 零依赖且不怕冒号/引号)
     safe_desc = json.dumps(desc.replace("\n", " ").strip(), ensure_ascii=False)
+    extra_fm_lines: list[str] = []
+    if has_fm:
+        norm_src = text.replace("\r\n", "\n").replace("\r", "\n")
+        src_lines = norm_src.split("\n")
+        end_idx = None
+        for idx in range(1, len(src_lines)):
+            if src_lines[idx].strip() == "---":
+                end_idx = idx
+                break
+        if end_idx is not None:
+            fm_lines = src_lines[1:end_idx]
+            i = 0
+            while i < len(fm_lines):
+                ln = fm_lines[i]
+                m = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", ln)
+                if m:
+                    key = m.group(1)
+                    block = [ln]
+                    i += 1
+                    while i < len(fm_lines):
+                        sub = fm_lines[i]
+                        if not sub.strip() or sub.startswith((" ", "\t")):
+                            block.append(sub)
+                            i += 1
+                        else:
+                            break
+                    if key.lower() not in ("name", "description"):
+                        extra_fm_lines.extend(block)
+                else:
+                    extra_fm_lines.append(ln)
+                    i += 1
+            while extra_fm_lines and not extra_fm_lines[-1].strip():
+                extra_fm_lines.pop()
+
     fm_out = [
         "---",
         f"name: {target_slug}",
         f"description: {safe_desc}",
     ]
-    if meta.get("version"):
-        fm_out.append(f"version: {json.dumps(str(meta['version']), ensure_ascii=False)}")
-    if meta.get("license"):
-        fm_out.append(f"license: {json.dumps(str(meta['license']), ensure_ascii=False)}")
+    if extra_fm_lines:
+        fm_out.extend(extra_fm_lines)
+    else:
+        if meta.get("version"):
+            fm_out.append(f"version: {json.dumps(str(meta['version']), ensure_ascii=False)}")
+        if meta.get("license"):
+            fm_out.append(f"license: {json.dumps(str(meta['license']), ensure_ascii=False)}")
     fm_out.append("---")
     new_body = body if has_fm else text.lstrip("\ufeff\r\n")
     return "\n".join(fm_out) + "\n\n" + new_body, rewrites
@@ -753,8 +791,16 @@ def _target_existing_names(dest_root: Path) -> set[str]:
 
 
 def _validate_skill_slug(slug: str) -> str:
-    s = str(slug or "").strip()
-    if not s or s in (".", "..") or not _SKILL_SLUG_RE.match(s):
+    raw = str(slug or "")
+    s = raw.strip()
+    if (
+        not s
+        or s != raw
+        or s in (".", "..")
+        or ".." in s
+        or len(s) > 120
+        or _SKILL_SLUG_BAD_CHARS_RE.search(s)
+    ):
         raise ValueError(f"非法 Skill 目录名: {slug!r}")
     return s
 

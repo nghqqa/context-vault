@@ -95,9 +95,11 @@ class LSClient:
         timeout: float | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
-            "prompt": [{"text": str(initial_prompt or "")}],
             "tags": list(tags) if tags is not None else ["context-vault-handoff"],
         }
+        prompt_text = str(initial_prompt or "")
+        if prompt_text.strip():
+            payload["prompt"] = [{"text": prompt_text}]
         pid = str(project_id or "").strip()
         if pid:
             payload["projectId"] = pid

@@ -404,7 +404,7 @@ def _get_preview(h, ctx: _ServerCtx, q: dict):
 def _get_search(h, ctx: _ServerCtx, q: dict):
     ctx.idx.rebuild()
     try:
-        lim = _parse_int_arg(q.get("limit", 5), "limit")
+        lim = _parse_int_arg(q.get("limit", 5), "limit", lo=1, hi=200)
     except ValueError:
         return h._json({"error": "invalid limit: 需要整数"}, 400)
     proj = q.get("project") or None
@@ -443,7 +443,7 @@ def _get_search(h, ctx: _ServerCtx, q: dict):
 def _get_context(h, ctx: _ServerCtx, q: dict):
     ctx.idx.rebuild()
     try:
-        lim = _parse_int_arg(q.get("limit", 3), "limit")
+        lim = _parse_int_arg(q.get("limit", 3), "limit", lo=1, hi=200)
     except ValueError:
         return h._json({"error": "invalid limit: 需要整数"}, 400)
     proj = q.get("project") or None
@@ -650,8 +650,9 @@ def _post_memory_compile_rules(h, ctx: _ServerCtx, body: dict):
 
 def _post_memory_delete(h, ctx: _ServerCtx, body: dict):
     try:
-        dres = _cv().memory_delete(ctx.vault, body.get("id"))
-        ctx.cache.clear()
+        with ctx._write_lock:
+            dres = _cv().memory_delete(ctx.vault, body.get("id"))
+            ctx.cache.clear()
         h._json(dres)
     except (TypeError, ValueError) as e:
         h._json({"error": str(e)}, 400)
@@ -659,8 +660,9 @@ def _post_memory_delete(h, ctx: _ServerCtx, body: dict):
 
 def _post_memory_pin(h, ctx: _ServerCtx, body: dict):
     try:
-        pres = _cv().memory_set_pin(ctx.vault, body.get("id"), pinned=bool(body.get("pinned", True)))
-        ctx.cache.clear()
+        with ctx._write_lock:
+            pres = _cv().memory_set_pin(ctx.vault, body.get("id"), pinned=bool(body.get("pinned", True)))
+            ctx.cache.clear()
         h._json(pres)
     except (TypeError, ValueError) as e:
         h._json({"error": str(e)}, 400)
@@ -685,11 +687,12 @@ def _post_fork(h, ctx: _ServerCtx, body: dict):
         return h._json({"error": "invalid id: 需要 cv_ 前缀的快照 id"}, 400)
     msg = str(body.get("message") or "").strip()[:200] or None
     try:
-        fres = _cv().fork_snapshot(ctx.vault, fid, msg)
+        with ctx._write_lock:
+            fres = _cv().fork_snapshot(ctx.vault, fid, msg)
+            ctx.idx.rebuild()
+            ctx.cache.clear()
     except _cv().SnapshotNotFound as e:
         return h._json({"error": str(e)}, 404)
-    ctx.idx.rebuild()
-    ctx.cache.clear()
     h._json(fres)
 
 

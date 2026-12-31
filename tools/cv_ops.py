@@ -598,8 +598,39 @@ def storm_relink(conn) -> int:
     return n
 
 
+def backfill_clean_summary_titles(conn, vault: Path) -> int:
+    """批量清洗历史快照中被自动续接交接包外壳污染的 summary_title (幂等)。"""
+    c = _cv()
+    rows = conn.execute(
+        "SELECT id, path, originator, summary_title FROM snapshots"
+        " WHERE summary_title LIKE '%以下是来自 Context Vault 的自动续接交接包%'"
+        "    OR summary_title LIKE '%<CONTEXT_SUMMARY>%'"
+        "    OR summary_title LIKE '%<USER_REQUEST>%'"
+    ).fetchall()
+    updated = 0
+    for r in rows:
+        sid = r["id"]
+        p = Path(r["path"]) if r["path"] else (vault / "snapshots" / f"{sid}.json")
+        if not p.is_file():
+            alt = vault / "snapshots" / f"{sid}.json"
+            if not alt.is_file():
+                continue
+            p = alt
+        try:
+            env = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        new_title = c._derive_summary_title(env) or str(r["originator"] or "")
+        if new_title != str(r["summary_title"] or ""):
+            conn.execute("UPDATE snapshots SET summary_title=? WHERE id=?", (new_title, sid))
+            updated += 1
+    if updated:
+        conn.commit()
+    return updated
+
+
 def cmd_repair(args):
-    """一次性数据修复的显式入口: lineage 索引回填 + zcode/antigravity 历史用量回填 + 历史记忆噪音清理 (幂等)。"""
+    """一次性数据修复的显式入口: lineage 索引回填 + zcode/antigravity 历史用量回填 + 历史标题与记忆清理 (幂等)。"""
     c = _cv()
     vault = c.vault_dir(args)
     conn = c.db(vault)
@@ -608,11 +639,13 @@ def cmd_repair(args):
         n_zu = c.backfill_zcode_usage(conn, force=True)
         n_agv = c.backfill_antigravity_usage(conn, force=True)
         n_st = storm_relink(conn)
+        n_tit = backfill_clean_summary_titles(conn, vault)
         mclean = c.cleanup_legacy_memories(conn, apply=True)
     finally:
         conn.close()
     own = c.owned_stats(vault)
-    print(f"lineage 回填: {n_lin} 行 · zcode 用量回填: {n_zu} 行 · antigravity 用量回填: {n_agv} 行 · 断链重链: {n_st} 行")
+    print(f"lineage 回填: {n_lin} 行 · zcode 用量回填: {n_zu} 行 · antigravity 用量回填: {n_agv} 行 · "
+          f"断链重链: {n_st} 行 · 标题去污: {n_tit} 行")
     print(f"记忆清理: 淘汰旧噪音 {mclean['pruned_noise']} 条 · 清洗链接 {mclean['cleaned_links']} 条 · "
           f"浮点归整 {mclean['rounded_confidence']} 条 · 当前活跃 {mclean['active_after']} 条")
     print(f"账本口径: {own['sessions']} 独立会话 / {own['snapshots']} 快照版本 · "

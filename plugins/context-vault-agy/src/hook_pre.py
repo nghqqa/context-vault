@@ -112,10 +112,15 @@ def _extract_inp_attachments(inp: dict[str, Any]) -> list[str]:
                 ).strip()
             if not raw or raw.startswith("data:"):
                 continue
-            if raw.startswith("file:///"):
-                raw = raw[8:]
-            elif raw.startswith("file://"):
-                raw = raw[7:]
+            if raw.lower().startswith("file://"):
+                from urllib.parse import unquote, urlparse
+                parsed = urlparse(raw)
+                p = unquote(parsed.path or "")
+                if parsed.netloc and parsed.netloc.lower() != "localhost":
+                    p = f"//{parsed.netloc}{p}"
+                elif len(p) >= 3 and p[0] == "/" and p[1].isalpha() and p[2] == ":":
+                    p = p[1:]
+                raw = p
             if raw and raw not in seen:
                 seen.add(raw)
                 out.append(raw)

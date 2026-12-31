@@ -576,7 +576,7 @@ def adopt_skills_api(
     items: list[dict] = []
     backup_dir: Path | None = None
     backed_items: list[dict] = []
-    planned_seen: set[str] = set()
+    planned_src: dict[str, Path] = {}
 
     def _run_inner():
         nonlocal backup_dir
@@ -594,9 +594,11 @@ def adopt_skills_api(
                 dst = skm._safe_child_dir(sroot, safe_slug)
                 src = Path(meta["path"])
                 has_store = (dst / "SKILL.md").is_file()
-                if safe_slug in planned_seen and not overwrite:
-                    if has_store and _dir_matches_raw(dst, src):
+                if safe_slug in planned_src and not overwrite:
+                    ref_dir = dst if has_store else planned_src[safe_slug]
+                    if _dir_matches_raw(ref_dir, src):
                         action = "identical"
+                        counts["identical"] += 1
                     else:
                         action = "conflict_skip"
                         counts["skipped_conflict"] += 1
@@ -644,7 +646,7 @@ def adopt_skills_api(
                     elif action == "overwrite":
                         counts["overwritten"] += 1
 
-                planned_seen.add(safe_slug)
+                planned_src.setdefault(safe_slug, src)
                 items.append({
                     "slug": safe_slug,
                     "source": ag,
@@ -1024,6 +1026,7 @@ def sync_skills_api(
     conflict: str = "skip",
     normalize: bool = True,
     prune: bool = False,
+    prune_disabled: bool = False,
     apply: bool = False,
 ) -> dict:
     """按 Vault manifest.json 对齐各端活跃目录 (真实目录复制 + 哈希增量跳过 + 安全解绑软链 + 备份回滚)。"""
@@ -1118,10 +1121,13 @@ def sync_skills_api(
                     "drift_dir": drift_dir, "was_link": is_link, "dest_path": str(dst),
                 })
 
-            if prune:
+            if prune or prune_disabled:
+                managed_slugs = set((manifest.get("skills") or {}).keys())
                 for slug, ditem in sorted(disk_entries.items()):
                     if slug in enabled_set:
                         continue
+                    if not prune and slug not in managed_slugs:
+                        continue  # prune_disabled 模式仅清理已纳管且被停用/归档的副本，绝不误删未纳管 Skill
                     if want is not None and slug not in want:
                         continue
                     dst = skm._safe_child_dir(dest_root, slug)

@@ -297,10 +297,12 @@ def blocks_to_zcode(env: dict, strip_thinking: bool, session_id: str | None = No
                       "time_created": m["time_created"], "time_updated": m["time_created"],
                       "sequence": len([p for p in parts if p["message_id"] == m["id"]]),
                       "data": data})
+        return parts[-1]
 
     live, comp_summary = live_context(env["conversation"])
     mspan = max(1, (t1 - t0) // (len(live) + 1))
     cur_ms = t0
+    tool_parts_by_call_id: dict[str, dict] = {}
     if comp_summary:  # 与 codex/claude 导出同语义: 压缩边界前内容以摘要垫底
         m = msg("user", cur_ms)
         part(m, {"type": "text", "text":
@@ -322,17 +324,24 @@ def blocks_to_zcode(env: dict, strip_thinking: bool, session_id: str | None = No
                 part(m, {"type": "reasoning", "text": b["summary"]})
         elif bt == "tool_call":
             m = msg("assistant", cur_ms)
-            part(m, {"type": "tool", "callID": b.get("call_id"), "tool": b.get("name"),
-                     "state": {"status": "completed", "input": b.get("arguments", {})}})
+            p_entry = part(m, {"type": "tool", "callID": b.get("call_id"), "tool": b.get("name"),
+                               "state": {"status": "completed", "input": b.get("arguments", {})}})
+            cid = b.get("call_id")
+            if cid:
+                tool_parts_by_call_id[cid] = p_entry
         elif bt == "tool_result":
-            if not parts or parts[-1]["data"].get("type") != "tool" \
-                    or parts[-1]["data"].get("callID") != b.get("call_id"):
+            cid = b.get("call_id")
+            target_part = tool_parts_by_call_id.get(cid) if cid else None
+            if target_part is None and parts and parts[-1]["data"].get("type") == "tool" \
+                    and parts[-1]["data"].get("callID") == cid:
+                target_part = parts[-1]
+            if target_part is None:
                 continue  # 无调用可挂 (与 claude/codex 导出同丢弃口径)
             st = {"status": "error" if b.get("is_error") else "completed",
-                  "input": {}, "output": b["content"]}
+                  "output": b["content"]}
             if b.get("is_error"):
                 st["error"] = str(b["content"])[:300]
-            parts[-1]["data"]["state"].update(st)
+            target_part["data"]["state"].update(st)
         elif bt == "agent_message":
             m = msg("assistant", cur_ms)
             part(m, {"type": "text", "text":
@@ -365,6 +374,7 @@ def do_import_zcode(vault: Path, env: dict, sid: str, apply: bool,
     zdb = Path(dest)
     if not zdb.exists():
         raise _cv().BadMigrateTarget(f"ZCode 主库不存在: {zdb}")
+    backup = None
     backup_note = ""
     if not skip_backup:
         backup_dir = vault / "backups"
@@ -414,7 +424,8 @@ def do_import_zcode(vault: Path, env: dict, sid: str, apply: bool,
                          (*[prow.get(c) for c in pcols],))
         ok = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
         if ok != "ok":
-            raise _cv().BadMigrateTarget(f"写入后完整性检查失败: {ok} (备份: {backup.name})")
+            bak_hint = f" (备份: {backup.name})" if backup is not None else ""
+            raise _cv().BadMigrateTarget(f"写入后完整性检查失败: {ok}{bak_hint}")
         conn.commit()
     except Exception:
         conn.rollback()

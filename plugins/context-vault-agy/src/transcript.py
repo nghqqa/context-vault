@@ -124,10 +124,15 @@ def _extract_user_media(obj: dict[str, Any]) -> tuple[list[dict[str, Any]], list
         s = str(raw or "").strip()
         if not s:
             return False
-        if s.startswith("file:///"):
-            s = s[8:]
-        elif s.startswith("file://"):
-            s = s[7:]
+        if s.lower().startswith("file://"):
+            from urllib.parse import unquote, urlparse
+            parsed = urlparse(s)
+            p = unquote(parsed.path or "")
+            if parsed.netloc and parsed.netloc.lower() != "localhost":
+                p = f"//{parsed.netloc}{p}"
+            elif len(p) >= 3 and p[0] == "/" and p[1].isalpha() and p[2] == ":":
+                p = p[1:]
+            s = p
         if s and s not in seen:
             seen.add(s)
             paths.append(s)

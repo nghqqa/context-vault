@@ -137,7 +137,7 @@ def local_day(epoch):
 # 内置公开列表价近似口径 (2026-11 整理, $/Mtok; cache_read 取各家公开折扣档)。
 # 订阅制型号 (glm-5*/gpt-5.6*/gpt-6* 等) 按「公开 API 挂牌价等效折算」收录参考近似价 —
 # UI 标注估算非账单; 精确价以 vault/pricing.json 覆盖 (逐条生效, 不需改代码)。
-PRICING_REV = 5  # 内置表修订号: 纳入配置指纹 (_cfg_fingerprint), 表变更即自动重算存量事件
+PRICING_REV = 6  # 内置表修订号: 纳入配置指纹 (_cfg_fingerprint), 表变更即自动重算存量事件
 DEFAULT_PRICING = {
     # Anthropic (cache 读 0.1x 输入, 写 1.25x 输入; 含空格可读名与连字符 id)
     "claude-opus-4*":     {"input": 15.0, "output": 75.0, "cache_read": 1.50, "cache_write": 18.75},
@@ -161,7 +161,12 @@ DEFAULT_PRICING = {
     "o4-mini*":    {"input": 1.10, "output": 4.40, "cache_read": 0.275},
     "gpt-4.1*":    {"input": 2.0, "output": 8.0, "cache_read": 0.50},
     "gpt-4o*":     {"input": 2.5, "output": 10.0, "cache_read": 1.25},
+    "codex-auto-review*": {"input": 1.25, "output": 10.0, "cache_read": 0.125},
     # Google Gemini & Antigravity 模型池
+    "gemini-helium*":     {"input": 2.00, "output": 12.0, "cache_read": 0.50},
+    "gemini helium*":     {"input": 2.00, "output": 12.0, "cache_read": 0.50},
+    "gemini-pro-orchestrator*": {"input": 1.25, "output": 10.0, "cache_read": 0.31},
+    "gemini-flash-worker*":     {"input": 0.30, "output": 2.50, "cache_read": 0.075},
     "gemini 4 hydrogen*": {"input": 2.00, "output": 12.0, "cache_read": 0.50},
     "gemini-4-hydrogen*": {"input": 2.00, "output": 12.0, "cache_read": 0.50},
     "gemini 4 argon*":    {"input": 2.00, "output": 12.0, "cache_read": 0.50},
@@ -218,7 +223,7 @@ def _load_price_file(path: Path) -> dict:
                 rule["cache_read"] = float(v["cache_read"])
             if _num_ok(v.get("cache_write")):
                 rule["cache_write"] = float(v["cache_write"])
-            out[str(m)] = rule
+            out[str(m).strip().lower()] = rule
     return out
 
 
@@ -233,19 +238,23 @@ def load_pricing(vault: Path) -> dict:
 
 
 def price_for(pricing: dict, model):
-    """精确键优先, 再按最长通配模式匹配 (gpt-5-mini* 优先于 gpt-5*); 无命中 → (None, None)。"""
+    """精确键优先, 再按最长通配模式匹配 (gpt-5-mini* 优先于 gpt-5*); 大小写不敏感; 无命中 → (None, None)。"""
     m = str(model or "").strip().lower()
     if not m:
         return None, None
     if m in pricing:
         return pricing[m], m
-    best = None
+    best_pat = None
+    best_orig = None
     for pat in pricing:
-        p = pat.lower()
+        p = str(pat).strip().lower()
+        if p == m:
+            return pricing[pat], p
         if "*" in p or "?" in p or "[" in p:
-            if fnmatch.fnmatchcase(m, p) and (best is None or len(p) > len(best)):
-                best = p
-    return (pricing[best], best) if best else (None, None)
+            if fnmatch.fnmatchcase(m, p) and (best_pat is None or len(p) > len(best_pat)):
+                best_pat = p
+                best_orig = pat
+    return (pricing[best_orig], best_pat) if best_orig is not None else (None, None)
 
 
 def cost_of(rule, tin, tout, cr, cw):
@@ -1071,15 +1080,23 @@ def _fiveh_accounts(conn, now: float, accounts: dict, account: str = None):
     try:
         rows7 = conn.execute(
             "SELECT account, client, source, occurred_at, tokens_in, tokens_out,"
-            " cache_read, cache_write FROM usage_events WHERE occurred_at > ?",
+            " reasoning_tokens, cache_read, cache_write, cost_est_usd"
+            " FROM usage_events WHERE occurred_at > ?",
             (now - 7 * 86400,)).fetchall()
     except sqlite3.OperationalError:
         rows7 = []
+    acct_weight = {}
+    for k in groups:
+        prof = prof_by_name.get(k) or {}
+        w5 = prof.get("window_5h") or {}
+        lim_tok, lim_usd = w5.get("tokens"), w5.get("usd")
+        acct_weight[k] = w5.get("weight") or ("usd" if (lim_usd and not lim_tok) else "total_tokens")
     for r in rows7:
         k = _account_of(r)
         b = int((r["occurred_at"] or 0) // WINDOW_5H)
+        w = acct_weight.get(k, "total_tokens")
         peak_by_acct.setdefault(k, {})
-        peak_by_acct[k][b] = peak_by_acct[k].get(b, 0) + _row_weight(r)
+        peak_by_acct[k][b] = peak_by_acct[k].get(b, 0.0) + _row_weight(r, w)
     peaks = {k: max(v.values()) for k, v in peak_by_acct.items()}
     window_total = sum(sum(_row_weight(x) for x in g) for g in groups.values())
     out = []
@@ -1088,9 +1105,10 @@ def _fiveh_accounts(conn, now: float, accounts: dict, account: str = None):
         prof = prof_by_name.get(key) or {}
         w5 = prof.get("window_5h") or {}
         lim_tok, lim_usd = w5.get("tokens"), w5.get("usd")
-        weight = w5.get("weight") or ("usd" if (lim_usd and not lim_tok) else "total_tokens")
+        weight = acct_weight.get(key, "total_tokens")
         limit = float(lim_usd) if weight == "usd" and lim_usd else \
             (float(lim_tok) if lim_tok else None)
+        used_tok = sum(_row_weight(x) for x in evs)
         used_w = sum(_row_weight(x, weight) for x in evs)
         pct = (used_w / limit) if limit else None
         etas = {}
@@ -1111,13 +1129,13 @@ def _fiveh_accounts(conn, now: float, accounts: dict, account: str = None):
             for mn, mv in sorted(by_m.items(), key=lambda kv: -kv[1])[:4]
         ]
         out.append({"account": key, "client": evs[0]["client"] or evs[0]["source"],
-                    "events": len(evs), "used": int(sum(_row_weight(x) for x in evs)),
-                    "weight": weight, "used_weighted": round(used_w, 1), "limit": limit,
+                    "events": len(evs), "used": int(used_tok),
+                    "weight": weight, "used_weighted": round(used_w, 4 if weight == "usd" else 1), "limit": limit,
                     "pct": round(pct, 4) if pct is not None else None,
                     "mode": "limit" if limit else "consumption",
-                    "peak_5h": round(peak, 1) if peak else None,
+                    "peak_5h": round(peak, 4 if weight == "usd" else 1) if peak else None,
                     "pct_of_peak": round(used_w / peak, 4) if peak else None,
-                    "share": round(used_w / window_total, 4) if window_total else None,
+                    "share": round(used_tok / window_total, 4) if window_total else None,
                     "models": models_top,
                     "eta": etas, "configured": key in prof_by_name})
     return out
@@ -1258,11 +1276,13 @@ def usage_payload(vault: Path, window: str = "5h", account: str = None, now: flo
         days = {}
         for r in win:
             d = local_day(r["occurred_at"] or now)
-            days.setdefault(d, _zero_totals())
+            if d not in days:
+                days[d] = _zero_totals()
+                days[d]["estimated_events"] = 0
             _add_total(days[d], r)
-        payload["by_day"] = [{"day": d, "events": v["events"], "total_input": v["total_input"],
-                              "total_output": v["total_output"],
-                              "cost_est_usd": round(v["cost_est_usd"], 4)}
+            if r["is_estimated"]:
+                days[d]["estimated_events"] += 1
+        payload["by_day"] = [{"day": d, **_round_totals(v), "estimated_events": v["estimated_events"]}
                              for d, v in sorted(days.items())]
         frows = conn.execute(
             "SELECT tokens_in,tokens_out,reasoning_tokens,cache_read,cache_write,cost_est_usd"
@@ -1307,8 +1327,12 @@ def _fmt_eta(v):
             return "—"
     try:
         norm_iso = iso[:-1] + "+00:00" if iso.endswith(("Z", "z")) else iso
-        delta = dt.datetime.fromisoformat(norm_iso) - dt.datetime.now().astimezone()
-    except ValueError:
+        parsed = dt.datetime.fromisoformat(norm_iso)
+        now_aware = dt.datetime.now().astimezone()
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=now_aware.tzinfo)
+        delta = parsed - now_aware
+    except (ValueError, TypeError):
         return iso
     s = int(delta.total_seconds())
     if s <= 0:
@@ -1446,25 +1470,40 @@ def _report_rows_from_all(vault: Path, account: str | None = None) -> dict:
         }
     conn = _cv().db(vault)
     try:
-        ensure_schema(conn)
         cond, cargs = _account_filter_sql(account)
-        rows = conn.execute(
-            "SELECT source, account, client, model, project, occurred_at,"
-            " tokens_in, tokens_out, reasoning_tokens, cache_read, cache_write,"
-            " cost_est_usd, is_estimated"
-            f" FROM usage_events WHERE 1=1{cond} ORDER BY occurred_at ASC",
-            cargs,
-        ).fetchall()
+        try:
+            rows = conn.execute(
+                "SELECT source, account, client, model, project, occurred_at,"
+                " tokens_in, tokens_out, reasoning_tokens, cache_read, cache_write,"
+                " cost_est_usd, is_estimated"
+                f" FROM usage_events WHERE 1=1{cond} ORDER BY occurred_at ASC",
+                cargs,
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
     finally:
         conn.close()
 
     tot = _zero_totals()
     est_events = 0
+    exact_in = 0
+    exact_cr = 0
+    cache_save = 0.0
+    pricing = load_pricing(vault)
     by_day_map = {}
     for r in rows:
         _add_total(tot, r)
         if r["is_estimated"]:
             est_events += 1
+        else:
+            exact_in += int(r["tokens_in"] or 0) + int(r["cache_read"] or 0) + int(r["cache_write"] or 0)
+            exact_cr += int(r["cache_read"] or 0)
+        rule, _ = price_for(pricing, r["model"])
+        if rule:
+            cr, cw = int(r["cache_read"] or 0), int(r["cache_write"] or 0)
+            cin = float(rule["input"])
+            cache_save += (cr * (cin - _num(rule.get("cache_read"), cin))
+                           + cw * (cin - _num(rule.get("cache_write"), cin))) / 1e6
         ts = r["occurred_at"]
         if ts is not None:
             day = local_day(ts)
@@ -1488,7 +1527,10 @@ def _report_rows_from_all(vault: Path, account: str | None = None) -> dict:
         return "antigravity · 估算" if r["source"] == "antigravity" else "(未知)"
 
     total_inp = tot["total_input"]
-    hit_rate = round(tot["cache_read"] / total_inp, 4) if total_inp else None
+    if exact_in > 0:
+        hit_rate = round(exact_cr / exact_in, 4)
+    else:
+        hit_rate = round(tot["cache_read"] / total_inp, 4) if total_inp else None
     n_tot = len(rows)
     return {
         "window": "all",
@@ -1499,11 +1541,11 @@ def _report_rows_from_all(vault: Path, account: str | None = None) -> dict:
         "by_project": _agg_rows(rows, _proj_name),
         "by_account": _agg_rows(rows, _account_of),
         "by_day": [
-            {"day": d, **_round_totals(v)}
+            {"day": d, **_round_totals(v), "estimated_events": v["estimated_events"]}
             for d, v in sorted(by_day_map.items())
         ],
         "cache_hit_rate": hit_rate,
-        "cache_save_est_usd": 0.0,
+        "cache_save_est_usd": round(cache_save, 4),
         "precision": {
             "exact_events": n_tot - est_events,
             "estimated_events": est_events,

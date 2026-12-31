@@ -689,7 +689,10 @@ select.sel {{
 
       <section class="card" aria-label="交接与控制台操作">
         <button id="handoffBtn" class="cta-btn" type="button">带着进度开新对话</button>
-        <p id="ctaDesc" class="cta-desc">把当前项目的记忆、待办和刚才的进展打包带进一个干净的新对话，旧对话按当前设置保留在列表中（绝不删除）。</p>
+        <div class="sub-actions" style="margin-top:8px">
+          <button id="handoffEmptyBtn" class="ghost-btn" type="button" title="创建空新对话并复制交接包，避免官方 CreateConversation 首轮缺 skills 元信息导致第 2 轮缓存重置">开空窗 + 复制交接包（保缓存）</button>
+        </div>
+        <p id="ctaDesc" class="cta-desc">「开空窗 + 复制」由桌面端直接发首轮，可保第 2 轮缓存 100% 命中；旧对话按设置保留在列表中（绝不删除）。</p>
         <div class="sub-actions">
           <a id="openConsoleLink" class="ghost-btn" href="http://127.0.0.1:8791/" target="_blank" rel="noopener noreferrer" aria-disabled="true">打开完整控制台 ↗</a>
           <button id="copyConsoleBtn" class="ghost-btn compact" type="button">复制地址</button>
@@ -1106,10 +1109,12 @@ document.getElementById('saveCfgBtn').addEventListener('click', async () => {{
   }}
 }});
 
-document.getElementById('handoffBtn').addEventListener('click', async () => {{
-  const btn = document.getElementById('handoffBtn');
+async function triggerManualHandoff(emptyConv) {{
+  const btn = document.getElementById(emptyConv ? 'handoffEmptyBtn' : 'handoffBtn');
+  const otherBtn = document.getElementById(emptyConv ? 'handoffBtn' : 'handoffEmptyBtn');
   btn.disabled = true;
-  setFeedback('正在打包当前项目记忆并创建新对话…', '');
+  if (otherBtn) otherBtn.disabled = true;
+  setFeedback(emptyConv ? '正在打包交接包并创建空新对话…' : '正在打包当前项目记忆并创建新对话…', '');
   try {{
     const effConvId = CONV_ID || resolvedConvId || '';
     const effCwd = CWD_PARAM || resolvedCwd || '';
@@ -1118,6 +1123,7 @@ document.getElementById('handoffBtn').addEventListener('click', async () => {{
       workspacePaths: effCwd ? [effCwd] : [],
       transcriptPath: TX_PARAM,
       triggerType: 'hot_confirmed',
+      emptyConversation: !!emptyConv,
     }};
     const resp = await fetch('/api/handoff', {{
       method: 'POST',
@@ -1126,18 +1132,36 @@ document.getElementById('handoffBtn').addEventListener('click', async () => {{
     }});
     const res = await resp.json();
     if (!resp.ok) throw new Error(res.error || ('HTTP ' + resp.status));
-    const modeLabel = res.mode === 'project_handoff'
-      ? (res.projectIsAuto
-        ? `已按「${{res.projectName || '当前目录'}}」目录记忆开启新对话`
-        : `已带入「${{res.projectName || '项目'}}」记忆开启新对话`)
-      : '已整理当前对话摘要并开启新对话';
-    setFeedback(modeLabel + '。', 'ok', res.newConversationId || '');
+    if (emptyConv) {{
+      let copied = false;
+      if (res.continuationPrompt && navigator.clipboard && navigator.clipboard.writeText) {{
+        try {{
+          await navigator.clipboard.writeText(res.continuationPrompt);
+          copied = true;
+        }} catch (_e) {{}}
+      }}
+      const msg = copied
+        ? '已创建空新对话并复制交接包，切入新对话粘贴发问即可完整保留第 2 轮缓存。'
+        : '已创建空新对话（剪贴板未授权，请从控制台复制交接包）。';
+      setFeedback(msg, 'ok', res.newConversationId || '');
+    }} else {{
+      const modeLabel = res.mode === 'project_handoff'
+        ? (res.projectIsAuto
+          ? `已按「${{res.projectName || '当前目录'}}」目录记忆开启新对话`
+          : `已带入「${{res.projectName || '项目'}}」记忆开启新对话`)
+        : '已整理当前对话摘要并开启新对话';
+      setFeedback(modeLabel + '。', 'ok', res.newConversationId || '');
+    }}
   }} catch (err) {{
     setFeedback('开新对话失败：' + err.message, 'err');
   }} finally {{
     btn.disabled = false;
+    if (otherBtn) otherBtn.disabled = false;
   }}
-}});
+}}
+
+document.getElementById('handoffBtn').addEventListener('click', () => triggerManualHandoff(false));
+document.getElementById('handoffEmptyBtn').addEventListener('click', () => triggerManualHandoff(true));
 
 document.getElementById('registerProjBtn').addEventListener('click', async () => {{
   const btn = document.getElementById('registerProjBtn');

@@ -210,12 +210,19 @@ def _post_migrate(h, ctx: _ServerCtx, body: dict):
         return h._json({"error": "invalid id: 需要 cv_ 前缀的快照 id"}, 400)
     if not (ctx.vault / "snapshots" / f"{mid}.json").exists():
         return h._json({"error": f"snapshot not found: {mid}"}, 404)
+    apply_flag = bool(body.get("apply"))
     try:
-        r = _cv().do_import(ctx.vault, mid, body.get("target", "codex"),
-                            bool(body.get("apply")), budget_tokens=body.get("budget_tokens"))
+        if apply_flag:
+            with ctx._write_lock:
+                r = _cv().do_import(ctx.vault, mid, body.get("target", "codex"),
+                                    True, budget_tokens=body.get("budget_tokens"))
+                ctx.cache.clear()
+        else:
+            r = _cv().do_import(ctx.vault, mid, body.get("target", "codex"),
+                                False, budget_tokens=body.get("budget_tokens"))
     except _cv().SnapshotNotFound as e:
         return h._json({"error": str(e)}, 404)
-    except _cv().BadMigrateTarget as e:
+    except (_cv().BadMigrateTarget, ValueError) as e:
         return h._json({"error": str(e)}, 400)
     if str(body.get("target") or "").lower() == "markdown" and r.get("dest"):
         try:
@@ -537,6 +544,7 @@ def _post_skills_sync(h, ctx: _ServerCtx, body: dict):
                 conflict=str(body.get("conflict") or "skip"),
                 normalize=bool(body.get("normalize", True)),
                 prune=bool(body.get("prune")),
+                prune_disabled=bool(body.get("prune_disabled")),
                 apply=bool(body.get("apply")),
             )
         if bool(body.get("apply")):

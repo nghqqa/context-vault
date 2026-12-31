@@ -112,7 +112,7 @@ def collect_claude(base_dir=None, skip_fn=None):
                     "reasoning_tokens": 0,
                     "cache_read": max(0, int(l._num(u.get("cache_read_input_tokens")))),
                     "cache_write": max(0, int(l._num(u.get("cache_creation_input_tokens")))),
-                    "is_estimated": 0,
+                    "is_estimated": 0, "upsert": True,
                     "raw": json.dumps({"requestId": obj.get("requestId"),
                                        "message_id": msg.get("id"), "cwd": last_cwd,
                                        "sidechain": bool(obj.get("isSidechain"))},
@@ -880,6 +880,7 @@ def collect_dsh(base_dir=None, skip_fn=None):
                     "cache_read": cr,
                     "cache_write": cw,
                     "is_estimated": 0,
+                    "upsert": True,
                     "raw": json.dumps({
                         "message_id": msg.get("id"),
                         "provider": src.get("provider") if isinstance(src, dict) else None,
@@ -1152,11 +1153,24 @@ def _agv_base_state(conn) -> dict:
     l = _cl()
     st = {}
     try:
-        rows = conn.execute("SELECT session_ref, tokens_in, occurred_at FROM usage_events"
-                            " WHERE source='antigravity' AND event_key LIKE '%|base'").fetchall()
+        rows = conn.execute(
+            "SELECT session_ref, tokens_in, occurred_at, raw FROM usage_events"
+            " WHERE source='antigravity' AND ("
+            "   raw LIKE '%\"step_idx\": \"base\"%' OR raw LIKE '%\"step_idx\":\"base\"%'"
+            "   OR event_key LIKE '%|base'"
+            " )"
+        ).fetchall()
     except sqlite3.OperationalError:
         rows = []
     for r in rows:
+        raw_txt = r["raw"] if "raw" in r.keys() else None
+        if raw_txt:
+            try:
+                robj = json.loads(raw_txt)
+                if isinstance(robj, dict) and robj.get("step_idx") not in (None, "base"):
+                    continue
+            except ValueError:
+                pass
         st[r["session_ref"]] = {"base_bytes": int(r["tokens_in"] or 0) * 4,
                                 "anchor": r["occurred_at"]}
     try:

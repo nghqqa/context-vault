@@ -88,7 +88,7 @@ from cv_index import (  # noqa: F401 — re-exported as public engine API
 
 FORMAT_VERSION = "0.1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # noconsole 进程 spawn 控制台程序不弹窗   # context-snapshot 格式版本
-VERSION = "0.21.9"
+VERSION = "0.21.10"
 TOOL_RESULT_LIMIT = 256 * 1024  # spec §8.2 裁决: 单块截断阈值 256KB
 HOME = Path.home()
 HEADROOM_DIR = HOME / ".headroom"
@@ -236,6 +236,7 @@ from cv_ops import (  # noqa: F401,E402
     agy_plugin_status_api,
     agy_plugin_uninstall_api,
     audit_summary_and_timeline,
+    backfill_clean_summary_titles,
     backup_vault_api,
     chat_url,
     cleanup_vault_storage_api,

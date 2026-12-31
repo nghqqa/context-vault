@@ -302,11 +302,11 @@ async function skmSync(apply,opts){
   await withBusy("#skm-sync-btn",apply?"同步中…":"预演中…",async()=>{
     try{
       const r=await api("/skills/sync",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({harness:o.harness||"all",selected:sel,conflict:o.conflict||"skip",normalize:true,prune:!!o.prune,apply:!!apply})});
+        body:JSON.stringify({harness:o.harness||"all",selected:sel,conflict:o.conflict||"skip",normalize:true,prune:!!o.prune,prune_disabled:o.prune_disabled!==false,apply:!!apply})});
       const c=r.counts||{};
       _skmShowResult(r.applied?"已完成同步对齐":"同步预演报告（dry-run）",
         "同步 "+num(c.synced)+"（软链转真实 "+num(c.replaced_link)+" / 覆盖 "+num(c.overwritten)+"）· 一致跳过 "+num(c.skipped_identical)+" · 冲突跳过 "+num(c.skipped_conflict)+" · 清理 "+num(c.pruned),r.items);
-      toast(r.applied?("同步 "+num(c.synced)+" 项"):("预演：待同步 "+num(c.synced)+" 项"));
+      toast(r.applied?("同步 "+num(c.synced)+" 项，清理 "+num(c.pruned)+" 项"):("预演：待同步 "+num(c.synced)+" 项，待清理 "+num(c.pruned)+" 项"));
       if(r.applied){skmPendingKeys.clear();if(typeof skBackups!=="undefined")skBackups=null;await loadSkillVault({refresh:true});}
     }catch(e){_skmShowResult("同步失败","",null,e.message,"skmSync("+(apply?"true":"false")+")");toast("同步失败："+e.message,1);}
   });

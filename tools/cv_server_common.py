@@ -225,7 +225,11 @@ class _ServerCtx:
                                    " GROUP BY m ORDER BY m").fetchall()
         finally:
             conn.close()
-        raw = json.loads(lt["raw"]) if lt else {}
+        try:
+            parsed_raw = json.loads(lt["raw"]) if (lt and lt["raw"]) else {}
+            raw = parsed_raw if isinstance(parsed_raw, dict) else {}
+        except (ValueError, TypeError):
+            raw = {}
         scope_desc = {
             "host_global": "宿主机 ZCode 全局 model_usage（外部参考，不计入当前 Vault 会话统计）",
             "explicit_override": "显式指定的 ZCode model_usage 外部库（不计入当前 Vault 会话统计）",

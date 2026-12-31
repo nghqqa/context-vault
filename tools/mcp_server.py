@@ -39,7 +39,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.21.9"
+SERVER_VERSION = "0.21.10"
 PROTO = "2025-06-18"
 SERVER_INSTRUCTIONS = (
     "Context Vault is a local-first, privacy-preserving cross-agent memory, session history, "
@@ -621,12 +621,25 @@ def _format_task_handoff_text(res: dict, via_hot: bool = False) -> str:
     return hdr + str(res.get("brief") or "")
 
 
+def _opt_int(val, default: int, *, lo: int | None = None, hi: int | None = None, name: str = "limit") -> int:
+    """解析可选整数参数: None 视为未传回落 default, 其他按严格整数校验并可选钳制。"""
+    if val is None:
+        out = default
+    else:
+        out = _parse_int_strict(val, name)
+    if lo is not None:
+        out = max(lo, out)
+    if hi is not None:
+        out = min(hi, out)
+    return out
+
+
 def _via_service(name: str, args_dict: dict):
     """常驻服务活着时走热索引; 挂了/超时返回 None 回退文件扫描。
     4xx 业务/参数校验错 (HTTPError < 500) 直接转抛 ValueError, 绝不触发负缓存也不吞掉。"""
     try:
         if name == "vault_search":
-            lim = max(1, min(int(args_dict.get('limit', 5)), 200))  # limit<=0 → 1, 与本地/冷扫同口径 (修复4)
+            lim = _opt_int(args_dict.get("limit"), 5, lo=1, hi=200)  # limit<=0 → 1, None → 5 (修复4)
             bt = args_dict.get("budget_tokens")
             qs = _qs({
                 "q": args_dict.get("query", ""),
@@ -654,7 +667,7 @@ def _via_service(name: str, args_dict: dict):
                 items, "", bt,
             )
         if name == "vault_context":
-            lim = max(1, min(int(args_dict.get('limit', 3)), 200))  # 同修复4: 0/负数钳 1
+            lim = _opt_int(args_dict.get("limit"), 3, lo=1, hi=200)  # 同修复4: 0/负数钳 1, None → 3
             bt = args_dict.get("budget_tokens")
             qs = _qs({
                 "q": args_dict.get("query", ""),
@@ -683,7 +696,7 @@ def _via_service(name: str, args_dict: dict):
                 bt,
             )
         if name == "vault_recent":
-            lim = max(1, min(int(args_dict.get('limit', 5)), 200))  # 与 /recent 服务端钳制同口径 (修复5)
+            lim = _opt_int(args_dict.get("limit"), 5, lo=1, hi=200)  # 与 /recent 服务端钳制同口径 (修复5)
             r = _svc_get(f"/recent?limit={lim}", require_index=True)
             rows = r.get("rows", []) if isinstance(r, dict) else r  # /recent 契约 {total, rows[]} (2026-11-01); 兼容旧数组形态
             lines = [f"最近 {len(rows)} 个快照 (via 热索引):"]
@@ -1861,25 +1874,25 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
     if svc is not None:
         return svc
     if name == "vault_search":
-        return t_search(vault, args_dict.get("query", ""), int(args_dict.get("limit", 5)),
+        return t_search(vault, args_dict.get("query", ""), _opt_int(args_dict.get("limit"), 5, lo=1, hi=200),
                         args_dict.get("budget_tokens"),
                         project=args_dict.get("project") or None,
                         agent=args_dict.get("agent") or None,
                         since=args_dict.get("since") or None,
                         no_decay=bool(args_dict.get("no_decay", False)))
     if name == "vault_context":
-        return t_context(vault, args_dict.get("query", ""), int(args_dict.get("limit", 3)),
+        return t_context(vault, args_dict.get("query", ""), _opt_int(args_dict.get("limit"), 3, lo=1, hi=200),
                          args_dict.get("budget_tokens"),
                          project=args_dict.get("project") or None,
                          agent=args_dict.get("agent") or None,
                          since=args_dict.get("since") or None,
                          no_decay=bool(args_dict.get("no_decay", False)))
     if name == "vault_recent":
-        return t_recent(vault, int(args_dict.get("limit", 5)))
+        return t_recent(vault, _opt_int(args_dict.get("limit"), 5, lo=1, hi=200))
     if name == "vault_snapshot":
         return t_snapshot(vault, args_dict.get("id", ""))
     if name == "vault_remember":
-        return t_remember(vault, args_dict.get("query", ""), int(args_dict.get("limit", 6)),
+        return t_remember(vault, args_dict.get("query", ""), _opt_int(args_dict.get("limit"), 6, lo=1, hi=200),
                           bool(args_dict.get("include_history", False)),
                           args_dict.get("budget_tokens"),
                           project=args_dict.get("project") or None,
@@ -1940,14 +1953,14 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
         return t_project_list(
             vault,
             include_archived=bool(args_dict.get("include_archived", False)),
-            limit=args_dict.get("limit", 20),
+            limit=20 if args_dict.get("limit") is None else args_dict.get("limit"),
         )
     if name == "vault_resume":
         return t_resume(
             vault,
             str(args_dict.get("project") or ""),
             workstream=args_dict.get("workstream") or None,
-            budget_tokens=args_dict.get("budget_tokens", 2500),
+            budget_tokens=2500 if args_dict.get("budget_tokens") is None else args_dict.get("budget_tokens"),
         )
     if name == "vault_task_list":
         return t_task_list(
@@ -1955,8 +1968,8 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
             project=args_dict.get("project") or None,
             workstream=args_dict.get("workstream") or None,
             status=args_dict.get("status") or None,
-            limit=args_dict.get("limit", 20),
-            budget_tokens=args_dict.get("budget_tokens", 2000),
+            limit=20 if args_dict.get("limit") is None else args_dict.get("limit"),
+            budget_tokens=2000 if args_dict.get("budget_tokens") is None else args_dict.get("budget_tokens"),
         )
     if name == "vault_task_create":
         return t_task_create(vault, args_dict)

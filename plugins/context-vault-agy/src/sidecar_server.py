@@ -195,15 +195,25 @@ class SidecarContext:
             }
             vault_res: dict[str, Any] | None = None
             vault_error: str | None = None
-            try:
-                vault_res = self.vault.auto_handoff(vault_payload, timeout=12.0)
-                if not isinstance(vault_res, dict) or not vault_res.get("ok"):
-                    vault_error = str((vault_res or {}).get("error") or "Vault returned non-ok")
+            for attempt in range(2):
+                try:
+                    vault_res = self.vault.auto_handoff(vault_payload, timeout=11.0 if attempt == 0 else 6.0)
+                    if not isinstance(vault_res, dict) or not vault_res.get("ok"):
+                        vault_error = str((vault_res or {}).get("error") or "Vault returned non-ok")
+                        vault_res = None
+                    break
+                except Exception as exc:
+                    vault_error = str(exc)
                     vault_res = None
-            except Exception as exc:
-                vault_error = str(exc)
-                vault_res = None
-                append_log("sidecar.log", f"Vault auto_handoff offline/failed, using fallback: {exc}", self.data_dir)
+                    transient = any(
+                        tok in vault_error.lower()
+                        for tok in ("10061", "connection refused", "connection reset", "remote end closed", "积极拒绝")
+                    )
+                    if attempt == 0 and transient:
+                        time.sleep(0.4)
+                        continue
+                    append_log("sidecar.log", f"Vault auto_handoff offline/failed, using fallback: {exc}", self.data_dir)
+                    break
 
             if vault_res is None:
                 vault_res = build_offline_handoff(
@@ -229,12 +239,14 @@ class SidecarContext:
             effective_action = "archive" if (configured_action == "archive" and ingested) else "keep"
 
             # 3. Create new conversation via Antigravity LS RPC (real Connect-RPC schema)
+            empty_conv = bool(body.get("emptyConversation") or str(body.get("createMode") or "").strip().lower() == "empty_copy")
             base_title = src_meta.get("title") or (f"{proj_name}" if proj_name else "续接会话")
             new_title = f"{base_title} (续接)" if "(续接)" not in base_title else base_title
             model = str(src_meta.get("model") or tx.get("lastModel") or body.get("model") or "")
+            send_prompt = "" if empty_conv else continuation_prompt
             try:
                 created = self.ls.create_conversation(
-                    initial_prompt=continuation_prompt,
+                    initial_prompt=send_prompt,
                     title=new_title,
                     project_id=str(src_meta.get("projectId") or ""),
                     environment_id=str(src_meta.get("environmentId") or ""),
@@ -244,7 +256,7 @@ class SidecarContext:
                 )
             except TypeError:
                 created = self.ls.create_conversation(
-                    initial_prompt=continuation_prompt,
+                    initial_prompt=send_prompt,
                     title=new_title,
                     project_id=str(src_meta.get("projectId") or ""),
                     environment_id=str(src_meta.get("environmentId") or ""),
@@ -334,7 +346,10 @@ class SidecarContext:
                 "idleMinutes": idle_minutes,
                 "triggerType": trigger_type,
                 "rescuedFiles": rescued_files,
+                "emptyConversation": empty_conv,
             }
+            if empty_conv:
+                out["continuationPrompt"] = continuation_prompt
             if vault_error:
                 out["vaultFallbackReason"] = vault_error
             return out

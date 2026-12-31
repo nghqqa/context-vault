@@ -582,25 +582,35 @@ def _startup_entry():
 
 
 def manage_autostart(enabled=None):
-    """托盘和本地控制台共用。只管理当前安装的登录启动项。"""
+    """托盘和本地控制台共用。管理当前安装的登录启动项；若旧启动项指向其他安装位置，
+    读取时返回 False（不抛 409 锁死开关），开启时自动接管并指向当前运行的程序。"""
     if _is_isolated_mode():
         raise OSError("隔离测试模式禁止读写开机自启项")
     import winreg
     with _startup_lock:
         value = _startup_entry()
         command = _autostart_cmd()
-        if value and value != command and not (getattr(sys, "frozen", False) and value == sys.executable):
-            raise OSError("启动项指向另一个安装位置，请先在原来的托盘程序中关闭开机自启。")
-        if enabled is not None and bool(value) != enabled:
+        is_mine = bool(value) and (
+            value == command or (getattr(sys, "frozen", False) and value == sys.executable)
+        )
+        if enabled is None:
+            return is_mine
+        if enabled and not is_mine:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-                if enabled:
-                    winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, command)
-                else:
-                    winreg.DeleteValue(key, APP_NAME)
-            if bool(_startup_entry()) != enabled:
+                winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, command)
+            if _startup_entry() != command:
                 raise OSError("无法确认启动项已保存，请刷新后重试。")
-            return enabled
-        return bool(value)
+            return True
+        if not enabled and value:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+                try:
+                    winreg.DeleteValue(key, APP_NAME)
+                except FileNotFoundError:
+                    pass
+            if _startup_entry():
+                raise OSError("无法确认启动项已关闭，请刷新后重试。")
+            return False
+        return is_mine
 
 
 def autostart_on() -> bool:

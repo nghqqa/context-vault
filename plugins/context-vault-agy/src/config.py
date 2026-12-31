@@ -7,6 +7,7 @@ from typing import Any
 from paths import atomic_write_json, plugin_data_dir, read_json
 
 DEFAULT_CONFIG: dict[str, Any] = {
+    "configVersion": 2,
     "enabled": True,
     "coldAutoEnabled": True,
     "coldIdleMinutes": 60,
@@ -71,8 +72,33 @@ def config_path(data_dir: Path | None = None) -> Path:
 
 
 def load_config(data_dir: Path | None = None) -> dict[str, Any]:
-    raw = read_json(config_path(data_dir), default={})
-    return validate_config(raw if isinstance(raw, dict) else {})
+    cp = config_path(data_dir)
+    raw = read_json(cp, default={})
+    if isinstance(raw, dict) and raw and not raw.get("configVersion"):
+        # 一次性平滑迁移早期版本遗留默认值 (45m / 100K / 200K -> 60m / 120K / 260K)，绝不覆盖用户自定义值
+        migrated = dict(raw)
+        changed = False
+        if (
+            _clamp_float(raw.get("coldIdleMinutes"), -1.0, 0.0, 1440.0) == 45.0
+            and _clamp_int(raw.get("coldMinContextK"), -1, 0, 2000) == 100
+        ):
+            migrated["coldIdleMinutes"] = 60.0
+            migrated["coldMinContextK"] = 120
+            if _clamp_int(raw.get("hotMaxContextK"), -1, 0, 4000) == 200:
+                migrated["hotMaxContextK"] = 260
+            changed = True
+        migrated["configVersion"] = 2
+        out = validate_config(migrated)
+        out["configVersion"] = 2
+        if changed and cp.is_file():
+            try:
+                atomic_write_json(cp, out)
+            except OSError:
+                pass
+        return out
+    out = validate_config(raw if isinstance(raw, dict) else {})
+    out["configVersion"] = 2
+    return out
 
 
 def save_config(updates: dict[str, Any], data_dir: Path | None = None) -> dict[str, Any]:
