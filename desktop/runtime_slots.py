@@ -33,7 +33,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-RUNTIME_VERSION = 1
+RUNTIME_VERSION = 2
 EXIT_HOT_RELOAD = 42
 MANIFEST_NAME = "app_manifest.json"
 CURRENT_FILE = "current.json"

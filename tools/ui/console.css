@@ -1308,6 +1308,17 @@ details.ev-fold .ev-pre{padding:9px 10px;border-top:1px solid var(--line-soft);b
   .cont-hero-acts{width:100%;flex-wrap:wrap}
   .cont-proj-sel{flex:1 1 100%;max-width:none}
 }
+.btn.upd-pill{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:650}
+.btn.upd-pill:hover{background:var(--acc-strong);border-color:var(--acc-strong);color:var(--acc-ink)}
+.hot-ov{position:fixed;inset:0;z-index:999;background:light-dark(rgba(244,244,242,.82),rgba(24,25,27,.84));
+  backdrop-filter:blur(4px);display:grid;place-items:center}
+.hot-card{width:min(380px,90vw);padding:24px 22px;background:var(--bg-surface);border:1px solid var(--line-strong);
+  border-radius:var(--rad-l);box-shadow:var(--shadow-2);text-align:center}
+.hot-title{font-size:15.5px;font-weight:650;margin-bottom:6px}
+.hot-sub{font-size:12.5px;color:var(--ink-2);line-height:1.55}
+.hot-bar{height:2px;background:var(--line);margin-top:16px;overflow:hidden;border-radius:2px}
+.hot-bar i{display:block;height:100%;width:40%;background:var(--acc);animation:hot-slide 1s ease-in-out infinite}
+@keyframes hot-slide{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
 @media(max-width:560px){
   .cont-item{flex-direction:column}
   .cont-panel{padding:12px}

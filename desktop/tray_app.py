@@ -317,6 +317,10 @@ class TrayState:
         self._index_thread = None
         self._on_index_tip = None
         self.ready_update: dict | None = None
+        self.update_checking: bool = False
+        self.update_applying: bool = False
+        self.last_update_check_at: str = ""
+        self.last_update_error: str = ""
         self._update_lock = threading.Lock()
 
     @property
@@ -482,6 +486,15 @@ class TrayState:
         self._threads.append(t)
         _iso_record("http_bound_ms")
         log(f"控制台已启动: 127.0.0.1:{SERVICE_PORT}，准备加载搜索索引")
+        # 若由原生桌面窗口底座托管，立即将主窗口导航至本机控制台地址
+        if _desktop_window_enabled():
+            start_min = (os.environ.get("CV_WINDOW_START_MINIMIZED") or "").strip() == "1"
+            threading.Thread(
+                target=_notify_desktop_window,
+                args=("/navigate", {"url": f"http://127.0.0.1:{SERVICE_PORT}/", "reveal": not start_min}),
+                name="notify-desktop-nav",
+                daemon=True,
+            ).start()
 
     def start_index(self):
         srv = self._srv
@@ -795,6 +808,39 @@ def _sync_agy_plugin_from_slot(slot_dir: Path) -> None:
         log(f"热更新同步 AGY 插件跳过: {exc}")
 
 
+def _desktop_window_enabled() -> bool:
+    return bool(
+        (os.environ.get("CV_DESKTOP_WINDOW") or "").strip() == "1"
+        and (os.environ.get("CV_WINDOW_CTL_URL") or "").strip()
+        and (os.environ.get("CV_WINDOW_CTL_TOKEN") or "").strip()
+    )
+
+
+def _notify_desktop_window(endpoint: str, payload: dict | None = None, timeout: float = 1.5) -> bool:
+    """向固定底座原生窗口发送免代理控制信号（/show、/navigate、/hide、/quit）。"""
+    ctl_url = (os.environ.get("CV_WINDOW_CTL_URL") or "").strip()
+    ctl_tok = (os.environ.get("CV_WINDOW_CTL_TOKEN") or "").strip()
+    if not ctl_url or not ctl_tok:
+        return False
+    import urllib.request
+    data = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        ctl_url.rstrip("/") + endpoint,
+        data=data,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-CV-Ctl-Token": ctl_tok,
+        },
+    )
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            return 200 <= resp.status < 300
+    except Exception:
+        return False
+
+
 # ---------------- 启动命令与自启 (兼容底座 EXE、单文件 EXE 与 pythonw 源码热载模式) ----------------
 
 def _launch_argv() -> list[str]:
@@ -810,7 +856,10 @@ def _launch_argv() -> list[str]:
 
 
 def _autostart_cmd() -> str:
-    return " ".join(f'"{a}"' for a in _launch_argv())
+    argv = _launch_argv()
+    if _runtime_context() is not None and getattr(sys, "frozen", False):
+        return " ".join([*(f'"{a}"' for a in argv), "--minimized"])
+    return " ".join(f'"{a}"' for a in argv)
 
 
 _startup_lock = threading.RLock()
@@ -837,9 +886,10 @@ def manage_autostart(enabled=None):
         norm_val = os.path.normcase(value)
         norm_cmd = os.path.normcase(command)
         norm_exe = os.path.normcase(sys.executable)
+        norm_quoted_exe = os.path.normcase(f'"{sys.executable}"')
         is_mine = bool(value) and (
             norm_val == norm_cmd
-            or (getattr(sys, "frozen", False) and norm_val == norm_exe)
+            or (getattr(sys, "frozen", False) and norm_val in (norm_exe, norm_quoted_exe))
         )
         if enabled is None:
             return is_mine
@@ -1012,8 +1062,11 @@ def _run_primary(vault):
 
     def open_console(icon, item=None):
         def work():
+            url = f"http://127.0.0.1:{SERVICE_PORT}/"
             try:
-                webbrowser.open(f"http://127.0.0.1:{SERVICE_PORT}/")
+                if _desktop_window_enabled() and _notify_desktop_window("/show", {"url": url}):
+                    return
+                webbrowser.open(url)
             except Exception as e:
                 log(f"console error: {e}")
         threading.Thread(target=work, daemon=True).start()
@@ -1153,6 +1206,31 @@ def _run_primary(vault):
         except Exception:
             pass
 
+    def _build_update_status() -> dict:
+        cur = str(getattr(cv, "VERSION", "0.0.0")).lstrip("vV")
+        ru = st.ready_update
+        ru_pub = None
+        if isinstance(ru, dict):
+            ru_pub = {
+                "kind": ru.get("kind") or "hot",
+                "version": ru.get("version") or "",
+                "size_bytes": int(ru.get("size_bytes") or 0),
+                "reason": ru.get("reason") or "",
+                "html_url": ru.get("html_url") or "",
+            }
+        return {
+            "current_version": cur,
+            "runtime_mode": rt_ctx is not None,
+            "runtime_version": int(rt_ctx["runtime_version"]) if rt_ctx is not None else 0,
+            "desktop_window": _desktop_window_enabled(),
+            "checking": bool(st.update_checking),
+            "applying": bool(st.update_applying),
+            "busy_op": st.busy_op,
+            "ready_update": ru_pub,
+            "last_checked_at": st.last_update_check_at,
+            "last_error": st.last_update_error,
+        }
+
     def _background_stage_update(*, notify: bool = True) -> dict | None:
         """后台静默检查并预下载/预检热更新包（不中断当前服务）。"""
         if rt_ctx is None or st.stop.is_set():
@@ -1160,45 +1238,145 @@ def _run_primary(vault):
         import cv_ops
         rs = _import_runtime_slots()
         with st._update_lock:
-            data = _latest_release()
-            assets = cv_ops.select_release_assets(data)
-            tag = assets.get("version") or str(data.get("tag_name") or "").lstrip("vV")
-            cur = str(getattr(cv, "VERSION", "0.0.0")).lstrip("vV")
-            if not (tag and rs.is_newer_version(tag, cur)):
-                return None
-            if st.ready_update and st.ready_update.get("version") == tag:
-                return st.ready_update
-            if not (assets.get("bundle_url") and (assets.get("bundle_digest") or assets.get("checksum_url"))):
-                return None
+            st.update_checking = True
+            st.last_update_error = ""
             try:
-                staged = _stage_hot_update(rt_ctx, assets)
-            except RuntimeError as exc:
-                # 底座版本不足时，记录需安装器升级的元信息但不抛错打扰用户
-                if "Runtime v" in str(exc) or "底座" in str(exc):
-                    st.ready_update = {
-                        "kind": "runtime_upgrade",
-                        "version": tag,
-                        "reason": str(exc),
-                        "setup_url": assets.get("setup_url") or "",
-                        "setup_name": assets.get("setup_name") or "",
-                        "setup_digest": assets.get("setup_digest"),
-                        "checksum_url": assets.get("checksum_url") or "",
-                        "html_url": assets.get("html_url") or "",
-                    }
-                    st.notify_ui()
-                    if notify and not st.busy_op:
-                        toast(APP_NAME, f"发现新版本 v{tag}（需升级底座安装器），右键托盘点击更新。")
+                data = _latest_release()
+                st.last_update_check_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                assets = cv_ops.select_release_assets(data)
+                tag = assets.get("version") or str(data.get("tag_name") or "").lstrip("vV")
+                cur = str(getattr(cv, "VERSION", "0.0.0")).lstrip("vV")
+                if not (tag and rs.is_newer_version(tag, cur)):
+                    st.ready_update = None
+                    return None
+                if st.ready_update and st.ready_update.get("version") == tag:
                     return st.ready_update
+                if not (assets.get("bundle_url") and (assets.get("bundle_digest") or assets.get("checksum_url"))):
+                    return None
+                try:
+                    staged = _stage_hot_update(rt_ctx, assets)
+                except RuntimeError as exc:
+                    if "Runtime v" in str(exc) or "底座" in str(exc):
+                        st.ready_update = {
+                            "kind": "runtime_upgrade",
+                            "version": tag,
+                            "reason": str(exc),
+                            "setup_url": assets.get("setup_url") or "",
+                            "setup_name": assets.get("setup_name") or "",
+                            "setup_digest": assets.get("setup_digest"),
+                            "checksum_url": assets.get("checksum_url") or "",
+                            "html_url": assets.get("html_url") or "",
+                        }
+                        st.notify_ui()
+                        if notify and not st.busy_op:
+                            toast(APP_NAME, f"发现新版本 v{tag}（需升级底座安装器），可在设置页或托盘升级。")
+                        return st.ready_update
+                    raise
+                st.ready_update = staged
+                st.notify_ui()
+                if notify and not st.busy_op:
+                    kb = max(1, int((staged.get("size_bytes") or 0) / 1024))
+                    toast(
+                        APP_NAME,
+                        f"新版本 v{tag} 已在后台预检就绪（{kb} KB 热更新），可在应用内或托盘一键热切换。",
+                    )
+                return staged
+            except Exception as exc:
+                st.last_update_error = str(exc)[:180]
                 raise
-            st.ready_update = staged
-            st.notify_ui()
-            if notify and not st.busy_op:
+            finally:
+                st.update_checking = False
+
+    def _api_check_update() -> dict:
+        if rt_ctx is None:
+            res = _build_update_status()
+            res["message"] = "当前非固定底座安装版，请从 Release 页面下载新版安装程序。"
+            return res
+        try:
+            staged = _background_stage_update(notify=False)
+            res = _build_update_status()
+            if staged is None:
+                res["up_to_date"] = True
+                res["message"] = f"当前已是最新版本 (v{res['current_version']})"
+            elif staged.get("kind") == "runtime_upgrade":
+                res["up_to_date"] = False
+                res["message"] = f"发现新版本 v{staged.get('version')}（需要升级底座安装程序）"
+            else:
                 kb = max(1, int((staged.get("size_bytes") or 0) / 1024))
-                toast(
-                    APP_NAME,
-                    f"新版本 v{tag} 已在后台预检就绪（{kb} KB 热更新），右键托盘点击「热更 v{tag}」即可秒切。",
+                res["up_to_date"] = False
+                res["message"] = f"新版本 v{staged.get('version')} 已通过 SHA-256 校验与隔离预检（{kb} KB），可立即热更新。"
+            return res
+        except Exception as exc:
+            res = _build_update_status()
+            res["error"] = str(exc)
+            return res
+
+    def _api_apply_hot_update() -> dict:
+        nonlocal hot_reload
+        if rt_ctx is None:
+            raise ValueError("当前不是固定底座安装模式，无法执行应用内槽位热更新")
+        staged = st.ready_update
+        if not staged or not staged.get("version"):
+            raise ValueError("尚未有已预检就绪的新版本，请先点击检查更新")
+        if staged.get("kind") == "runtime_upgrade":
+            import cv_ops
+            tag = str(staged.get("version") or "").lstrip("vV")
+            if staged.get("setup_url") and (staged.get("setup_digest") or staged.get("checksum_url")):
+                rs = _import_runtime_slots()
+                dl_dir = rs.app_dir(rt_ctx["root"]) / ".downloads"
+                dl = cv_ops.download_and_verify_exe(
+                    staged["setup_url"],
+                    dl_dir,
+                    expected_sha256=staged.get("setup_digest"),
+                    checksum_url=staged.get("checksum_url") or None,
+                    filename=staged.get("setup_name") or f"ContextVault-Setup-v{tag}.exe",
+                    match_name=staged.get("setup_name") or f"ContextVault-Setup-v{tag}.exe",
                 )
-            return staged
+                subprocess.Popen([str(dl["path"]), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"], close_fds=True)
+                return {"ok": True, "kind": "runtime_upgrade", "reloading": False, "target_version": tag, "message": f"已启动 v{tag} 底座安装程序"}
+            raise ValueError(staged.get("reason") or "该版本需手动下载新版安装程序升级底座")
+
+        if st.update_applying or hot_reload:
+            return {"ok": True, "reloading": True, "target_version": str(staged.get("version") or "")}
+
+        tag = str(staged.get("version") or "").lstrip("vV")
+        slot_dir = Path(str(staged.get("slot_dir") or ""))
+        st.update_applying = True
+        rs = _import_runtime_slots()
+        rs.activate_slot(rt_ctx["root"], tag, runtime_version=rt_ctx["runtime_version"])
+        _sync_agy_plugin_from_slot(slot_dir)
+        hot_reload = True
+
+        def _delayed_reload():
+            time.sleep(0.22)
+            pop = popover_ref[0]
+            if pop is not None:
+                try:
+                    pop.destroy()
+                except Exception:
+                    pass
+            try:
+                st.stop_all()
+            except Exception:
+                pass
+            try:
+                icon.stop()
+            except Exception:
+                pass
+
+        threading.Thread(target=_delayed_reload, name="api-hot-reload", daemon=True).start()
+        return {
+            "ok": True,
+            "kind": "hot",
+            "reloading": True,
+            "target_version": tag,
+            "message": f"正在无感热切换至 v{tag}…",
+        }
+
+    if st._srv is not None:
+        st._srv.get_update_status = _build_update_status
+        st._srv.check_update_now = _api_check_update
+        st._srv.apply_hot_update = _api_apply_hot_update
 
     def check_update(icon, item):
         def work():

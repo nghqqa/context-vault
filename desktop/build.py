@@ -178,7 +178,13 @@ RUNTIME_STDLIB_BASE = (
     "urllib.response", "uuid", "warnings", "weakref", "webbrowser", "winreg",
     "xml", "xml.etree", "xml.etree.ElementTree", "zipfile", "zlib",
 )
-RUNTIME_THIRD_PARTY = ("pystray", "PIL", "PIL.Image", "PIL.ImageDraw", "PIL.ImageFilter", "PIL.ImageFont", "zstandard")
+RUNTIME_THIRD_PARTY = (
+    "pystray",
+    "PIL", "PIL.Image", "PIL.ImageDraw", "PIL.ImageFilter", "PIL.ImageFont",
+    "zstandard",
+    "webview", "webview.platforms.winforms", "pythonnet", "clr_loader", "bottle", "proxy_tools",
+)
+RUNTIME_COLLECT_ALL = ("webview", "pythonnet", "clr_loader")
 EXCLUDED_HEAVY_MODULES = (
     "numpy", "scipy", "pandas", "matplotlib", "pytest", "playwright",
     "tkinter", "IPython", "PIL.ImageQt", "PIL.ImageTk",
@@ -398,6 +404,9 @@ def build_runtime_pyinstaller_cmd(
     ]
     for mod in hidden_imports:
         cmd.extend(["--hidden-import", mod])
+    for pkg in RUNTIME_COLLECT_ALL:
+        if importlib.util.find_spec(pkg) is not None:
+            cmd.extend(["--collect-all", pkg])
     for ex in (*EXCLUDED_HEAVY_MODULES, *business_excludes):
         cmd.extend(["--exclude-module", ex])
     cmd.extend([

@@ -24,14 +24,17 @@ def _get_dashboard(h, ctx: _ServerCtx, q: dict):
 
 
 def _get_healthz(h, ctx: _ServerCtx, q: dict):
+    ver = str(getattr(_cv(), "VERSION", "")).lstrip("vV")
     if ctx.idx is None:
         phase, done, total = ctx.index_progress
-        return h._json({"service": "context-vault", "status": "ok", "vault_id": ctx.vault_id,
+        return h._json({"service": "context-vault", "status": "ok", "version": ver,
+                        "vault_id": ctx.vault_id,
                         "index_state": phase, "index_done": done, "index_total": total,
                         "snapshots": None, "terms": None})
     ctx.idx.request_rebuild(60)
     n_snaps = len(ctx.idx.meta)
-    h._json({"service": "context-vault", "status": "ok", "vault_id": ctx.vault_id,
+    h._json({"service": "context-vault", "status": "ok", "version": ver,
+             "vault_id": ctx.vault_id,
              "index_state": "ready", "index_done": n_snaps, "index_total": n_snaps,
              "snapshots": n_snaps, "terms": ctx.idx.term_count})
 
@@ -162,10 +165,15 @@ def _get_ops_status(h, ctx: _ServerCtx, q: dict):
     tok = ctx.cv_ledger.load_plan_token(ctx.vault) or ""
     tok_hint = (tok[:4] + "…" + tok[-4:]) if len(tok) >= 10 else ("***" if tok else "")
     accts = ctx.cv_ledger.load_accounts(ctx.vault)
+    rt_ver_raw = (os.environ.get("CV_RUNTIME_VERSION") or "").strip()
+    rt_ver = int(rt_ver_raw) if rt_ver_raw.isdigit() else 0
     h._json({
         "version": _cv().VERSION,
         "vault": str(ctx.vault.resolve()),
         "frozen": bool(getattr(sys, "frozen", False)),
+        "runtime_mode": rt_ver > 0,
+        "runtime_version": rt_ver,
+        "desktop_window": (os.environ.get("CV_DESKTOP_WINDOW") or "").strip() == "1",
         "snapshots": len(ctx.idx.meta) if ctx.idx is not None else None,
         "terms": ctx.idx.term_count if ctx.idx is not None else None,
         "index_state": "ready" if ctx.idx is not None else ctx.index_progress[0],
@@ -379,6 +387,62 @@ def _post_ops_ledger_sync(h, ctx: _ServerCtx, body: dict):
         h._json({"error": str(e)}, 400)
 
 
+def _get_ops_update_status(h, ctx: _ServerCtx, q: dict):
+    fn = getattr(h.server, "get_update_status", None)
+    if fn is None:
+        ver = str(getattr(_cv(), "VERSION", "0.0.0")).lstrip("vV")
+        rt_ver_raw = (os.environ.get("CV_RUNTIME_VERSION") or "").strip()
+        rt_ver = int(rt_ver_raw) if rt_ver_raw.isdigit() else 0
+        return h._json({
+            "current_version": ver,
+            "runtime_mode": rt_ver > 0,
+            "runtime_version": rt_ver,
+            "desktop_window": (os.environ.get("CV_DESKTOP_WINDOW") or "").strip() == "1",
+            "checking": False,
+            "applying": False,
+            "busy_op": "",
+            "ready_update": None,
+            "last_checked_at": "",
+            "last_error": "",
+        })
+    try:
+        h._json(fn())
+    except Exception as e:
+        h._json({"error": str(e)}, 500)
+
+
+def _post_ops_update_check(h, ctx: _ServerCtx, body: dict):
+    fn = getattr(h.server, "check_update_now", None)
+    if fn is None:
+        ver = str(getattr(_cv(), "VERSION", "0.0.0")).lstrip("vV")
+        return h._json({
+            "current_version": ver,
+            "runtime_mode": False,
+            "up_to_date": None,
+            "ready_update": None,
+            "message": "请从 Windows 安装版打开控制台以使用应用内热更新。",
+        })
+    try:
+        res = fn()
+        if isinstance(res, dict) and res.get("error"):
+            return h._json(res, 502)
+        h._json(res)
+    except Exception as e:
+        h._json({"error": str(e)}, 500)
+
+
+def _post_ops_update_apply(h, ctx: _ServerCtx, body: dict):
+    fn = getattr(h.server, "apply_hot_update", None)
+    if fn is None:
+        return h._json({"error": "当前模式不支持应用内热更新，请使用 Windows 安装版。"}, 409)
+    try:
+        h._json(fn())
+    except ValueError as e:
+        h._json({"error": str(e)}, 400)
+    except Exception as e:
+        h._json({"error": str(e)}, 500)
+
+
 GET_ROUTES = {
     "/": _get_root,
     "/dashboard": _get_dashboard,
@@ -392,6 +456,7 @@ GET_ROUTES = {
     "/ops/autostart": _get_ops_autostart,
     "/ops/dsh-health": _get_dsh_health,
     "/ops/status": _get_ops_status,
+    "/ops/update/status": _get_ops_update_status,
     "/probe_events": _get_probe_events,
 }
 
@@ -407,4 +472,6 @@ POST_ROUTES = {
     "/ops/cleanup": _post_ops_cleanup,
     "/ops/plan_token": _post_ops_plan_token,
     "/ops/ledger_sync": _post_ops_ledger_sync,
+    "/ops/update/check": _post_ops_update_check,
+    "/ops/update/apply": _post_ops_update_apply,
 }

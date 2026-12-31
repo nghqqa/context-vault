@@ -194,6 +194,7 @@ def test_launcher_e2e_hot_reload_and_crash_rollback(tmp_path: Path):
 
     env = os.environ.copy()
     env["CV_RUNTIME_ROOT"] = str(base)
+    env["CV_NO_WINDOW"] = "1"
     res = subprocess.run(
         [sys.executable, str(DESKTOP / "launcher.py")],
         cwd=str(base),
@@ -247,3 +248,73 @@ def test_build_app_bundle_and_slot_ui_resolution(tmp_path: Path, monkeypatch):
     )
     img, hits, _ = tray_ui.render_popover_card(model, scale=1.0)
     assert img.width > 0 and "check_update" in hits
+
+
+def test_in_app_update_http_endpoints(tmp_path: Path):
+    """验证 /healthz 版本号与 /ops/update/status|check|apply 三个应用内热更新接口。"""
+    import threading
+    import urllib.request
+    import cv as _cv
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    srv, _ = _cv.build_vault_server(vault, 0, defer_index=True, strict_port=True)
+    port = srv.server_address[1]
+    called = {"check": 0, "apply": 0}
+    srv.get_update_status = lambda: {
+        "current_version": str(_cv.VERSION),
+        "runtime_mode": True,
+        "runtime_version": rs.RUNTIME_VERSION,
+        "desktop_window": True,
+        "checking": False,
+        "applying": False,
+        "ready_update": {"kind": "hot", "version": "9.9.9", "size_bytes": 874000},
+    }
+    def _mock_check():
+        called["check"] += 1
+        return {**srv.get_update_status(), "up_to_date": False, "message": "ok"}
+    def _mock_apply():
+        called["apply"] += 1
+        return {"ok": True, "kind": "hot", "reloading": True, "target_version": "9.9.9"}
+    srv.check_update_now = _mock_check
+    srv.apply_hot_update = _mock_apply
+
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/healthz", timeout=3) as r:
+            h = json.loads(r.read().decode("utf-8"))
+        assert h["status"] == "ok"
+        assert h["version"] == str(_cv.VERSION).lstrip("vV")
+
+        with opener.open(f"http://127.0.0.1:{port}/ops/update/status", timeout=3) as r:
+            st = json.loads(r.read().decode("utf-8"))
+        assert st["runtime_mode"] is True
+        assert st["desktop_window"] is True
+        assert st["ready_update"]["version"] == "9.9.9"
+
+        req_c = urllib.request.Request(
+            f"http://127.0.0.1:{port}/ops/update/check",
+            data=b"{}",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with opener.open(req_c, timeout=3) as r:
+            cr = json.loads(r.read().decode("utf-8"))
+        assert cr["up_to_date"] is False and called["check"] == 1
+
+        req_a = urllib.request.Request(
+            f"http://127.0.0.1:{port}/ops/update/apply",
+            data=b"{}",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with opener.open(req_a, timeout=3) as r:
+            ar = json.loads(r.read().decode("utf-8"))
+        assert ar["ok"] is True and ar["reloading"] is True and called["apply"] == 1
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=3)
+

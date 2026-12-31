@@ -209,12 +209,14 @@ async function checkDshImports(btn){
 async function loadOps(probeSem){
   refreshOpsStartup();
   try{
-    const [mcp,st,bk,audit]=await opsSeq(()=>Promise.all([
+    const [mcp,st,bk,audit,upd]=await opsSeq(()=>Promise.all([
       api("/ops/mcp"),
       api("/ops/status"+(probeSem?"?probe=1":"")),
       api("/ops/backups").catch(()=>null),
       api("/ops/log?limit=80&kind="+encodeURIComponent(opsAuditKind)).catch(()=>null),
+      api("/ops/update/status").catch(()=>null),
     ]));
+    if(upd&&typeof renderTopUpdateBadge==="function")renderTopUpdateBadge(upd);
     renderMcpClients(mcp);
     const sb=$("#ops-sem-box");
     if(sb){
@@ -254,14 +256,24 @@ async function loadOps(probeSem){
     const mt=$("#ops-maint-box");
     if(mt){
       const lb=st&&st.latest_backup;
+      const modeLbl=(st&&st.desktop_window)
+        ?("Windows 桌面应用 · 底座 v"+((st&&st.runtime_version)||2)+"（支持热更新）")
+        :((st&&st.runtime_mode)?("Windows 托盘底座 v"+((st&&st.runtime_version)||1)+"（支持热更新）"):((st&&st.frozen)?"Windows 便携单文件版":"源码模式"));
+      const ru=upd&&upd.ready_update;
+      const updBadge=ru&&ru.version
+        ?('<span class="pill ok">v'+esc(ru.version)+' 已预检就绪'+(ru.size_bytes?' · '+Math.max(1,Math.round(ru.size_bytes/1024))+' KB':'')+'</span>')
+        :((upd&&upd.runtime_mode)?'<span class="hint">后台自动检查热更新</span>':'<span class="hint">安装桌面版即可支持应用内热更新</span>');
       mt.innerHTML=
         '<div class="ops-kv">'+
-        '<b>当前版本</b><span>v'+esc((st&&st.version)||"?")+(st&&st.frozen?" (Windows 独立托盘版)":" (源码模式)")+'</span>'+
+        '<b>当前版本</b><span>v'+esc((st&&st.version)||"?")+' ('+esc(modeLbl)+')</span>'+
+        '<b>应用热更新</b><span>'+updBadge+'</span>'+
         '<b>数据目录</b><span>'+esc((st&&st.vault)||"")+'</span>'+
         '<b>存储占用</b><span>vault.db '+((st&&st.db_mb)||0)+' MB · 倒排索引 '+((st&&st.index_mb)||0)+' MB</span>'+
         '<b>本地备份</b><span>'+(lb?(esc(lb.name)+' ('+lb.size_mb+' MB · 共 '+num(st.backups_count||0)+' 份)'):'暂无备份')+'</span>'+
         '</div>'+
         '<div class="ops-acts">'+
+          (ru&&ru.version?'<button class="btn sm primary" onclick="applyHotUpdateFromUi(this)">立即热更新至 v'+esc(ru.version)+'</button>':'')+
+          '<button class="btn sm" onclick="checkAppUpdateFromUi(this)">检查热更新</button>'+
           '<button class="btn sm" id="ops-bk-btn" onclick="opsBackupNow()">立即备份 (zip)</button>'+
           '<button class="btn sm" onclick="checkDshImports(this)">检查 Harness 导入</button>'+
           '<button class="btn sm" onclick="opsPrune(false)">预览可裁剪版本</button>'+

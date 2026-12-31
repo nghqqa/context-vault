@@ -54,6 +54,7 @@ class ApiError extends Error{constructor(msg,code){super(msg);this.code=code}}
 let bootRetry=null;
 function scheduleBoot(){if(bootRetry)return;bootRetry=setTimeout(()=>{bootRetry=null;boot()},4000)}
 function markSvcBad(){
+  if(typeof hotReloading!=="undefined"&&hotReloading)return;
   const s=$("#status");
   if(!s.classList.contains("err")){s.classList.add("err");
     s.innerHTML="<span class='pulse'></span>服务异常 · 4s 后重试";}
@@ -379,6 +380,94 @@ $("#g-q").addEventListener("keydown",e=>{
   q?snapSearch():loadSnaps();
 });
 
+/* ================= 应用内无感热更新 ================= */
+let appUpdateInfo=null,hotReloading=false;
+function renderTopUpdateBadge(info){
+  appUpdateInfo=info||null;
+  const btn=$("#top-update-btn");
+  if(!btn)return;
+  const ru=info&&info.ready_update;
+  if(ru&&ru.version){
+    const kb=ru.size_bytes?(" · "+Math.max(1,Math.round(ru.size_bytes/1024))+" KB"):"";
+    btn.textContent=ru.kind==="runtime_upgrade"?("升级底座 v"+ru.version):("热更 v"+ru.version);
+    btn.title=ru.kind==="runtime_upgrade"?("发现新版本 v"+ru.version+"，点击启动底座安装程序"):("新版本 v"+ru.version+" 已预检就绪"+kb+"，点击在当前窗口内 0.3 秒热切换");
+    btn.hidden=false;
+  }else{
+    btn.hidden=true;
+  }
+}
+async function refreshAppUpdateBadge(){
+  if(hotReloading)return null;
+  try{
+    const info=await api("/ops/update/status");
+    renderTopUpdateBadge(info);
+    return info;
+  }catch(e){return null}
+}
+async function checkAppUpdateFromUi(btn){
+  await withBusy(btn,"检查中…",async()=>{
+    try{
+      const r=await api("/ops/update/check",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+      renderTopUpdateBadge(r);
+      toast((r&&r.message)||"版本检查完成");
+      if(curTab==="ops"&&typeof loadOps==="function")loadOps(false);
+    }catch(e){toast("检查更新失败："+e.message,1)}
+  });
+}
+async function waitHotReload(targetVer){
+  const ov=$("#hot-reload-overlay");
+  const ttl=$("#hot-ov-title"),sub=$("#hot-ov-sub");
+  if(ttl)ttl.textContent="正在热更新至 v"+targetVer+"…";
+  if(sub)sub.textContent="正在无缝切换新版本槽位，当前窗口不会关闭，完成后自动刷新。";
+  if(ov)ov.hidden=false;
+  const deadline=Date.now()+25000;
+  let sawRestart=false;
+  while(Date.now()<deadline){
+    await new Promise(r=>setTimeout(r,260));
+    try{
+      const resp=await fetch("/healthz",{cache:"no-store"});
+      if(!resp.ok){sawRestart=true;continue}
+      const h=await resp.json().catch(()=>null);
+      if(h&&h.status==="ok"){
+        const curV=String(h.version||"").replace(/^v/i,"");
+        if((targetVer&&curV===targetVer)||sawRestart){
+          if(ttl)ttl.textContent="已切换至 v"+(curV||targetVer)+"，正在刷新界面…";
+          setTimeout(()=>location.reload(),150);
+          return;
+        }
+      }
+    }catch(e){sawRestart=true}
+  }
+  hotReloading=false;
+  if(ov)ov.hidden=true;
+  toast("等待新版本重连超时，请稍后手动刷新窗口。",1);
+}
+async function applyHotUpdateFromUi(btn){
+  const info=appUpdateInfo||(await refreshAppUpdateBadge());
+  const ru=info&&info.ready_update;
+  if(!ru||!ru.version){
+    return checkAppUpdateFromUi(btn);
+  }
+  const isBase=ru.kind==="runtime_upgrade";
+  const tip=isBase
+    ?("新版本 v"+ru.version+" 需要升级运行底座，将下载校验并启动安装程序，个人 Vault 数据完整保留。继续？")
+    :("新版本 v"+ru.version+" 已完成 SHA-256 校验与隔离预检，将在当前窗口内无感热切换（约 0.3 秒，窗口不关闭）。立即切换？");
+  if(!await askConfirm(tip))return;
+  hotReloading=!isBase;
+  try{
+    const r=await api("/ops/update/apply",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    if(r&&r.reloading){
+      await waitHotReload(String(r.target_version||ru.version).replace(/^v/i,""));
+      return;
+    }
+    hotReloading=false;
+    toast((r&&r.message)||"更新已启动");
+  }catch(e){
+    hotReloading=false;
+    toast("热更新失败："+e.message,1);
+  }
+}
+
 /* ================= 服务健康与窗口焦点自愈 ================= */
 let lastSnapTotal=null,lastHealthAt=0,indexTimer=null,indexPending=false,indexPollGen=0;
 function stripToken(){
@@ -436,11 +525,12 @@ async function boot(){
       s.innerHTML="<span class='pulse'></span><span>服务异常 · 4s 后重试</span>";}
     scheduleBoot();
   }
-  await Promise.allSettled([ovP,contP]);
+  await Promise.allSettled([ovP,contP,refreshAppUpdateBadge()]);
 }
 document.addEventListener("visibilitychange",async()=>{
   if(document.visibilityState!=="visible"||(Date.now()-lastHealthAt)<25000)return;
   try{
+    refreshAppUpdateBadge();
     const h=await checkHealth();
     if(h&&lastSnapTotal!==null&&h.snapshots!==lastSnapTotal){
       lastSnapTotal=h.snapshots;

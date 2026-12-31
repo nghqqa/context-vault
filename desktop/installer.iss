@@ -64,11 +64,11 @@ Name: "{autoprograms}\Context Vault"; Filename: "{app}\ContextVault.exe"; IconFi
 Name: "{autodesktop}\Context Vault"; Filename: "{app}\ContextVault.exe"; IconFilename: "{app}\ContextVault.exe"; Tasks: desktopicon
 
 [Registry]
-; 与 desktop/tray_app.py 的 RUN_KEY / APP_NAME 及带双引号命令格式严格一致
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ContextVault"; ValueData: """{app}\ContextVault.exe"""; Tasks: autostart; Flags: uninsdeletevalue
+; 与 desktop/tray_app.py 的 RUN_KEY / APP_NAME 一致；开机自启默认 --minimized 静默驻留托盘
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ContextVault"; ValueData: """{app}\ContextVault.exe"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\ContextVault.exe"; Description: "立即启动 Context Vault 托盘服务"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ContextVault.exe"; Description: "立即打开 Context Vault 桌面应用"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; 卸载时清理热更新产生的版本槽位缓存，绝不删除 %USERPROFILE%\.context-vault\vault 数据
