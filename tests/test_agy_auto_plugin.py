@@ -2245,4 +2245,223 @@ def test_auto_code_repo_matching_generic_guard_and_card_hints(tmp_path: Path, mo
         idx._close()
 
 
+def test_antigravity_native_project_registry_matching(tmp_path: Path, monkeypatch):
+    """直接读取 ~/.gemini/config/projects/*.json 与 agy_project_id：覆盖非 git 论文项目、重命名项目、outside-of-project 拦截与借壳防护。"""
+    fake_home = tmp_path / "home"
+    proj_cfg_dir = fake_home / ".gemini" / "config" / "projects"
+    proj_cfg_dir.mkdir(parents=True)
+    monkeypatch.setattr(cv, "HOME", fake_home)
+    monkeypatch.setenv("CV_TRANSCRIPT_ALLOW_DIRS", str(tmp_path))
+
+    paper_dir = tmp_path / "论文项目"
+    paper_dir.mkdir()
+    isoda_dir = tmp_path / "test"
+    isoda_dir.mkdir()
+    new_empty_dir = tmp_path / "brand-new-agy"
+    new_empty_dir.mkdir()
+
+    def _to_file_uri(p: Path) -> str:
+        return p.resolve().as_uri()
+
+    # 1) 无 .git 的中文论文项目
+    paper_pid = "a7556f86-6a39-42fa-98ac-e47f62dba538"
+    (proj_cfg_dir / f"{paper_pid}.json").write_text(json.dumps({
+        "id": paper_pid,
+        "name": "论文项目",
+        "projectResources": {"resources": [{"folderUri": _to_file_uri(paper_dir)}]},
+        "isWorkspaceOnly": False,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    # 2) 目录名与项目名不同的重命名项目（目录 test -> 项目名 IsoDA）
+    isoda_pid = "decfbe4b-a07b-4bcb-b654-3c48878ec1ba"
+    (proj_cfg_dir / f"{isoda_pid}.json").write_text(json.dumps({
+        "id": isoda_pid,
+        "name": "IsoDA",
+        "projectResources": {"resources": [{"folderUri": _to_file_uri(isoda_dir)}]},
+        "isWorkspaceOnly": False,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    # 3) 尚无历史快照的新建 Antigravity 项目
+    new_pid = "11111111-2222-3333-4444-555555555555"
+    (proj_cfg_dir / f"{new_pid}.json").write_text(json.dumps({
+        "id": new_pid,
+        "name": "BrandNewAgy",
+        "projectResources": {"resources": [{"folderUri": _to_file_uri(new_empty_dir)}]},
+        "isWorkspaceOnly": False,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    # 4) 内置 sidecar 项（必须被过滤）
+    (proj_cfg_dir / "6bf4ee29-0000-0000-0000-000000000000.json").write_text(json.dumps({
+        "id": "6bf4ee29-0000-0000-0000-000000000000",
+        "name": "context-vault-agy/bridge",
+        "projectResources": {},
+        "sidecar": {"sidecarId": "context-vault-agy/bridge"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    vault_dir = tmp_path / "vault"
+    vault_dir.mkdir()
+    conn = cv.db(vault_dir)
+    conn.executescript(cv.SCHEMA)
+    cv_memory.ensure_memory_schema(conn)
+    conn.execute(
+        "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+        "VALUES ('cv_p1', '2026-12-30T10:00:00+08:00', 'antigravity', 'antigravity-db', 's-p1', ?, 'p1.json', 'full')",
+        (str(paper_dir),),
+    )
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T10:05:00+08:00', 'cv_p1', 'constraint', '盲审稿不得出现导师与学校名称', '论文项目', 'active')",
+    )
+    conn.execute(
+        "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+        "VALUES ('cv_i1', '2026-12-30T11:00:00+08:00', 'antigravity', 'antigravity-db', 's-i1', ?, 'i1.json', 'full')",
+        (str(isoda_dir),),
+    )
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T11:05:00+08:00', 'cv_i1', 'constraint', 'IsoDA 基准必须固定随机种子 42', 'test', 'active')",
+    )
+    conn.commit()
+    conn.close()
+
+    srv, idx = cv_server.build_vault_server(vault_dir, 0, strict_port=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        tx_paper = _write_jsonl(tmp_path / "tx_paper.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "帮我检查第三章致谢部分合规性"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "正在核对盲审规范", "input_tokens": 160000, "cache_read_tokens": 0},
+        ])
+        # A. 无 .git 的论文项目通过 Antigravity 注册表自动命中
+        code, res_p = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-paper-1",
+                "workspace_paths": [str(paper_dir)],
+                "transcript_path": str(tx_paper),
+                "trigger_type": "cold",
+                "context_tokens": 160000,
+                "idle_minutes": 90.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code == 200 and res_p["mode"] == "project_handoff"
+        assert res_p["project_name"] == "论文项目"
+        assert res_p["project_match_kind"] == "antigravity_project"
+        assert res_p["project_is_auto"] is True
+        assert res_p["summary_stats"]["memories"] == 1
+        assert "盲审稿不得出现导师与学校名称" in res_p["handoff_markdown"]
+
+        # B. 重命名项目 IsoDA（目录 test）：按 agy_project_id 精确命中，展示名为 IsoDA，记忆来自 test
+        code_i, res_i = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-isoda-1",
+                "agy_project_id": isoda_pid,
+                "workspace_paths": [str(isoda_dir)],
+                "transcript_path": str(tx_paper),
+                "trigger_type": "cold",
+                "context_tokens": 160000,
+                "idle_minutes": 90.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_i == 200 and res_i["mode"] == "project_handoff"
+        assert res_i["project_name"] == "IsoDA"
+        assert res_i["project_match_kind"] == "antigravity_project"
+        assert res_i["summary_stats"]["memories"] == 1
+        assert "IsoDA 基准必须固定随机种子 42" in res_i["handoff_markdown"]
+
+        code_ps, ps_i = _http_json(f"{url}/agy/pane-state?cwd={urllib.parse.quote(str(isoda_dir))}")
+        assert code_ps == 200 and ps_i["project"] is not None
+        assert ps_i["project"]["name"] == "IsoDA"
+        assert ps_i["project"]["match_kind"] == "antigravity_project"
+        assert ps_i["project"]["active_memories_count"] == 1
+
+        # C. 尚无历史快照的新建 Antigravity 项目：pane-state 正常展示且不抛错
+        code_new, ps_new = _http_json(f"{url}/agy/pane-state?cwd={urllib.parse.quote(str(new_empty_dir))}")
+        assert code_new == 200 and ps_new["project"] is not None
+        assert ps_new["project"]["name"] == "BrandNewAgy"
+        assert ps_new["project"]["match_kind"] == "antigravity_project"
+
+        # D. outside-of-project 显式项目外自由对话：即使目录相同也拦截不套项目
+        code_out, res_out = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-free-1",
+                "agy_project_id": "outside-of-project",
+                "workspace_paths": [str(paper_dir)],
+                "transcript_path": str(tx_paper),
+                "trigger_type": "cold",
+                "context_tokens": 160000,
+                "idle_minutes": 90.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_out == 200 and res_out["mode"] == "session_fallback"
+        assert res_out["project_id"] is None and res_out["auto_candidate"] is None
+        assert "盲审稿不得出现导师与学校名称" not in res_out["handoff_markdown"]
+
+        # E. Antigravity 项目下借壳处理外部目录文档：依然跳过项目记忆注入
+        tx_ext = _write_jsonl(tmp_path / "tx_agy_ext.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "@[d:\\wx_files\\temp\\other.docx] 改格式"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已改完", "input_tokens": 150000, "cache_read_tokens": 0},
+        ])
+        code_e, res_e = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-paper-ext",
+                "agy_project_id": paper_pid,
+                "workspace_paths": [str(paper_dir)],
+                "transcript_path": str(tx_ext),
+                "trigger_type": "cold",
+                "context_tokens": 150000,
+                "idle_minutes": 90.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_e == 200 and res_e["mode"] == "session_fallback"
+        assert res_e["skipped_outside_workspace"] is True
+        assert "盲审稿不得出现导师与学校名称" not in res_e["handoff_markdown"]
+
+        # F. 卡片与首轮注入文案校验
+        card = hook_pre._build_handoff_card(
+            {
+                "newConversationId": "nc-agy",
+                "newTitle": "续接",
+                "mode": "project_handoff",
+                "projectName": "IsoDA",
+                "projectIsAuto": True,
+                "projectMatchKind": "antigravity_project",
+                "summaryStats": {"memories": 1, "open_tasks": 0, "blockers": 0},
+                "ingested": True,
+                "oldSessionAction": "keep",
+            },
+            idle_min=90.0,
+            context_tokens=160000,
+        )
+        assert "已命中 Antigravity 项目：**IsoDA**" in card
+        _, inj_md = hook_pre._build_first_turn_injection(
+            {
+                "mode": "project_handoff",
+                "projectName": "IsoDA",
+                "projectIsAuto": True,
+                "projectMatchKind": "antigravity_project",
+                "summaryStats": {"memories": 1, "open_tasks": 0, "blockers": 0},
+                "handoffMarkdown": "# body",
+            },
+            "继续",
+        )
+        assert "Antigravity 项目 **IsoDA**" in inj_md
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        idx._close()
+
+
 import urllib.parse  # noqa: E402

@@ -102,7 +102,9 @@ def _build_first_turn_injection(pending: dict[str, Any], current_ui_input: str) 
     blk_cnt = int(stats.get("blockers") or 0)
 
     if mode == "project_handoff" and proj:
-        if proj_is_auto and match_kind == "auto_repo":
+        if proj_is_auto and match_kind == "antigravity_project":
+            tag = f"Antigravity 项目 **{proj}**"
+        elif proj_is_auto and match_kind == "auto_repo":
             tag = f"代码仓库 **{proj}**"
         elif proj_is_auto:
             tag = f"目录匹配 **{proj}**"
@@ -161,7 +163,9 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
         "",
     ]
     if mode == "project_handoff" and proj:
-        if proj_is_auto and match_kind == "auto_repo":
+        if proj_is_auto and match_kind == "antigravity_project":
+            lines.append(f"- 已命中 Antigravity 项目：**{proj}**（注入 {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项）")
+        elif proj_is_auto and match_kind == "auto_repo":
             lines.append(f"- 已自动命中代码仓库：**{proj}**（注入 {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项）")
         elif proj_is_auto:
             if mem_cnt > 0:

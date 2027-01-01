@@ -213,6 +213,7 @@ class SidecarContext:
             # Keep total worst-case budget (3s + 11s + 0.4s + 6s + 8s + 3s = 31.4s) under hook_pre's 35s timeout
             vault_payload = {
                 "conversation_id": conv_id,
+                "agy_project_id": str(src_meta.get("projectId") or body.get("agyProjectId") or body.get("projectId") or "").strip(),
                 "workspace_paths": ws_paths,
                 "transcript_path": transcript_path,
                 "trigger_type": trigger_type,

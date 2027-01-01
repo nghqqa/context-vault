@@ -155,8 +155,18 @@ class VaultClient:
     def auto_handoff(self, payload: dict[str, Any], *, timeout: float = 15.0) -> dict[str, Any]:
         return self._request_json("POST", "/handoff/agy-auto", payload, timeout=timeout)
 
-    def get_pane_state(self, cwd: str, conversation_id: str = "", *, timeout: float = 5.0) -> dict[str, Any]:
-        q = urllib.parse.urlencode({"cwd": cwd or "", "conversation_id": conversation_id or ""})
+    def get_pane_state(
+        self,
+        cwd: str,
+        conversation_id: str = "",
+        *,
+        agy_project_id: str = "",
+        timeout: float = 5.0,
+    ) -> dict[str, Any]:
+        params = {"cwd": cwd or "", "conversation_id": conversation_id or ""}
+        if agy_project_id:
+            params["agy_project_id"] = agy_project_id
+        q = urllib.parse.urlencode(params)
         return self._request_json("GET", f"/agy/pane-state?{q}", timeout=timeout)
 
     def create_project(self, name: str, path: str, *, description: str = "", timeout: float = 5.0) -> dict[str, Any]:

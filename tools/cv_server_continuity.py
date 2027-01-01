@@ -1123,7 +1123,265 @@ def _match_project_by_workspace(
     return None
 
 
-def _find_auto_candidate(vault, cwd: str, *, matched_auto_proj: dict | None = None) -> dict | None:
+def _uri_to_local_path(uri: str) -> str:
+    """将 Antigravity file:// URI 还原为本地路径字符串。"""
+    from urllib.parse import unquote
+
+    u = str(uri or "").strip()
+    if not u:
+        return ""
+    if u.lower().startswith("file://"):
+        p = unquote(u[7:])
+        if len(p) >= 3 and p[0] == "/" and p[2] == ":":
+            p = p[1:]
+        return p
+    return u
+
+
+def _load_antigravity_projects() -> list[dict]:
+    """读取 Antigravity 原生左侧栏项目注册表（~/.gemini/config/projects/*.json）。
+
+    自动排除已归档项、内置 sidecar 插件项（含 sidecar 字段）以及无有效目录资源的空壳项。
+    """
+    import json
+    from pathlib import Path
+    from cv_continuity_db import normalize_path
+    from cv_core import cv_mod as _cv
+
+    try:
+        home_p = Path(_cv().HOME)
+    except Exception:
+        home_p = Path.home()
+    proj_dir = home_p / ".gemini" / "config" / "projects"
+    if not proj_dir.is_dir():
+        return []
+
+    out: list[dict] = []
+    for jf in sorted(proj_dir.glob("*.json")):
+        try:
+            obj = json.loads(jf.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+        pid = str(obj.get("id") or "").strip()
+        if not pid or obj.get("archived") or obj.get("sidecar"):
+            continue
+        resources = (obj.get("projectResources") or {}).get("resources") or []
+        if not isinstance(resources, list):
+            continue
+        raw_paths: list[str] = []
+        norm_paths: list[str] = []
+        seen: set[str] = set()
+        for res in resources:
+            if not isinstance(res, dict):
+                continue
+            uri = res.get("folderUri") or (res.get("gitFolder") or {}).get("folderUri") or ""
+            lp = _uri_to_local_path(uri)
+            if not lp or _is_generic_workspace_path(lp):
+                continue
+            np = normalize_path(lp).rstrip("/")
+            if np and np not in seen:
+                seen.add(np)
+                raw_paths.append(lp)
+                norm_paths.append(np)
+        if not norm_paths:
+            continue
+        name = str(obj.get("name") or "").strip() or Path(raw_paths[0]).name or pid
+        out.append({
+            "id": pid,
+            "name": name,
+            "raw_paths": raw_paths,
+            "norm_paths": norm_paths,
+        })
+    return out
+
+
+def _read_agy_conv_project_id(conversation_id: str) -> str:
+    """轻量只读读取 Antigravity 会话 .db 的 field 18 project_id（含 outside-of-project 判定）。"""
+    import sqlite3
+    from pathlib import Path
+    from cv_antigravity_pb import _pb_decode
+    from cv_core import cv_mod as _cv
+
+    cid = str(conversation_id or "").strip()
+    if not cid:
+        return ""
+    try:
+        cid = _validate_agy_conversation_id(cid)
+        home_p = Path(_cv().HOME)
+    except Exception:
+        return ""
+    dbp = home_p / ".gemini" / "antigravity" / "conversations" / f"{cid}.db"
+    if not dbp.is_file():
+        return ""
+    conn = None
+    try:
+        conn = sqlite3.connect(f"{dbp.resolve().as_uri()}?mode=ro", uri=True, timeout=1)
+        row = conn.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchone()
+        if row and row[0]:
+            fields, _ = _pb_decode(bytes(row[0]))
+            for raw_pid in fields.get((18, 2), []):
+                val = raw_pid.decode("utf-8", "ignore").strip()
+                if val:
+                    return val
+    except Exception:
+        return ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return ""
+
+
+def _match_antigravity_project(workspace_paths: list[str], agy_project_id: str = "") -> dict | None:
+    """按 agy_project_id 或 workspace_paths 匹配 Antigravity 原生项目。"""
+    from cv_continuity_db import normalize_path
+
+    pid = str(agy_project_id or "").strip().lower()
+    if pid == "outside-of-project":
+        return None
+    agy_projs = _load_antigravity_projects()
+    if not agy_projs:
+        return None
+    if pid:
+        for ap in agy_projs:
+            if ap["id"].lower() == pid:
+                return ap
+
+    candidates = _norm_ws_list(workspace_paths)
+    if not candidates:
+        return None
+    # 1. 精确路径匹配
+    for ws in candidates:
+        if _is_generic_workspace_path(ws):
+            continue
+        q_norm = normalize_path(ws).rstrip("/")
+        if not q_norm:
+            continue
+        for ap in agy_projs:
+            if q_norm in ap["norm_paths"]:
+                return ap
+    # 2. 子目录最长父路径前缀匹配
+    for ws in candidates:
+        if _is_generic_workspace_path(ws):
+            continue
+        q_norm = normalize_path(ws).rstrip("/")
+        if not q_norm:
+            continue
+        parent_hits: list[tuple[int, str, dict]] = []
+        for ap in agy_projs:
+            for base in ap["norm_paths"]:
+                if base and q_norm.startswith(base + "/"):
+                    parent_hits.append((len(base), ap["name"], ap))
+        if parent_hits:
+            parent_hits.sort(key=lambda item: (-item[0], item[1]))
+            return parent_hits[0][2]
+    return None
+
+
+def _resolve_agy_workspace_project(
+    vault,
+    workspace_paths: list[str],
+    *,
+    agy_project_id: str = "",
+    conversation_id: str = "",
+) -> dict:
+    """统一解析 Antigravity 会话归属项目。
+
+    优先级：
+    0. outside-of-project 显式项目外自由对话 -> 拦截不匹配
+    1. Vault 已建档项目（is_auto=False）
+    2. Antigravity 原生项目（~/.gemini/config/projects/*.json，按 projectId 优先、其次目录匹配）
+    3. 本机代码仓库兜底（.git / pyproject.toml / package.json 等标记）
+    """
+    ws_list = _norm_ws_list(workspace_paths)
+    eff_pid = str(agy_project_id or "").strip()
+    if not eff_pid and conversation_id:
+        eff_pid = _read_agy_conv_project_id(conversation_id)
+    if eff_pid.lower() == "outside-of-project":
+        return {
+            "project": None,
+            "display_name": None,
+            "match_kind": "none",
+            "is_auto": False,
+            "outside_of_project": True,
+            "agy_project": None,
+            "effective_ws_paths": ws_list,
+        }
+
+    # 1. Vault 显式建档项目最高优先
+    reg_proj = _match_project_by_workspace(vault, ws_list, allow_auto=False, allow_auto_repos=False)
+    if reg_proj is not None:
+        return {
+            "project": reg_proj,
+            "display_name": reg_proj["display_name"],
+            "match_kind": "registered",
+            "is_auto": False,
+            "outside_of_project": False,
+            "agy_project": None,
+            "effective_ws_paths": ws_list,
+        }
+
+    # 2. Antigravity 原生项目注册表（覆盖 COLING、论文项目、IsoDA 等全部左侧栏项目）
+    agy_proj = _match_antigravity_project(ws_list, eff_pid)
+    if agy_proj is not None:
+        search_paths = _norm_ws_list([*(agy_proj.get("raw_paths") or []), *ws_list])
+        reg_via_agy = _match_project_by_workspace(vault, search_paths, allow_auto=False, allow_auto_repos=False)
+        if reg_via_agy is not None:
+            return {
+                "project": reg_via_agy,
+                "display_name": reg_via_agy["display_name"],
+                "match_kind": "registered",
+                "is_auto": False,
+                "outside_of_project": False,
+                "agy_project": agy_proj,
+                "effective_ws_paths": search_paths,
+            }
+        auto_via_agy = _match_project_by_workspace(vault, search_paths, allow_auto=True, allow_auto_repos=False)
+        return {
+            "project": auto_via_agy,
+            "display_name": agy_proj["name"] or (auto_via_agy["display_name"] if auto_via_agy else None),
+            "match_kind": "antigravity_project",
+            "is_auto": True,
+            "outside_of_project": False,
+            "agy_project": agy_proj,
+            "effective_ws_paths": search_paths,
+        }
+
+    # 3. 本机代码仓库自动兜底（兼容未加入 Antigravity 左侧栏的纯本地代码仓）
+    repo_proj = _match_project_by_workspace(vault, ws_list, allow_auto=False, allow_auto_repos=True)
+    if repo_proj is not None:
+        return {
+            "project": repo_proj,
+            "display_name": repo_proj["display_name"],
+            "match_kind": "auto_repo",
+            "is_auto": True,
+            "outside_of_project": False,
+            "agy_project": None,
+            "effective_ws_paths": ws_list,
+        }
+
+    return {
+        "project": None,
+        "display_name": None,
+        "match_kind": "none",
+        "is_auto": False,
+        "outside_of_project": False,
+        "agy_project": None,
+        "effective_ws_paths": ws_list,
+    }
+
+
+def _find_auto_candidate(
+    vault,
+    cwd: str,
+    *,
+    matched_auto_proj: dict | None = None,
+    display_name_override: str | None = None,
+) -> dict | None:
     """探测未正式建档工作区的历史聚合信息，用于侧边栏与交接卡片引导建档。"""
     from pathlib import Path
 
@@ -1134,16 +1392,17 @@ def _find_auto_candidate(vault, cwd: str, *, matched_auto_proj: dict | None = No
         vault, [raw], allow_auto=True
     )
     if cand is not None:
-        cname = str(cand.get("display_name") or Path(raw).name or raw)
+        vault_name = str(cand.get("display_name") or Path(raw).name or raw)
+        cname = str(display_name_override or "").strip() or vault_name
         return {
             "name": cname,
             "path": raw,
             "session_count": int(cand.get("session_count") or 0),
-            "active_memories_count": _count_active_memories(vault, cname),
+            "active_memories_count": _count_active_memories(vault, vault_name),
             "has_history": True,
             "is_code_repo": _is_code_repo_workspace(raw),
         }
-    cname = Path(raw).name or raw
+    cname = str(display_name_override or "").strip() or Path(raw).name or raw
     return {
         "name": cname,
         "path": raw,
@@ -2045,12 +2304,20 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
 
         tx_summary = _parse_agy_transcript_summary(transcript_path)
         has_session_ctx = bool(tx_summary["turns"] or tx_summary["files"])
-        # 优先匹配显式建档项目；未建档目录仅当本机存在真实代码仓库根标记（.git/pyproject.toml/package.json 等）且非杂烩目录时自动命中
-        proj = _match_project_by_workspace(ctx.vault, ws_paths, allow_auto=False, allow_auto_repos=True)
+        agy_project_id = str(body.get("agy_project_id") or body.get("project_id") or "").strip()
+        resolved = _resolve_agy_workspace_project(
+            ctx.vault,
+            ws_paths,
+            agy_project_id=agy_project_id,
+            conversation_id=conv_id,
+        )
+        proj = resolved["project"]
+        eff_ws_paths = resolved["effective_ws_paths"] or ws_paths
+        outside_of_project = bool(resolved["outside_of_project"])
         skipped_outside_workspace = False
-        # 即使窗口位于已建档项目或代码仓库下，若会话操作的业务文件全部位于工作区外（借壳处理外部文档），也跳过项目注入
+        # 即使窗口位于已建档项目、Antigravity 项目或代码仓库下，若会话操作的业务文件全部位于工作区外（借壳处理外部文档），也跳过项目注入
         if proj is not None and has_session_ctx and _session_files_outside_workspace(
-            tx_summary, current_user_input, attached_files, ws_paths
+            tx_summary, current_user_input, attached_files, eff_ws_paths
         ):
             proj = None
             skipped_outside_workspace = True
@@ -2063,11 +2330,16 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
         hp_res = None
         if proj is not None:
             project_id = proj["project_id"]
-            project_name = proj["display_name"]
-            project_is_auto = bool(proj.get("is_auto"))
-            project_match_kind = "auto_repo" if project_is_auto else "registered"
-            if project_is_auto and ws_paths:
-                auto_candidate = _find_auto_candidate(ctx.vault, ws_paths[0], matched_auto_proj=proj)
+            project_name = resolved["display_name"] or proj["display_name"]
+            project_is_auto = bool(resolved["is_auto"])
+            project_match_kind = str(resolved["match_kind"] or ("auto_repo" if project_is_auto else "registered"))
+            if project_is_auto and eff_ws_paths:
+                auto_candidate = _find_auto_candidate(
+                    ctx.vault,
+                    eff_ws_paths[0],
+                    matched_auto_proj=proj,
+                    display_name_override=project_name,
+                )
             if has_session_ctx:
                 proj_bt = max(200, min(bt, int(bt * 0.30)))
                 hp_res = HP.build_project_handoff(
@@ -2138,8 +2410,12 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             project_name = None
             project_is_auto = False
             project_match_kind = "none"
-            if not skipped_outside_workspace and ws_paths:
-                auto_candidate = _find_auto_candidate(ctx.vault, ws_paths[0])
+            if not skipped_outside_workspace and not outside_of_project and eff_ws_paths:
+                auto_candidate = _find_auto_candidate(
+                    ctx.vault,
+                    eff_ws_paths[0],
+                    display_name_override=resolved.get("display_name"),
+                )
             handoff_md = _build_session_fallback_md(
                 conv_id,
                 ws_paths,
@@ -2200,14 +2476,25 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
         port = h.server.server_address[1]
         vault_url = f"http://127.0.0.1:{port}/"
         cwd = str(q.get("cwd") or "").strip()
+        conv_id = str(q.get("conversation_id") or "").strip()
+        agy_project_id = str(q.get("agy_project_id") or "").strip()
         proj_out = None
         auto_candidate = None
-        if cwd:
-            proj = _match_project_by_workspace(ctx.vault, [cwd], allow_auto=False, allow_auto_repos=True)
+        if cwd or agy_project_id or conv_id:
+            resolved = _resolve_agy_workspace_project(
+                ctx.vault,
+                [cwd] if cwd else [],
+                agy_project_id=agy_project_id,
+                conversation_id=conv_id,
+            )
+            proj = resolved["project"]
+            match_kind = str(resolved["match_kind"] or "none")
+            eff_path = (resolved["effective_ws_paths"] or [cwd])[0] if (resolved["effective_ws_paths"] or cwd) else ""
             if proj is not None:
                 pid = proj["project_id"]
-                pname = proj["display_name"]
-                is_auto = bool(proj.get("is_auto"))
+                vault_name = proj["display_name"]
+                pname = resolved["display_name"] or vault_name
+                is_auto = bool(resolved["is_auto"])
                 tasks = T.list_tasks(ctx.vault, project_ref=pid, limit=120)
                 open_tasks = [t for t in tasks if t.get("status") in ("in_progress", "todo", "paused")]
                 blocked_tasks = [t for t in tasks if t.get("status") == "blocked"]
@@ -2216,12 +2503,14 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                     [*blocked_tasks, *open_tasks],
                     key=lambda t: (priority_order.get(t.get("status") or "", 9), t.get("task_id") or ""),
                 )
-                mem_cnt = _count_active_memories(ctx.vault, pname)
+                mem_cnt = _count_active_memories(ctx.vault, vault_name)
+                if pname != vault_name:
+                    mem_cnt = max(mem_cnt, _count_active_memories(ctx.vault, pname))
                 proj_out = {
                     "project_id": pid,
                     "name": pname,
                     "is_auto": is_auto,
-                    "match_kind": "auto_repo" if is_auto else "registered",
+                    "match_kind": match_kind,
                     "open_tasks_count": len(open_tasks),
                     "blockers_count": len(blocked_tasks),
                     "active_memories_count": mem_cnt,
@@ -2235,9 +2524,33 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                         for t in top_sorted[:3]
                     ],
                 }
-                if is_auto:
-                    auto_candidate = _find_auto_candidate(ctx.vault, cwd, matched_auto_proj=proj)
-            else:
+                if is_auto and eff_path:
+                    auto_candidate = _find_auto_candidate(
+                        ctx.vault,
+                        eff_path,
+                        matched_auto_proj=proj,
+                        display_name_override=pname,
+                    )
+            elif match_kind == "antigravity_project" and resolved.get("agy_project"):
+                ap = resolved["agy_project"]
+                pname = str(ap.get("name") or "").strip() or eff_path
+                proj_out = {
+                    "project_id": f"agy:{ap['id']}",
+                    "name": pname,
+                    "is_auto": True,
+                    "match_kind": "antigravity_project",
+                    "open_tasks_count": 0,
+                    "blockers_count": 0,
+                    "active_memories_count": _count_active_memories(ctx.vault, pname),
+                    "top_tasks": [],
+                }
+                if eff_path:
+                    auto_candidate = _find_auto_candidate(
+                        ctx.vault,
+                        eff_path,
+                        display_name_override=pname,
+                    )
+            elif not resolved["outside_of_project"] and cwd:
                 auto_candidate = _find_auto_candidate(ctx.vault, cwd)
         quota_5h = None
         agv_5h = None

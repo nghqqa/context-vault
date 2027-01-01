@@ -1126,7 +1126,9 @@ async function refresh() {{
     if (proj) {{
       document.getElementById('projName').textContent = proj.name || proj.project_id;
       document.getElementById('projTag').textContent = proj.is_auto
-        ? (proj.match_kind === 'auto_repo' ? '代码仓库自动命中' : '按目录匹配（未建档）')
+        ? (proj.match_kind === 'antigravity_project'
+          ? 'Antigravity 项目'
+          : (proj.match_kind === 'auto_repo' ? '代码仓库自动命中' : '按目录匹配（未建档）'))
         : '已命中项目';
       document.getElementById('memCnt').textContent = String(proj.active_memories_count ?? 0);
       document.getElementById('taskCnt').textContent = String(proj.open_tasks_count ?? 0);
@@ -1137,7 +1139,9 @@ async function refresh() {{
         tl.appendChild(li);
       }});
       if (proj.is_auto && cand && data.vaultOnline) {{
-        candText.textContent = `已按代码仓库自动命中并启用记忆注入；如需管理多路径或工作流任务，可一键转为正式建档项目。`;
+        candText.textContent = proj.match_kind === 'antigravity_project'
+          ? `已同步识别 Antigravity 左侧栏项目并启用记忆注入；如需跨客户端共享或多工作流任务，可一键转为正式建档。`
+          : `已按代码仓库自动命中并启用记忆注入；如需管理多路径或工作流任务，可一键转为正式建档项目。`;
         if (registerBtn) registerBtn.textContent = '转为正式建档项目（可选）';
         candBox.className = 'cand-box show';
       }} else {{
