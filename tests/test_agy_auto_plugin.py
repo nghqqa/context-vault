@@ -1583,7 +1583,8 @@ def test_sidecar_tracks_latest_active_session_and_ui_copy(tmp_path: Path):
     import sidecar_ui
 
     ui_src = Path(sidecar_ui.__file__).read_text(encoding="utf-8")
-    assert "proj.is_auto ? '按目录匹配（未建档）' : '已命中项目'" in ui_src
+    assert "proj.match_kind === 'auto_repo' ? '代码仓库自动命中' : '按目录匹配（未建档）'" in ui_src
+    assert "'已命中项目'" in ui_src
     assert "updateCtaDesc" in ui_src
     assert "resolvedConvId" in ui_src
 
@@ -2007,6 +2008,241 @@ def test_hook_inject_launch_modes_and_first_turn_injection(tmp_path: Path):
     assert "cfgLaunchMode" in html and "hook_inject" in html and "legacy_direct" in html
     assert "pendingBanner" in html and "续接交接包已就绪" in html
     assert "{{" not in html and "}}" not in html
+
+
+def test_auto_code_repo_matching_generic_guard_and_card_hints(tmp_path: Path, monkeypatch):
+    """真实代码仓库自动命中项目；杂烩目录(default-workspace)拦截；普通目录携带建档引导；仓库内插件源码不误判借壳。"""
+    vault_dir = tmp_path / "vault"
+    vault_dir.mkdir()
+    monkeypatch.setenv("CV_TRANSCRIPT_ALLOW_DIRS", str(tmp_path))
+
+    # 1) 真实代码仓库（含 .git 与 pyproject.toml），未显式建档
+    repo_dir = tmp_path / "context-vault"
+    (repo_dir / ".git").mkdir(parents=True)
+    (repo_dir / "pyproject.toml").write_text("[project]\nname='cv'\n", encoding="utf-8")
+    repo_sub = repo_dir / "desktop"
+    repo_sub.mkdir()
+
+    # 2) 非仓库普通目录（无仓库根标记，如论文目录）
+    doc_dir = tmp_path / "COLING"
+    doc_dir.mkdir()
+
+    # 3) 通用杂烩目录 default-workspace（即便被误放 .git 也必须拦截）
+    generic_ws = tmp_path / "deepseek-harness" / "default-workspace"
+    (generic_ws / ".git").mkdir(parents=True)
+
+    conn = cv.db(vault_dir)
+    conn.executescript(cv.SCHEMA)
+    cv_memory.ensure_memory_schema(conn)
+    conn.execute(
+        "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+        "VALUES ('cv_ar_1', '2026-12-30T10:00:00+08:00', 'antigravity', 'antigravity-db', 'sess-ar-1', ?, 'ar1.json', 'full')",
+        (str(repo_dir),),
+    )
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T10:05:00+08:00', 'cv_ar_1', 'constraint', '核心引擎必须零第三方依赖', 'context-vault', 'active')",
+    )
+    conn.execute(
+        "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+        "VALUES ('cv_doc_1', '2026-12-30T11:00:00+08:00', 'antigravity', 'antigravity-db', 'sess-doc-1', ?, 'doc1.json', 'full')",
+        (str(doc_dir),),
+    )
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T11:05:00+08:00', 'cv_doc_1', 'constraint', '匿名投稿禁止挂 arXiv', 'COLING', 'active')",
+    )
+    conn.execute(
+        "INSERT INTO snapshots (id, created_at, agent, source_format, session_ref, cwd, path, completeness) "
+        "VALUES ('cv_dw_1', '2026-12-30T12:00:00+08:00', 'antigravity', 'antigravity-db', 'sess-dw-1', ?, 'dw1.json', 'full')",
+        (str(generic_ws),),
+    )
+    conn.execute(
+        "INSERT INTO memory_items (created_at, snapshot_id, kind, content, project, status) "
+        "VALUES ('2026-12-30T12:05:00+08:00', 'cv_dw_1', 'constraint', '杂烩目录测试记忆绝不可串注', 'default-workspace', 'active')",
+    )
+    conn.commit()
+    conn.close()
+
+    srv, idx = cv_server.build_vault_server(vault_dir, 0, strict_port=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        # 1a. 真实代码仓库根目录：自动命中并注入仓库记忆，同时返回 auto_candidate
+        tx_repo = _write_jsonl(tmp_path / "tx_repo.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "继续排查插件交接逻辑"},
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "content": "已更新插件源码，参考外部设计文档 d:\\notes\\spec.md",
+                "tool_calls": [
+                    {"name": "edit_file", "args": {"Path": str(repo_dir / "plugins" / "context-vault-agy" / "src" / "hook_pre.py")}},
+                ],
+                "input_tokens": 180000,
+                "cache_read_tokens": 0,
+            },
+        ])
+        code, res_repo = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-repo-auto",
+                "workspace_paths": [str(repo_dir)],
+                "transcript_path": str(tx_repo),
+                "trigger_type": "cold",
+                "context_tokens": 180000,
+                "idle_minutes": 110.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code == 200 and res_repo["ok"] is True
+        assert res_repo["mode"] == "project_handoff"
+        assert res_repo["project_name"] == "context-vault"
+        assert res_repo["project_is_auto"] is True
+        assert res_repo["project_match_kind"] == "auto_repo"
+        assert res_repo["skipped_outside_workspace"] is False
+        assert res_repo["summary_stats"]["memories"] == 1
+        assert "核心引擎必须零第三方依赖" in res_repo["handoff_markdown"]
+        assert res_repo["auto_candidate"] is not None and res_repo["auto_candidate"]["is_code_repo"] is True
+
+        # 1b. 代码仓库子目录打开：按父仓库根自动命中
+        code_sub, ps_sub = _http_json(f"{url}/agy/pane-state?cwd={urllib.parse.quote(str(repo_sub))}")
+        assert code_sub == 200 and ps_sub["project"] is not None
+        assert ps_sub["project"]["name"] == "context-vault"
+        assert ps_sub["project"]["is_auto"] is True
+        assert ps_sub["project"]["match_kind"] == "auto_repo"
+        assert ps_sub["project"]["active_memories_count"] == 1
+
+        # 1c. 代码仓库内借壳处理外部 .docx：依然跳过项目注入并标记 skipped_outside_workspace
+        tx_ext = _write_jsonl(tmp_path / "tx_ext_in_repo.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "@[d:\\wx_files\\temp\\thesis.docx] 帮我看格式"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已修复目录格式", "input_tokens": 160000, "cache_read_tokens": 0},
+        ])
+        code_ext, res_ext = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-repo-ext",
+                "workspace_paths": [str(repo_dir)],
+                "transcript_path": str(tx_ext),
+                "trigger_type": "cold",
+                "context_tokens": 160000,
+                "idle_minutes": 90.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_ext == 200 and res_ext["mode"] == "session_fallback"
+        assert res_ext["skipped_outside_workspace"] is True
+        assert "核心引擎必须零第三方依赖" not in res_ext["handoff_markdown"]
+
+        # 2. 非仓库普通目录：保持 session_fallback 不串记忆，但透传 auto_candidate 供卡片提示建档
+        tx_doc = _write_jsonl(tmp_path / "tx_doc.jsonl", [
+            {"step_index": 0, "type": "USER_INPUT", "content": "帮我改摘要"},
+            {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "已润色摘要", "input_tokens": 150000, "cache_read_tokens": 0},
+        ])
+        code_doc, res_doc = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-doc-new",
+                "workspace_paths": [str(doc_dir)],
+                "transcript_path": str(tx_doc),
+                "trigger_type": "cold",
+                "context_tokens": 150000,
+                "idle_minutes": 95.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_doc == 200 and res_doc["mode"] == "session_fallback"
+        assert res_doc["project_id"] is None and res_doc["skipped_outside_workspace"] is False
+        assert "匿名投稿禁止挂 arXiv" not in res_doc["handoff_markdown"]
+        assert res_doc["auto_candidate"] is not None
+        assert res_doc["auto_candidate"]["name"] == "COLING"
+        assert res_doc["auto_candidate"]["has_history"] is True
+        assert res_doc["auto_candidate"]["is_code_repo"] is False
+        assert res_doc["auto_candidate"]["active_memories_count"] == 1
+
+        # 3. default-workspace 杂烩目录：即便存在 .git 也绝不命中且无 auto_candidate
+        code_dw, res_dw = _http_json(
+            f"{url}/handoff/agy-auto",
+            method="POST",
+            body={
+                "conversation_id": "sess-dw-new",
+                "workspace_paths": [str(generic_ws)],
+                "transcript_path": str(tx_doc),
+                "trigger_type": "cold",
+                "context_tokens": 150000,
+                "idle_minutes": 95.0,
+                "sync_before_handoff": False,
+            },
+        )
+        assert code_dw == 200 and res_dw["mode"] == "session_fallback"
+        assert res_dw["project_id"] is None and res_dw["auto_candidate"] is None
+        assert "杂烩目录测试记忆绝不可串注" not in res_dw["handoff_markdown"]
+
+        # 4. 交接卡片与首轮自动注入文案校验
+        card_repo = hook_pre._build_handoff_card(
+            {
+                "newConversationId": "nc-repo",
+                "newTitle": "续接",
+                "mode": "project_handoff",
+                "projectName": "context-vault",
+                "projectIsAuto": True,
+                "projectMatchKind": "auto_repo",
+                "summaryStats": {"memories": 6, "open_tasks": 1, "blockers": 0},
+                "ingested": True,
+                "oldSessionAction": "keep",
+            },
+            idle_min=110.0,
+            context_tokens=252000,
+        )
+        assert "已自动命中代码仓库：**context-vault**" in card_repo
+
+        card_cand = hook_pre._build_handoff_card(
+            {
+                "newConversationId": "nc-doc",
+                "newTitle": "续接",
+                "mode": "session_fallback",
+                "autoCandidate": {"name": "COLING", "session_count": 85, "active_memories_count": 12, "has_history": True},
+                "ingested": True,
+                "oldSessionAction": "keep",
+            },
+            idle_min=95.0,
+            context_tokens=150000,
+        )
+        assert "检测到目录 **COLING**" in card_cand and "一键建档" in card_cand
+
+        card_ext = hook_pre._build_handoff_card(
+            {
+                "newConversationId": "nc-ext",
+                "newTitle": "续接",
+                "mode": "session_fallback",
+                "skippedOutsideWorkspace": True,
+                "ingested": True,
+                "oldSessionAction": "keep",
+            },
+            idle_min=90.0,
+            context_tokens=160000,
+        )
+        assert "主要操作工作区外部文件" in card_ext
+
+        _, inj_md = hook_pre._build_first_turn_injection(
+            {
+                "mode": "project_handoff",
+                "projectName": "context-vault",
+                "projectIsAuto": True,
+                "projectMatchKind": "auto_repo",
+                "summaryStats": {"memories": 6, "open_tasks": 0, "blockers": 0},
+                "handoffMarkdown": "# body",
+            },
+            "继续",
+        )
+        assert "代码仓库 **context-vault**" in inj_md
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        idx._close()
 
 
 import urllib.parse  # noqa: E402

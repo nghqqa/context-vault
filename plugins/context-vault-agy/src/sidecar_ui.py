@@ -1121,11 +1121,13 @@ async function refresh() {{
     const tl = document.getElementById('taskList');
     const candBox = document.getElementById('candBox');
     const candText = document.getElementById('candText');
+    const registerBtn = document.getElementById('registerProjBtn');
     tl.innerHTML = '';
     if (proj) {{
-      candBox.className = 'cand-box';
       document.getElementById('projName').textContent = proj.name || proj.project_id;
-      document.getElementById('projTag').textContent = proj.is_auto ? '按目录匹配（未建档）' : '已命中项目';
+      document.getElementById('projTag').textContent = proj.is_auto
+        ? (proj.match_kind === 'auto_repo' ? '代码仓库自动命中' : '按目录匹配（未建档）')
+        : '已命中项目';
       document.getElementById('memCnt').textContent = String(proj.active_memories_count ?? 0);
       document.getElementById('taskCnt').textContent = String(proj.open_tasks_count ?? 0);
       document.getElementById('blkCnt').textContent = String(proj.blockers_count ?? 0);
@@ -1134,6 +1136,13 @@ async function refresh() {{
         li.textContent = `[${{t.status}}] ${{t.title}}`;
         tl.appendChild(li);
       }});
+      if (proj.is_auto && cand && data.vaultOnline) {{
+        candText.textContent = `已按代码仓库自动命中并启用记忆注入；如需管理多路径或工作流任务，可一键转为正式建档项目。`;
+        if (registerBtn) registerBtn.textContent = '转为正式建档项目（可选）';
+        candBox.className = 'cand-box show';
+      }} else {{
+        candBox.className = 'cand-box';
+      }}
     }} else {{
       document.getElementById('projName').textContent = cand
         ? `${{cand.name}}（未建档 · 轻量模式）`
@@ -1146,6 +1155,7 @@ async function refresh() {{
         candText.textContent = cand.has_history
           ? `检测到该目录已有 ${{cand.session_count || 0}} 次历史会话、${{cand.active_memories_count || 0}} 条记忆；建档后自动续接即可带入项目记忆与任务。`
           : `当前目录「${{cand.name}}」尚未在 Vault 建档；建档后即可关联项目记忆与待办。`;
+        if (registerBtn) registerBtn.textContent = '一键建档当前目录以启用记忆注入';
         candBox.className = 'cand-box show';
       }} else {{
         candBox.className = 'cand-box';

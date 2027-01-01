@@ -22,7 +22,6 @@ import build as desktop_build  # noqa: E402
 import cv_ops  # noqa: E402
 import cv_ui  # noqa: E402
 import runtime_slots as rs  # noqa: E402
-import tray_ui  # noqa: E402
 
 
 def _make_fake_bundle_zip(
@@ -232,6 +231,14 @@ def test_build_app_bundle_and_slot_ui_resolution(tmp_path: Path, monkeypatch):
     assert cv_ui.ui_dir().resolve() == (slot_dir / "tools" / "ui").resolve()
     assert cv_ops._agy_plugin_source_dir().resolve() == (slot_dir / "plugins" / "context-vault-agy").resolve()
 
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray popover")
+def test_tray_popover_renders_ready_update_badge():
+    pytest.importorskip("PIL")
+    import cv as _cv
+    import tray_ui
+
+    ver = str(_cv.VERSION).lstrip("vV")
     # 校验托盘浮窗渲染兼容 ready_update_version 强调态
     model = tray_ui.TrayPopoverModel(
         version=ver,

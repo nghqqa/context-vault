@@ -950,9 +950,34 @@ _GENERIC_EXACT_DIRS = frozenset({
     "c:/users", "c:/users/public", "c:/windows", "c:/windows/temp",
 })
 
+_GENERIC_TAIL_DIRS = frozenset({
+    "default-workspace", "default_workspace", "scratch", "playground",
+})
+
+_CODE_REPO_MARKERS = (
+    ".git",
+    ".hg",
+    ".svn",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "package.json",
+    "Cargo.toml",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "CMakeLists.txt",
+    "composer.json",
+    "Gemfile",
+    "mix.exs",
+    "pubspec.yaml",
+    "Makefile",
+)
+
 
 def _is_generic_workspace_path(path_str: str) -> bool:
-    """判断路径是否为通用临时/非项目目录（如 Downloads、Desktop、主目录、盘符根等）。"""
+    """判断路径是否为通用临时/非项目目录（如 Downloads、Desktop、default-workspace、主目录、盘符根等）。"""
     import re
     import tempfile
     from pathlib import Path
@@ -968,6 +993,9 @@ def _is_generic_workspace_path(path_str: str) -> bool:
     if np.startswith("//") and len([p for p in np[2:].split("/") if p]) <= 2:
         return True
     if np in _GENERIC_EXACT_DIRS:
+        return True
+    tail = np.rsplit("/", 1)[-1].lower()
+    if tail in _GENERIC_TAIL_DIRS:
         return True
     # 任意用户的 home 目录或其直属通用目录（Downloads / Desktop / Documents 等）
     m = re.fullmatch(r"(?:[a-z]:)?/(?:users|home)/([^/]+)(?:/([^/]+))?", np)
@@ -998,30 +1026,55 @@ def _is_generic_workspace_path(path_str: str) -> bool:
     return False
 
 
+def _is_code_repo_workspace(path_str: str) -> bool:
+    """判断路径是否为本机真实存在且具备代码仓库根标记（.git/pyproject.toml/package.json 等）的非杂烩目录。"""
+    from pathlib import Path
+
+    raw = str(path_str or "").strip()
+    if not raw or _is_generic_workspace_path(raw):
+        return False
+    try:
+        p = Path(raw)
+        if not p.is_dir():
+            return False
+        for marker in _CODE_REPO_MARKERS:
+            if (p / marker).exists():
+                return True
+    except OSError:
+        return False
+    return False
+
+
 def _match_project_by_workspace(
     vault,
     workspace_paths: list[str],
     *,
     allow_auto: bool = True,
+    allow_auto_repos: bool = False,
 ) -> dict | None:
-    """按 workspace_paths 顺序匹配项目（优先已建档非 auto 项目；allow_auto=False 时严格仅匹配已建档项目）。"""
+    """按 workspace_paths 顺序匹配项目。
+
+    优先级：已建档项目（is_auto=False） > 代码仓库自动项目（allow_auto_repos=True 且命中仓库根标记）
+    > 普通自动项目（仅当 allow_auto=True 且非杂烩目录）。
+    """
     import cv_project_hub as PH
     from cv_continuity_db import normalize_path
 
     candidates = _norm_ws_list(workspace_paths)
     if not candidates:
         return None
+    need_auto = bool(allow_auto or allow_auto_repos)
     projects = PH.list_projects(
         vault,
         include_archived=False,
-        include_auto=bool(allow_auto),
+        include_auto=need_auto,
         read_only=True,
     )
     if not projects:
         return None
     norm_to_projs: dict[str, list[dict]] = {}
     for proj in projects:
-        if not allow_auto and proj.get("is_auto"):
+        if not need_auto and proj.get("is_auto"):
             continue
         for np in PH.project_norm_paths(proj):
             if np:
@@ -1032,32 +1085,73 @@ def _match_project_by_workspace(
         if not hits:
             continue
         is_generic = _is_generic_workspace_path(ws)
-        # 优先已持久化管理的项目（is_auto=False）；通用临时目录（Downloads/Desktop 等）禁止回退到 auto 项目，避免跨会话串记忆
-        eligible = [p for p in hits if (not p.get("is_auto")) or (allow_auto and not is_generic)]
+        allow_ws_auto = (allow_auto and not is_generic) or (allow_auto_repos and _is_code_repo_workspace(ws))
+        # 优先已持久化管理的项目（is_auto=False）；通用杂烩目录禁止回退到 auto 项目
+        eligible = [p for p in hits if (not p.get("is_auto")) or allow_ws_auto]
         if eligible:
             hits_sorted = sorted(eligible, key=lambda p: (1 if p.get("is_auto") else 0, p.get("display_name") or ""))
             return hits_sorted[0]
 
-    # 二次兜底：若在已建档项目的子目录打开工作区，按最长父路径前缀匹配已建档非 auto 项目（绝不对 auto 项目扩散）
+    # 二次兜底：若在项目子目录打开工作区，按最长父路径前缀匹配已建档项目；
+    # 若未命中已建档父项目且启用 allow_auto_repos，仅对具备真实代码仓库根标记的父目录允许匹配
     for ws in candidates:
         if _is_generic_workspace_path(ws):
             continue
         q_norm = normalize_path(ws).rstrip("/")
         if not q_norm:
             continue
-        parent_hits: list[tuple[int, str, dict]] = []
+        reg_parent_hits: list[tuple[int, str, dict]] = []
+        repo_parent_hits: list[tuple[int, str, dict]] = []
         for np, projs in norm_to_projs.items():
             base = np.rstrip("/")
             if not base or _is_generic_workspace_path(base):
                 continue
             if q_norm.startswith(base + "/"):
-                for p in projs:
-                    if not p.get("is_auto"):
-                        parent_hits.append((len(base), p.get("display_name") or "", p))
-        if parent_hits:
-            parent_hits.sort(key=lambda item: (-item[0], item[1]))
-            return parent_hits[0][2]
+                reg_here = [p for p in projs if not p.get("is_auto")]
+                for p in reg_here:
+                    reg_parent_hits.append((len(base), p.get("display_name") or "", p))
+                if allow_auto_repos and not reg_here and _is_code_repo_workspace(base):
+                    for p in projs:
+                        if p.get("is_auto"):
+                            repo_parent_hits.append((len(base), p.get("display_name") or "", p))
+        if reg_parent_hits:
+            reg_parent_hits.sort(key=lambda item: (-item[0], item[1]))
+            return reg_parent_hits[0][2]
+        if repo_parent_hits:
+            repo_parent_hits.sort(key=lambda item: (-item[0], item[1]))
+            return repo_parent_hits[0][2]
     return None
+
+
+def _find_auto_candidate(vault, cwd: str, *, matched_auto_proj: dict | None = None) -> dict | None:
+    """探测未正式建档工作区的历史聚合信息，用于侧边栏与交接卡片引导建档。"""
+    from pathlib import Path
+
+    raw = str(cwd or "").strip()
+    if not raw or _is_generic_workspace_path(raw):
+        return None
+    cand = matched_auto_proj if (matched_auto_proj and matched_auto_proj.get("is_auto")) else _match_project_by_workspace(
+        vault, [raw], allow_auto=True
+    )
+    if cand is not None:
+        cname = str(cand.get("display_name") or Path(raw).name or raw)
+        return {
+            "name": cname,
+            "path": raw,
+            "session_count": int(cand.get("session_count") or 0),
+            "active_memories_count": _count_active_memories(vault, cname),
+            "has_history": True,
+            "is_code_repo": _is_code_repo_workspace(raw),
+        }
+    cname = Path(raw).name or raw
+    return {
+        "name": cname,
+        "path": raw,
+        "session_count": 0,
+        "active_memories_count": 0,
+        "has_history": False,
+        "is_code_repo": _is_code_repo_workspace(raw),
+    }
 
 
 _AGY_PROJECT_HANDOFF_SECTIONS = [
@@ -1612,7 +1706,7 @@ def _is_strict_agent_artifact(low_norm_path: str) -> bool:
             "/.system_generated/",
             "/builtin/skills/",
             "/plugin_data/",
-            "/context-vault-agy/",
+            "/.gemini/config/plugins/context-vault-agy/",
         )
     )
 
@@ -1951,22 +2045,29 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
 
         tx_summary = _parse_agy_transcript_summary(transcript_path)
         has_session_ctx = bool(tx_summary["turns"] or tx_summary["files"])
-        # 仅对用户显式建档项目（is_auto=False）做自动交接项目匹配；未建档目录统一走纯会话续接，杜绝目录误命中与跨会话串记忆
-        proj = _match_project_by_workspace(ctx.vault, ws_paths, allow_auto=False)
-        # 即使窗口位于已建档项目目录下，若会话操作的业务文件全部位于工作区外（借壳处理外部文档），也跳过项目注入
+        # 优先匹配显式建档项目；未建档目录仅当本机存在真实代码仓库根标记（.git/pyproject.toml/package.json 等）且非杂烩目录时自动命中
+        proj = _match_project_by_workspace(ctx.vault, ws_paths, allow_auto=False, allow_auto_repos=True)
+        skipped_outside_workspace = False
+        # 即使窗口位于已建档项目或代码仓库下，若会话操作的业务文件全部位于工作区外（借壳处理外部文档），也跳过项目注入
         if proj is not None and has_session_ctx and _session_files_outside_workspace(
             tx_summary, current_user_input, attached_files, ws_paths
         ):
             proj = None
+            skipped_outside_workspace = True
 
         summary_stats = {"memories": 0, "open_tasks": 0, "blockers": 0}
         use_project_handoff = False
         project_is_auto = False
+        project_match_kind = "none"
+        auto_candidate = None
         hp_res = None
         if proj is not None:
             project_id = proj["project_id"]
             project_name = proj["display_name"]
-            project_is_auto = False
+            project_is_auto = bool(proj.get("is_auto"))
+            project_match_kind = "auto_repo" if project_is_auto else "registered"
+            if project_is_auto and ws_paths:
+                auto_candidate = _find_auto_candidate(ctx.vault, ws_paths[0], matched_auto_proj=proj)
             if has_session_ctx:
                 proj_bt = max(200, min(bt, int(bt * 0.30)))
                 hp_res = HP.build_project_handoff(
@@ -2036,6 +2137,9 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             project_id = None
             project_name = None
             project_is_auto = False
+            project_match_kind = "none"
+            if not skipped_outside_workspace and ws_paths:
+                auto_candidate = _find_auto_candidate(ctx.vault, ws_paths[0])
             handoff_md = _build_session_fallback_md(
                 conv_id,
                 ws_paths,
@@ -2073,6 +2177,9 @@ def _post_handoff_agy_auto(h, ctx: _ServerCtx, body: dict):
             "project_id": project_id,
             "project_name": project_name,
             "project_is_auto": project_is_auto,
+            "project_match_kind": project_match_kind,
+            "skipped_outside_workspace": skipped_outside_workspace,
+            "auto_candidate": auto_candidate,
             "ingested": bool(ingested),
             "handoff_markdown": handoff_md,
             "continuation_prompt": continuation_prompt,
@@ -2096,10 +2203,11 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
         proj_out = None
         auto_candidate = None
         if cwd:
-            proj = _match_project_by_workspace(ctx.vault, [cwd], allow_auto=False)
+            proj = _match_project_by_workspace(ctx.vault, [cwd], allow_auto=False, allow_auto_repos=True)
             if proj is not None:
                 pid = proj["project_id"]
                 pname = proj["display_name"]
+                is_auto = bool(proj.get("is_auto"))
                 tasks = T.list_tasks(ctx.vault, project_ref=pid, limit=120)
                 open_tasks = [t for t in tasks if t.get("status") in ("in_progress", "todo", "paused")]
                 blocked_tasks = [t for t in tasks if t.get("status") == "blocked"]
@@ -2112,7 +2220,8 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                 proj_out = {
                     "project_id": pid,
                     "name": pname,
-                    "is_auto": False,
+                    "is_auto": is_auto,
+                    "match_kind": "auto_repo" if is_auto else "registered",
                     "open_tasks_count": len(open_tasks),
                     "blockers_count": len(blocked_tasks),
                     "active_memories_count": mem_cnt,
@@ -2126,27 +2235,10 @@ def _get_agy_pane_state(h, ctx: _ServerCtx, q: dict):
                         for t in top_sorted[:3]
                     ],
                 }
-            elif not _is_generic_workspace_path(cwd):
-                from pathlib import Path
-                cand = _match_project_by_workspace(ctx.vault, [cwd], allow_auto=True)
-                if cand is not None:
-                    cname = str(cand.get("display_name") or Path(cwd).name or cwd)
-                    auto_candidate = {
-                        "name": cname,
-                        "path": cwd,
-                        "session_count": int(cand.get("session_count") or 0),
-                        "active_memories_count": _count_active_memories(ctx.vault, cname),
-                        "has_history": True,
-                    }
-                else:
-                    cname = Path(cwd).name or cwd
-                    auto_candidate = {
-                        "name": cname,
-                        "path": cwd,
-                        "session_count": 0,
-                        "active_memories_count": 0,
-                        "has_history": False,
-                    }
+                if is_auto:
+                    auto_candidate = _find_auto_candidate(ctx.vault, cwd, matched_auto_proj=proj)
+            else:
+                auto_candidate = _find_auto_candidate(ctx.vault, cwd)
         quota_5h = None
         agv_5h = None
         try:

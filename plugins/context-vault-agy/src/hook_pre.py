@@ -93,16 +93,29 @@ def _build_first_turn_injection(pending: dict[str, Any], current_ui_input: str) 
     mode = str(pending.get("mode") or "")
     proj = pending.get("projectName")
     proj_is_auto = bool(pending.get("projectIsAuto"))
+    match_kind = str(pending.get("projectMatchKind") or "")
+    cand = pending.get("autoCandidate") if isinstance(pending.get("autoCandidate"), dict) else None
+    skipped_ext = bool(pending.get("skippedOutsideWorkspace"))
     stats = pending.get("summaryStats") or {}
     mem_cnt = int(stats.get("memories") or 0)
     task_cnt = int(stats.get("open_tasks") or 0)
     blk_cnt = int(stats.get("blockers") or 0)
 
     if mode == "project_handoff" and proj:
-        tag = f"目录匹配 **{proj}**" if proj_is_auto else f"项目 **{proj}**"
+        if proj_is_auto and match_kind == "auto_repo":
+            tag = f"代码仓库 **{proj}**"
+        elif proj_is_auto:
+            tag = f"目录匹配 **{proj}**"
+        else:
+            tag = f"项目 **{proj}**"
         detail = f"{tag} · {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项"
     elif mode == "offline_fallback":
         detail = "离线摘要模式（来自本地 transcript.jsonl）"
+    elif skipped_ext:
+        detail = "会话摘要模式（已跳过外部文件会话的项目记忆）"
+    elif cand and cand.get("has_history"):
+        cand_name = str(cand.get("name") or "").strip()
+        detail = f"会话摘要模式（目录 {cand_name} 尚未建档，可在侧边栏一键建档）"
     else:
         detail = "会话摘要模式"
     if pending_input and _is_short_continue_trigger(ui_input):
@@ -133,6 +146,9 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
     mode = str(res.get("mode") or "")
     proj = res.get("projectName")
     proj_is_auto = bool(res.get("projectIsAuto"))
+    match_kind = str(res.get("projectMatchKind") or "")
+    cand = res.get("autoCandidate") if isinstance(res.get("autoCandidate"), dict) else None
+    skipped_ext = bool(res.get("skippedOutsideWorkspace"))
     stats = res.get("summaryStats") or {}
     mem_cnt = int(stats.get("memories") or 0)
     task_cnt = int(stats.get("open_tasks") or 0)
@@ -145,7 +161,9 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
         "",
     ]
     if mode == "project_handoff" and proj:
-        if proj_is_auto:
+        if proj_is_auto and match_kind == "auto_repo":
+            lines.append(f"- 已自动命中代码仓库：**{proj}**（注入 {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项）")
+        elif proj_is_auto:
             if mem_cnt > 0:
                 lines.append(f"- 按目录匹配：**{proj}**（未建档 · 注入 {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项）")
             else:
@@ -154,6 +172,15 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
             lines.append(f"- 已命中项目：**{proj}**（注入 {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项）")
     elif mode == "offline_fallback":
         lines.append("- Context Vault 服务当前离线，已降级使用本地 `transcript.jsonl` 生成续接摘要。")
+    elif skipped_ext:
+        lines.append("- 检测到本次会话主要操作工作区外部文件，已跳过项目记忆注入，使用当前会话轻量续接摘要。")
+    elif cand and cand.get("has_history"):
+        cand_name = str(cand.get("name") or "").strip()
+        cand_sess = int(cand.get("session_count") or 0)
+        cand_mem = int(cand.get("active_memories_count") or 0)
+        lines.append(
+            f"- 检测到目录 **{cand_name}**（已有 {cand_sess} 次会话、{cand_mem} 条记忆，非代码仓库暂未建档）；本次使用轻量续接摘要，可在右侧 Context Vault 面板一键建档以启用项目记忆注入。"
+        )
     else:
         lines.append("- 未匹配到已建项目，已生成当前会话的轻量续接摘要。")
     if res.get("reused"):
