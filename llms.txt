@@ -1,6 +1,6 @@
 # Context Vault
 
-> Local-first AI engineering memory vault, Continue Work hub, Work Tracking & Assisted Organization workspace, and Antigravity 2.0 exact-ledger & auto-handoff plugin (v0.23.1): Switch AI. Keep your progress. Includes pure-Python Antigravity auto-handoff & live cache/quota side-pane plugin (`plugins/context-vault-agy/`, `cv agy-plugin install`: zero-token cold-cache auto-handoff, non-disruptive hot-limit confirmation card, safe sync-then-archive gate), unified Project Hub (stable `project_id`, multi-dir/worktree binding, workstreams), Continue Work home, cross-AI shared tasks (idempotency, `revision` optimistic locking, user-confirmation protection), opt-in local assisted suggestions (strict `candidate_link` isolation; default `manual` mode; `auto_organize` disabled), separated completion/verification/acceptance tracking, trusted editable project handoffs (default regex redaction), immutable content-addressed snapshots, universal message-level evidence retrieval (`cv evidence` / Web Deep Search / MCP `vault_evidence`), honest bidirectional migration (native 5 + bridged 18), cross-agent Skill asset library & audit, token ledger & real-time quota monitor, code-aware weighted BM25 + optional dense RRF retrieval with lineage folding (`INDEX_VER 7`), temporal memory with conflict superseding, **15-tool MCP backend** (new task/report writes disabled by default), AML Add/Search adapter, and optional Ollama/OpenAI-compatible semantic layer. Pure Python 3.9+ stdlib (57 modules, zero third-party runtime deps), all data stays on the machine.
+> Local-first AI engineering memory vault, Continue Work hub, Work Tracking & Assisted Organization workspace, and Antigravity 2.0 exact-ledger & auto-handoff plugin (v0.23.2): Switch AI. Keep your progress. Includes pure-Python Antigravity auto-handoff & live cache/quota side-pane plugin (`plugins/context-vault-agy/`, `cv agy-plugin install`: zero-token cold-cache auto-handoff, non-disruptive hot-limit confirmation card, safe sync-then-archive gate), unified Project Hub (stable `project_id`, multi-dir/worktree binding, workstreams), Continue Work home, cross-AI shared tasks (idempotency, `revision` optimistic locking, user-confirmation protection), opt-in local assisted suggestions (strict `candidate_link` isolation; default `manual` mode; `auto_organize` disabled), separated completion/verification/acceptance tracking, trusted editable project handoffs (default regex redaction), immutable content-addressed snapshots, universal message-level evidence retrieval (`cv evidence` / Web Deep Search / MCP `vault_evidence`), honest bidirectional migration (native 5 + bridged 18), cross-agent Skill asset library & audit, token ledger & real-time quota monitor, code-aware weighted BM25 + optional dense RRF retrieval with lineage folding (`INDEX_VER 7`), temporal memory with conflict superseding, **15-tool MCP backend** (new task/report writes disabled by default), AML Add/Search adapter, and optional Ollama/OpenAI-compatible semantic layer. Pure Python 3.9+ stdlib (57 modules, zero third-party runtime deps), all data stays on the machine.
 
 Rules for agents using this tool: never modify source session files (read-only); migration is dry-run by default — write to real session dirs only with explicit `--apply` after showing the user the diff; every memory cites its source snapshot — verify important decisions by re-reading the snapshot; the resident service on `127.0.0.1:8791` is an accelerator only and file-scan fallback returns identical results; never fabricate user acceptance or resume paused workstreams via MCP; `vault_task_create`, `vault_task_update`, and `vault_work_report` are disabled by default unless the user explicitly enables `tasks_only` and authorizes the target project.
 
@@ -9,11 +9,11 @@ Rules for agents using this tool: never modify source session files (read-only);
 - Website: https://vault.nghqqa.cn/
 - GitHub Pages Mirror: https://nghqqa.github.io/context-vault/
 - Repository: https://github.com/nghqqa/context-vault
-- Releases (v0.23.1): https://github.com/nghqqa/context-vault/releases/tag/v0.23.1
-  - Windows Desktop App Installer (recommended, native Edge WebView2 window, no Python/UAC required, 16.26 MiB / 17,046,094 B / 17.05 MB, in-app ~858 KiB hot updates): https://github.com/nghqqa/context-vault/releases/download/v0.23.1/ContextVault-Setup-v0.23.1.exe
-  - Hot-Update App Bundle (for installed Runtime v2 base, 858.3 KiB / 878,889 B): https://github.com/nghqqa/context-vault/releases/download/v0.23.1/ContextVault-app-v0.23.1.zip
-  - Python Wheel (local install only, not on PyPI, 767.8 KiB / 786,247 B): https://github.com/nghqqa/context-vault/releases/download/v0.23.1/context_vault-0.23.1-py3-none-any.whl
-  - Checksums: https://github.com/nghqqa/context-vault/releases/download/v0.23.1/SHA256SUMS.txt
+- Releases (v0.23.2): https://github.com/nghqqa/context-vault/releases/tag/v0.23.2
+  - Windows Desktop App Installer (recommended, native Edge WebView2 window, no Python/UAC required, 16.26 MiB / 17,050,693 B / 17.05 MB, in-app ~863 KiB hot updates): https://github.com/nghqqa/context-vault/releases/download/v0.23.2/ContextVault-Setup-v0.23.2.exe
+  - Hot-Update App Bundle (for installed Runtime v2 base, 862.5 KiB / 883,211 B): https://github.com/nghqqa/context-vault/releases/download/v0.23.2/ContextVault-app-v0.23.2.zip
+  - Python Wheel (local install only, not on PyPI, 767.8 KiB / 786,250 B): https://github.com/nghqqa/context-vault/releases/download/v0.23.2/context_vault-0.23.2-py3-none-any.whl
+  - Checksums: https://github.com/nghqqa/context-vault/releases/download/v0.23.2/SHA256SUMS.txt
 
 ## Work Tracking Modes (v0.20.0)
 
@@ -24,7 +24,7 @@ Rules for agents using this tool: never modify source session files (read-only);
 
 ## Quick Start
 
-- `pip install --no-deps ./context_vault-0.23.1-py3-none-any.whl` (or `pip install -e .`) — zero-dep install registering `cv`, `cv-mcp`, `cv-aml` (or run `python tools/cv.py ...` directly)
+- `pip install --no-deps ./context_vault-0.23.2-py3-none-any.whl` (or `pip install -e .`) — zero-dep install registering `cv`, `cv-mcp`, `cv-aml` (or run `python tools/cv.py ...` directly)
 - `cv setup --mcp [--mcp-clients a,b]` — one-shot onboarding: init vault → sync local agents → sync ledger → extract memories → register MCP clients
 - `cv serve --open` — start local web console + hot-index HTTP API + unified `/aml/add`, `/aml/search` at `http://127.0.0.1:8791`
 - `ContextVault.exe --mcp` — zero-Python MCP stdio server on Windows
@@ -64,6 +64,7 @@ Rules for agents using this tool: never modify source session files (read-only);
 
 ## Docs
 
+- [Release Notes v0.23.2](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.23.2.md): eliminates Antigravity handoff Turn-2 100% KV cache reset via default `hook_inject` empty-conversation creation + atomic first-turn `PreInvocation` auto-injection (verified 94.9%–96.9% Turn-2 cache hit, zero copy-paste), with automatic `(待发首句续接)` → `(续接)` title transition and side-pane ready banner
 - [Release Notes v0.23.1](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.23.1.md): fixes Windows native WebView2 window freeze/hang caused by cross-thread `Form.TopMost` write in `pywebview`, defers `WM_CLOSE` hide off the UI callback, and persists WebView2 storage under `~/.context-vault/webview2`
 - [Release Notes v0.23.0](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.23.0.md): upgrades Runtime base to v2 with native Edge WebView2 standalone desktop window (`pywebview`, 16.26 MiB installer, single-instance instant wake, close-to-tray), adds in-app hot-update HTTP endpoints (`/ops/update/status|check|apply`) and topbar/settings one-click update UI with zero-window-close ~0.3s slot switching and auto-refresh
 - [Release Notes v0.22.0](https://github.com/nghqqa/context-vault/blob/main/docs/release-notes-v0.22.0.md): introduces non-admin Inno Setup installer (`ContextVault-Setup-v0.22.0.exe`, 13.62 MiB) with fixed `--onedir` runtime base (`desktop/launcher.py` + `desktop/runtime_slots.py`), ~854 KiB SHA-256 verified hot-update app bundles (`ContextVault-app-v0.22.0.zip`) with isolated preflight `--check`, ~0.3s atomic slot switching, automatic crash rollback, and transition portable EXE support
