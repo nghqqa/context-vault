@@ -2,9 +2,9 @@
 let skView="matrix",skmData=null,skmBudget=null,skmFilter="all",skmSelected=new Set();
 let skmUsage=null,skmUsageStale=false,skmAuditDays=30,skmAuditSlash=false,skmZombieSel=new Set(),skmPendingKeys=new Set(),_skmAuditTimer=null;
 const skmSeq=seqGuard(),skmAuditSeq=seqGuard();
-const SKM_ORDER=["zcode","claude","codex","antigravity","cursor","dsh"];
-const SKM_LABEL={zcode:"ZCode",claude:"Claude",codex:"Codex",antigravity:"AGY",cursor:"Cursor",dsh:"DSH"};
-const SKM_TITLE={zcode:"ZCode",claude:"Claude Code",codex:"Codex",antigravity:"Antigravity",cursor:"Cursor",dsh:"DeepSeek Harness"};
+const SKM_ORDER=["zcode","claude","codex","antigravity","gemini","cursor","dsh"];
+const SKM_LABEL={zcode:"ZCode",claude:"Claude",codex:"Codex",antigravity:"AGY",gemini:"Gemini",cursor:"Cursor",dsh:"DSH"};
+const SKM_TITLE={zcode:"ZCode",claude:"Claude Code",codex:"Codex",antigravity:"Antigravity",gemini:"Gemini CLI",cursor:"Cursor",dsh:"DeepSeek Harness"};
 
 function stopSkmAuditPoll(){
   if(_skmAuditTimer!==null){clearTimeout(_skmAuditTimer);_skmAuditTimer=null;}
@@ -93,7 +93,7 @@ function renderSkmBudgets(){
       '<div class="skm-bval"><span class="mono">'+esc(_skmFmtMetric(b.value||0,b.unit))+'</span>'+
       '<span class="hint mono">/ '+esc(_skmFmtMetric(b.limit||0,b.unit))+' ('+esc(String(b.pct||0))+'%)</span></div>'+
       '<div class="winbar '+_skmBudgetBarCls(lv)+'" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.round(pct)+'" aria-label="'+esc((SKM_TITLE[h.agent]||h.agent)+" 预算占比 "+pct+"%")+'"><i style="width:'+pct+'%"></i></div>'+
-      '<div class="skm-bmeta">'+conn+' · 已装 '+num(h.installed_count||0)+' · 启用 '+num(h.enabled_count||0)+
+      '<div class="skm-bmeta">'+conn+' · 已装 '+num(h.installed_count||0)+(h.shared_count?(' (+'+num(h.shared_count)+'共享)'):"")+' · 启用 '+num(h.enabled_count||0)+
       ' · 漂移 '+num(h.drift_count||0)+(h.symlink_count?(' · 软链 '+num(h.symlink_count)):"")+'</div>'+
       warnNote+'</div>';
   }).join("");
@@ -160,8 +160,10 @@ function _skmCellHtml(r,ag){
     stDesc="版本漂移（"+(dd[c.drift_dir]||"双方分歧")+"）";actDesc="查看差异对比抽屉";
   }else if(st==="missing"){lbl="!";cls="missing";stDesc="已启用但实盘缺失";actDesc="在启用清单中停用或点击同步补齐";}
   else if(st==="unmanaged"){lbl="+";cls="unmanaged";stDesc="实盘存在但未纳管";actDesc="纳管并启用";}
+  else if(st==="shared"){lbl="◎";cls="shared";stDesc="由 ~/.agents/skills 全局共享层自动加载";actDesc="查看说明（无需重复拷贝）";}
+  const dupTxt=(c.via_shared&&st!=="shared"&&st!=="off")?" · 全局共享层已有同名技能（注意避免重复加载）":"";
   const linkTxt=c.is_link?" · 检测到软链/目录联接":"";
-  const tip=stDesc+linkTxt+" · 点击"+actDesc;
+  const tip=stDesc+dupTxt+linkTxt+" · 点击"+actDesc;
   const aria=(r.slug||"")+" @ "+(SKM_TITLE[ag]||ag)+"："+tip;
   return '<td><button type="button" class="skm-cell '+cls+'" aria-label="'+esc(aria)+'" title="'+esc(tip)+'" data-slug="'+esc(r.slug)+'" data-ag="'+esc(ag)+'" data-st="'+esc(st)+'" onclick="skmCellAction(this.dataset.slug,this.dataset.ag,this.dataset.st)"><span aria-hidden="true">'+lbl+'</span>'+linkMark+'</button></td>';
 }
@@ -195,6 +197,7 @@ function renderSkmMatrix(){
       :(r.status==="unmanaged"?'<span class="pill warn">未纳管</span>':"");
     const extPill=r.external_status==="origin_ahead"?'<span class="pill warn">外部更新↑</span>'
       :((r.origin&&r.origin.type==="external")?'<span class="chip">外部源</span>':"");
+    const sharedPill=r.shared_global?'<span class="chip" title="'+esc(r.shared_path||"~/.agents/skills")+'">共享层</span>':"";
     const driftCell=SKM_ORDER.find(a=>r.cells&&r.cells[a]&&r.cells[a].state==="drift");
     const acts=[];
     if(r.in_vault){
@@ -211,7 +214,7 @@ function renderSkmMatrix(){
       acts.push('<button type="button" class="btn xs" data-slug="'+esc(r.slug)+'" onclick="skmArchive([this.dataset.slug])">归档</button>');
     }
     return '<tr><td><input type="checkbox"'+ck+' aria-label="选择 '+esc(r.slug)+'" data-slug="'+esc(r.slug)+'" onchange="skmToggleRow(this.dataset.slug,this.checked)"></td>'+
-      '<td><div class="skm-name-row"><span class="sk-slug">'+esc(r.slug)+'</span>'+stPill+extPill+
+      '<td><div class="skm-name-row"><span class="sk-slug">'+esc(r.slug)+'</span>'+stPill+extPill+sharedPill+
       '<span class="sk-tok">~'+num(r.prompt_tokens||0)+' tok · '+num(r.prompt_chars||0)+' ch</span></div>'+
       '<div class="skm-desc">'+esc(r.description||"")+'</div></td>'+
       SKM_ORDER.map(a=>_skmCellHtml(r,a)).join("")+
@@ -222,6 +225,9 @@ function renderSkmMatrix(){
 async function skmCellAction(slug,ag,state){
   const row=((skmData&&skmData.rows)||[]).find(r=>r.slug===slug);
   if(!row)return;
+  if(state==="shared"){
+    return toast("「"+slug+"」已由 ~/.agents/skills 全局共享层自动加载到 "+(SKM_TITLE[ag]||ag)+"，无需重复拷贝");
+  }
   if(state==="drift"){return skmInspect(slug,ag);}
   if(state==="unmanaged"){
     if(row.in_vault&&row.status!=="archived"){return skmToggleManifest(slug,ag,true);}

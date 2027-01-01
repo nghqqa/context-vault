@@ -143,7 +143,7 @@ class TestCvSkillsAudit(unittest.TestCase):
             r3.close() if hasattr(r3, "close") else None
             c3.close()
             self.assertEqual(r3.status, 200)
-            self.assertEqual(len(lib["harnesses"]), 6)
+            self.assertEqual(len(lib["harnesses"]), 7)
         finally:
             srv.shutdown()
             srv.server_close()

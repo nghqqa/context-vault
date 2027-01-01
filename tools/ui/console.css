@@ -985,6 +985,7 @@ dialog.cmdk::backdrop{background:rgba(0,0,0,.42);backdrop-filter:blur(2px)}
 .skm-cell.drift{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-line)}
 .skm-cell.missing{color:var(--err);background:var(--err-bg);border-color:var(--err-line)}
 .skm-cell.unmanaged{color:var(--link);background:var(--link-soft);border-color:var(--line)}
+.skm-cell.shared{color:var(--ok);background:transparent;border-color:var(--ok-line);border-style:dashed}
 .skm-cell.off{color:var(--ink-3)}
 .skm-cell:hover{border-color:var(--line-strong)}
 .skm-link{font-size:11px;color:var(--warn)}

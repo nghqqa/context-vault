@@ -522,6 +522,7 @@ def _post_skills_import_legacy(h, ctx: _ServerCtx, body: dict):
                 ctx.vault,
                 manifest_path=Path(mp_raw) if mp_raw else None,
                 overwrite=bool(body.get("overwrite")),
+                replace_enabled=bool(body.get("replace_enabled")),
                 apply=bool(body.get("apply")),
             )
         if bool(body.get("apply")):
@@ -563,6 +564,7 @@ def _post_skills_sync(h, ctx: _ServerCtx, body: dict):
                 normalize=bool(body.get("normalize", True)),
                 prune=bool(body.get("prune")),
                 prune_disabled=bool(body.get("prune_disabled")),
+                refresh_external=bool(body.get("refresh_external", True)),
                 apply=bool(body.get("apply")),
             )
         if bool(body.get("apply")):

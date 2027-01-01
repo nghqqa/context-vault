@@ -29,6 +29,7 @@ _LEGACY_HARNESS_MAP = {
     "claude": "claude",
     "codex": "codex",
     "zcode": "zcode",
+    "gemini": "gemini",
     "cursor": "cursor",
     "dsh": "dsh",
 }
@@ -350,25 +351,28 @@ def build_skill_matrix_api(
         except OSError:
             pass
 
-    # 扫描全部 6 个 Harness 实盘目录
+    # 扫描全部 Harness 实盘目录与跨端公共共享目录 (~/.agents/skills)
     harness_roots: dict[str, tuple[Path, Path | None, str]] = {}
     harness_disks: dict[str, dict[str, dict]] = {}
     for ag in skm.ALL_AGENTS:
         dest_root, plugin_dir, pname = _harness_dest_root(manifest, ag)
         harness_roots[ag] = (dest_root, plugin_dir, pname)
         harness_disks[ag] = _scan_harness_entries(dest_root, ag)
+    shared_root = skm.shared_skills_dir()
+    shared_disks = _scan_harness_entries(shared_root, "shared")
 
-    # 汇总所有 slug (manifest + store + 实盘未纳管)
+    # 汇总所有 slug (manifest + store + 实盘未纳管 + 共享层)
     all_slugs: set[str] = set(manifest["skills"].keys()) | set(store_metas.keys())
     if include_unmanaged:
         for disk in harness_disks.values():
             all_slugs.update(disk.keys())
+        all_slugs.update(shared_disks.keys())
 
     h_counts = {
         ag: {
             "enabled_count": 0, "installed_count": len(harness_disks[ag]),
             "synced_count": 0, "drift_count": 0, "missing_count": 0,
-            "unmanaged_count": 0, "symlink_count": 0,
+            "unmanaged_count": 0, "symlink_count": 0, "shared_count": 0,
             "prompt_chars": 0, "prompt_tokens": 0,
         }
         for ag in skm.ALL_AGENTS
@@ -379,11 +383,18 @@ def build_skill_matrix_api(
             h_counts[ag]["prompt_tokens"] += int(item.get("prompt_tokens") or 0)
             if item.get("is_link"):
                 h_counts[ag]["symlink_count"] += 1
+        if ag in skm.SHARED_LAYER_AGENTS:
+            for s_slug, s_item in shared_disks.items():
+                if s_slug not in harness_disks[ag]:
+                    h_counts[ag]["shared_count"] += 1
+                    h_counts[ag]["prompt_chars"] += int(s_item.get("prompt_chars") or 0)
+                    h_counts[ag]["prompt_tokens"] += int(s_item.get("prompt_tokens") or 0)
 
     rows: list[dict] = []
     counts = {
         "total": 0, "active": 0, "archived": 0, "unmanaged": 0,
         "drift": 0, "missing": 0, "symlinks": 0, "external_ahead": 0,
+        "shared": len(shared_disks),
     }
     for slug in sorted(all_slugs, key=lambda s: s.lower()):
         ment = manifest["skills"].get(slug)
@@ -415,8 +426,9 @@ def build_skill_matrix_api(
                         ext_status = "origin_ahead"
                         counts["external_ahead"] += 1
 
-        # 代表元数据优先取 Vault store, 次取 manifest, 再次取首个实盘副本
-        sample_disk = next((harness_disks[ag][slug] for ag in skm.ALL_AGENTS if slug in harness_disks[ag]), None)
+        # 代表元数据优先取 Vault store, 次取 manifest, 再次取首个实盘副本或共享层
+        shared_item = shared_disks.get(slug)
+        sample_disk = next((harness_disks[ag][slug] for ag in skm.ALL_AGENTS if slug in harness_disks[ag]), None) or shared_item
         rep = smeta or ment or sample_disk or {}
         store_dig = smeta["digest"] if smeta else str((ment or {}).get("digest") or "")
         store_ndig = smeta["norm_digest"] if smeta else str((ment or {}).get("norm_digest") or store_dig)
@@ -433,6 +445,7 @@ def build_skill_matrix_api(
             ditem = harness_disks[ag].get(slug)
             exists = ditem is not None
             is_link = bool(ditem and ditem.get("is_link"))
+            via_shared = bool(shared_item is not None and ag in skm.SHARED_LAYER_AGENTS)
             drift_dir = ""
             if is_link:
                 has_symlink = True
@@ -461,22 +474,26 @@ def build_skill_matrix_api(
                 state = "unmanaged"
                 h_counts[ag]["unmanaged_count"] += 1
                 unmanaged_agents.append(ag)
+            elif via_shared:
+                state = "shared"
             else:
                 state = "off"
 
+            eff_item = ditem or (shared_item if state == "shared" else None)
             cells[ag] = {
                 "state": state,
                 "enabled": enabled,
                 "exists": exists,
+                "via_shared": via_shared,
                 "is_link": is_link,
                 "dangling": bool(ditem and ditem.get("dangling")),
                 "drift_dir": drift_dir,
-                "digest": ditem["digest"] if ditem else "",
-                "disk_mtime_ns": int(ditem.get("mtime_ns") or 0) if ditem else 0,
+                "digest": eff_item["digest"] if eff_item else "",
+                "disk_mtime_ns": int(eff_item.get("mtime_ns") or 0) if eff_item else 0,
                 "store_mtime_ns": store_mt,
-                "prompt_chars": int(ditem.get("prompt_chars") or 0) if ditem else 0,
-                "prompt_tokens": int(ditem.get("prompt_tokens") or 0) if ditem else 0,
-                "path": ditem["path"] if ditem else str(harness_roots[ag][0] / slug),
+                "prompt_chars": int(eff_item.get("prompt_chars") or 0) if eff_item else 0,
+                "prompt_tokens": int(eff_item.get("prompt_tokens") or 0) if eff_item else 0,
+                "path": eff_item["path"] if eff_item else str(harness_roots[ag][0] / slug),
             }
 
         counts["total"] += 1
@@ -510,6 +527,8 @@ def build_skill_matrix_api(
             "origin": origin,
             "external_status": ext_status,
             "external_mtime_ns": ext_mtime_ns,
+            "shared_global": shared_item is not None,
+            "shared_path": str(shared_item["path"]) if shared_item else "",
             "archived_at": (ment or {}).get("archived_at"),
             "archive_reason": str((ment or {}).get("archive_reason") or ""),
             "warnings": list(rep.get("warnings") or []),
@@ -542,6 +561,8 @@ def build_skill_matrix_api(
     return {
         "vault_root": str(skills_vault_root(vdir)),
         "store_dir": str(sroot),
+        "shared_root": str(shared_root),
+        "shared_count": len(shared_disks),
         "manifest_path": str(mp),
         "manifest_exists": mp.is_file(),
         "updated_at": manifest["updated_at"],
@@ -827,6 +848,7 @@ def import_legacy_manifest_api(
     *,
     manifest_path: Path | None = None,
     overwrite: bool = False,
+    replace_enabled: bool = False,
     apply: bool = False,
 ) -> dict:
     """兼容导入现有 ~/.agents/skills_manifest.json 与 skills_store 到 Vault 中央库 (原目录严格只读)。"""
@@ -933,7 +955,7 @@ def import_legacy_manifest_api(
                     "name": str(lk),
                     "dir": str(hcfg.get("dir") or ""),
                     "count": len(hcfg.get("skills") or []),
-                    "reason": "不在当前默认 6 端支持范围内，已跳过",
+                    "reason": "不在当前受支持端范围内，已跳过",
                 })
                 continue
             raw_skills = [str(s).strip() for s in (hcfg.get("skills") or []) if str(s).strip()]
@@ -948,8 +970,11 @@ def import_legacy_manifest_api(
             keep.sort()
             mapped_harnesses[target_ag] = keep
             if apply:
-                merged = sorted(set(manifest["harnesses"][target_ag]["enabled"]) | set(keep))
-                manifest["harnesses"][target_ag]["enabled"] = merged
+                if replace_enabled:
+                    manifest["harnesses"][target_ag]["enabled"] = list(keep)
+                else:
+                    merged = sorted(set(manifest["harnesses"][target_ag]["enabled"]) | set(keep))
+                    manifest["harnesses"][target_ag]["enabled"] = merged
 
         backup_id = None
         if apply:
@@ -1027,9 +1052,10 @@ def sync_skills_api(
     normalize: bool = True,
     prune: bool = False,
     prune_disabled: bool = False,
+    refresh_external: bool = True,
     apply: bool = False,
 ) -> dict:
-    """按 Vault manifest.json 对齐各端活跃目录 (真实目录复制 + 哈希增量跳过 + 安全解绑软链 + 备份回滚)。"""
+    """按 Vault manifest.json 对齐各端活跃目录 (外部源自动刷新 + 真实目录复制 + 哈希增量跳过 + 安全解绑软链 + 备份回滚)。"""
     skm = _sk()
     vdir = Path(vault)
     sroot = skills_store_dir(vdir)
@@ -1043,7 +1069,7 @@ def sync_skills_api(
     want = {skm._validate_skill_slug(s) for s in selected if str(s).strip()} if selected is not None else None
     counts = {
         "synced": 0, "replaced_link": 0, "overwritten": 0, "skipped_identical": 0,
-        "skipped_conflict": 0, "pruned": 0, "missing_in_store": 0,
+        "skipped_conflict": 0, "pruned": 0, "missing_in_store": 0, "refreshed_external": 0,
     }
     items: list[dict] = []
     backups: dict[str, str] = {}
@@ -1051,6 +1077,47 @@ def sync_skills_api(
 
     def _run_inner():
         manifest = load_skill_manifest(vdir)
+        ext_backup_dir: Path | None = None
+        ext_backed_items: list[dict] = []
+        manifest_dirty = False
+        if refresh_external:
+            target_enabled_slugs: set[str] = set()
+            for ag in targets:
+                for sl in (manifest["harnesses"][ag].get("enabled") or []):
+                    if want is None or sl in want:
+                        target_enabled_slugs.add(sl)
+            for slug in sorted(target_enabled_slugs):
+                ment = manifest["skills"].get(slug) or {}
+                if ment.get("status") == "archived":
+                    continue
+                origin = ment.get("origin") or {}
+                if origin.get("type") != "external" or not origin.get("path"):
+                    continue
+                ep = Path(str(origin["path"])).expanduser()
+                if not ep.is_dir() or not (ep / "SKILL.md").is_file():
+                    continue
+                dst_store = skm._safe_child_dir(sroot, slug)
+                has_store = (dst_store / "SKILL.md").is_file()
+                if has_store and _dir_matches_raw(dst_store, ep):
+                    continue
+                if has_store and _drift_direction(_max_dir_mtime_ns(dst_store), _max_dir_mtime_ns(ep)) == "vault_ahead" and conflict != "overwrite":
+                    continue
+                if apply:
+                    sroot.mkdir(parents=True, exist_ok=True)
+                    if has_store:
+                        ext_backup_dir = _backup_store_skill(vdir, ext_backup_dir, slug, ext_backed_items)
+                    _ops._copy_skill_dir(ep, dst_store, normalize=False, target_slug=slug)
+                    updated_ent = _build_entry_from_store(vdir, slug, ment, origin=dict(origin), status="active")
+                    if updated_ent is not None:
+                        manifest["skills"][slug] = updated_ent
+                        manifest_dirty = True
+                counts["refreshed_external"] += 1
+                items.append({"harness": "vault", "slug": slug, "action": "refresh_external", "dest_path": str(dst_store)})
+            if apply and manifest_dirty:
+                ext_bid = _finalize_store_backup(vdir, ext_backup_dir, ext_backed_items, "sync_external")
+                if ext_bid:
+                    backups["vault_external"] = ext_bid
+                save_skill_manifest(vdir, manifest)
         for ag in targets:
             dest_root, plugin_dir, pname = _harness_dest_root(manifest, ag)
             enabled = list(manifest["harnesses"][ag]["enabled"])

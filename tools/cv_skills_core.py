@@ -24,16 +24,18 @@ from pathlib import Path
 
 from cv_core import cv_mod as _cv, vault_dir as _vault_dir
 
-ALL_AGENTS = ("zcode", "claude", "codex", "antigravity", "cursor", "dsh")
-VALID_TARGETS = ("antigravity", "claude", "codex", "cursor", "zcode", "dsh", "workspace")
+ALL_AGENTS = ("zcode", "claude", "codex", "antigravity", "gemini", "cursor", "dsh")
+VALID_TARGETS = ("antigravity", "claude", "codex", "cursor", "zcode", "dsh", "gemini", "workspace")
 VALID_CONFLICTS = ("skip", "overwrite", "rename")
 VALID_AGY_MODES = ("skills", "plugin")
+SHARED_LAYER_AGENTS = frozenset({"antigravity"})
 
 DEFAULT_SKILL_BUDGETS = {
     "claude": {"unit": "chars", "warn": 12000, "limit": 15000, "note": "claude-code#13099 隐性截断"},
     "codex": {"unit": "chars", "warn": 6400, "limit": 8000, "note": "默认元数据预算上限(~2%)"},
     "antigravity": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "精简底座上限"},
     "zcode": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "精简底座上限"},
+    "gemini": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "Gemini CLI 精简底座上限"},
     "cursor": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "精简底座上限"},
     "dsh": {"unit": "tokens", "warn": 3000, "limit": 5000, "note": "精简底座上限"},
 }
@@ -78,6 +80,11 @@ _HARDCODE_PATTERNS = [
 
 def _home() -> Path:
     return Path(_cv().HOME)
+
+
+def shared_skills_dir() -> Path:
+    """跨端公共外部 Skill 共享目录（如 npx skills / 抖音 CLI 自动写入的 ~/.agents/skills）。"""
+    return _home() / ".agents" / "skills"
 
 
 def _slugify(raw: str, fallback: str = "skill") -> str:
@@ -453,6 +460,8 @@ def _source_roots(agent: str, include_plugins: bool = False) -> list[tuple[str, 
         out.append(("standalone", h / ".gemini" / "config" / "skills"))
         if include_plugins:
             out.append(("plugin", h / ".gemini" / "config" / "plugins"))
+    elif agent == "gemini":
+        out.append(("standalone", h / ".gemini" / "skills"))
     elif agent == "cursor":
         out.append(("standalone", h / ".cursor" / "skills"))
     elif agent == "dsh":
@@ -489,6 +498,8 @@ def resolve_target_root(
         return h / ".cursor" / "skills", None, ""
     if target == "zcode":
         return h / ".zcode" / "skills", None, ""
+    if target == "gemini":
+        return h / ".gemini" / "skills", None, ""
     if target == "dsh":
         import cv_dsh
         return cv_dsh.dsh_skills_dir(), None, ""
@@ -691,6 +702,11 @@ def _skill_agent_app_detected(ag: str) -> bool:
         if (_home() / ".zcode").exists():
             return True
         return bool(c._is_real_home_dir() and shutil.which("zcode"))
+    if ag == "gemini":
+        gdir = _home() / ".gemini"
+        if (gdir / "skills").exists() or (gdir / "settings.json").exists() or (gdir / "extensions").exists():
+            return True
+        return bool(c._is_real_home_dir() and shutil.which("gemini"))
     return bool(c._detect_mcp_client_app(ag))
 
 
@@ -700,9 +716,11 @@ def _connected_skill_agents(vault: Path | None = None) -> dict[str, bool]:
     vdir = vault if vault is not None else _vault_dir(None)
     st = c.mcp_status_api(vdir, probe_cli=False)
     by_id = {row["id"]: row for row in st.get("clients", [])}
-    res = {ag: bool(by_id.get(ag, {}).get("installed")) for ag in ALL_AGENTS if ag != "zcode"}
+    res = {ag: bool(by_id.get(ag, {}).get("installed")) for ag in ALL_AGENTS if ag not in ("zcode", "gemini")}
     # ZCode 无独立 MCP 配置文件，复用已安装的 Claude Code / Codex 后端连接状态
     res["zcode"] = bool(_skill_agent_app_detected("zcode") and (res.get("claude") or res.get("codex")))
+    # Gemini CLI 独立探测本地目录或 CLI 存在性
+    res["gemini"] = bool(_skill_agent_app_detected("gemini"))
     return res
 
 

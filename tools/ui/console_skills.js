@@ -91,7 +91,7 @@ function renderSkillSources(){
     const total=(s.total!=null)?Number(s.total):((s.standalone||0)+(s.plugins||0));
     return (s.mcp_connected!==false)&&total>0;
   });
-  const names={zcode:"ZCode",claude:"Claude Code",codex:"Codex",antigravity:"Antigravity",cursor:"Cursor",dsh:"DeepSeek Harness"};
+  const names={zcode:"ZCode",claude:"Claude Code",codex:"Codex",antigravity:"Antigravity",gemini:"Gemini CLI",cursor:"Cursor",dsh:"DeepSeek Harness"};
   bar.innerHTML=srcs.map(s=>{
     const on=(s.agent===skSource);
     const cnt=s.standalone+(s.plugins?("+"+s.plugins):"");
@@ -101,7 +101,7 @@ function renderSkillSources(){
 }
 function renderSkillTargets(){
   const wrap=$("#sk-tgt-cards");if(!wrap)return;
-  const order=["antigravity","claude","codex","cursor","zcode","dsh"];
+  const order=["antigravity","claude","codex","gemini","cursor","zcode","dsh"];
   const conns=new Set((skData&&skData.connected_agents)||[]);
   const connected=order.filter(id=>conns.has(id));
   if(!connected.length){

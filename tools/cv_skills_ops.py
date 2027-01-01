@@ -820,7 +820,13 @@ def cmd_skills(args):
     if sub == "import-legacy":
         vault = _vault_dir(args)
         mp = Path(args.manifest).expanduser() if getattr(args, "manifest", None) else None
-        res = skm.import_legacy_manifest_api(vault, manifest_path=mp, overwrite=bool(args.overwrite), apply=bool(args.apply))
+        res = skm.import_legacy_manifest_api(
+            vault,
+            manifest_path=mp,
+            overwrite=bool(args.overwrite),
+            replace_enabled=bool(getattr(args, "replace_enabled", False)),
+            apply=bool(args.apply),
+        )
         if getattr(args, "json", False):
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return
@@ -843,6 +849,7 @@ def cmd_skills(args):
             conflict=args.conflict,
             normalize=not bool(args.no_normalize),
             prune=bool(args.prune),
+            refresh_external=not bool(getattr(args, "no_refresh_external", False)),
             apply=bool(args.apply),
         )
         if getattr(args, "json", False):

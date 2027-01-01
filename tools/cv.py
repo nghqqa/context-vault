@@ -1370,13 +1370,13 @@ def main(argv=None):
     sem_tt.add_argument("--heuristic-only", action="store_true", help="仅用本地零依赖启发式清洗, 不调用 LLM")
     sem_tt.set_defaults(func=cmd_semantic)
 
-    sk = sub.add_parser("skills", help="跨工具 Skill 技能盘点与批量迁移 (ZCode/Claude/Codex/Antigravity/Cursor/DSH)")
+    sk = sub.add_parser("skills", help="跨工具 Skill 技能盘点与批量迁移 (ZCode/Claude/Codex/Antigravity/Gemini/Cursor/DSH)")
     sksub = sk.add_subparsers(dest="skills_cmd", required=True)
     sk_ls = sksub.add_parser("list", help="盘点各端本地 Skill 数量、预估 Prompt Token 与目标冲突状态")
-    sk_ls.add_argument("--source", default="zcode", choices=["zcode", "claude", "codex", "antigravity", "cursor", "dsh", "all"],
+    sk_ls.add_argument("--source", default="zcode", choices=["zcode", "claude", "codex", "antigravity", "gemini", "cursor", "dsh", "all"],
                        help="来源工具 (默认 zcode)")
     sk_ls.add_argument("--target", default="antigravity",
-                       choices=["antigravity", "claude", "codex", "cursor", "zcode", "dsh", "workspace"],
+                       choices=["antigravity", "claude", "codex", "cursor", "zcode", "dsh", "gemini", "workspace"],
                        help="对比目标 (默认 antigravity)")
     sk_ls.add_argument("--agy-mode", default="skills", choices=["skills", "plugin"],
                        help="Antigravity 落盘模式: skills=全局目录 | plugin=独立插件包")
@@ -1387,10 +1387,10 @@ def main(argv=None):
 
     sk_mg = sksub.add_parser("migrate", help="批量迁移 Skill (默认 dry-run 预演, 加 --apply 才写入)")
     sk_mg.add_argument("--from", dest="source", default="zcode",
-                       choices=["zcode", "claude", "codex", "antigravity", "cursor", "dsh", "all"],
+                       choices=["zcode", "claude", "codex", "antigravity", "gemini", "cursor", "dsh", "all"],
                        help="来源工具 (默认 zcode)")
     sk_mg.add_argument("--to", dest="target", default="antigravity",
-                       choices=["antigravity", "claude", "codex", "cursor", "zcode", "dsh", "workspace"],
+                       choices=["antigravity", "claude", "codex", "cursor", "zcode", "dsh", "gemini", "workspace"],
                        help="目标工具 (默认 antigravity)")
     sk_mg.add_argument("--only", help="仅迁移指定 Skill (逗号分隔 slug 或 id)")
     sk_mg.add_argument("--include-plugins", action="store_true", help="同时包含插件缓存目录内的 Skill")
@@ -1406,9 +1406,9 @@ def main(argv=None):
     sk_mg.set_defaults(func=cmd_skills)
 
     sk_in = sksub.add_parser("inspect", help="预览 Skill 内容并与目标已有版本对比 Diff")
-    sk_in.add_argument("--source", default="zcode", choices=["zcode", "claude", "codex", "antigravity", "cursor", "dsh", "all"])
+    sk_in.add_argument("--source", default="zcode", choices=["zcode", "claude", "codex", "antigravity", "gemini", "cursor", "dsh", "all"])
     sk_in.add_argument("--id", dest="skill_id", required=True, help="Skill id 或 slug")
-    sk_in.add_argument("--target", default="", choices=["", "antigravity", "claude", "codex", "cursor", "zcode", "dsh", "workspace"])
+    sk_in.add_argument("--target", default="", choices=["", "antigravity", "claude", "codex", "cursor", "zcode", "dsh", "gemini", "workspace"])
     sk_in.add_argument("--agy-mode", default="skills", choices=["skills", "plugin"])
     sk_in.add_argument("--plugin-name", default="")
     sk_in.add_argument("--include-plugins", action="store_true")
@@ -1418,7 +1418,7 @@ def main(argv=None):
     sk_in.set_defaults(func=cmd_skills)
 
     sk_rm = sksub.add_parser("remove", help="安全移除目标端已安装的 Skill (写入前自动完整备份)")
-    sk_rm.add_argument("--target", required=True, choices=["antigravity", "claude", "codex", "cursor", "zcode", "dsh", "workspace"])
+    sk_rm.add_argument("--target", required=True, choices=["antigravity", "claude", "codex", "cursor", "zcode", "dsh", "gemini", "workspace"])
     sk_rm.add_argument("--slugs", required=True, help="逗号分隔的 Skill 目录名")
     sk_rm.add_argument("--agy-mode", default="skills", choices=["skills", "plugin"])
     sk_rm.add_argument("--plugin-name", default="")
@@ -1446,7 +1446,7 @@ def main(argv=None):
 
     sk_ad = sksub.add_parser("adopt", help="从各端只读纳管 Skill 入库到 Vault 中央库 (默认 dry-run)")
     sk_ad.add_argument("--from", dest="source", default="all",
-                       choices=["zcode", "claude", "codex", "antigravity", "cursor", "dsh", "all"])
+                       choices=["zcode", "claude", "codex", "antigravity", "gemini", "cursor", "dsh", "all"])
     sk_ad.add_argument("--only", help="仅纳管指定 Skill (逗号分隔 slug)")
     sk_ad.add_argument("--overwrite", action="store_true", help="覆盖 Vault 中已有不同版本 (先备份旧 store 副本)")
     sk_ad.add_argument("--no-enable", action="store_true", help="入库但不自动在源端 manifest 标为启用")
@@ -1457,7 +1457,7 @@ def main(argv=None):
     sk_pl = sksub.add_parser("pull", help="反向回拉: 从 external origin.path 或实盘漂移副本刷新回 Vault")
     sk_pl.add_argument("--slugs", help="逗号分隔的 Skill slug (默认全部已纳管项)")
     sk_pl.add_argument("--from", dest="from_source", default="auto",
-                       choices=["auto", "origin", "zcode", "claude", "codex", "antigravity", "cursor", "dsh"])
+                       choices=["auto", "origin", "zcode", "claude", "codex", "antigravity", "gemini", "cursor", "dsh"])
     sk_pl.add_argument("--apply", action="store_true", help="执行真实回拉 (默认 dry-run)")
     sk_pl.add_argument("--json", action="store_true")
     sk_pl.set_defaults(func=cmd_skills)
@@ -1465,17 +1465,19 @@ def main(argv=None):
     sk_il = sksub.add_parser("import-legacy", help="兼容导入 ~/.agents/skills_manifest.json 与 skills_store")
     sk_il.add_argument("--manifest", help="自定义 legacy skills_manifest.json 路径")
     sk_il.add_argument("--overwrite", action="store_true", help="覆盖 Vault 中已有不同版本 (先备份)")
+    sk_il.add_argument("--replace-enabled", action="store_true", help="用 legacy 各端启用列表精确替换 Vault 旧清单")
     sk_il.add_argument("--apply", action="store_true", help="执行真实导入 (默认 dry-run)")
     sk_il.add_argument("--json", action="store_true")
     sk_il.set_defaults(func=cmd_skills)
 
     sk_sy = sksub.add_parser("sync", help="按 Vault manifest.json 将中央库对齐到各端 (真实目录复制 + 备份)")
     sk_sy.add_argument("--harness", default="all",
-                       choices=["all", "zcode", "claude", "codex", "antigravity", "cursor", "dsh"])
+                       choices=["all", "zcode", "claude", "codex", "antigravity", "gemini", "cursor", "dsh"])
     sk_sy.add_argument("--only", help="仅对齐指定 Skill (逗号分隔 slug)")
     sk_sy.add_argument("--conflict", default="skip", choices=["skip", "overwrite"],
                        help="漂移处理策略: skip(默认安全) | overwrite(覆盖前自动备份)")
     sk_sy.add_argument("--no-normalize", action="store_true", help="下发时不规范化 frontmatter")
+    sk_sy.add_argument("--no-refresh-external", action="store_true", help="同步前不自动从 external 外部源刷新 Vault 中央库")
     sk_sy.add_argument("--prune", action="store_true", help="同时移除未在 manifest 启用的活跃项 (先备份)")
     sk_sy.add_argument("--apply", action="store_true", help="执行真实同步 (默认 dry-run)")
     sk_sy.add_argument("--json", action="store_true")

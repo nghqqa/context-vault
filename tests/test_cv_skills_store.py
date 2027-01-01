@@ -113,12 +113,12 @@ class TestCvSkillsStore(unittest.TestCase):
 
     def test_matrix_drift_sync_prune_and_rollback(self):
         cv_skills.adopt_skills_api(self.vault, source="zcode", apply=True)
-        # 在 manifest 中启用 claude / antigravity, 并检查矩阵能看见全部 6 端与 unmanaged beta-skill
+        # 在 manifest 中启用 claude / antigravity, 并检查矩阵能看见全部 7 端与 unmanaged beta-skill
         cv_skills.toggle_manifest_skill_api(self.vault, slug="alpha-skill", harness="claude", enabled=True)
         cv_skills.toggle_manifest_skill_api(self.vault, slug="alpha-skill", harness="antigravity", enabled=True)
 
         mx = cv_skills.build_skill_matrix_api(self.vault)
-        self.assertEqual(len(mx["harnesses"]), 6)
+        self.assertEqual(len(mx["harnesses"]), 7)
         by_slug = {r["slug"]: r for r in mx["rows"]}
         self.assertEqual(by_slug["alpha-skill"]["cells"]["zcode"]["state"], "synced")
         self.assertEqual(by_slug["alpha-skill"]["cells"]["claude"]["state"], "missing")
@@ -217,13 +217,15 @@ class TestCvSkillsStore(unittest.TestCase):
                 "agy": {"dir": str(self.home / ".gemini" / "config" / "skills"), "skills": ["qiu-resume", "legacy-one"]},
                 "codex": {"dir": str(self.home / ".codex" / "skills"), "skills": ["qiu-resume", "ghost-missing"]},
                 "gemini": {"dir": str(self.home / ".gemini" / "skills"), "skills": ["qiu-resume"]},
+                "unknown_cli": {"dir": str(self.home / ".unknown" / "skills"), "skills": ["qiu-resume"]},
             },
         }), encoding="utf-8")
 
         dry = cv_skills.import_legacy_manifest_api(self.vault, apply=False)
         self.assertEqual(dry["counts"]["imported"], 2)
-        self.assertEqual([s["name"] for s in dry["skipped_harnesses"]], ["gemini"])
+        self.assertEqual([s["name"] for s in dry["skipped_harnesses"]], ["unknown_cli"])
         self.assertEqual(dry["counts"]["missing_enabled"], 1)
+        self.assertEqual(dry["mapped_harnesses"]["gemini"], ["qiu-resume"])
 
         imp = cv_skills.import_legacy_manifest_api(self.vault, apply=True)
         self.assertEqual(imp["counts"]["imported"], 2)
@@ -232,6 +234,7 @@ class TestCvSkillsStore(unittest.TestCase):
         self.assertEqual(m["skills"]["qiu-resume"]["origin"]["path"], str(ext_dir))
         self.assertEqual(m["harnesses"]["antigravity"]["enabled"], ["legacy-one", "qiu-resume"])
         self.assertEqual(m["harnesses"]["codex"]["enabled"], ["qiu-resume"])
+        self.assertEqual(m["harnesses"]["gemini"]["enabled"], ["qiu-resume"])
         # 原 .agents 目录完好
         self.assertTrue((store_dir / "legacy-one" / "SKILL.md").is_file())
 
@@ -342,7 +345,7 @@ class TestCvSkillsStore(unittest.TestCase):
 
             sc, lib = _req("GET", "/skills/library")
             self.assertEqual(sc, 200)
-            self.assertEqual(len(lib["harnesses"]), 6)
+            self.assertEqual(len(lib["harnesses"]), 7)
             self.assertTrue(any(r["slug"] == "alpha-skill" for r in lib["rows"]))
 
             sc, sy = _req("POST", "/skills/sync", {"harness": "codex", "apply": True})
@@ -463,6 +466,74 @@ class TestCvSkillsStore(unittest.TestCase):
             _assert_inside("sync", lambda: cv_skills.sync_skills_api(self.vault, harness="codex", apply=True))
             _assert_inside("archive", lambda: cv_skills.archive_skills_api(self.vault, slugs=["alpha-skill"], apply=True))
             _assert_inside("restore", lambda: cv_skills.restore_skills_api(self.vault, slugs=["alpha-skill"], apply=True))
+
+    def test_gemini_shared_layer_replace_enabled_and_external_sync_refresh(self):
+        """验证 Gemini CLI 纳管/同步、~/.agents/skills 共享层识别、replace_enabled 替换对齐与 external 自动刷新分发。"""
+        ext_dir = self.tmp / "ext_private_resume"
+        _make_skill(ext_dir.parent, ext_dir.name, "---\nname: qiu-resume\ndescription: Resume v1.\n---\n\n# V1\n")
+        shared_dir = self.home / ".agents" / "skills"
+        _make_skill(shared_dir, "douyin-interest-card-cli", "---\nname: douyin-interest-card-cli\ndescription: Douyin shared skill.\n---\n\n# Shared\n")
+
+        # 1. legacy 导入（含 gemini 与 external），随后修改 legacy 启用列表并用 replace_enabled=True 精确替换
+        legacy_dir = self.home / ".agents"
+        store_dir = legacy_dir / "skills_store"
+        _make_skill(store_dir, "extra-old", "---\nname: extra-old\ndescription: Old skill.\n---\n\n# Old\n")
+        lmanifest = legacy_dir / "skills_manifest.json"
+        lmanifest.write_text(json.dumps({
+            "store": str(store_dir),
+            "external": {"qiu-resume": str(ext_dir)},
+            "harnesses": {
+                "gemini": {"dir": str(self.home / ".gemini" / "skills"), "skills": ["qiu-resume", "extra-old"]},
+                "agy": {"dir": str(self.home / ".gemini" / "config" / "skills"), "skills": ["qiu-resume", "extra-old"]},
+            },
+        }), encoding="utf-8")
+        cv_skills.import_legacy_manifest_api(self.vault, apply=True)
+        self.assertEqual(cv_skills.load_skill_manifest(self.vault)["harnesses"]["gemini"]["enabled"], ["extra-old", "qiu-resume"])
+
+        # 收缩 legacy 启用项，replace_enabled=True 应移除 extra-old 而不残留僵尸启用
+        lmanifest.write_text(json.dumps({
+            "store": str(store_dir),
+            "external": {"qiu-resume": str(ext_dir)},
+            "harnesses": {
+                "gemini": {"dir": str(self.home / ".gemini" / "skills"), "skills": ["qiu-resume"]},
+                "agy": {"dir": str(self.home / ".gemini" / "config" / "skills"), "skills": ["qiu-resume"]},
+            },
+        }), encoding="utf-8")
+        cv_skills.import_legacy_manifest_api(self.vault, overwrite=True, replace_enabled=True, apply=True)
+        m = cv_skills.load_skill_manifest(self.vault)
+        self.assertEqual(m["harnesses"]["gemini"]["enabled"], ["qiu-resume"])
+        self.assertEqual(m["harnesses"]["antigravity"]["enabled"], ["qiu-resume"])
+
+        # 2. 同步到 gemini 与 antigravity；随后修改 external 源，验证 sync(refresh_external=True) 自动先刷新 store 再分发
+        sy1 = cv_skills.sync_skills_api(self.vault, harness="gemini", apply=True)
+        self.assertEqual(sy1["counts"]["synced"], 1)
+        gem_md = self.home / ".gemini" / "skills" / "qiu-resume" / "SKILL.md"
+        self.assertIn("# V1", gem_md.read_text(encoding="utf-8"))
+
+        future = time.time() + 10
+        ext_md = ext_dir / "SKILL.md"
+        ext_md.write_text("---\nname: qiu-resume\ndescription: Resume v2 external.\n---\n\n# V2 EXT\n", encoding="utf-8")
+        os.utime(ext_md, (future, future))
+
+        sy2 = cv_skills.sync_skills_api(self.vault, harness="gemini", conflict="overwrite", refresh_external=True, apply=True)
+        self.assertEqual(sy2["counts"]["refreshed_external"], 1)
+        self.assertEqual(sy2["counts"]["overwritten"], 1)
+        self.assertIn("# V2 EXT", (self.vault / "skills" / "store" / "qiu-resume" / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("# V2 EXT", gem_md.read_text(encoding="utf-8"))
+
+        # 3. 验证 ~/.agents/skills 共享层在 Antigravity 列显示 state=shared 并计入预算，但不污染独立目录
+        mx = cv_skills.build_skill_matrix_api(self.vault)
+        self.assertEqual(mx["shared_count"], 1)
+        by_slug = {r["slug"]: r for r in mx["rows"]}
+        dy = by_slug["douyin-interest-card-cli"]
+        self.assertTrue(dy["shared_global"])
+        self.assertEqual(dy["cells"]["antigravity"]["state"], "shared")
+        self.assertTrue(dy["cells"]["antigravity"]["via_shared"])
+        self.assertEqual(dy["cells"]["gemini"]["state"], "off")
+        agy_h = next(h for h in mx["harnesses"] if h["agent"] == "antigravity")
+        self.assertEqual(agy_h["shared_count"], 1)
+        self.assertGreater(agy_h["prompt_tokens"], 0)
+        self.assertFalse((self.home / ".gemini" / "config" / "skills" / "douyin-interest-card-cli").exists())
 
 
 if __name__ == "__main__":
