@@ -54,7 +54,7 @@ req = urllib.request.Request(
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 print(opener.open(req, timeout=35).read().decode("utf-8"))
 ```
-成功后，将返回的 `[进入新会话](conversation://<newConversationId>)` 可点击链接展示给用户。
+成功后，将返回的 `[进入新会话](conversation://<newConversationId>)` 可点击链接展示给用户；若返回 `autoInjectPending: true`（默认保缓存模式），提示用户点进新对话后直接发问题或回复「继续」即可自动带入完整记忆（无需复制粘贴，第 2 轮缓存不重置）。
 
 ### 2. 查看缓存状态
 向 `GET {url}/api/state?cwd=<工作区>&conversation_id=<会话ID>&transcript_path=<路径>` 发送请求（携带 `X-Bridge-Token`），简要汇总：
@@ -68,3 +68,4 @@ print(opener.open(req, timeout=35).read().decode("utf-8"))
 - `coldAutoEnabled` (`bool`), `coldIdleMinutes` (`1..1440`), `coldMinContextK` (`10..2000`)
 - `hotReminderEnabled` (`bool`), `hotMaxContextK` (`20..4000`)
 - `oldSessionAction` (`"archive"` | `"keep"`)
+- `handoffLaunchMode` (`"hook_inject"` 默认保缓存首轮自动注入 | `"legacy_direct"` 兼容直发首轮)

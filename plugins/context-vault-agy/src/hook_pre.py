@@ -6,6 +6,7 @@ Never terminates on hot-cache limit. Returns `{}` on any error or timeout.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -28,8 +29,86 @@ from paths import (  # noqa: E402
     write_stdout_json,
 )
 from policy import evaluate_pre_invocation  # noqa: E402
-from state import load_state, now_ms, record_session_meta, update_state  # noqa: E402
+from state import (  # noqa: E402
+    discard_pending_handoff,
+    load_state,
+    now_ms,
+    pop_pending_handoff,
+    record_session_meta,
+    update_state,
+)
 from transcript import parse_transcript  # noqa: E402
+
+_CONTINUE_TRIGGER_RE = re.compile(
+    r"^(?:继续|开始|执行|干吧|去干吧|好的|好|行|嗯|收到|接着|接着干|继续吧|开始吧|ok|okay|go|continue|resume|start|yes|y|1|\.+)[。！!？?,.，\s]*$",
+    re.IGNORECASE,
+)
+
+
+def _is_short_continue_trigger(text: str) -> bool:
+    s = str(text or "").strip()
+    return (not s) or bool(_CONTINUE_TRIGGER_RE.match(s))
+
+
+def _build_first_turn_injection(pending: dict[str, Any], current_ui_input: str) -> tuple[str, str]:
+    """Build (model_system_text, user_markdown_card) for first-turn PreInvocation handoff injection."""
+    handoff_md = str(pending.get("handoffMarkdown") or pending.get("continuationPrompt") or "").strip()
+    pending_input = str(pending.get("pendingUserInput") or "").strip()
+    rescued_files = [str(x).strip() for x in (pending.get("rescuedFiles") or []) if str(x).strip()]
+    ui_input = str(current_ui_input or "").strip()
+
+    parts = [
+        "以下是 Context Vault 自动注入的上一段对话交接包（旧会话已完成保存或摘要提取，请直接基于此无缝继续，不要重复询问已记录的背景）：",
+        "",
+        handoff_md,
+    ]
+    if rescued_files:
+        parts.extend([
+            "",
+            "当轮已抢救附件路径：" + "、".join(f"`{fp}`" for fp in rescued_files),
+            "（请先读取上述附件路径以获取完整上下文。）",
+        ])
+    if pending_input:
+        if _is_short_continue_trigger(ui_input):
+            parts.extend([
+                "",
+                "---",
+                "用户在旧对话中尚未执行的原始请求如下（当前输入仅为续接触发词，请直接执行该原始请求）：",
+                pending_input,
+            ])
+        else:
+            parts.extend([
+                "",
+                "---",
+                "附：旧对话拦截时记录的待处理请求（供参考；若与用户本次最新输入不同，请优先响应用户当前消息）：",
+                pending_input,
+            ])
+    else:
+        parts.extend([
+            "",
+            "---",
+            "请结合以上交接背景，直接响应用户当前消息。",
+        ])
+
+    mode = str(pending.get("mode") or "")
+    proj = pending.get("projectName")
+    proj_is_auto = bool(pending.get("projectIsAuto"))
+    stats = pending.get("summaryStats") or {}
+    mem_cnt = int(stats.get("memories") or 0)
+    task_cnt = int(stats.get("open_tasks") or 0)
+    blk_cnt = int(stats.get("blockers") or 0)
+
+    if mode == "project_handoff" and proj:
+        tag = f"目录匹配 **{proj}**" if proj_is_auto else f"项目 **{proj}**"
+        detail = f"{tag} · {mem_cnt} 条记忆 · {task_cnt} 个未完成任务 · {blk_cnt} 个阻塞项"
+    elif mode == "offline_fallback":
+        detail = "离线摘要模式（来自本地 transcript.jsonl）"
+    else:
+        detail = "会话摘要模式"
+    if pending_input and _is_short_continue_trigger(ui_input):
+        detail += " · 已同步恢复旧对话原请求"
+    user_md = f"**Context Vault · 首轮已自动注入续接上下文**（{detail} · 桌面端首轮保缓存生效）"
+    return "\n".join(parts), user_md
 
 
 def _call_bridge(url: str, token: str, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 35.0) -> dict[str, Any]:
@@ -85,6 +164,8 @@ def _build_handoff_card(res: dict[str, Any], idle_min: float, context_tokens: in
         lines.append("- 旧会话已入库 Vault，按当前设置保留在列表中（`keep`）。")
     else:
         lines.append("- 为防止内容丢失，旧会话将保持保留（`keep`）。")
+    if res.get("autoInjectPending"):
+        lines.append("- **保缓存自动注入模式**：点击进入新对话后初始为空白属正常（避免第 2 轮缓存重置）；直接回复「**继续**」或输入新问题即可自动带入完整记忆与原请求（无需复制粘贴）。")
     if new_id:
         lines.append(f"- [进入新会话：{new_title}](conversation://{new_id})")
     return "\n".join(lines)
@@ -178,7 +259,52 @@ def handle_pre_invocation(inp: dict[str, Any], *, data_dir: Path | None = None, 
         inv_num = int(inv_raw or 0) if not isinstance(inv_raw, bool) else 0
     except (TypeError, ValueError):
         inv_num = 0
-    if bridge_url and bridge_tok and inv_num == 0 and int(tx.get("plannerStepCount") or 0) >= 1 and (state.get("pendingArchive") or {}):
+    planner_count = int(tx.get("plannerStepCount") or 0)
+
+    # First-turn auto-injection for empty cache-preserving handoff target conversations
+    if conv_id:
+        if planner_count > 0:
+            discard_pending_handoff(conv_id, dd)
+        elif inv_num == 0:
+            pending = pop_pending_handoff(conv_id, dd)
+            if pending:
+                ui_input = ""
+                for k in ("lastUserInput", "userInput", "prompt"):
+                    v = inp.get(k)
+                    if isinstance(v, str) and v.strip():
+                        ui_input = v.strip()
+                        break
+                if not ui_input:
+                    ui_input = str((tx.get("latestUserInput") or {}).get("text") or tx.get("lastUserInput") or "").strip()
+                sys_text, user_md = _build_first_turn_injection(pending, ui_input)
+                final_title = str(pending.get("finalTitle") or "").strip()
+                if final_title and bridge_url and bridge_tok:
+                    try:
+                        _call_bridge(
+                            bridge_url,
+                            bridge_tok,
+                            "POST",
+                            "/_internal/rename",
+                            {"conversationId": conv_id, "title": final_title},
+                            timeout=1.5,
+                        )
+                    except Exception:
+                        pass
+                append_log("hook.log", f"PreInvocation auto-injected pending handoff for {conv_id}", dd)
+                return {
+                    "injectSteps": [
+                        {
+                            "systemMessage": {
+                                "systemMessage": sys_text,
+                                "metadata": {
+                                    "user_markdown": user_md,
+                                },
+                            }
+                        }
+                    ]
+                }
+
+    if bridge_url and bridge_tok and inv_num == 0 and planner_count >= 1 and (state.get("pendingArchive") or {}):
         try:
             _call_bridge(bridge_url, bridge_tok, "POST", "/_internal/archive", {}, timeout=2.0)
             state = load_state(dd)

@@ -23,7 +23,15 @@ from handoff_fallback import build_offline_handoff, rescue_attachments
 from ls_client import LSClient, LSRPCError, extract_conversation_meta, extract_planner_step_count
 from paths import append_log, atomic_write_json, plugin_data_dir, resolve_transcript_path, sanitize_utf8
 from sidecar_ui import render_aux_pane_html
-from state import latest_active_session, load_state, now_ms, record_session_meta, update_state
+from state import (
+    latest_active_session,
+    load_state,
+    now_ms,
+    peek_pending_handoff,
+    record_session_meta,
+    save_pending_handoff,
+    update_state,
+)
 from transcript import parse_transcript, parse_transcript_cached
 from vault_client import VaultClient
 
@@ -152,6 +160,8 @@ class SidecarContext:
                         "idleMinutes": float(body.get("idleMinutes") or 0.0),
                         "triggerType": trigger_type,
                         "rescuedFiles": [],
+                        "launchMode": str(existing.get("launchMode") or "hook_inject"),
+                        "autoInjectPending": bool(existing.get("autoInjectPending")),
                     }
             current_user_input = str(body.get("currentUserInput") or body.get("current_user_input") or "").strip()
             attached_files = [
@@ -256,11 +266,33 @@ class SidecarContext:
             effective_action = "archive" if (configured_action == "archive" and ingested) else "keep"
 
             # 3. Create new conversation via Antigravity LS RPC (real Connect-RPC schema)
-            empty_conv = bool(body.get("emptyConversation") or str(body.get("createMode") or "").strip().lower() == "empty_copy")
-            base_title = src_meta.get("title") or (f"{proj_name}" if proj_name else "续接会话")
-            new_title = f"{base_title} (续接)" if "(续接)" not in base_title else base_title
+            # Launch modes:
+            # - "empty_copy": explicit empty conversation + caller copies continuationPrompt manually
+            # - "hook_inject" (default): empty conversation + PreInvocation auto-injects handoff on Turn 1
+            #   so Desktop UI sends Turn 1 with full skills/metadata (`f12`), preserving Turn-2 KV cache.
+            # - "legacy_direct": pass continuation_prompt directly to CreateConversation(prompt=...)
+            explicit_empty = bool(
+                body.get("emptyConversation")
+                or str(body.get("createMode") or "").strip().lower() == "empty_copy"
+            )
+            req_launch = str(body.get("launchMode") or body.get("createMode") or "").strip().lower()
+            if explicit_empty:
+                launch_mode = "empty_copy"
+            elif req_launch in ("hook_inject", "legacy_direct"):
+                launch_mode = req_launch
+            else:
+                launch_mode = str(cfg.get("handoffLaunchMode") or "hook_inject").strip().lower()
+                if launch_mode not in ("hook_inject", "legacy_direct"):
+                    launch_mode = "hook_inject"
+            empty_conv = launch_mode == "empty_copy"
+            auto_inject = launch_mode == "hook_inject"
+
+            base_title = str(src_meta.get("title") or (f"{proj_name}" if proj_name else "续接会话")).strip()
+            clean_title = re.sub(r"\s*[（(](?:待发首句续接|待续接|续接)[)）]\s*$", "", base_title).strip() or "续接会话"
+            final_title = f"{clean_title} (续接)"
+            new_title = f"{clean_title} (待发首句续接)" if auto_inject else final_title
             model = str(src_meta.get("model") or tx.get("lastModel") or body.get("model") or "")
-            send_prompt = "" if empty_conv else continuation_prompt
+            send_prompt = continuation_prompt if launch_mode == "legacy_direct" else ""
             try:
                 created = self.ls.create_conversation(
                     initial_prompt=send_prompt,
@@ -291,6 +323,32 @@ class SidecarContext:
             if not new_conv_id:
                 raise LSRPCError(f"CreateConversation did not return a conversationId: {created}")
 
+            ts = now_ms()
+            if auto_inject:
+                handoff_md_only = str(vault_res.get("handoff_markdown") or continuation_prompt or "")
+                save_pending_handoff(
+                    new_conv_id,
+                    {
+                        "conversationId": new_conv_id,
+                        "fromConvId": conv_id,
+                        "finalTitle": final_title,
+                        "triggerType": trigger_type,
+                        "mode": mode,
+                        "projectId": vault_res.get("project_id"),
+                        "projectName": proj_name,
+                        "projectIsAuto": bool(vault_res.get("project_is_auto")),
+                        "summaryStats": summary_stats,
+                        "handoffMarkdown": handoff_md_only,
+                        "continuationPrompt": continuation_prompt,
+                        "pendingUserInput": current_user_input,
+                        "rescuedFiles": rescued_files,
+                        "contextTokens": context_tokens,
+                        "idleMinutes": idle_minutes,
+                        "createdAtMs": ts,
+                    },
+                    self.data_dir,
+                )
+
             # Inherit pinned / starred / conversationGroupId via UpdateConversation (best-effort)
             inherit_ann: dict[str, Any] = {}
             if src_meta.get("pinned"):
@@ -308,8 +366,6 @@ class SidecarContext:
                 except Exception as exc:
                     append_log("sidecar.log", f"UpdateConversation inherit annotations failed for {new_conv_id}: {exc}", self.data_dir)
 
-            ts = now_ms()
-
             def _mut(state: dict[str, Any]) -> None:
                 if conv_id:
                     record_session_meta(state, conv_id, workspace_paths=ws_paths, transcript_path=transcript_path, ts_ms=ts)
@@ -318,6 +374,7 @@ class SidecarContext:
                     "fromConvId": conv_id,
                     "createdAtMs": ts,
                     "workspace": ws_paths[0] if ws_paths else "",
+                    "launchMode": launch_mode,
                 }
                 if conv_id:
                     state["handedOff"][conv_id] = {
@@ -330,6 +387,8 @@ class SidecarContext:
                         "projectName": proj_name,
                         "projectIsAuto": bool(vault_res.get("project_is_auto")),
                         "summaryStats": summary_stats,
+                        "launchMode": launch_mode,
+                        "autoInjectPending": auto_inject,
                         "createdAtMs": ts,
                     }
                     if effective_action == "archive" and ingested:
@@ -364,6 +423,8 @@ class SidecarContext:
                 "triggerType": trigger_type,
                 "rescuedFiles": rescued_files,
                 "emptyConversation": empty_conv,
+                "launchMode": launch_mode,
+                "autoInjectPending": auto_inject,
             }
             if empty_conv:
                 out["continuationPrompt"] = continuation_prompt
@@ -598,6 +659,23 @@ def _make_handler(ctx: SidecarContext):
                     vault_online = True
                 except Exception:
                     vault_online = False
+                pending_info = None
+                if conv_id and int(tx.get("plannerStepCount") or 0) == 0:
+                    raw_pend = peek_pending_handoff(conv_id, ctx.data_dir)
+                    if raw_pend:
+                        p_inp = str(raw_pend.get("pendingUserInput") or "").strip()
+                        if len(p_inp) > 90:
+                            p_inp = p_inp[:89] + "…"
+                        pending_info = {
+                            "ready": True,
+                            "fromConvId": str(raw_pend.get("fromConvId") or ""),
+                            "mode": str(raw_pend.get("mode") or ""),
+                            "projectName": raw_pend.get("projectName"),
+                            "projectIsAuto": bool(raw_pend.get("projectIsAuto")),
+                            "summaryStats": raw_pend.get("summaryStats") or {"memories": 0, "open_tasks": 0, "blockers": 0},
+                            "pendingUserInputPreview": p_inp,
+                            "rescuedFileCount": len(raw_pend.get("rescuedFiles") or []),
+                        }
                 return self._json({
                     "ok": True,
                     "conversationId": conv_id,
@@ -608,6 +686,7 @@ def _make_handler(ctx: SidecarContext):
                     "transcript": tx,
                     "idleMinutes": idle_min,
                     "pendingArchiveCount": len(st.get("pendingArchive") or {}),
+                    "pendingHandoff": pending_info,
                 })
 
             return self._json({"error": "not found"}, 404)
@@ -686,6 +765,25 @@ def _make_handler(ctx: SidecarContext):
                 except Exception as exc:
                     append_log("sidecar.log", f"/_internal/archive failed: {exc}", ctx.data_dir)
                     return self._json({"ok": False, "error": str(exc)}, 500)
+
+            if u.path == "/_internal/rename":
+                if not self._check_bridge_token():
+                    return self._json({"error": "unauthorized"}, 401)
+                cid = str(body.get("conversationId") or body.get("conversation_id") or "").strip()
+                new_t = str(body.get("title") or "").strip()
+                if not cid or not new_t:
+                    return self._json({"ok": False, "error": "missing conversationId or title"}, 400)
+                if not ctx.ls.configured:
+                    return self._json({"ok": False, "error": "ls_not_configured"})
+                try:
+                    try:
+                        ctx.ls.update_conversation(cid, {"title": new_t}, timeout=2.0)
+                    except TypeError:
+                        ctx.ls.update_conversation(cid, {"title": new_t})
+                    return self._json({"ok": True, "conversationId": cid, "title": new_t})
+                except Exception as exc:
+                    append_log("sidecar.log", f"/_internal/rename failed for {cid}: {exc}", ctx.data_dir)
+                    return self._json({"ok": False, "error": str(exc)})
 
             return self._json({"error": "not found"}, 404)
 

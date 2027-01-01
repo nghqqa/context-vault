@@ -20,10 +20,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "hotReminderCooldownMinutes": 15,
     "oldSessionAction": "keep",
     "handoffBudgetTokens": 4000,
+    "handoffLaunchMode": "hook_inject",
 }
 
 _ALLOWED_OLD_ACTIONS = ("archive", "keep")
 _ALLOWED_HOT_MODES = ("confirm_card", "off")
+_ALLOWED_LAUNCH_MODES = ("hook_inject", "legacy_direct")
 
 
 def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
@@ -70,6 +72,9 @@ def validate_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     action = str(src.get("oldSessionAction") or out["oldSessionAction"]).strip().lower()
     # Safety gate: never allow "delete"
     out["oldSessionAction"] = action if action in _ALLOWED_OLD_ACTIONS else "keep"
+
+    launch_mode = str(src.get("handoffLaunchMode") or out["handoffLaunchMode"]).strip().lower()
+    out["handoffLaunchMode"] = launch_mode if launch_mode in _ALLOWED_LAUNCH_MODES else "hook_inject"
     return out
 
 
@@ -114,6 +119,10 @@ def save_config(updates: dict[str, Any], data_dir: Path | None = None) -> dict[s
         act = str(updates["oldSessionAction"] or "").strip().lower()
         if act not in _ALLOWED_OLD_ACTIONS:
             raise ValueError("oldSessionAction only supports 'archive' or 'keep' (delete is forbidden)")
+    if "handoffLaunchMode" in updates:
+        lm = str(updates["handoffLaunchMode"] or "").strip().lower()
+        if lm not in _ALLOWED_LAUNCH_MODES:
+            raise ValueError("handoffLaunchMode only supports 'hook_inject' or 'legacy_direct'")
     merged = load_config(data_dir)
     merged.update(updates)
     validated = validate_config(merged)

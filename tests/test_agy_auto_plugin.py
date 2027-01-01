@@ -519,13 +519,73 @@ def test_sidecar_vault_e2e_cold_archive_gate_manual_and_offline(tmp_path: Path, 
         assert cc["environmentId"] == "env-456"
         assert cc["model"] == "gemini-pro"
         assert cc["tags"] == ["context-vault-handoff"]
-        assert isinstance(cc["prompt"], list) and len(cc["prompt"]) == 1 and isinstance(cc["prompt"][0], dict)
-        assert "修复登录态" in cc["prompt"][0]["text"]
+        assert cc["title"].endswith("(待发首句续接)")
+        # Default hook_inject mode omits prompt on CreateConversation to preserve Turn-2 KV cache
+        assert "prompt" not in cc
+        assert "保缓存自动注入模式" in card
         for forbidden in ("initialMessage", "workspacePaths", "pinned", "starred", "conversationGroupId"):
             assert forbidden not in cc
 
+        # /api/state on new-conv-001 before Turn 1 reports pendingHandoff ready banner metadata
+        code_ps_new, ps_new = _http_json(
+            f"{sc_url}/api/state?cwd={urllib.parse.quote(str(ws_dir))}&conversationId=new-conv-001",
+            headers={"X-Sidecar-Token": "ui-tok-xyz"},
+        )
+        assert code_ps_new == 200
+        assert ps_new["pendingHandoff"]["ready"] is True
+        assert ps_new["pendingHandoff"]["projectName"] == "MyProj"
+        assert "登录态" in ps_new["pendingHandoff"]["pendingUserInputPreview"]
+
+        # Simulate user opening new-conv-001 in Desktop UI and sending Turn 1 ("继续")
+        out_new_t1 = hook_pre.handle_pre_invocation(
+            {
+                "conversationId": "new-conv-001",
+                "workspacePaths": [str(ws_dir)],
+                "invocationNum": 0,
+                "lastUserInput": "继续",
+            },
+            data_dir=data_dir,
+        )
+        assert set(out_new_t1.keys()) == {"injectSteps"}
+        inj_msg = out_new_t1["injectSteps"][0]["systemMessage"]
+        assert "修复登录态" in inj_msg["systemMessage"]
+        assert "继续修一下登录态问题" in inj_msg["systemMessage"]
+        assert "当前输入仅为续接触发词" in inj_msg["systemMessage"]
+        assert "首轮已自动注入续接上下文" in inj_msg["metadata"]["user_markdown"]
+        assert "已同步恢复旧对话原请求" in inj_msg["metadata"]["user_markdown"]
+
+        # Title is automatically renamed back to "(续接)" after Turn 1 injection, and banner clears
+        rename_calls = [
+            u for u in ls_state["update_calls"]
+            if u.get("conversationId") == "new-conv-001" and "title" in (u.get("annotations") or {})
+        ]
+        assert len(rename_calls) == 1
+        assert rename_calls[0]["annotations"]["title"].endswith("(续接)")
+        assert "(待发首句续接)" not in rename_calls[0]["annotations"]["title"]
+
+        code_ps_after, ps_after = _http_json(
+            f"{sc_url}/api/state?cwd={urllib.parse.quote(str(ws_dir))}&conversationId=new-conv-001",
+            headers={"X-Sidecar-Token": "ui-tok-xyz"},
+        )
+        assert code_ps_after == 200 and ps_after["pendingHandoff"] is None
+
+        # Atomic single consumption: subsequent invocation must NOT inject again
+        out_new_again = hook_pre.handle_pre_invocation(
+            {
+                "conversationId": "new-conv-001",
+                "workspacePaths": [str(ws_dir)],
+                "invocationNum": 0,
+                "lastUserInput": "继续",
+            },
+            data_dir=data_dir,
+        )
+        assert out_new_again == {}
+
         # Verify pinned/starred/conversationGroupId inherited via UpdateConversation
-        inherit_calls = [u for u in ls_state["update_calls"] if u.get("conversationId") == "new-conv-001"]
+        inherit_calls = [
+            u for u in ls_state["update_calls"]
+            if u.get("conversationId") == "new-conv-001" and "pinned" in (u.get("annotations") or {})
+        ]
         assert len(inherit_calls) == 1
         assert inherit_calls[0]["annotations"] == {
             "pinned": True,
@@ -1834,6 +1894,119 @@ def test_auto_handoff_echo_dedup_per_item_filter_and_external_file_guard(tmp_pat
         srv.shutdown()
         srv.server_close()
         idx._close()
+
+
+def test_hook_inject_launch_modes_and_first_turn_injection(tmp_path: Path):
+    """Verify hook_inject (default), legacy_direct fallback, empty_copy isolation, new-prompt vs continue trigger, and stale cleanup."""
+    data_dir = tmp_path / "pd"
+    data_dir.mkdir()
+
+    # 1. Config defaults and validation
+    cfg = agy_config.load_config(data_dir)
+    assert cfg["handoffLaunchMode"] == "hook_inject"
+    with pytest.raises(ValueError):
+        agy_config.save_config({"handoffLaunchMode": "invalid_mode"}, data_dir)
+
+    created_payloads: list[dict[str, Any]] = []
+
+    class _DummyLS:
+        configured = True
+
+        def get_conversation(self, conv_id: str, *, timeout: float | None = None):
+            return {"conversation": {"metadata": {"projectId": "p1"}, "state": {"summary": "测试标题"}}}
+
+        def create_conversation(self, *, initial_prompt: str, **kwargs):
+            created_payloads.append({"initial_prompt": initial_prompt, **kwargs})
+            return {"conversation": {"id": f"conv-new-{len(created_payloads)}"}}
+
+        def update_conversation(self, conv_id: str, annotations: dict[str, Any], *, timeout: float | None = None):
+            return {}
+
+        def get_auth_status(self):
+            return {}
+
+    class _DummyVault:
+        def auto_handoff(self, payload: dict[str, Any], timeout: float = 12.0):
+            return {
+                "ok": True,
+                "ingested": True,
+                "mode": "project_handoff",
+                "project_id": "p1",
+                "project_name": "DemoProj",
+                "project_is_auto": False,
+                "summary_stats": {"memories": 3, "open_tasks": 2, "blockers": 1},
+                "handoff_markdown": "## 交接摘要\n- 待完成：修缓存",
+                "continuation_prompt": "FULL_CONTINUATION_PROMPT",
+            }
+
+    ctx = sidecar_server.SidecarContext(
+        data_dir=data_dir,
+        ls_client=_DummyLS(),
+        vault_client=_DummyVault(),
+    )
+
+    # 2. Default hook_inject: empty CreateConversation + pending file saved + new substantive UI prompt prioritized
+    r1 = ctx.execute_handoff({
+        "conversationId": "old-a",
+        "triggerType": "cold",
+        "currentUserInput": "旧对话里未完成的原问题",
+    })
+    assert r1["ok"] is True and r1["launchMode"] == "hook_inject" and r1["autoInjectPending"] is True
+    assert r1["emptyConversation"] is False
+    assert created_payloads[0]["initial_prompt"] == ""
+
+    out_new_q = hook_pre.handle_pre_invocation(
+        {
+            "conversationId": "conv-new-1",
+            "invocationNum": 0,
+            "lastUserInput": "先别管旧问题，直接帮我跑一下集成测试",
+        },
+        data_dir=data_dir,
+    )
+    sys_msg = out_new_q["injectSteps"][0]["systemMessage"]
+    assert "待完成：修缓存" in sys_msg["systemMessage"]
+    assert "请优先响应用户当前消息" in sys_msg["systemMessage"]
+    assert "旧对话里未完成的原问题" in sys_msg["systemMessage"]
+    assert "已同步恢复旧对话原请求" not in sys_msg["metadata"]["user_markdown"]
+
+    # 3. Stale pending handoff is discarded if plannerStepCount > 0 (never injects mid-session)
+    agy_state.save_pending_handoff("conv-stale", {"handoffMarkdown": "SHOULD_NOT_INJECT"}, data_dir)
+    tx_nonempty = _write_jsonl(tmp_path / "tx_nonempty.jsonl", [
+        {"step_index": 0, "type": "USER_INPUT", "content": "hi"},
+        {"step_index": 1, "type": "PLANNER_RESPONSE", "content": "hello", "input_tokens": 20000, "cache_read_tokens": 0},
+    ])
+    out_stale = hook_pre.handle_pre_invocation(
+        {"conversationId": "conv-stale", "transcriptPath": str(tx_nonempty), "invocationNum": 0},
+        data_dir=data_dir,
+    )
+    assert out_stale == {}
+    assert not (agy_state.pending_handoffs_dir(data_dir) / "conv-stale.json").exists()
+
+    # 4. emptyConversation=True (manual copy mode) must NOT create a pending auto-inject file
+    r2 = ctx.execute_handoff({
+        "conversationId": "old-b",
+        "triggerType": "hot_confirmed",
+        "emptyConversation": True,
+    })
+    assert r2["launchMode"] == "empty_copy" and r2["emptyConversation"] is True and r2["autoInjectPending"] is False
+    assert r2["continuationPrompt"] == "FULL_CONTINUATION_PROMPT"
+    assert not (agy_state.pending_handoffs_dir(data_dir) / "conv-new-2.json").exists()
+
+    # 5. legacy_direct mode sends prompt directly and does not create pending file
+    agy_config.save_config({"handoffLaunchMode": "legacy_direct"}, data_dir)
+    r3 = ctx.execute_handoff({
+        "conversationId": "old-c",
+        "triggerType": "manual",
+    })
+    assert r3["launchMode"] == "legacy_direct" and r3["autoInjectPending"] is False
+    assert created_payloads[2]["initial_prompt"] == "FULL_CONTINUATION_PROMPT"
+    assert not (agy_state.pending_handoffs_dir(data_dir) / "conv-new-3.json").exists()
+
+    # 6. Sidecar UI renders launch mode selector & pending ready banner cleanly without raw braces
+    html = sidecar_ui.render_aux_pane_html()
+    assert "cfgLaunchMode" in html and "hook_inject" in html and "legacy_direct" in html
+    assert "pendingBanner" in html and "续接交接包已就绪" in html
+    assert "{{" not in html and "}}" not in html
 
 
 import urllib.parse  # noqa: E402

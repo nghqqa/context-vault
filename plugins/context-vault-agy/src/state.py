@@ -6,11 +6,13 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from paths import atomic_write_json, file_lock, plugin_data_dir, read_json
+from paths import atomic_write_json, file_lock, is_valid_conv_id, plugin_data_dir, read_json, safe_child_path
 
 _STATE_LOCK = threading.Lock()
 _MAX_CLEANED_UP = 500
 _MAX_RECORDS = 400
+_MAX_PENDING_HANDOFFS = 64
+_PENDING_HANDOFF_TTL_MS = 7 * 24 * 3600 * 1000
 
 
 def empty_state() -> dict[str, Any]:
@@ -135,3 +137,97 @@ def update_state(mutator: Callable[[dict[str, Any]], Any], data_dir: Path | None
 
 def now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def pending_handoffs_dir(data_dir: Path | None = None) -> Path:
+    d = (data_dir or plugin_data_dir()) / "pending_handoffs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _prune_pending_handoffs(pdir: Path, *, now: int | None = None) -> None:
+    try:
+        files = sorted(pdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    cutoff = ((now if now is not None else now_ms()) - _PENDING_HANDOFF_TTL_MS) / 1000.0
+    for idx, fp in enumerate(files):
+        try:
+            if idx >= _MAX_PENDING_HANDOFFS or fp.stat().st_mtime < cutoff:
+                fp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def save_pending_handoff(conv_id: str, payload: dict[str, Any], data_dir: Path | None = None) -> Path | None:
+    cid = str(conv_id or "").strip()
+    if not is_valid_conv_id(cid) or not isinstance(payload, dict):
+        return None
+    pdir = pending_handoffs_dir(data_dir)
+    target = safe_child_path(pdir, f"{cid}.json")
+    lock_path = pdir / ".pending.lock"
+    with _STATE_LOCK:
+        with file_lock(lock_path, timeout=5.0):
+            rec = dict(payload)
+            rec.setdefault("conversationId", cid)
+            rec.setdefault("createdAtMs", now_ms())
+            atomic_write_json(target, rec)
+            _prune_pending_handoffs(pdir)
+            return target
+
+
+def peek_pending_handoff(conv_id: str, data_dir: Path | None = None) -> dict[str, Any] | None:
+    """Read pending first-turn handoff metadata without consuming it (for UI banner display)."""
+    cid = str(conv_id or "").strip()
+    if not is_valid_conv_id(cid):
+        return None
+    pdir = (data_dir or plugin_data_dir()) / "pending_handoffs"
+    if not pdir.is_dir():
+        return None
+    try:
+        target = safe_child_path(pdir, f"{cid}.json")
+    except ValueError:
+        return None
+    if not target.is_file():
+        return None
+    data = read_json(target, default=None)
+    return data if isinstance(data, dict) else None
+
+
+def pop_pending_handoff(conv_id: str, data_dir: Path | None = None) -> dict[str, Any] | None:
+    """Atomically read and remove the pending first-turn handoff injection for `conv_id`."""
+    cid = str(conv_id or "").strip()
+    if not is_valid_conv_id(cid):
+        return None
+    pdir = (data_dir or plugin_data_dir()) / "pending_handoffs"
+    if not pdir.is_dir():
+        return None
+    target = safe_child_path(pdir, f"{cid}.json")
+    if not target.is_file():
+        return None
+    lock_path = pdir / ".pending.lock"
+    with _STATE_LOCK:
+        with file_lock(lock_path, timeout=5.0):
+            if not target.is_file():
+                return None
+            data = read_json(target, default=None)
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return data if isinstance(data, dict) else None
+
+
+def discard_pending_handoff(conv_id: str, data_dir: Path | None = None) -> None:
+    cid = str(conv_id or "").strip()
+    if not is_valid_conv_id(cid):
+        return
+    pdir = (data_dir or plugin_data_dir()) / "pending_handoffs"
+    if not pdir.is_dir():
+        return
+    try:
+        target = safe_child_path(pdir, f"{cid}.json")
+        if target.is_file():
+            target.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass

@@ -622,6 +622,36 @@ select.sel {{
   cursor: pointer;
 }}
 .save-btn:hover {{ opacity: .9; }}
+.pending-banner {{
+  display: none;
+  margin-bottom: 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.11);
+  color: var(--cv-fg);
+}}
+.pending-banner.show {{ display: block; }}
+.pending-title {{
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #10b981;
+  margin-bottom: 4px;
+}}
+.pending-body {{
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cv-fg);
+}}
+.pending-preview {{
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--cv-surface-2);
+  font-size: 11.5px;
+  color: var(--cv-text-muted);
+  word-break: break-word;
+}}
 </style>
 </head>
 <body>
@@ -638,6 +668,12 @@ select.sel {{
     </div>
     <span id="vaultBadge" class="conn-pill"><i class="dot"></i><span id="vaultBadgeText">检测中</span></span>
   </header>
+
+  <section id="pendingBanner" class="pending-banner" aria-live="polite">
+    <div class="pending-title">✓ 续接交接包已就绪 · 等待你发首句</div>
+    <div id="pendingBannerBody" class="pending-body"></div>
+    <div id="pendingBannerPreview" class="pending-preview" style="display:none"></div>
+  </section>
 
   <main class="layout">
     <div class="col">
@@ -690,9 +726,9 @@ select.sel {{
       <section class="card" aria-label="交接与控制台操作">
         <button id="handoffBtn" class="cta-btn" type="button">带着进度开新对话</button>
         <div class="sub-actions" style="margin-top:8px">
-          <button id="handoffEmptyBtn" class="ghost-btn" type="button" title="创建空新对话并复制交接包，避免官方 CreateConversation 首轮缺 skills 元信息导致第 2 轮缓存重置">开空窗 + 复制交接包（保缓存）</button>
+          <button id="handoffEmptyBtn" class="ghost-btn" type="button" title="创建空新对话并把交接包复制到剪贴板，适合手动粘贴发问">开空窗 + 复制交接包（手动粘贴）</button>
         </div>
-        <p id="ctaDesc" class="cta-desc">「开空窗 + 复制」由桌面端直接发首轮，可保第 2 轮缓存 100% 命中；旧对话按设置保留在列表中（绝不删除）。</p>
+        <p id="ctaDesc" class="cta-desc">点击即秒开保缓存新对话，切入后直接输入问题（或回「继续」）即自动带入记忆，无需复制粘贴且第 2 轮缓存不重置。</p>
         <div class="sub-actions">
           <a id="openConsoleLink" class="ghost-btn" href="http://127.0.0.1:8791/" target="_blank" rel="noopener noreferrer" aria-disabled="true">打开完整控制台 ↗</a>
           <button id="copyConsoleBtn" class="ghost-btn compact" type="button">复制地址</button>
@@ -769,6 +805,16 @@ select.sel {{
             <select id="cfgAction" class="sel">
               <option value="keep" selected>留在列表</option>
               <option value="archive">自动归档</option>
+            </select>
+          </div>
+          <div class="set-item">
+            <div class="set-text">
+              <div class="set-title">新对话启动方式</div>
+              <div class="set-hint">首轮自动注入由桌面端直发首轮，保第 2 轮缓存不重置</div>
+            </div>
+            <select id="cfgLaunchMode" class="sel">
+              <option value="hook_inject" selected>首轮自动注入（保缓存）</option>
+              <option value="legacy_direct">后台直发首轮（兼容）</option>
             </select>
           </div>
 
@@ -876,13 +922,16 @@ function setFeedback(txt, kind, convIdLink) {{
   }}
 }}
 
-function updateCtaDesc(action) {{
+function updateCtaDesc(action, launchMode) {{
   const el = document.getElementById('ctaDesc');
   if (!el) return;
-  if (action === 'archive') {{
-    el.textContent = '把当前项目的记忆、待办和刚才的进展打包带进一个干净的新对话，旧对话会在新对话跑通后自动收进归档（绝不删除）。';
+  const tail = (action === 'archive')
+    ? '旧对话会在新对话跑通后自动收进归档（绝不删除）。'
+    : '旧对话按当前设置保留在列表中（绝不删除）。';
+  if (launchMode === 'legacy_direct') {{
+    el.textContent = '把当前项目的记忆、待办和进展直接发进新对话开启首轮；' + tail;
   }} else {{
-    el.textContent = '把当前项目的记忆、待办和刚才的进展打包带进一个干净的新对话，旧对话按当前设置保留在列表中（绝不删除）。';
+    el.textContent = '秒开保缓存新对话，切入后直接输入问题（或回「继续」）即自动带入记忆，无需复制粘贴且第 2 轮缓存不重置；' + tail;
   }}
 }}
 
@@ -896,7 +945,10 @@ function fillConfig(cfg) {{
   document.getElementById('cfgHotMax').value = cfg.hotMaxContextK ?? 260;
   const act = (cfg.oldSessionAction === 'archive') ? 'archive' : 'keep';
   document.getElementById('cfgAction').value = act;
-  updateCtaDesc(act);
+  const lm = (cfg.handoffLaunchMode === 'legacy_direct') ? 'legacy_direct' : 'hook_inject';
+  const lmEl = document.getElementById('cfgLaunchMode');
+  if (lmEl) lmEl.value = lm;
+  updateCtaDesc(act, lm);
 }}
 
 function chooseWindowMax(ctx, hotLim) {{
@@ -906,7 +958,7 @@ function chooseWindowMax(ctx, hotLim) {{
 
 let cfgDirty = false;
 let lastRefreshFailed = false;
-['cfgEnabled', 'cfgColdAuto', 'cfgHotRemind', 'cfgColdIdle', 'cfgColdMin', 'cfgHotMax', 'cfgAction'].forEach((id) => {{
+['cfgEnabled', 'cfgColdAuto', 'cfgHotRemind', 'cfgColdIdle', 'cfgColdMin', 'cfgHotMax', 'cfgAction', 'cfgLaunchMode'].forEach((id) => {{
   const el = document.getElementById(id);
   if (el) {{
     el.addEventListener('input', () => {{ cfgDirty = true; }});
@@ -945,7 +997,7 @@ async function refresh() {{
     const cfg = data.config || {{}};
     if (!CONV_ID && data.conversationId) resolvedConvId = data.conversationId;
     if (!CWD_PARAM && data.workspacePath) resolvedCwd = data.workspacePath;
-    updateCtaDesc((cfg.oldSessionAction === 'archive') ? 'archive' : 'keep');
+    updateCtaDesc((cfg.oldSessionAction === 'archive') ? 'archive' : 'keep', cfg.handoffLaunchMode || 'hook_inject');
     const modelEl = document.getElementById('modelPill');
     if (tx.lastModel) {{
       modelEl.textContent = tx.lastModel;
@@ -972,6 +1024,29 @@ async function refresh() {{
     document.getElementById('ctxTick').style.left = tickPct.toFixed(1) + '%';
     document.getElementById('scaleTick').textContent = `提醒线 ${{hotK}}K`;
     document.getElementById('scaleMax').textContent = `窗口 ${{winLabel}}`;
+
+    const pending = data.pendingHandoff || null;
+    const pBanner = document.getElementById('pendingBanner');
+    const pBody = document.getElementById('pendingBannerBody');
+    const pPrev = document.getElementById('pendingBannerPreview');
+    if (pBanner && pBody && pPrev) {{
+      if (pending && pending.ready) {{
+        const st = pending.summaryStats || {{}};
+        const srcTag = pending.projectName
+          ? `项目「${{pending.projectName}}」（${{st.memories || 0}} 条记忆 · ${{st.open_tasks || 0}} 项待办）`
+          : '上一段会话摘要';
+        pBody.textContent = `当前新对话初始为空白属正常（用于保留第 2 轮缓存）。已挂载${{srcTag}}，直接在底部输入框发问题或回复「继续」即可自动注入。`;
+        if (pending.pendingUserInputPreview) {{
+          pPrev.textContent = '待恢复原提问：' + pending.pendingUserInputPreview;
+          pPrev.style.display = 'block';
+        }} else {{
+          pPrev.style.display = 'none';
+        }}
+        pBanner.classList.add('show');
+      }} else {{
+        pBanner.classList.remove('show');
+      }}
+    }}
 
     const tag = document.getElementById('stateTag');
     const adv = document.getElementById('adviceBox');
@@ -1011,7 +1086,9 @@ async function refresh() {{
       adv.className = 'advice';
       adv.textContent = ctx > 0
         ? `对话很轻量，缓存命中 ${{fmtPct(tx.latestCacheHitRate)}}，直接继续聊即可。`
-        : '等待当前对话产生首轮回复后显示实时状态。';
+        : ((pending && pending.ready)
+          ? '交接包已挂载就绪（空白属正常），直接在下方输入问题或回复「继续」即自动注入。'
+          : '等待当前对话产生首轮回复后显示实时状态。');
     }}
 
     document.getElementById('hitVal').textContent = fmtPct(tx.latestCacheHitRate);
@@ -1112,6 +1189,7 @@ document.getElementById('saveCfgBtn').addEventListener('click', async () => {{
     coldMinContextK: Number(document.getElementById('cfgColdMin').value || 120),
     hotMaxContextK: Number(document.getElementById('cfgHotMax').value || 260),
     oldSessionAction: document.getElementById('cfgAction').value,
+    handoffLaunchMode: (document.getElementById('cfgLaunchMode') && document.getElementById('cfgLaunchMode').value) || 'hook_inject',
   }};
   try {{
     const resp = await fetch('/api/config', {{
@@ -1174,7 +1252,10 @@ async function triggerManualHandoff(emptyConv) {{
           ? `已按「${{res.projectName || '当前目录'}}」目录记忆开启新对话`
           : `已带入「${{res.projectName || '项目'}}」记忆开启新对话`)
         : '已整理当前对话摘要并开启新对话';
-      setFeedback(modeLabel + '。', 'ok', res.newConversationId || '');
+      const suffix = res.autoInjectPending
+        ? '（点开后初始为空白属正常，直接发问或回「继续」即自动注入记忆且保第 2 轮缓存）。'
+        : '。';
+      setFeedback(modeLabel + suffix, 'ok', res.newConversationId || '');
     }}
     refresh();
   }} catch (err) {{
