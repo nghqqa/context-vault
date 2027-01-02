@@ -33,7 +33,7 @@ from state import (
     update_state,
 )
 from transcript import parse_transcript, parse_transcript_cached
-from vault_client import VaultClient
+from vault_client import VaultClient, read_local_vault_project_context
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
@@ -247,6 +247,9 @@ class SidecarContext:
                     break
 
             if vault_res is None:
+                ws_cwd = str(ws_paths[0]).strip() if ws_paths else ""
+                allow_local_db = not getattr(self.vault, "_explicit_url", None)
+                local_proj = read_local_vault_project_context(ws_cwd) if (ws_cwd and allow_local_db) else None
                 vault_res = build_offline_handoff(
                     conversation_id=conv_id,
                     workspace_paths=ws_paths,
@@ -257,6 +260,7 @@ class SidecarContext:
                     current_user_input=current_user_input,
                     attached_files=rescued_files,
                     data_dir=self.data_dir,
+                    local_project=local_proj,
                 )
 
             ingested = bool(vault_res.get("ingested"))
@@ -672,6 +676,21 @@ def _make_handler(ctx: SidecarContext):
                     vault_online = True
                 except Exception:
                     vault_online = False
+                    allow_local_db = not getattr(ctx.vault, "_explicit_url", None)
+                    lp = read_local_vault_project_context(cwd) if (cwd and allow_local_db) else None
+                    if lp:
+                        vault_state = {
+                            "offline_local_db": True,
+                            "project": {
+                                "project_id": lp["project_id"],
+                                "name": lp["project_name"],
+                                "is_auto": False,
+                                "match_kind": "local_db_readonly",
+                                "active_memories_count": len(lp.get("memories") or []),
+                                "open_tasks_count": len(lp.get("open_tasks") or []),
+                                "blockers_count": len(lp.get("blockers") or []),
+                            },
+                        }
                 pending_info = None
                 if conv_id and int(tx.get("plannerStepCount") or 0) == 0:
                     raw_pend = peek_pending_handoff(conv_id, ctx.data_dir)

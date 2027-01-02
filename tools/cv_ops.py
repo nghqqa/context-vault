@@ -2254,6 +2254,26 @@ def _daemon_unit_path(platform_name: str, home: Path) -> tuple[str, Path | None]
     return "unsupported", None
 
 
+def close_to_tray_api(enabled: bool | None = None, *, home: Path | None = None) -> dict:
+    """读写桌面端关闭窗口行为（True=缩进托盘常驻；False=点关闭直接彻底退出，不留后台）。"""
+    h = Path(home).expanduser().resolve() if home is not None else Path(_cv().HOME).expanduser().resolve()
+    cfg_path = h / ".context-vault" / "config.json"
+    cfg: dict = {}
+    if cfg_path.is_file():
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cfg = loaded
+        except (OSError, ValueError):
+            cfg = {}
+    if enabled is not None:
+        cfg["close_to_tray"] = bool(enabled)
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        _cv().atomic_write_text(cfg_path, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+    cur = bool(cfg.get("close_to_tray", True))
+    return {"available": True, "enabled": cur, "config_path": str(cfg_path)}
+
+
 def daemon_status_api(
     *,
     platform_name: str | None = None,

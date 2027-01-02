@@ -240,6 +240,7 @@ from cv_ops import (  # noqa: F401,E402
     backup_vault_api,
     chat_url,
     cleanup_vault_storage_api,
+    close_to_tray_api,
     cmd_agy_plugin,
     cmd_audit,
     cmd_backup,

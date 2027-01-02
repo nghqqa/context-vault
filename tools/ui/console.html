@@ -640,6 +640,16 @@
               aria-labelledby="ops-startup-label" aria-describedby="ops-startup-hint"
               disabled onclick="setOpsStartup(this.getAttribute('aria-checked')!=='true')"></button>
     </div>
+    <div class="card ops-startup">
+      <div>
+        <b class="ops-row-name" id="ops-tray-label">关闭窗口时常驻托盘</b>
+        <div class="hint" id="ops-tray-hint">开启后点关闭缩回托盘继续同步；关闭则点 × 直接退出应用（零后台进程，纯 MCP 仍可按需懒同步）。</div>
+      </div>
+      <span id="ops-tray-state" role="status">读取中…</span>
+      <button type="button" id="ops-tray-switch" role="switch" aria-checked="true"
+              aria-labelledby="ops-tray-label" aria-describedby="ops-tray-hint"
+              disabled onclick="setOpsCloseToTray(this.getAttribute('aria-checked')!=='true')"></button>
+    </div>
     <div class="ops-grid">
       <div class="card">
         <div class="card-h">

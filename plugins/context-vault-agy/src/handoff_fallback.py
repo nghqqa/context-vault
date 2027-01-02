@@ -51,17 +51,46 @@ def build_offline_handoff(
     current_user_input: str,
     attached_files: list[str],
     data_dir: Path | None = None,
+    local_project: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Generate a concise local handoff package when Context Vault HTTP service is offline."""
+    """Generate a concise local handoff package when Context Vault HTTP service is offline (with optional read-only vault.db project context)."""
     rescued = rescue_attachments(conversation_id, attached_files, data_dir=data_dir)
-    lines = [
-        "# 会话续接摘要（Context Vault 离线降级模式）",
-        "",
-        f"> 提示：本地 Context Vault 服务当前不可达，本次交接由本地 `transcript.jsonl` 生成；为避免未入库丢失，旧会话将保持 `keep`（不归档）。",
-        f"> 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conversation_id or '未知'}`",
-    ]
+    lp = local_project if isinstance(local_project, dict) else None
+    lp_mems = (lp.get("memories") or []) if lp else []
+    lp_tasks = (lp.get("open_tasks") or []) if lp else []
+    lp_blockers = (lp.get("blockers") or []) if lp else []
+    has_local_proj = bool(lp and (lp.get("project_name") and (lp_mems or lp_tasks or lp_blockers)))
+
+    if has_local_proj:
+        lines = [
+            f"# 项目续接摘要 — {lp['project_name']}（无常驻直读本地 Vault）",
+            "",
+            "> 提示：未启动常驻桌面服务，本次交接已直接只读读取本地 `vault.db` 项目记忆与待办并结合 `transcript.jsonl` 生成；旧会话保持 `keep`。",
+            f"> 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conversation_id or '未知'}`",
+        ]
+    else:
+        lines = [
+            "# 会话续接摘要（Context Vault 离线降级模式）",
+            "",
+            f"> 提示：本地 Context Vault 服务当前不可达，本次交接由本地 `transcript.jsonl` 生成；为避免未入库丢失，旧会话将保持 `keep`（不归档）。",
+            f"> 触发方式：`{trigger_type}` · 原上下文：`{context_tokens:,}` tokens · 闲置：`{idle_minutes:.1f}` 分钟 · 原会话：`{conversation_id or '未知'}`",
+        ]
     if workspace_paths:
         lines.append(f"> 工作目录：`{workspace_paths[0]}`")
+    if lp_mems:
+        lines.append("\n## 项目长期记忆（本地 Vault）")
+        for m in lp_mems[:8]:
+            tag = f"[{m.get('kind', 'note')}]"
+            lines.append(f"- {tag} {str(m.get('content') or '')[:260]}")
+    if lp_blockers:
+        lines.append("\n## 当前阻塞项")
+        for b in lp_blockers[:6]:
+            rsn = f"（{b['blocked_reason']}）" if b.get("blocked_reason") else ""
+            lines.append(f"- {b.get('title', '')}{rsn}")
+    if lp_tasks:
+        lines.append("\n## 未完成共享待办")
+        for t in lp_tasks[:8]:
+            lines.append(f"- [{t.get('status', 'todo')}] {t.get('title', '')}")
     recent_files = tx_summary.get("recentFiles") or []
     if recent_files:
         lines.append("\n## 近期关键文件")
@@ -95,12 +124,18 @@ def build_offline_handoff(
 
     return {
         "ok": True,
-        "mode": "offline_fallback",
-        "project_id": None,
-        "project_name": None,
+        "mode": "project_handoff" if has_local_proj else "offline_fallback",
+        "project_id": lp.get("project_id") if has_local_proj else None,
+        "project_name": lp.get("project_name") if has_local_proj else None,
+        "project_is_auto": False,
+        "project_match_kind": "local_db_readonly" if has_local_proj else "",
         "ingested": False,
         "handoff_markdown": handoff_md,
         "continuation_prompt": "\n".join(prompt_parts),
-        "summary_stats": {"memories": 0, "open_tasks": 0, "blockers": 0},
+        "summary_stats": {
+            "memories": len(lp_mems),
+            "open_tasks": len(lp_tasks),
+            "blockers": len(lp_blockers),
+        },
         "rescued_files": rescued,
     }

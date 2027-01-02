@@ -289,7 +289,43 @@ async function setOpsStartup(enabled){
     await refreshOpsStartup();
   }finally{startupSaving=false}
 }
-window.addEventListener("focus",()=>{if(curTab==="ops")refreshOpsStartup()});
+let trayCloseSaving=false,trayCloseReadId=0;
+function renderOpsCloseToTray(data){
+  const btn=$("#ops-tray-switch");if(!btn)return;
+  const ok=data&&typeof data.enabled==="boolean";
+  btn.disabled=!ok;
+  btn.setAttribute("aria-checked",String(!!(ok&&data.enabled)));
+  const st=$("#ops-tray-state");
+  if(st)st.textContent=ok?(data.enabled?"缩回托盘常驻":"关闭即退出"):"不可用";
+}
+async function refreshOpsCloseToTray(){
+  if(trayCloseSaving||!$("#ops-tray-switch"))return;
+  const id=++trayCloseReadId;
+  try{
+    const data=await api("/ops/close-to-tray");
+    if(id===trayCloseReadId)renderOpsCloseToTray(data);
+  }catch(e){
+    if(id===trayCloseReadId)renderOpsCloseToTray(null);
+  }
+}
+async function setOpsCloseToTray(enabled){
+  const btn=$("#ops-tray-switch");
+  if(!btn||trayCloseSaving||btn.disabled)return;
+  trayCloseSaving=true;
+  ++trayCloseReadId;
+  btn.disabled=true;
+  const st=$("#ops-tray-state");if(st)st.textContent="保存中…";
+  try{
+    const data=await api("/ops/close-to-tray",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({enabled:!!enabled})});
+    renderOpsCloseToTray(data);
+    toast(enabled?"已设为关闭窗口时缩回托盘常驻":"已设为关闭窗口直接退出（不留后台进程）");
+  }catch(e){
+    toast("保存关闭行为失败："+e.message,1);
+    await refreshOpsCloseToTray();
+  }finally{trayCloseSaving=false;}
+}
+window.addEventListener("focus",()=>{if(curTab==="ops"){refreshOpsStartup();refreshOpsCloseToTray();}});
 async function checkDshImports(btn){
   const out=$("#ops-dsh-result");
   btn.disabled=true;
@@ -307,6 +343,7 @@ async function checkDshImports(btn){
 }
 async function loadOps(probeSem){
   refreshOpsStartup();
+  refreshOpsCloseToTray();
   try{
     const [mcp,st,bk,audit,upd,agy]=await opsSeq(()=>Promise.all([
       api("/ops/mcp"),

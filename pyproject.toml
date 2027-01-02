@@ -5,11 +5,31 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "context-vault"
 version = "0.24.0"
-description = "Local-first, vendor-neutral context asset vault for AI coding agents (zero third-party deps)"
+description = "Local-first, vendor-neutral context asset vault & MCP memory server for AI coding agents (zero third-party deps)"
 readme = "README.md"
 license = { file = "LICENSE" }
+authors = [{ name = "NGHQQA", email = "hi@nghqqa.cn" }]
+keywords = ["mcp", "ai-agent", "memory", "claude-code", "codex", "cursor", "antigravity", "context"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
 requires-python = ">=3.9"
 dependencies = []
+
+[project.urls]
+Homepage = "https://vault.nghqqa.cn/"
+Repository = "https://github.com/nghqqa/context-vault"
+Issues = "https://github.com/nghqqa/context-vault/issues"
+Changelog = "https://github.com/nghqqa/context-vault/releases"
 
 [project.scripts]
 cv = "cv:main"

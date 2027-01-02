@@ -32,6 +32,8 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -467,6 +469,73 @@ def _svc_mark_down():
 def _svc_clear_neg():
     global _svc_neg_until
     _svc_neg_until = 0.0
+
+
+# ---------------- 无常驻按需懒同步 (Zero-Daemon Lazy Auto-Sync) ----------------
+
+_AUTO_SYNC_LOCK = threading.Lock()
+_AUTO_SYNC_LAST: dict[str, float] = {}
+_AUTO_SYNC_INFLIGHT: set[str] = set()
+_AUTO_SYNC_READ_TOOLS = frozenset({
+    "vault_search", "vault_context", "vault_recent", "vault_evidence",
+    "vault_remember", "vault_stats", "vault_project_list", "vault_resume",
+    "vault_task_list", "vault_handoff",
+})
+
+
+def _is_temp_vault_path(vault: Path) -> bool:
+    try:
+        vp = Path(vault).expanduser().resolve()
+        tp = Path(tempfile.gettempdir()).expanduser().resolve()
+        vp.relative_to(tp)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _maybe_lazy_sync_cold(vault: Path, tool_name: str) -> bool:
+    """无常驻 8791 服务时，在读查询前节流触发一次极速增量同步，确保纯 MCP 模式也能查到刚结束的会话。"""
+    if tool_name not in _AUTO_SYNC_READ_TOOLS:
+        return False
+    raw_flag = (os.environ.get("CV_MCP_AUTO_SYNC") or "").strip().lower()
+    if raw_flag in ("0", "false", "off", "no"):
+        return False
+    # 测试隔离护栏：临时目录中的测试 vault 未显式设 CV_MCP_AUTO_SYNC=1 时绝不扫描宿主机家目录
+    if raw_flag not in ("1", "true", "on", "yes") and _is_temp_vault_path(vault):
+        return False
+    try:
+        ttl = max(5.0, float(os.environ.get("CV_MCP_AUTO_SYNC_TTL", "120")))
+    except ValueError:
+        ttl = 120.0
+    try:
+        wait_sec = max(0.0, min(5.0, float(os.environ.get("CV_MCP_AUTO_SYNC_WAIT", "1.5"))))
+    except ValueError:
+        wait_sec = 1.5
+
+    key = str(Path(vault).expanduser().resolve()).casefold()
+    now = time.monotonic()
+    with _AUTO_SYNC_LOCK:
+        last = _AUTO_SYNC_LAST.get(key, 0.0)
+        if key in _AUTO_SYNC_INFLIGHT or (last > 0.0 and (now - last) < ttl):
+            return False
+        _AUTO_SYNC_INFLIGHT.add(key)
+
+    def _run_sync():
+        try:
+            import cv_sync
+            cv_sync.sync_vault(Path(vault), debounce=True, quiet=True)
+        except Exception:
+            pass
+        finally:
+            with _AUTO_SYNC_LOCK:
+                _AUTO_SYNC_LAST[key] = time.monotonic()
+                _AUTO_SYNC_INFLIGHT.discard(key)
+
+    t = threading.Thread(target=_run_sync, name="mcp-lazy-sync", daemon=True)
+    t.start()
+    if wait_sec > 0:
+        t.join(timeout=wait_sec)
+    return True
 
 
 def _qs(params: dict) -> str:
@@ -1873,6 +1942,13 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
     svc = None if (local_only or _svc_skip()) else _via_service(name, args_dict)  # 负缓存期内直接冷路径 (修复3)
     if svc is not None:
         return svc
+    # 常驻服务未在线（零常驻纯 MCP 形态）：按需节流增量同步最新会话
+    if not local_only or _svc_skip():
+        _maybe_lazy_sync_cold(vault, name)
+    elif name in _AUTO_SYNC_READ_TOOLS:
+        # local_only 读工具未探活过服务时，也检查 serve.json 决定是否需按需懒同步
+        if not (Path(vault) / "serve.json").is_file():
+            _maybe_lazy_sync_cold(vault, name)
     if name == "vault_search":
         return t_search(vault, args_dict.get("query", ""), _opt_int(args_dict.get("limit"), 5, lo=1, hi=200),
                         args_dict.get("budget_tokens"),

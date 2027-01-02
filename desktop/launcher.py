@@ -247,6 +247,20 @@ def _build_worker_cmd(pass_argv: list[str]) -> list[str]:
     return [sys.executable, str(Path(__file__).resolve()), "--tray-worker", *pass_argv]
 
 
+def _read_close_to_tray() -> bool:
+    """读取用户是否希望点窗口关闭时缩进托盘常驻（默认 True；设为 False 时关闭窗口即彻底退出）。"""
+    cfg_path = Path.home() / ".context-vault" / "config.json"
+    if not cfg_path.is_file():
+        return True
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "close_to_tray" in data:
+            return bool(data["close_to_tray"])
+    except (OSError, ValueError):
+        pass
+    return True
+
+
 def _run_supervisor_loop(
     base: Path,
     pass_argv: list[str],
@@ -254,6 +268,7 @@ def _run_supervisor_loop(
     extra_env: dict[str, str] | None = None,
     stop_event: threading.Event | None = None,
     on_final_exit=None,
+    worker_ref: list | None = None,
 ) -> int:
     """无 UI 守护循环：处理热更新切换 (42) 与启动快速崩溃自动回滚。"""
     rollback_notice = ""
@@ -288,7 +303,11 @@ def _run_supervisor_loop(
         t0 = time.monotonic()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         proc = subprocess.Popen(cmd, cwd=str(base), env=env, creationflags=flags)
+        if worker_ref is not None:
+            worker_ref[0] = proc
         rc = proc.wait()
+        if worker_ref is not None and worker_ref[0] is proc:
+            worker_ref[0] = None
         uptime = time.monotonic() - t0
 
         if stop_event is not None and stop_event.is_set():
@@ -489,8 +508,21 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
     )
     state["window"] = win
 
+    worker_ref: list = [None]
+
     def _on_closing():
         if state["allow_close"]:
+            return True
+        if not _read_close_to_tray():
+            # 用户选择「关闭窗口即直接退出，不留后台常驻」
+            stop_event.set()
+            state["allow_close"] = True
+            proc = worker_ref[0]
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
             return True
         # 在独立线程异步触发 hide()，避免在 WinForms WM_CLOSE 回调内同步 Invoke 重入卡死
         def _defer_hide():
@@ -510,6 +542,7 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
                 "extra_env": extra_env,
                 "stop_event": stop_event,
                 "on_final_exit": _safe_destroy,
+                "worker_ref": worker_ref,
             },
             name="launcher-supervisor",
             daemon=True,

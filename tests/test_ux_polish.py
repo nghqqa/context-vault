@@ -183,3 +183,116 @@ def test_console_html_includes_i18n_and_agy_plugin_card():
     assert "setUiLang('en')" in html
     assert "ops-agy-box" in html
     assert "opsDownloadDiagnostics" in html
+    assert "ops-tray-switch" in html
+    assert "setOpsCloseToTray" in html
+
+
+def test_mcp_lazy_auto_sync_throttle_and_opt_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import cv_sync
+    import mcp_server
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    calls: list[Path] = []
+    monkeypatch.setattr(cv_sync, "sync_vault", lambda v, **kw: calls.append(Path(v)) or {"ok": True})
+    mcp_server._AUTO_SYNC_LAST.clear()
+    mcp_server._AUTO_SYNC_INFLIGHT.clear()
+
+    # Temp vault without explicit CV_MCP_AUTO_SYNC=1 stays isolated (never scans host home)
+    monkeypatch.delenv("CV_MCP_AUTO_SYNC", raising=False)
+    assert mcp_server._maybe_lazy_sync_cold(vault, "vault_search") is False
+    assert calls == []
+
+    # Explicit opt-in runs once and throttles within TTL
+    monkeypatch.setenv("CV_MCP_AUTO_SYNC", "1")
+    monkeypatch.setenv("CV_MCP_AUTO_SYNC_TTL", "60")
+    monkeypatch.setenv("CV_MCP_AUTO_SYNC_WAIT", "2.0")
+    assert mcp_server._maybe_lazy_sync_cold(vault, "vault_search") is True
+    assert len(calls) == 1
+    assert mcp_server._maybe_lazy_sync_cold(vault, "vault_recent") is False
+    assert len(calls) == 1
+
+    # Explicit opt-out disables completely
+    mcp_server._AUTO_SYNC_LAST.clear()
+    monkeypatch.setenv("CV_MCP_AUTO_SYNC", "0")
+    assert mcp_server._maybe_lazy_sync_cold(vault, "vault_search") is False
+    assert len(calls) == 1
+
+
+def test_agy_offline_local_vault_project_context_and_handoff(tmp_path: Path):
+    import sqlite3
+
+    agy_src = str(ROOT / "plugins" / "context-vault-agy" / "src")
+    if agy_src not in sys.path:
+        sys.path.insert(0, agy_src)
+    import handoff_fallback as hf
+    import vault_client as vc
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    proj_dir = tmp_path / "my-zero-daemon-app"
+    proj_dir.mkdir()
+    db_path = vault / "vault.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE projects(project_id TEXT PRIMARY KEY, display_name TEXT, archived INTEGER DEFAULT 0);
+        CREATE TABLE project_sources(source_id TEXT PRIMARY KEY, project_id TEXT, path TEXT, norm_path TEXT, active INTEGER DEFAULT 1);
+        CREATE TABLE memory_items(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, content TEXT, project TEXT, status TEXT DEFAULT 'active', superseded_by INTEGER, pinned INTEGER DEFAULT 0);
+        CREATE TABLE tasks(task_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, status TEXT, priority TEXT, blocked_reason TEXT, updated_at TEXT);
+        """
+    )
+    conn.execute("INSERT INTO projects VALUES ('p_demo', 'my-zero-daemon-app', 0)")
+    conn.execute(
+        "INSERT INTO project_sources VALUES ('s1', 'p_demo', ?, ?, 1)",
+        (str(proj_dir), str(proj_dir).replace("\\", "/").lower()),
+    )
+    conn.execute(
+        "INSERT INTO memory_items(kind, content, project, status, pinned) VALUES ('decision', 'Prefer zero-daemon MCP mode', 'my-zero-daemon-app', 'active', 1)"
+    )
+    conn.execute(
+        "INSERT INTO tasks VALUES ('t1', 'p_demo', 'Publish to PyPI', 'todo', 'high', '', '2027-01-02T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO tasks VALUES ('t2', 'p_demo', 'Wait for token', 'blocked', 'high', 'Need PyPI OIDC setup', '2027-01-02T00:00:00Z')"
+    )
+    conn.commit()
+    conn.close()
+
+    lp = vc.read_local_vault_project_context(str(proj_dir / "src"), vault_dir=vault)
+    assert lp is not None
+    assert lp["project_id"] == "p_demo"
+    assert lp["project_name"] == "my-zero-daemon-app"
+    assert len(lp["memories"]) == 1
+    assert len(lp["open_tasks"]) == 1
+    assert len(lp["blockers"]) == 1
+
+    handoff = hf.build_offline_handoff(
+        conversation_id="conv-123",
+        workspace_paths=[str(proj_dir)],
+        tx_summary={"recentFiles": [], "recentTurns": []},
+        trigger_type="cold",
+        context_tokens=150000,
+        idle_minutes=70.0,
+        current_user_input="continue",
+        attached_files=[],
+        data_dir=tmp_path / "pdata",
+        local_project=lp,
+    )
+    assert handoff["mode"] == "project_handoff"
+    assert handoff["project_name"] == "my-zero-daemon-app"
+    assert handoff["summary_stats"] == {"memories": 1, "open_tasks": 1, "blockers": 1}
+    assert "Prefer zero-daemon MCP mode" in handoff["handoff_markdown"]
+    assert "Publish to PyPI" in handoff["handoff_markdown"]
+    assert "Need PyPI OIDC setup" in handoff["handoff_markdown"]
+
+
+def test_close_to_tray_api(tmp_path: Path):
+    st0 = cv_ops.close_to_tray_api(home=tmp_path)
+    assert st0["enabled"] is True
+    st1 = cv_ops.close_to_tray_api(False, home=tmp_path)
+    assert st1["enabled"] is False
+    assert cv_ops.close_to_tray_api(home=tmp_path)["enabled"] is False
+    st2 = cv_ops.close_to_tray_api(True, home=tmp_path)
+    assert st2["enabled"] is True
+

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -108,6 +109,152 @@ def discover_vault_url() -> str | None:
 
 def _vault_token() -> str:
     return str(os.environ.get("CV_SERVE_TOKEN") or "").strip()
+
+
+def discover_vault_dir() -> Path | None:
+    """Locate local Context Vault directory containing `vault.db` (zero-daemon read-only fallback)."""
+    for sf in _candidate_serve_files():
+        cand = sf.parent
+        if (cand / "vault.db").is_file():
+            return cand
+    return None
+
+
+def _norm_fs_path(raw: str) -> str:
+    s = str(raw or "").strip().replace("\\", "/").rstrip("/")
+    return s.lower() if os.name == "nt" else s
+
+
+def read_local_vault_project_context(
+    cwd: str,
+    *,
+    vault_dir: Path | None = None,
+    max_memories: int = 8,
+    max_tasks: int = 8,
+) -> dict[str, Any] | None:
+    """Read project memories & open tasks directly from local `vault.db` in read-only mode (no daemon needed)."""
+    vdir = Path(vault_dir) if vault_dir is not None else discover_vault_dir()
+    if vdir is None:
+        return None
+    db_path = vdir / "vault.db"
+    if not db_path.is_file():
+        return None
+    cwd_norm = _norm_fs_path(cwd)
+    if not cwd_norm:
+        return None
+    cwd_name = Path(cwd.replace("\\", "/")).name.strip()
+
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.5)
+        conn.row_factory = sqlite3.Row
+    except sqlite3.Error:
+        return None
+
+    try:
+        proj_id = ""
+        proj_name = ""
+        best_len = -1
+        # 1. Match active project_sources by exact or ancestor path
+        try:
+            rows = conn.execute(
+                "SELECT ps.project_id, ps.path, ps.norm_path, p.display_name "
+                "FROM project_sources ps JOIN projects p ON p.project_id = ps.project_id "
+                "WHERE ps.active = 1 AND p.archived = 0"
+            ).fetchall()
+            for r in rows:
+                cand_p = _norm_fs_path(r["norm_path"] or r["path"] or "")
+                if not cand_p:
+                    continue
+                if cwd_norm == cand_p or cwd_norm.startswith(cand_p + "/"):
+                    if len(cand_p) > best_len:
+                        best_len = len(cand_p)
+                        proj_id = str(r["project_id"])
+                        proj_name = str(r["display_name"] or "").strip()
+        except sqlite3.Error:
+            pass
+
+        # 2. Fallback: match by display_name or alias if cwd basename matches an active project
+        if not proj_id and cwd_name:
+            try:
+                r = conn.execute(
+                    "SELECT project_id, display_name FROM projects "
+                    "WHERE archived = 0 AND LOWER(display_name) = LOWER(?) LIMIT 1",
+                    (cwd_name,),
+                ).fetchone()
+                if r:
+                    proj_id = str(r["project_id"])
+                    proj_name = str(r["display_name"] or "").strip()
+            except sqlite3.Error:
+                pass
+
+        if not proj_id and not cwd_name:
+            return None
+
+        # 3. Query active memories & open tasks/blockers
+        mem_names = {x.lower() for x in (proj_name, cwd_name) if x}
+        memories: list[dict[str, Any]] = []
+        if mem_names:
+            try:
+                placeholders = ",".join("?" for _ in mem_names)
+                mrows = conn.execute(
+                    f"SELECT id, kind, content, pinned FROM memory_items "
+                    f"WHERE (status IS NULL OR status = 'active') AND superseded_by IS NULL "
+                    f"AND LOWER(COALESCE(project, '')) IN ({placeholders}) "
+                    f"ORDER BY pinned DESC, id DESC LIMIT ?",
+                    [*mem_names, max(1, int(max_memories))],
+                ).fetchall()
+                for mr in mrows:
+                    txt = str(mr["content"] or "").strip()
+                    if txt:
+                        memories.append({
+                            "id": int(mr["id"]),
+                            "kind": str(mr["kind"] or "note"),
+                            "content": txt,
+                            "pinned": bool(mr["pinned"]),
+                        })
+            except sqlite3.Error:
+                pass
+
+        open_tasks: list[dict[str, Any]] = []
+        blockers: list[dict[str, Any]] = []
+        if proj_id:
+            try:
+                trows = conn.execute(
+                    "SELECT task_id, title, status, priority, blocked_reason FROM tasks "
+                    "WHERE project_id = ? AND status IN ('todo', 'in_progress', 'blocked') "
+                    "ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, updated_at DESC LIMIT ?",
+                    (proj_id, max(1, int(max_tasks))),
+                ).fetchall()
+                for tr in trows:
+                    item = {
+                        "task_id": str(tr["task_id"]),
+                        "title": str(tr["title"] or "").strip(),
+                        "status": str(tr["status"] or "todo"),
+                        "priority": str(tr["priority"] or "normal"),
+                        "blocked_reason": str(tr["blocked_reason"] or "").strip(),
+                    }
+                    if item["status"] == "blocked":
+                        blockers.append(item)
+                    else:
+                        open_tasks.append(item)
+            except sqlite3.Error:
+                pass
+
+        if not proj_id and not memories:
+            return None
+        return {
+            "project_id": proj_id or f"local_{cwd_name.lower()}",
+            "project_name": proj_name or cwd_name,
+            "memories": memories,
+            "open_tasks": open_tasks,
+            "blockers": blockers,
+            "vault_dir": str(vdir),
+        }
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 class VaultClient:

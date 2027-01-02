@@ -196,6 +196,22 @@ def _get_ops_autostart(h, ctx: _ServerCtx, q: dict):
     _ops_autostart(h)
 
 
+def _get_ops_close_to_tray(h, ctx: _ServerCtx, q: dict):
+    h._json(_cv().close_to_tray_api())
+
+
+def _post_ops_close_to_tray(h, ctx: _ServerCtx, body: dict):
+    val = body.get("enabled")
+    if not isinstance(val, bool):
+        return h._json({"error": "enabled 必须为布尔值"}, 400)
+    try:
+        res = _cv().close_to_tray_api(val)
+        _cv().record_ops_event(ctx.vault, "ops", "close-to-tray", "tray" if val else "exit")
+        h._json(res)
+    except OSError as e:
+        h._json({"error": str(e)}, 500)
+
+
 def _post_ops_autostart(h, ctx: _ServerCtx, body: dict):
     if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
         return h._json({"error": "仅接受布尔值 enabled"}, 400)
@@ -510,6 +526,7 @@ GET_ROUTES = {
     "/ops/diagnostics": _get_ops_diagnostics,
     "/ops/diagnostics/download": _get_ops_diagnostics_download,
     "/ops/autostart": _get_ops_autostart,
+    "/ops/close-to-tray": _get_ops_close_to_tray,
     "/ops/dsh-health": _get_dsh_health,
     "/ops/status": _get_ops_status,
     "/ops/update/status": _get_ops_update_status,
@@ -519,6 +536,7 @@ GET_ROUTES = {
 
 POST_ROUTES = {
     "/ops/autostart": _post_ops_autostart,
+    "/ops/close-to-tray": _post_ops_close_to_tray,
     "/sync": _post_sync,
     "/probe": _post_probe,
     "/ops/mcp/install": _post_ops_mcp_install,
