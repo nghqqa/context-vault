@@ -66,7 +66,7 @@ Your AI coding sessions are your most valuable engineering asset — yet they're
 > ```
 > Or install CLI + on-demand Web Console via PyPI: `pip install context-vault-mcp` (or `uvx --from context-vault-mcp cv serve --open`).
 >
-> **Option 2 — Windows Desktop App Installer (no Python or admin UAC required, 16.28 MiB / 17.07 MB, in-app ~887 KiB hot updates, optional close-to-exit without tray daemon)**: Download [ContextVault-Setup-v0.24.2.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-Setup-v0.24.2.exe) (`SHA-256: 24fb7c75a3971e8204bc17b1311546aed0242fe5e6d629490e2f2d519422c35f`) · [Hot-update bundle `ContextVault-app-v0.24.2.zip` (887.2 KiB)](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-app-v0.24.2.zip) · [Offline Wheel `context_vault_mcp-0.24.2-py3-none-any.whl` (788.1 KiB)](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/context_vault_mcp-0.24.2-py3-none-any.whl) (`SHA-256: f04e4c1b2337dbf934b660874544ea91bc0d2c8b2ac3ec9bd90bb35fde0f57b6`) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.2).
+> **Option 2 — Windows Desktop App Installer (no Python or admin UAC required, 16.28 MiB / 17.07 MB, in-app ~887 KiB hot updates, optional close-to-exit without tray daemon)**: Download [ContextVault-Setup-v0.24.3.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/ContextVault-Setup-v0.24.3.exe) (`SHA-256: b0307f929fad007ab08534244d7381d71886515966a40a8886e64e22cbdd3b5c`) · [Hot-update bundle `ContextVault-app-v0.24.3.zip` (887.3 KiB)](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/ContextVault-app-v0.24.3.zip) · [Offline Wheel `context_vault_mcp-0.24.3-py3-none-any.whl`](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/context_vault_mcp-0.24.3-py3-none-any.whl) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.3).
 >
 > *Windows SmartScreen note*: As an independent open-source release without a paid EV code-signing certificate, Windows may show a SmartScreen prompt on first launch — verify the `SHA-256` above against `SHA256SUMS.txt`, then click **More info → Run anyway**. Installs cleanly into `%LOCALAPPDATA%\ContextVault\` (optional user-level `cv` CLI in PATH, zero-Python Antigravity plugin runtime, close-to-exit toggle, in-app hot updates with HTTPS mirror fallback, and crash auto-rollback).
 
@@ -223,7 +223,7 @@ Porters are upstream adapters, not competitors — `cv ingest` and `cv export-ha
 
 **Does anything leave my machine?** No. No telemetry, no accounts, no API keys needed for core features. `serve` binds to 127.0.0.1; `probe` only calls the relay endpoints you configure.
 
-**Is it free?** Completely free, with no paid plans. Core code is MIT open source and the format spec is CC-BY; both the PyPI package (`context-vault-mcp`) and the Windows native desktop installer (`ContextVault-Setup-v0.24.2.exe`) are distributed free on [PyPI](https://pypi.org/project/context-vault-mcp/) and [GitHub Releases](https://github.com/nghqqa/context-vault/releases).
+**Is it free?** Completely free, with no paid plans. Core code is MIT open source and the format spec is CC-BY; both the PyPI package (`context-vault-mcp`) and the Windows native desktop installer (`ContextVault-Setup-v0.24.3.exe`) are distributed free on [PyPI](https://pypi.org/project/context-vault-mcp/) and [GitHub Releases](https://github.com/nghqqa/context-vault/releases).
 
 ## Contributing
 

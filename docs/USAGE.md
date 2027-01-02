@@ -19,7 +19,7 @@
 > ```
 
 > **路径 B · Windows 原生桌面应用安装版（免 Python 免管理员权限，16.28 MiB / 17.07 MB，支持关闭即退出与 ~887 KiB 无感热更新）**
-> 1. 前往 [GitHub Releases (v0.24.2)](https://github.com/nghqqa/context-vault/releases/tag/v0.24.2)（或 [官网高速镜像](https://vault.nghqqa.cn/releases/v0.24.2/ContextVault-Setup-v0.24.2.exe)）下载 [`ContextVault-Setup-v0.24.2.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-Setup-v0.24.2.exe)（SHA-256：`24fb7c75a3971e8204bc17b1311546aed0242fe5e6d629490e2f2d519422c35f`；可用同页 [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/SHA256SUMS.txt) 校验：`Get-FileHash .\ContextVault-Setup-v0.24.2.exe -Algorithm SHA256`）。
+> 1. 前往 [GitHub Releases (v0.24.3)](https://github.com/nghqqa/context-vault/releases/tag/v0.24.3)（或 [官网高速镜像](https://vault.nghqqa.cn/releases/v0.24.3/ContextVault-Setup-v0.24.3.exe)）下载 [`ContextVault-Setup-v0.24.3.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/ContextVault-Setup-v0.24.3.exe)（SHA-256：`b0307f929fad007ab08534244d7381d71886515966a40a8886e64e22cbdd3b5c`；可用同页 [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/SHA256SUMS.txt) 校验：`Get-FileHash .\ContextVault-Setup-v0.24.3.exe -Algorithm SHA256`）。
 > 2. 免管理员安装至 `%LOCALAPPDATA%\ContextVault\`：如首次触发 Windows SmartScreen 未知发布者提示，核验 SHA-256 后点击「更多信息 → 仍要运行」即可。双击打开原生 Edge WebView2 桌面窗口（无浏览器地址栏）；可在「设置与运维」关闭「关闭窗口时常驻托盘」，实现点 `×` 直接优雅退出零常驻。安装时也可选将 `cv` CLI 加入用户 PATH。
 > 3. **免命令行用满全部功能**：首次空库会在「继续工作」提供 **3 步起点**——点击即可同步本机对话、体验隔离的合成示例项目或创建首个项目；在「设置与运维（`5`）」可一键勾选将原生 `--mcp`（15 工具，新增任务写入与汇报默认关闭）接入 Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness，并一键安装/同步 **Antigravity 自动续接插件**（内置免 Python 运行时）。
 > 4. **数据存放在哪 / 如何更新与卸载**：数据固定保存在 `~/.context-vault/vault`，并在 `~/.context-vault/config.json` 记录正本路径（升级或卸载程序不会丢失记录）。应用内顶栏与设置页支持一键 ~887 KiB 无感热更新（强制 SHA-256 校验与官网镜像回退，崩溃自动回滚）。彻底卸载：通过 Windows「已安装的应用」卸载程序，如需清空本地记录再删除 `~/.context-vault/` 即可。
@@ -29,10 +29,10 @@
 > **说明**：PyPI 正式包名为 **`context-vault-mcp`**（请勿安装其他无关同名包）。离线环境可从 GitHub Release 下载 `.whl`，或直接从源码目录安装：
 
 ```bash
-# 方式 1：PyPI 一键安装（推荐）或离线 Wheel 安装（788.1 KiB，SHA-256: f04e4c1b2337dbf934b660874544ea91bc0d2c8b2ac3ec9bd90bb35fde0f57b6）
+# 方式 1：PyPI 一键安装（推荐）或离线 Wheel 安装（788.3 KiB，SHA-256: e937e5d97aba857e424997d5777ef1d8178557ecde7ee5193455d71a40965a78）
 pip install context-vault-mcp
 # 或离线包：
-pip install --no-deps ./context_vault_mcp-0.24.2-py3-none-any.whl
+pip install --no-deps ./context_vault_mcp-0.24.3-py3-none-any.whl
 
 # 方式 2：从源码安装（注册全局命令 context-vault-mcp / cv / cv-mcp / cv-aml，零外部依赖）
 git clone https://github.com/nghqqa/context-vault

@@ -21,9 +21,9 @@ cv daemon install                        # optional: register macOS launchd / Li
 ```
 
 ### Option B — Windows Native Desktop App Installer (No Python or Admin UAC Required, 16.28 MiB / 17.07 MB)
-1. Download [`ContextVault-Setup-v0.24.2.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-Setup-v0.24.2.exe) (`SHA-256: 24fb7c75a3971e8204bc17b1311546aed0242fe5e6d629490e2f2d519422c35f`) from [GitHub Releases (v0.24.2)](https://github.com/nghqqa/context-vault/releases/tag/v0.24.2) (or the [fast mirror](https://vault.nghqqa.cn/releases/v0.24.2/ContextVault-Setup-v0.24.2.exe)) and verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/SHA256SUMS.txt):
+1. Download [`ContextVault-Setup-v0.24.3.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/ContextVault-Setup-v0.24.3.exe) (`SHA-256: b0307f929fad007ab08534244d7381d71886515966a40a8886e64e22cbdd3b5c`) from [GitHub Releases (v0.24.3)](https://github.com/nghqqa/context-vault/releases/tag/v0.24.3) (or the [fast mirror](https://vault.nghqqa.cn/releases/v0.24.3/ContextVault-Setup-v0.24.3.exe)) and verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/SHA256SUMS.txt):
    ```powershell
-   Get-FileHash .\ContextVault-Setup-v0.24.2.exe -Algorithm SHA256
+   Get-FileHash .\ContextVault-Setup-v0.24.3.exe -Algorithm SHA256
    ```
 2. Install cleanly into `%LOCALAPPDATA%\ContextVault\` (no UAC required; if Windows SmartScreen prompts on first run, verify the SHA-256 above and click **More info → Run anyway**). Launches a native Edge WebView2 desktop window; disable **Minimize to Tray on Close** in **Settings & Ops** to exit completely with zero background processes when closing the window. Optionally adds `cv` CLI to user PATH.
 3. **Zero-CLI Onboarding**: On an empty vault, Continue Work offers a 3-step starting point. In **Settings & Ops (`5`)**, connect MCP clients (`--mcp` stdio server, **15 tools**; new task writes & work reports default to disabled) and install/sync the **Antigravity Auto-Handoff Plugin** using the bundled zero-Python runtime.
@@ -33,8 +33,8 @@ cv daemon install                        # optional: register macOS launchd / Li
 > **Note**: The official PyPI package name is **`context-vault-mcp`**. For offline environments, download the `.whl` from GitHub Releases or install from source:
 
 ```bash
-# Option C1: Offline Wheel install (788.1 KiB, SHA-256: f04e4c1b2337dbf934b660874544ea91bc0d2c8b2ac3ec9bd90bb35fde0f57b6)
-pip install --no-deps ./context_vault_mcp-0.24.2-py3-none-any.whl
+# Option C1: Offline Wheel install (788.3 KiB, SHA-256: e937e5d97aba857e424997d5777ef1d8178557ecde7ee5193455d71a40965a78)
+pip install --no-deps ./context_vault_mcp-0.24.3-py3-none-any.whl
 
 # Option C2: Install from source
 git clone https://github.com/nghqqa/context-vault && cd context-vault

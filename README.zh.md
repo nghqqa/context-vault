@@ -66,7 +66,7 @@
 > ```
 > 或从 PyPI 安装 CLI 与按需控制台：`pip install context-vault-mcp` / `uvx --from context-vault-mcp cv serve --open`。
 >
-> **方式二 · Windows 桌面应用安装版（免 Python 免管理员权限，16.28 MiB / 17.07 MB，应用内 ~887 KiB 无感热更新，支持关闭即退出不常驻）**：直接下载 [ContextVault-Setup-v0.24.2.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-Setup-v0.24.2.exe)（`SHA-256: 24fb7c75a3971e8204bc17b1311546aed0242fe5e6d629490e2f2d519422c35f`）· [热更新包 `ContextVault-app-v0.24.2.zip`（887.2 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-app-v0.24.2.zip) · [离线 Wheel `context_vault_mcp-0.24.2-py3-none-any.whl`（788.1 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/context_vault_mcp-0.24.2-py3-none-any.whl)（`SHA-256: f04e4c1b2337dbf934b660874544ea91bc0d2c8b2ac3ec9bd90bb35fde0f57b6`）· [Release 页与 SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.2)。
+> **方式二 · Windows 桌面应用安装版（免 Python 免管理员权限，16.28 MiB / 17.07 MB，应用内 ~887 KiB 无感热更新，支持关闭即退出不常驻）**：直接下载 [ContextVault-Setup-v0.24.3.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/ContextVault-Setup-v0.24.3.exe)（`SHA-256: b0307f929fad007ab08534244d7381d71886515966a40a8886e64e22cbdd3b5c`）· [热更新包 `ContextVault-app-v0.24.3.zip`（887.3 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/ContextVault-app-v0.24.3.zip) · [离线 Wheel `context_vault_mcp-0.24.3-py3-none-any.whl`（788.3 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.24.3/context_vault_mcp-0.24.3-py3-none-any.whl)（`SHA-256: e937e5d97aba857e424997d5777ef1d8178557ecde7ee5193455d71a40965a78`）· [Release 页与 SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.3)。
 >
 > *Windows SmartScreen 提示说明*：本项目为个人独立开源发布，暂未购买商用 EV 代码签名证书，首次运行可能弹出 SmartScreen 提示。请先对照 `SHA256SUMS.txt` 核验 `SHA-256`，再点击「更多信息 → 仍要运行」即可。默认免管理员装至 `%LOCALAPPDATA%\ContextVault\`（可选将 `cv` CLI 加入用户 PATH、内置免 Python 的 Antigravity 插件运行时、支持关闭窗口直接退出不常驻与官网镜像热更回退）。
 
@@ -223,7 +223,7 @@ vault/
 
 **有数据离开我的机器吗？** 没有。无遥测、无账号、核心功能不需要任何 API key。`serve` 只绑 127.0.0.1；`probe` 只访问你配置的 relay 端点。
 
-**免费吗？** 完全免费，目前没有任何付费计划。核心代码 MIT 永久开源，格式规范 CC-BY；PyPI 包（`context-vault-mcp`）与 Windows 原生桌面安装版（`ContextVault-Setup-v0.24.2.exe`）均在 [PyPI](https://pypi.org/project/context-vault-mcp/) 与 [GitHub Releases](https://github.com/nghqqa/context-vault/releases) 免费提供。
+**免费吗？** 完全免费，目前没有任何付费计划。核心代码 MIT 永久开源，格式规范 CC-BY；PyPI 包（`context-vault-mcp`）与 Windows 原生桌面安装版（`ContextVault-Setup-v0.24.3.exe`）均在 [PyPI](https://pypi.org/project/context-vault-mcp/) 与 [GitHub Releases](https://github.com/nghqqa/context-vault/releases) 免费提供。
 
 ## 贡献
 
