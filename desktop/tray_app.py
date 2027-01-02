@@ -980,10 +980,10 @@ def _latest_release():
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
         net_err = exc
 
-    mirror_data = _fetch_mirror_release(headers)
-    if mirror_data is not None:
-        return mirror_data
     if net_err is not None:
+        mirror_data = _fetch_mirror_release(headers)
+        if mirror_data is not None:
+            return mirror_data
         raise net_err
 
     hint = "GitHub 暂时限流" if limited else "GitHub 暂时拒绝检查更新"
@@ -1014,6 +1014,9 @@ def _latest_release():
             break
         except OSError:
             break
+    mirror_data = _fetch_mirror_release(headers)
+    if mirror_data is not None:
+        return mirror_data
     raise RuntimeError(hint)
 
 
