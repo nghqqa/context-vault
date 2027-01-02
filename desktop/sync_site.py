@@ -407,6 +407,7 @@ def build_release_mirror_manifest(
     expected_names = (
         f"ContextVault-Setup-v{ver}.exe",
         f"ContextVault-app-v{ver}.zip",
+        f"context_vault_mcp-{ver}-py3-none-any.whl",
         f"context_vault-{ver}-py3-none-any.whl",
         "SHA256SUMS.txt",
     )

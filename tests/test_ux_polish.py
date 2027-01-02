@@ -163,7 +163,7 @@ def test_build_release_mirror_manifest(tmp_path: Path):
     ver = "0.24.0"
     (tmp_path / f"ContextVault-Setup-v{ver}.exe").write_bytes(b"setup-bytes")
     (tmp_path / f"ContextVault-app-v{ver}.zip").write_bytes(b"bundle-bytes")
-    (tmp_path / f"context_vault-{ver}-py3-none-any.whl").write_bytes(b"whl-bytes")
+    (tmp_path / f"context_vault_mcp-{ver}-py3-none-any.whl").write_bytes(b"whl-bytes")
     (tmp_path / "SHA256SUMS.txt").write_text("dummy\n", encoding="utf-8")
 
     manifest = sync_site.build_release_mirror_manifest(tmp_path, ver)

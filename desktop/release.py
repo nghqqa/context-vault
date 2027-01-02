@@ -341,21 +341,22 @@ def _write_combined_sha256sums(dist_dir: Path, artifact_paths: list[Path]) -> Pa
 
 
 def _build_wheel(ver: str, dist_dir: Path) -> Path:
-    for old in dist_dir.glob("context_vault-*.whl"):
-        try:
-            old.unlink()
-        except OSError:
-            pass
+    for pat in ("context_vault-*.whl", "context_vault_mcp-*.whl"):
+        for old in dist_dir.glob(pat):
+            try:
+                old.unlink()
+            except OSError:
+                pass
     subprocess.run(
         [sys.executable, "-m", "pip", "wheel", str(ROOT), "--no-deps", "--no-build-isolation", "-w", str(dist_dir)],
         cwd=str(ROOT),
         check=True,
     )
-    for junk in (ROOT / "build", ROOT / "tools" / "context_vault.egg-info"):
+    for junk in (ROOT / "build", ROOT / "tools" / "context_vault.egg-info", ROOT / "tools" / "context_vault_mcp.egg-info"):
         if junk.exists():
             import shutil
             shutil.rmtree(junk, ignore_errors=True)
-    whl = dist_dir / f"context_vault-{ver}-py3-none-any.whl"
+    whl = dist_dir / f"context_vault_mcp-{ver}-py3-none-any.whl"
     if not whl.is_file():
         raise FileNotFoundError(f"Wheel 未生成: {whl}")
     return whl
@@ -450,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
         bundle_zip = dist_dir / f"ContextVault-app-v{ver}.zip"
         setup_exe = dist_dir / f"ContextVault-Setup-v{ver}.exe"
         portable_exe = dist_dir / "ContextVault.exe"
-        whl_file = dist_dir / f"context_vault-{ver}-py3-none-any.whl"
+        whl_file = dist_dir / f"context_vault_mcp-{ver}-py3-none-any.whl"
 
         if not args.skip_build:
             if args.release_kind == "hot":

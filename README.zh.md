@@ -61,11 +61,15 @@
 
 ## 🚀 快速开始
 
-> **Windows 桌面应用安装版（推荐 · 独立原生 WebView2 窗口，免 Python 免管理员权限，16.27 MiB / 17.06 MB，应用内 ~881 KiB 不关窗热更新）**：直接下载 [ContextVault-Setup-v0.24.0.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/ContextVault-Setup-v0.24.0.exe)（`SHA-256: e2c1ab580733efe23968d0514f9034369f031630fc49ce36e20928c14d2ea491`）· [热更新包 `ContextVault-app-v0.24.0.zip`（880.7 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/ContextVault-app-v0.24.0.zip) · [Release 页与 SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.0)。
+> **方式一 · 零常驻一行接入 MCP（推荐开发者 · macOS / Linux / Windows 通用 · 0 后台进程）**：直接在 Claude Code / Cursor / Codex / Antigravity 的 MCP 配置写入一行（随 IDE 按需启停，无常驻时自动懒同步最新对话）：
+> ```json
+> { "mcpServers": { "context-vault": { "command": "uvx", "args": ["context-vault-mcp"] } } }
+> ```
+> 或从 PyPI 安装 CLI 与按需控制台：`pip install context-vault-mcp` / `uvx --from context-vault-mcp cv serve --open`。
 >
-> *Windows SmartScreen 提示说明*：本项目为个人独立开源发布，暂未购买商用 EV 代码签名证书，首次运行可能弹出 SmartScreen 提示。请先对照 `SHA256SUMS.txt` 核验 `SHA-256`，再点击「更多信息 → 仍要运行」即可。默认免管理员装至 `%LOCALAPPDATA%\ContextVault\`（可选将 `cv` CLI 加入用户 PATH、内置免 Python 的 Antigravity 插件运行时、支持热更新 HTTPS 镜像回退与崩溃自动回滚）。
+> **方式二 · Windows 桌面应用安装版（免 Python 免管理员权限，16.28 MiB / 17.07 MB，应用内 ~885 KiB 无感热更新，支持关闭即退出不常驻）**：直接下载 [ContextVault-Setup-v0.24.1.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.1/ContextVault-Setup-v0.24.1.exe)（`SHA-256: 7ec5fd109ef0a242f0a9010a1d7a1b1aad3f7399e1605a0f4207b4bdddd708d1`）· [热更新包 `ContextVault-app-v0.24.1.zip`（885.0 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.24.1/ContextVault-app-v0.24.1.zip) · [离线 Wheel `context_vault_mcp-0.24.1-py3-none-any.whl`（786.5 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.24.1/context_vault_mcp-0.24.1-py3-none-any.whl)（`SHA-256: aee2183e64d9a37cda0cffbdb20e2860f222f1c19fca54e532b98d56b653616e`）· [Release 页与 SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.1)。
 >
-> **macOS / Linux / Python Wheel（784.1 KiB，纯标准库零依赖）**：从 Release 下载 [context_vault-0.24.0-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/context_vault-0.24.0-py3-none-any.whl)（`SHA-256: 17b29dabc84d6d84295ec38934b4e4f46257e543969920b1cd1e849381949bf0`），执行 `pip install --no-deps ./context_vault-0.24.0-py3-none-any.whl` 离线安装，再运行 `cv daemon install` 即可一键注册 `launchd` / `systemd --user` 后台常驻服务。
+> *Windows SmartScreen 提示说明*：本项目为个人独立开源发布，暂未购买商用 EV 代码签名证书，首次运行可能弹出 SmartScreen 提示。请先对照 `SHA256SUMS.txt` 核验 `SHA-256`，再点击「更多信息 → 仍要运行」即可。默认免管理员装至 `%LOCALAPPDATA%\ContextVault\`（可选将 `cv` CLI 加入用户 PATH、内置免 Python 的 Antigravity 插件运行时、支持关闭窗口直接退出不常驻与官网镜像热更回退）。
 
 ## ✨ 最新核心能力
 

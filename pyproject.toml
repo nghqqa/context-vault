@@ -3,8 +3,8 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "context-vault"
-version = "0.24.0"
+name = "context-vault-mcp"
+version = "0.24.1"
 description = "Local-first, vendor-neutral context asset vault & MCP memory server for AI coding agents (zero third-party deps)"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -32,6 +32,7 @@ Issues = "https://github.com/nghqqa/context-vault/issues"
 Changelog = "https://github.com/nghqqa/context-vault/releases"
 
 [project.scripts]
+context-vault-mcp = "mcp_server:main"
 cv = "cv:main"
 cv-mcp = "mcp_server:main"
 cv-aml = "aml_adapter:main"

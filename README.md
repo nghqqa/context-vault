@@ -61,11 +61,15 @@ Your AI coding sessions are your most valuable engineering asset — yet they're
 
 ## 🚀 Quick Start
 
-> **Windows Desktop App Installer (recommended — native Edge WebView2 window, no Python or admin UAC required, 16.27 MiB / 17.06 MB, in-app ~881 KiB hot updates without closing the window)**: Download [ContextVault-Setup-v0.24.0.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/ContextVault-Setup-v0.24.0.exe) (`SHA-256: e2c1ab580733efe23968d0514f9034369f031630fc49ce36e20928c14d2ea491`) · [Hot-update bundle `ContextVault-app-v0.24.0.zip` (880.7 KiB)](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/ContextVault-app-v0.24.0.zip) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.0).
+> **Option 1 — Zero-Daemon One-Line MCP via PyPI (recommended for developers, macOS / Linux / Windows — 0 background processes)**: Add to Claude Code / Cursor / Codex / Antigravity MCP config (`uvx` runs on demand, exits with your IDE, and automatically lazy-syncs recent chats):
+> ```json
+> { "mcpServers": { "context-vault": { "command": "uvx", "args": ["context-vault-mcp"] } } }
+> ```
+> Or install CLI + on-demand Web Console via PyPI: `pip install context-vault-mcp` (or `uvx --from context-vault-mcp cv serve --open`).
 >
-> *Windows SmartScreen note*: As an independent open-source release without a paid EV code-signing certificate, Windows may show a SmartScreen prompt on first launch — verify the `SHA-256` above against `SHA256SUMS.txt`, then click **More info → Run anyway**. Installs cleanly into `%LOCALAPPDATA%\ContextVault\` (optional user-level `cv` CLI in PATH, zero-Python Antigravity plugin runtime, in-app hot updates with HTTPS mirror fallback, and crash auto-rollback).
+> **Option 2 — Windows Desktop App Installer (no Python or admin UAC required, 16.28 MiB / 17.07 MB, in-app ~885 KiB hot updates, optional close-to-exit without tray daemon)**: Download [ContextVault-Setup-v0.24.1.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.1/ContextVault-Setup-v0.24.1.exe) (`SHA-256: 7ec5fd109ef0a242f0a9010a1d7a1b1aad3f7399e1605a0f4207b4bdddd708d1`) · [Hot-update bundle `ContextVault-app-v0.24.1.zip` (885.0 KiB)](https://github.com/nghqqa/context-vault/releases/download/v0.24.1/ContextVault-app-v0.24.1.zip) · [Offline Wheel `context_vault_mcp-0.24.1-py3-none-any.whl` (786.5 KiB)](https://github.com/nghqqa/context-vault/releases/download/v0.24.1/context_vault_mcp-0.24.1-py3-none-any.whl) (`SHA-256: aee2183e64d9a37cda0cffbdb20e2860f222f1c19fca54e532b98d56b653616e`) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.1).
 >
-> **macOS / Linux / Python Wheel (784.1 KiB, zero third-party deps)**: Download [context_vault-0.24.0-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/context_vault-0.24.0-py3-none-any.whl) (`SHA-256: 17b29dabc84d6d84295ec38934b4e4f46257e543969920b1cd1e849381949bf0`) and install locally with `pip install --no-deps ./context_vault-0.24.0-py3-none-any.whl`, then run `cv daemon install` for background `launchd` / `systemd --user` persistence.
+> *Windows SmartScreen note*: As an independent open-source release without a paid EV code-signing certificate, Windows may show a SmartScreen prompt on first launch — verify the `SHA-256` above against `SHA256SUMS.txt`, then click **More info → Run anyway**. Installs cleanly into `%LOCALAPPDATA%\ContextVault\` (optional user-level `cv` CLI in PATH, zero-Python Antigravity plugin runtime, close-to-exit toggle, in-app hot updates with HTTPS mirror fallback, and crash auto-rollback).
 
 ## ✨ Recent Platform Highlights
 
