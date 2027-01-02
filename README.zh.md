@@ -61,11 +61,11 @@
 
 ## 🚀 快速开始
 
-> **Windows 桌面应用安装版（推荐 · 独立原生 WebView2 窗口，免 Python 免管理员权限，16.27 MiB / 17.06 MB，应用内 ~868 KiB 不关窗热更新）**：直接下载 [ContextVault-Setup-v0.23.4.exe](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-Setup-v0.23.4.exe)（`SHA-256: bf2b05eb48cf47a0500c5673b184babe8fa571537331fe736645690e853f41e9`）· [热更新包 `ContextVault-app-v0.23.4.zip`（867.7 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-app-v0.23.4.zip) · [Release 页与 SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.23.4)。
+> **Windows 桌面应用安装版（推荐 · 独立原生 WebView2 窗口，免 Python 免管理员权限，16.27 MiB / 17.06 MB，应用内 ~881 KiB 不关窗热更新）**：直接下载 [ContextVault-Setup-v0.24.0.exe](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/ContextVault-Setup-v0.24.0.exe)（`SHA-256: e2c1ab580733efe23968d0514f9034369f031630fc49ce36e20928c14d2ea491`）· [热更新包 `ContextVault-app-v0.24.0.zip`（880.7 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/ContextVault-app-v0.24.0.zip) · [Release 页与 SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.24.0)。
 >
 > *Windows SmartScreen 提示说明*：本项目为个人独立开源发布，暂未购买商用 EV 代码签名证书，首次运行可能弹出 SmartScreen 提示。请先对照 `SHA256SUMS.txt` 核验 `SHA-256`，再点击「更多信息 → 仍要运行」即可。默认免管理员装至 `%LOCALAPPDATA%\ContextVault\`（可选将 `cv` CLI 加入用户 PATH、内置免 Python 的 Antigravity 插件运行时、支持热更新 HTTPS 镜像回退与崩溃自动回滚）。
 >
-> **macOS / Linux / Python Wheel（772.2 KiB，纯标准库零依赖）**：从 Release 下载 [context_vault-0.23.4-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/context_vault-0.23.4-py3-none-any.whl)（`SHA-256: 231220f47eb08f0b2f2531519b3d5157b9368ff6b5c22181a420acc1f04a3fd3`），执行 `pip install --no-deps ./context_vault-0.23.4-py3-none-any.whl` 离线安装，再运行 `cv daemon install` 即可一键注册 `launchd` / `systemd --user` 后台常驻服务。
+> **macOS / Linux / Python Wheel（784.1 KiB，纯标准库零依赖）**：从 Release 下载 [context_vault-0.24.0-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.24.0/context_vault-0.24.0-py3-none-any.whl)（`SHA-256: 17b29dabc84d6d84295ec38934b4e4f46257e543969920b1cd1e849381949bf0`），执行 `pip install --no-deps ./context_vault-0.24.0-py3-none-any.whl` 离线安装，再运行 `cv daemon install` 即可一键注册 `launchd` / `systemd --user` 后台常驻服务。
 
 ## ✨ 最新核心能力
 
