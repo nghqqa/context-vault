@@ -392,6 +392,46 @@ def sync_site(
     }
 
 
+def build_release_mirror_manifest(
+    dist_dir: Path,
+    version: str,
+    *,
+    site_url: str = DEFAULT_SITE_URL,
+) -> dict:
+    """根据 dist/ 构建产物与 SHA256SUMS.txt 生成官网公开 HTTPS 镜像 latest.json（兼容 GitHub Releases API 结构）。"""
+    ver = str(version or "").strip().lstrip("vV")
+    if not ver:
+        raise ValueError("version 不能为空")
+    d = Path(dist_dir).resolve()
+    base = site_url.rstrip("/") + f"/releases/v{ver}"
+    expected_names = (
+        f"ContextVault-Setup-v{ver}.exe",
+        f"ContextVault-app-v{ver}.zip",
+        f"context_vault-{ver}-py3-none-any.whl",
+        "SHA256SUMS.txt",
+    )
+    assets: list[dict] = []
+    for name in expected_names:
+        fp = d / name
+        if not fp.is_file():
+            continue
+        raw = fp.read_bytes()
+        item: dict = {
+            "name": name,
+            "size": len(raw),
+            "browser_download_url": f"{base}/{name}",
+        }
+        if name != "SHA256SUMS.txt":
+            item["digest"] = "sha256:" + _sha256_bytes(raw)
+        assets.append(item)
+    return {
+        "tag_name": f"v{ver}",
+        "html_url": f"https://github.com/nghqqa/context-vault/releases/tag/v{ver}",
+        "mirror_url": base + "/",
+        "assets": assets,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Sync docs/site/ static assets to vault.nghqqa.cn and verify endpoints")
     ap.add_argument("--source", default=str(DEFAULT_LOCAL_HTML), help="Local index.html path")

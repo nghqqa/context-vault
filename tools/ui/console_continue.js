@@ -346,9 +346,9 @@ async function loadContinueHome(){
           '<p>找回以前的 AI 对话，从上次停下的地方继续。全程本机运行，无需账号、无需配置 API Key。</p>'+
         '</div>'+
         '<div class="cont-onboard-grid">'+
-          '<div class="cont-ob-card"><b>1. 同步已有 AI 对话</b><p>只读扫描本机 Claude Code、Codex、ZCode、Antigravity 等会话，自动按项目归组。</p><button type="button" class="btn sm primary" onclick="syncVaultNow()">立即同步本机会话</button></div>'+
-          '<div class="cont-ob-card"><b>2. 体验示例项目</b><p>用合成的「白隅摄影工作室」预览进度摘要、共享待办、待确认汇报与交接包，不会写入真实数据。</p><button type="button" class="btn sm" onclick="enterContDemoMode()">预览示例项目</button></div>'+
-          '<div class="cont-ob-card"><b>3. 交给另一个 AI</b><p>也可以先手动建一个项目记录目标与待办，随时一键生成可编辑交接包复制给新会话。</p><button type="button" class="btn sm" onclick="setContSubTab(\'hub\')">新建项目</button></div>'+
+          '<div class="cont-ob-card"><b>1. 同步已有 AI 对话</b><p>只读扫描本机 Claude Code、Codex、ZCode、Antigravity 等会话，30 秒内自动按项目归组。</p><button type="button" class="btn sm primary" onclick="syncVaultNow()">立即同步本机会话</button></div>'+
+          '<div class="cont-ob-card"><b>2. 一键接入本机 AI 工具</b><p>自动探测本机 Claude Code / Codex / Cursor / Antigravity，一键接入 MCP 与自动保缓存续接插件。</p><button type="button" class="btn sm" onclick="setTab(\'ops\')">立即配置 MCP 与插件</button></div>'+
+          '<div class="cont-ob-card"><b>3. 体验示例或新建项目</b><p>用合成的「白隅摄影工作室」预览进度与交接包（不写入真实数据），或直接建档开启新项目。</p><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm" onclick="enterContDemoMode()">预览示例项目</button><button type="button" class="btn sm" onclick="setContSubTab(\'hub\')">新建项目</button></div></div>'+
         '</div>'+
         '<div class="cont-ob-foot">AI 可以换，进度不用重来 · 无需学习 CLI 或 MCP 即可开始使用。</div>'+
       '</div>';

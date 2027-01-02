@@ -122,8 +122,61 @@ def _get_ops_backup_download(h, ctx: _ServerCtx, q: dict):
         pass
 
 
+def _get_ops_diagnostics(h, ctx: _ServerCtx, q: dict):
+    h._json(_cv().diagnostics_summary_api(ctx.vault))
+
+
+def _get_ops_diagnostics_download(h, ctx: _ServerCtx, q: dict):
+    try:
+        fname, data = _cv().diagnostics_bundle_zip_bytes(ctx.vault)
+    except Exception as e:
+        return h._json({"error": str(e)}, 500)
+    try:
+        h.send_response(200)
+        h.send_header("Content-Type", "application/zip")
+        h.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+        h.send_header("Content-Length", str(len(data)))
+        h.send_header("Cache-Control", "no-store")
+        h.end_headers()
+        h.wfile.write(data)
+    except _CLIENT_DISCONNECT:
+        pass
+
+
 def _get_ops_mcp(h, ctx: _ServerCtx, q: dict):
     h._json(_cv().mcp_status_api(ctx.vault))
+
+
+def _get_ops_agy_plugin(h, ctx: _ServerCtx, q: dict):
+    h._json(_cv().agy_plugin_status_api(ctx.vault))
+
+
+def _post_ops_agy_plugin_install(h, ctx: _ServerCtx, body: dict):
+    try:
+        py = str(body.get("python") or "").strip() or None
+        with ctx._write_lock:
+            res = _cv().agy_plugin_install_api(python_path=py)
+        _cv().record_ops_event(
+            ctx.vault,
+            "mcp",
+            "agy-plugin-install",
+            f"v{res.get('version') or ''} ({res.get('runner_mode') or 'python'})",
+        )
+        st = _cv().agy_plugin_status_api(ctx.vault)
+        h._json({"ok": True, "install": res, "status": st})
+    except (FileNotFoundError, RuntimeError, ValueError, OSError) as e:
+        h._json({"error": str(e)}, 400)
+
+
+def _post_ops_agy_plugin_uninstall(h, ctx: _ServerCtx, body: dict):
+    try:
+        with ctx._write_lock:
+            res = _cv().agy_plugin_uninstall_api()
+        _cv().record_ops_event(ctx.vault, "mcp", "agy-plugin-uninstall", str(res.get("target") or ""))
+        st = _cv().agy_plugin_status_api(ctx.vault)
+        h._json({"ok": True, "uninstall": res, "status": st})
+    except (ValueError, OSError) as e:
+        h._json({"error": str(e)}, 400)
 
 
 def _ops_autostart(h, enabled=None):
@@ -453,6 +506,9 @@ GET_ROUTES = {
     "/ops/backup/verify": _get_ops_backup_verify,
     "/ops/backup/download": _get_ops_backup_download,
     "/ops/mcp": _get_ops_mcp,
+    "/ops/agy-plugin": _get_ops_agy_plugin,
+    "/ops/diagnostics": _get_ops_diagnostics,
+    "/ops/diagnostics/download": _get_ops_diagnostics_download,
     "/ops/autostart": _get_ops_autostart,
     "/ops/dsh-health": _get_dsh_health,
     "/ops/status": _get_ops_status,
@@ -467,6 +523,8 @@ POST_ROUTES = {
     "/probe": _post_probe,
     "/ops/mcp/install": _post_ops_mcp_install,
     "/ops/mcp/uninstall": _post_ops_mcp_uninstall,
+    "/ops/agy-plugin/install": _post_ops_agy_plugin_install,
+    "/ops/agy-plugin/uninstall": _post_ops_agy_plugin_uninstall,
     "/ops/backup": _post_ops_backup,
     "/ops/prune": _post_ops_prune,
     "/ops/cleanup": _post_ops_cleanup,

@@ -52,6 +52,10 @@
       <button type="button" data-theme="light" aria-pressed="false" onclick="setTheme('light')">浅色</button>
       <button type="button" data-theme="dark" aria-pressed="false" onclick="setTheme('dark')">深色</button>
     </div>
+    <div class="lang-sw" role="group" aria-label="界面语言">
+      <button type="button" data-lang="zh" aria-pressed="true" onclick="setUiLang('zh')">中文</button>
+      <button type="button" data-lang="en" aria-pressed="false" onclick="setUiLang('en')">EN</button>
+    </div>
   </div>
 </aside>
 
@@ -642,10 +646,19 @@
           <span class="ch-l">MCP 记忆后端按需接入</span>
           <div class="ops-mcp-hd-acts">
             <button class="btn sm" onclick="loadOps(false)">刷新</button>
+            <button class="btn sm" id="ops-mcp-clear-btn" hidden onclick="opsUninstallAllMcp()" title="从全部外部客户端安全移除 context-vault MCP 条目（自动保留 .bak-cv 备份）">全部移除</button>
             <button class="btn sm primary" id="ops-mcp-apply-btn" onclick="opsInstallSelectedMcp()">接入已选 (0)</button>
           </div>
         </div>
         <div class="card-b" id="ops-mcp-box"><div class="skel" style="width:65%"></div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">
+          <span class="ch-l">Antigravity 自动续接插件</span>
+          <button class="btn sm" onclick="loadOps(false)">刷新</button>
+        </div>
+        <div class="card-b" id="ops-agy-box"><div class="skel" style="width:60%"></div></div>
       </div>
 
       <div class="card">

@@ -141,7 +141,7 @@
           "name": "是否需要安装 Python？",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Windows 用户不需要。下载绿色单文件桌面版双击即可使用。如果你使用 macOS、Linux，或者偏好命令行安装，则需要 Python 3.9 及以上版本。"
+            "text": "Windows 用户不需要。下载 16 MB 免管理员轻量桌面安装版即可开箱使用（内含原生桌面窗口、cv 命令行与 Antigravity 插件内置运行时，后续支持 ~868 KB 无感热更新）。如果你使用 macOS、Linux，或者偏好命令行安装，则需要 Python 3.9 及以上版本。"
           }
         },
         {
@@ -149,7 +149,7 @@
           "name": "Windows 以外的平台如何使用？",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "macOS 和 Linux 可以通过下载 Python Wheel 本地安装，或从源码克隆安装后运行。具体步骤和命令都在上方的开发者与高级能力中。"
+            "text": "macOS 和 Linux 可以通过下载 Python Wheel 本地安装，或从源码克隆安装后运行，并可执行 cv daemon install 一键注册系统后台常驻服务（launchd / systemd）。具体步骤和命令都在上方的开发者与高级能力中。"
           }
         }
       ]
@@ -688,9 +688,9 @@
           <a href="https://github.com/nghqqa/context-vault/blob/main/docs/USAGE.md">中文使用手册</a>
         </div>
         <div class="dl-steps">
-          <div class="dl-step"><b>1. 下载并双击运行</b><span>如遇系统提示未签名软件，点「更多信息 → 仍要运行」即可。</span></div>
-          <div class="dl-step"><b>2. 同步已有记录</b><span>按引导一键只读扫描本机受支持的 AI 工具历史。</span></div>
-          <div class="dl-step"><b>3. 搜索与交接</b><span>找回以前的方案或决定，整理好带给下一个 AI。</span></div>
+          <div class="dl-step"><b>1. 下载并安装（免管理员）</b><span>免费开源暂未购商用签名，如遇 Windows SmartScreen 提示，核对下方 SHA-256 后点「更多信息 → 仍要运行」即可。</span></div>
+          <div class="dl-step"><b>2. 30 秒接入本机 AI 工具</b><span>首次打开按引导一键只读扫描本机对话，并在「设置与运维」一键启用 MCP 与 Antigravity 自动续接插件。</span></div>
+          <div class="dl-step"><b>3. 搜索、排障与无感热更</b><span>随时检索历史方案、中/英双语切换、导出脱敏诊断包，后续应用内 ~868 KB 无感热更新。</span></div>
         </div>
       </div>
 
@@ -735,7 +735,9 @@
               </div>
 <pre><span class="pr">$</span> git clone https://github.com/nghqqa/context-vault &amp;&amp; cd context-vault &amp;&amp; pip install -e .
 <span class="pr">$</span> cv setup --mcp     <span class="cm"># 建库 → 同步全端会话 → 账本 → 提取记忆 → 接入 MCP</span>
-<span class="pr">$</span> cv serve --open    <span class="cm"># 启动本地热索引并打开控制台</span></pre>
+<span class="pr">$</span> cv daemon install  <span class="cm"># 可选：注册 macOS launchd / Linux systemd 后台常驻服务</span>
+<span class="pr">$</span> cv serve --open    <span class="cm"># 或前台启动本地热索引并打开控制台（支持中/英双语）</span>
+<span class="pr">$</span> cv doctor --bundle <span class="cm"># 遇到问题时一键导出脱敏诊断包（不含对话正文与密钥）</span></pre>
             </div>
             <div class="term">
               <div class="term-hd"><span class="term-title">shell · dry-run &amp; migrate（不加 --apply 不会改动真实目录）</span></div>
@@ -827,11 +829,11 @@
         </details>
         <details class="faq-item">
           <summary>是否需要安装 Python？</summary>
-          <p>Windows 用户不需要。下载绿色单文件桌面版双击即可使用。如果你使用 macOS、Linux，或者偏好命令行安装，则需要 Python 3.9 及以上版本。</p>
+          <p>Windows 用户不需要。下载 16 MB 免管理员轻量桌面安装版即可使用（内置原生桌面窗口、<code>cv</code> CLI 与 Antigravity 插件运行时，支持应用内无感热更新）。如果你使用 macOS、Linux，或者偏好命令行安装，则需要 Python 3.9 及以上版本。</p>
         </details>
         <details class="faq-item">
           <summary>Windows 以外的平台如何使用？</summary>
-          <p>macOS 和 Linux 可以通过下载 Python Wheel 本地安装，或从源码克隆安装后运行。具体步骤和命令都在上方的<a href="#developers">开发者与高级能力</a>中。</p>
+          <p>macOS 和 Linux 可以通过下载 Python Wheel 本地安装，或从源码克隆安装后运行，并可运行 <code>cv daemon install</code> 一键配置后台常驻服务（<code>launchd</code> / <code>systemd --user</code>）。具体步骤和命令都在上方的<a href="#developers">开发者与高级能力</a>中。</p>
         </details>
       </div>
     </div>

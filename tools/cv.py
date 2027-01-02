@@ -244,8 +244,14 @@ from cv_ops import (  # noqa: F401,E402
     cmd_audit,
     cmd_backup,
     cmd_cleanup,
+    cmd_daemon,
     cmd_dashboard,
     cmd_fork,
+    daemon_install_api,
+    daemon_status_api,
+    daemon_uninstall_api,
+    diagnostics_bundle_zip_bytes,
+    diagnostics_summary_api,
     cmd_probe,
     cmd_prune,
     cmd_repair,
@@ -683,6 +689,17 @@ def _force_utf8_stdio():
 def cmd_doctor(args):
     _force_utf8_stdio()  # ✓/✗ 需要 utf-8 (main 入口已统一, 直调 doctor 的路径在此兜底)
     vault = vault_dir(args)
+    bundle_arg = getattr(args, "bundle", None)
+    if bundle_arg is not None:
+        fname, data = diagnostics_bundle_zip_bytes(vault)
+        out_path = Path(bundle_arg).expanduser() if bundle_arg and bundle_arg != "__AUTO__" else (Path.cwd() / fname)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(data)
+        print(f"已导出脱敏诊断包: {out_path.resolve()} ({len(data):,} bytes)")
+        return
+    if getattr(args, "json", False):
+        print(json.dumps(diagnostics_summary_api(vault), ensure_ascii=False, indent=2))
+        return
     db_ok = (vault / "vault.db").exists()
     own = owned_stats(vault) if db_ok else {"snapshots": 0, "disk_snapshots": 0, "sessions": 0}
     svc_port = 8791
@@ -734,9 +751,20 @@ def cmd_doctor(args):
         print(f"  {'✓' if mst.get('installed_count') else '·'} MCP 接入摘要     {' · '.join(parts)}")
     except Exception:
         pass
+    try:
+        ast = agy_plugin_status_api(vault)
+        ver_txt = f"v{ast['installed_version']}" if ast.get("installed_version") else ""
+        agy_lbl = (f"已安装 {ver_txt} (runner={ast.get('runner_mode')}, sidecar={'在线' if ast.get('bridge_alive') else '离线'})"
+                   if ast.get("installed") else "未安装 (cv agy-plugin install 或控制台设置页一键安装)")
+        print(f"  {'✓' if ast.get('installed') and ast.get('python_ok') else '·'} AGY 自动续接插件  {agy_lbl}")
+        dm = daemon_status_api()
+        print(f"  {'✓' if dm.get('installed') else '·'} 后台常驻守护     {dm.get('service_kind')} ({'已启用' if dm.get('installed') else '未启用 · cv daemon install'})")
+    except Exception:
+        pass
 
     core_ok = db_ok or any_src
     print("\n结论: " + ("核心环境就绪" if core_ok else "尚未初始化 vault (运行 python tools/cv.py init 或 sync)"))
+    print("提示: 运行 `cv doctor --bundle` 可导出脱敏诊断 zip 包（不含对话正文与令牌）。")
 
 
 def cmd_setup(args):
@@ -1219,6 +1247,18 @@ def main(argv=None):
     agp_u.add_argument("--target", default=None, help="目标插件目录 (默认 ~/.gemini/config/plugins/context-vault-agy)")
     agp_u.set_defaults(func=cmd_agy_plugin)
 
+    dm = sub.add_parser("daemon", help="跨平台用户级后台常驻服务 (macOS launchd / Linux systemd / Windows Run)")
+    dmsub = dm.add_subparsers(dest="daemon_cmd", required=True)
+    dm_i = dmsub.add_parser("install", help="注册并启动本机后台常驻服务")
+    dm_i.add_argument("--port", type=int, default=8791)
+    dm_i.add_argument("--host", default="127.0.0.1")
+    dm_i.add_argument("--no-activate", action="store_true", help="仅写入配置文件，不立即调用 launchctl/systemctl")
+    dm_i.set_defaults(func=cmd_daemon)
+    dmsub.add_parser("status", help="查看当前后台守护配置状态").set_defaults(func=cmd_daemon)
+    dm_u = dmsub.add_parser("uninstall", help="移除后台守护配置（不删除 Vault 数据）")
+    dm_u.add_argument("--no-activate", action="store_true")
+    dm_u.set_defaults(func=cmd_daemon)
+
     ig = sub.add_parser("ingest", help="接入任意 harness 会话 (经 smigrate, 17+ 种)")
     ig.add_argument("source", help="会话文件 / 导出 bundle (opencode/cursor/qwen/kimi/grok/...)")
     ig.add_argument("--format", help="源格式覆盖 (歧义时, 如 opencode vs kilo)")
@@ -1321,7 +1361,10 @@ def main(argv=None):
                    help="校验备份 CRC 与内嵌 vault.db 一致性 (不填文件名时校验最新一份)")
     b.set_defaults(func=cmd_backup)
 
-    sub.add_parser("doctor").set_defaults(func=cmd_doctor)
+    doc = sub.add_parser("doctor", help="环境体检与导出脱敏诊断包 (支持 --bundle / --json)")
+    doc.add_argument("--bundle", nargs="?", const="__AUTO__", default=None, help="导出脱敏诊断 zip 包路径（省略路径自动命名）")
+    doc.add_argument("--json", action="store_true", help="以 JSON 格式输出脱敏诊断摘要")
+    doc.set_defaults(func=cmd_doctor)
     stp = sub.add_parser("setup", help="一步式初始化向导: 建库 → 同步会话 → 账本 → 记忆 → (可选) MCP")
     stp.add_argument("--mcp", action="store_true", help="同时自动接入全部已检测到主程序的 MCP 客户端")
     stp.add_argument("--mcp-clients", help="按需接入逗号分隔的 MCP 客户端 (如 claude,codex,dsh)")

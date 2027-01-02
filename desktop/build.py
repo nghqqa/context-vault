@@ -491,7 +491,11 @@ def build_runtime_dir(
         shutil.rmtree(app_sub)
     rs.install_bundle_zip(rt_dir, zp, runtime_version=rs.RUNTIME_VERSION, expected_version=ver)
     rs.write_current_pointer(rt_dir, ver, pending_verify=False, runtime_version=rs.RUNTIME_VERSION)
-    print(f"[build-runtime] OK: {rt_dir} (initial slot v{ver})")
+    # 写入免 Python 的 cv CLI 垫片，供安装器可选注册至用户 PATH
+    bin_dir = rt_dir / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (bin_dir / "cv.cmd").write_bytes(b'@echo off\r\n"%~dp0..\\ContextVault.exe" --cli %*\r\n')
+    print(f"[build-runtime] OK: {rt_dir} (initial slot v{ver}, bin/cv.cmd ready)")
     return rt_dir, zp
 
 

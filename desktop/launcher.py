@@ -175,9 +175,49 @@ def _prepare_slot_env(base: Path, ver: str, slot_dir: Path) -> None:
     os.environ["CV_APP_VERSION"] = str(ver)
 
 
+def _exec_run_script(script_args: list[str]) -> int:
+    """以底座内置标准库运行时原地执行独立 Python 脚本（供无系统 Python 时的 AGY 插件 Hook/Sidecar 使用）。"""
+    if not script_args:
+        print("usage: ContextVault.exe --run-script <script.py> [args...]", file=sys.stderr)
+        return 2
+    script = Path(script_args[0]).expanduser().resolve()
+    if not script.is_file():
+        print(f"script not found: {script}", file=sys.stderr)
+        return 2
+    parent_str = str(script.parent)
+    if parent_str not in sys.path:
+        sys.path.insert(0, parent_str)
+    sys.argv = [str(script), *script_args[1:]]
+    try:
+        runpy.run_path(str(script), run_name="__main__")
+        return 0
+    except SystemExit as exc:
+        if exc.code is None:
+            return 0
+        if isinstance(exc.code, int):
+            return exc.code
+        print(exc.code, file=sys.stderr)
+        return 1
+
+
 def _exec_in_slot(base: Path, slot_override: str | None, pass_argv: list[str]) -> int:
     ver, slot_dir, _ = rs.resolve_active_slot(base, explicit_slot=slot_override)
     _prepare_slot_env(base, ver, slot_dir)
+
+    if pass_argv and pass_argv[0] == "--cli":
+        sys.argv = ["cv", *pass_argv[1:]]
+        import importlib
+        cv_mod = importlib.import_module("cv")
+        try:
+            rc = cv_mod.main()
+            return int(rc or 0)
+        except SystemExit as exc:
+            if exc.code is None:
+                return 0
+            if isinstance(exc.code, int):
+                return exc.code
+            print(exc.code, file=sys.stderr)
+            return 1
 
     if "--mcp" in pass_argv:
         clean_argv = [sys.argv[0]] + [a for a in pass_argv if a != "--mcp"]
@@ -526,6 +566,9 @@ def main(argv: list[str] | None = None) -> int:
     base = _base_dir()
     slot_override, rest = _extract_slot_arg(raw_argv)
 
+    if rest and rest[0] == "--run-script":
+        return _exec_run_script(rest[1:])
+
     if "--runtime-info" in rest:
         ptr = rs.read_current_pointer(base)
         info = {
@@ -534,15 +577,19 @@ def main(argv: list[str] | None = None) -> int:
             "is_runtime_install": rs.is_runtime_install(base),
             "exe": str(Path(sys.executable).resolve()),
             "desktop_window_capable": _can_use_desktop_window([]),
+            "script_runner": True,
+            "cli_runner": True,
             "pointer": ptr,
             "valid_slots": rs.list_valid_slots(base),
         }
         print(json.dumps(info, ensure_ascii=False, indent=2))
         return 0
 
-    direct_modes = ("--tray-worker", "--mcp", "--check", "--isolated-test")
+    direct_modes = ("--tray-worker", "--mcp", "--cli", "--check", "--isolated-test")
     is_direct = any(flag in rest for flag in direct_modes) or (slot_override is not None)
     if is_direct:
+        if rest and rest[0] == "--cli":
+            return _exec_in_slot(base, slot_override, rest)
         pass_argv = [a for a in rest if a != "--tray-worker"]
         return _exec_in_slot(base, slot_override, pass_argv)
 

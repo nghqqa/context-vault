@@ -1825,13 +1825,145 @@ def _probe_healthz_url(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
-def _replace_plugin_placeholders(file_path: Path, python_exe: str, plugin_root: str) -> None:
+def _read_plugin_version(plugin_dir: Path) -> str:
+    pj = plugin_dir / "plugin.json"
+    if not pj.is_file():
+        return ""
+    try:
+        data = json.loads(pj.read_text(encoding="utf-8"))
+        return str(data.get("version") or "").strip() if isinstance(data, dict) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def _find_system_python() -> str:
+    """在冻结桌面版模式下查找本机可用的系统 Python 3.9+ 解释器（跳过 WindowsApps 空壳）。"""
+    cands: list[str] = []
+    for name in ("python3", "python"):
+        found = shutil.which(name)
+        if found:
+            cands.append(found)
+    if os.name == "nt":
+        local_app = Path(os.environ.get("LOCALAPPDATA") or (Path(_cv().HOME) / "AppData" / "Local"))
+        prog_py = local_app / "Programs" / "Python"
+        if prog_py.is_dir():
+            for p in sorted(prog_py.glob("Python3*/python.exe"), reverse=True):
+                cands.append(str(p))
+    seen: set[str] = set()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    for raw in cands:
+        try:
+            rp = str(Path(raw).expanduser().resolve())
+        except OSError:
+            continue
+        key = rp.casefold()
+        if key in seen or "windowsapps" in key:
+            continue
+        seen.add(key)
+        p = Path(rp)
+        if not p.is_file() or p.name.casefold().startswith("contextvault"):
+            continue
+        try:
+            proc = subprocess.run(
+                [rp, "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                creationflags=flags,
+            )
+            if proc.returncode == 0:
+                parts = (proc.stdout or "").strip().split(".")
+                if len(parts) >= 2 and (int(parts[0]), int(parts[1])) >= (3, 9):
+                    return rp
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    return ""
+
+
+def _probe_runtime_script_runner(exe_path: Path) -> bool:
+    if not exe_path.is_file():
+        return False
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        proc = subprocess.run(
+            [str(exe_path), "--runtime-info"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            creationflags=flags,
+        )
+        if proc.returncode != 0:
+            return False
+        info = json.loads(proc.stdout or "{}")
+        return bool(isinstance(info, dict) and info.get("script_runner"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def _resolve_agy_plugin_runner(python_path: str | None = None) -> tuple[str, list[str], str]:
+    """解析插件执行器: (executable, extra_args, mode)。优先系统 Python 3.9+，冻结桌面版可回退内置 --run-script。"""
+    if python_path and str(python_path).strip():
+        py_resolved = str(Path(str(python_path).strip()).expanduser().resolve())
+        if not Path(py_resolved).is_file():
+            raise FileNotFoundError(f"指定的 Python 解释器不存在: {py_resolved}")
+        return py_resolved, [], "custom_python"
+
+    is_frozen = bool(getattr(sys, "frozen", False))
+    if not is_frozen:
+        py_resolved = str(Path(sys.executable).expanduser().resolve())
+        if not Path(py_resolved).is_file():
+            raise FileNotFoundError(f"Python 解释器不存在: {py_resolved}")
+        return py_resolved, [], "system_python"
+
+    sys_py = _find_system_python()
+    if sys_py:
+        return sys_py, [], "system_python"
+
+    rt_exe_raw = (os.environ.get("CV_RUNTIME_EXE") or sys.executable or "").strip()
+    if rt_exe_raw:
+        rt_exe = Path(rt_exe_raw).expanduser().resolve()
+        if _probe_runtime_script_runner(rt_exe):
+            return str(rt_exe), ["--run-script"], "bundled_runtime"
+
+    raise RuntimeError(
+        "未检测到系统 Python 3.9+，且当前桌面底座暂不支持内置脚本模式；"
+        "请升级至最新版 ContextVault 安装程序，或安装 Python 3.9+ 后重试。"
+    )
+
+
+def _replace_plugin_placeholders(
+    file_path: Path,
+    python_exe: str,
+    plugin_root: str,
+    *,
+    runner_args: list[str] | tuple[str, ...] = (),
+) -> None:
     if not file_path.is_file():
         return
     raw = file_path.read_text(encoding="utf-8")
     py_norm = python_exe.replace("\\", "/")
     root_norm = plugin_root.replace("\\", "/")
-    updated = raw.replace("__PYTHON__", py_norm).replace("__PLUGIN_ROOT__", root_norm)
+    extra = [str(a) for a in runner_args if str(a).strip()]
+    if file_path.name == "sidecar.json":
+        updated = raw.replace("__PYTHON__", py_norm).replace("__PLUGIN_ROOT__", root_norm)
+        parsed = json.loads(updated)
+        if isinstance(parsed, dict) and extra:
+            cur_args = parsed.get("args") if isinstance(parsed.get("args"), list) else []
+            if cur_args[:len(extra)] != extra:
+                parsed["args"] = [*extra, *cur_args]
+            updated = json.dumps(parsed, ensure_ascii=False, indent=2) + "\n"
+        _cv().atomic_write_text(file_path, updated)
+        return
+
+    if extra:
+        # hooks.json 命令格式为 `"\"__PYTHON__\" \"__PLUGIN_ROOT__/src/...\""`
+        arg_tail = " ".join(extra)
+        updated = raw.replace('\\"__PYTHON__\\"', f'\\"{py_norm}\\" {arg_tail}')
+        updated = updated.replace("__PYTHON__", py_norm).replace("__PLUGIN_ROOT__", root_norm)
+    else:
+        updated = raw.replace("__PYTHON__", py_norm).replace("__PLUGIN_ROOT__", root_norm)
     # 校验替换后仍为合法 JSON
     json.loads(updated)
     _cv().atomic_write_text(file_path, updated)
@@ -1843,15 +1975,12 @@ def agy_plugin_install_api(
     target: Path | None = None,
     python_path: str | None = None,
 ) -> dict:
-    """安装或更新 context-vault-agy 薄插件并固化 Python 解释器绝对路径（不改动 config.json）。"""
+    """安装或更新 context-vault-agy 薄插件并固化 Python/内置运行时绝对路径（不改动 config.json）。"""
     src_dir = (Path(source) if source is not None else _agy_plugin_source_dir()).resolve()
     if not src_dir.is_dir() or not (src_dir / "plugin.json").is_file():
         raise FileNotFoundError(f"未找到插件源码目录: {src_dir}")
     dst_dir = (Path(target) if target is not None else _agy_plugin_default_target()).expanduser().resolve()
-    py_raw = str(python_path or sys.executable).strip()
-    py_resolved = str(Path(py_raw).expanduser().resolve()) if py_raw else sys.executable
-    if not Path(py_resolved).is_file():
-        raise FileNotFoundError(f"指定的 Python 解释器不存在: {py_resolved}")
+    py_resolved, runner_args, runner_mode = _resolve_agy_plugin_runner(python_path)
 
     ignore_names = {"__pycache__", ".pytest_cache", ".git", "data"}
     # 收集源端相对文件清单，清理目标目录中的陈旧文件
@@ -1885,17 +2014,20 @@ def agy_plugin_install_api(
         shutil.copy2(sp, dp)
         copied += 1
 
-    # 固化 Python 绝对路径与插件根目录（解决 Windows GUI 子进程 PATH 缺失问题）
+    # 固化 Python / 内置运行时绝对路径与插件根目录（解决 Windows GUI 子进程 PATH 缺失问题）
     hooks_json = dst_dir / "hooks.json"
     sidecar_json = dst_dir / "sidecars" / "bridge" / "sidecar.json"
-    _replace_plugin_placeholders(hooks_json, py_resolved, str(dst_dir))
-    _replace_plugin_placeholders(sidecar_json, py_resolved, str(dst_dir))
+    _replace_plugin_placeholders(hooks_json, py_resolved, str(dst_dir), runner_args=runner_args)
+    _replace_plugin_placeholders(sidecar_json, py_resolved, str(dst_dir), runner_args=runner_args)
 
     return {
         "ok": True,
         "source": str(src_dir),
         "target": str(dst_dir),
         "python": py_resolved,
+        "runner_args": runner_args,
+        "runner_mode": runner_mode,
+        "version": _read_plugin_version(dst_dir),
         "copied_files": copied,
         "removed_stale": removed_stale,
         "hooks_json": str(hooks_json),
@@ -1928,18 +2060,41 @@ def agy_plugin_status_api(
     *,
     target: Path | None = None,
 ) -> dict:
-    """检查插件安装状态、Python 解释器有效性、Sidecar 与 Vault 连通性。"""
+    """检查插件安装状态、版本一致性、运行器有效性、Sidecar 与 Vault 连通性。"""
+    src_dir = _agy_plugin_source_dir()
+    source_available = (src_dir / "plugin.json").is_file()
+    source_version = _read_plugin_version(src_dir) if source_available else ""
     dst_dir = (Path(target) if target is not None else _agy_plugin_default_target()).expanduser().resolve()
     installed = (dst_dir / "plugin.json").is_file()
+    installed_version = _read_plugin_version(dst_dir) if installed else ""
+    antigravity_detected = (Path(_cv().HOME) / ".gemini").is_dir()
     python_path = ""
     python_ok = False
+    runner_mode = "missing"
     if installed:
         try:
             sc = json.loads((dst_dir / "sidecars" / "bridge" / "sidecar.json").read_text(encoding="utf-8"))
             python_path = str(sc.get("command") or "")
+            sc_args = sc.get("args") if isinstance(sc.get("args"), list) else []
             python_ok = bool(python_path and python_path != "__PYTHON__" and Path(python_path).is_file())
+            if python_ok:
+                if sc_args and str(sc_args[0]) == "--run-script":
+                    runner_mode = "bundled_runtime"
+                elif Path(python_path).name.casefold().startswith("contextvault"):
+                    # 旧版误将裸 ContextVault.exe 写入 command（缺 --run-script）
+                    python_ok = False
+                    runner_mode = "invalid_frozen_exe"
+                else:
+                    runner_mode = "system_python"
         except (OSError, ValueError):
             python_ok = False
+    needs_update = bool(
+        installed
+        and (
+            (source_version and installed_version and source_version != installed_version)
+            or (not python_ok and source_available)
+        )
+    )
 
     bridge_path = _agy_plugin_data_dir() / "bridge.json"
     bridge_url = ""
@@ -2007,9 +2162,15 @@ def agy_plugin_status_api(
 
     return {
         "installed": installed,
+        "antigravity_detected": antigravity_detected,
+        "source_available": source_available,
+        "source_version": source_version,
+        "installed_version": installed_version,
+        "needs_update": needs_update,
         "target": str(dst_dir),
         "python": python_path,
         "python_ok": python_ok,
+        "runner_mode": runner_mode,
         "bridge_json": str(bridge_path),
         "bridge_url": bridge_url,
         "bridge_alive": bridge_alive,
@@ -2062,6 +2223,391 @@ def cmd_agy_plugin(args):
             print(f"插件目录不存在，无需卸载: {res['target']}")
         print(f"已保留用户配置与状态目录: {res['data_dir_preserved']}")
         return
+
+
+# ---------------- 跨平台后台守护服务 (cv daemon) ----------------
+
+_DAEMON_LAUNCHD_LABEL = "cn.nghqqa.context-vault"
+_DAEMON_SYSTEMD_NAME = "context-vault.service"
+
+
+def _resolve_daemon_command(vault: Path | None = None, port: int = 8791, host: str = "127.0.0.1") -> list[str]:
+    cv_bin = shutil.which("cv")
+    if cv_bin and not Path(cv_bin).name.casefold().startswith("contextvault"):
+        base_cmd = [str(Path(cv_bin).resolve())]
+    else:
+        cv_script = Path(__file__).resolve().parent / "cv.py"
+        base_cmd = [str(Path(sys.executable).resolve()), str(cv_script)]
+    cmd = [*base_cmd, "serve", "--host", str(host), "--port", str(int(port)), "--no-open"]
+    if vault is not None:
+        cmd.extend(["--vault", str(Path(vault).expanduser().resolve())])
+    return cmd
+
+
+def _daemon_unit_path(platform_name: str, home: Path) -> tuple[str, Path | None]:
+    if platform_name == "darwin":
+        return "launchd", home / "Library" / "LaunchAgents" / f"{_DAEMON_LAUNCHD_LABEL}.plist"
+    if platform_name.startswith("linux"):
+        return "systemd_user", home / ".config" / "systemd" / "user" / _DAEMON_SYSTEMD_NAME
+    if platform_name == "win32":
+        return "windows_run_key", None
+    return "unsupported", None
+
+
+def daemon_status_api(
+    *,
+    platform_name: str | None = None,
+    home: Path | None = None,
+) -> dict:
+    """查询跨平台后台常驻服务配置状态（macOS launchd / Linux systemd --user / Windows Run 键）。"""
+    plat = (platform_name or sys.platform).lower()
+    h = Path(home).expanduser().resolve() if home is not None else Path(_cv().HOME).expanduser().resolve()
+    kind, unit_path = _daemon_unit_path(plat, h)
+    installed = False
+    command = ""
+    if kind in ("launchd", "systemd_user") and unit_path is not None:
+        installed = unit_path.is_file()
+        if installed:
+            try:
+                raw = unit_path.read_text(encoding="utf-8", errors="replace")
+                for line in raw.splitlines():
+                    if line.startswith("ExecStart="):
+                        command = line.split("=", 1)[1].strip()
+                        break
+                if not command and kind == "launchd":
+                    import plistlib
+                    pdata = plistlib.loads(unit_path.read_bytes())
+                    prog = pdata.get("ProgramArguments")
+                    if isinstance(prog, list):
+                        command = " ".join(str(x) for x in prog)
+            except Exception:
+                pass
+    elif kind == "windows_run_key" and plat == "win32" and sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+                val, _ = winreg.QueryValueEx(key, "ContextVault")
+                installed = bool(val)
+                command = str(val or "")
+        except OSError:
+            installed = False
+    return {
+        "platform": plat,
+        "supported": kind != "unsupported",
+        "service_kind": kind,
+        "unit_path": str(unit_path) if unit_path is not None else "",
+        "installed": installed,
+        "command": command,
+    }
+
+
+def daemon_install_api(
+    *,
+    vault: Path | None = None,
+    port: int = 8791,
+    host: str = "127.0.0.1",
+    platform_name: str | None = None,
+    home: Path | None = None,
+    activate: bool = True,
+) -> dict:
+    """安装跨平台用户级后台常驻服务（纯标准库，不需管理员权限）。"""
+    plat = (platform_name or sys.platform).lower()
+    h = Path(home).expanduser().resolve() if home is not None else Path(_cv().HOME).expanduser().resolve()
+    kind, unit_path = _daemon_unit_path(plat, h)
+    if kind == "unsupported":
+        raise RuntimeError(f"当前平台暂不支持自动注册后台守护: {plat}")
+
+    log_dir = h / ".context-vault" / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    cmd = _resolve_daemon_command(vault=vault, port=port, host=host)
+    activated = False
+    note = ""
+
+    if kind == "launchd" and unit_path is not None:
+        import plistlib
+        unit_path.parent.mkdir(parents=True, exist_ok=True)
+        plist_obj = {
+            "Label": _DAEMON_LAUNCHD_LABEL,
+            "ProgramArguments": cmd,
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "StandardOutPath": str(log_dir / "daemon.log"),
+            "StandardErrorPath": str(log_dir / "daemon.err.log"),
+            "EnvironmentVariables": {"PYTHONUTF8": "1"},
+        }
+        unit_path.write_bytes(plistlib.dumps(plist_obj))
+        if activate and sys.platform == "darwin" and shutil.which("launchctl"):
+            subprocess.run(["launchctl", "unload", str(unit_path)], capture_output=True, timeout=8)
+            proc = subprocess.run(["launchctl", "load", "-w", str(unit_path)], capture_output=True, text=True, timeout=8)
+            activated = proc.returncode == 0
+            note = (proc.stderr or proc.stdout or "").strip()
+    elif kind == "systemd_user" and unit_path is not None:
+        import shlex
+        unit_path.parent.mkdir(parents=True, exist_ok=True)
+        exec_line = " ".join(shlex.quote(x) for x in cmd)
+        unit_text = "\n".join([
+            "[Unit]",
+            "Description=Context Vault Local Knowledge & MCP Server",
+            "After=network.target",
+            "",
+            "[Service]",
+            "Type=simple",
+            f"ExecStart={exec_line}",
+            "Restart=on-failure",
+            "RestartSec=3",
+            "Environment=PYTHONUTF8=1",
+            "",
+            "[Install]",
+            "WantedBy=default.target",
+            "",
+        ])
+        _cv().atomic_write_text(unit_path, unit_text)
+        if activate and sys.platform.startswith("linux") and shutil.which("systemctl"):
+            subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=8)
+            proc = subprocess.run(["systemctl", "--user", "enable", "--now", _DAEMON_SYSTEMD_NAME], capture_output=True, text=True, timeout=8)
+            activated = proc.returncode == 0
+            note = (proc.stderr or proc.stdout or "").strip()
+    elif kind == "windows_run_key":
+        if sys.platform != "win32":
+            raise RuntimeError("Windows Run 键注册只能在 Windows 上执行")
+        import winreg
+        exe_cand = Path(os.environ.get("LOCALAPPDATA") or (h / "AppData" / "Local")) / "ContextVault" / "ContextVault.exe"
+        if exe_cand.is_file():
+            run_val = f'"{exe_cand}" --minimized'
+        else:
+            run_val = subprocess.list2cmdline(cmd)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            winreg.SetValueEx(key, "ContextVault", 0, winreg.REG_SZ, run_val)
+        activated = True
+
+    st = daemon_status_api(platform_name=plat, home=h)
+    st.update({"ok": True, "activated": activated, "note": note})
+    return st
+
+
+def daemon_uninstall_api(
+    *,
+    platform_name: str | None = None,
+    home: Path | None = None,
+    activate: bool = True,
+) -> dict:
+    """卸载跨平台后台守护配置（不删除 Vault 数据）。"""
+    plat = (platform_name or sys.platform).lower()
+    h = Path(home).expanduser().resolve() if home is not None else Path(_cv().HOME).expanduser().resolve()
+    kind, unit_path = _daemon_unit_path(plat, h)
+    removed = False
+    if kind == "launchd" and unit_path is not None:
+        if activate and sys.platform == "darwin" and unit_path.is_file() and shutil.which("launchctl"):
+            subprocess.run(["launchctl", "unload", "-w", str(unit_path)], capture_output=True, timeout=8)
+        if unit_path.is_file():
+            unit_path.unlink(missing_ok=True)
+            removed = True
+    elif kind == "systemd_user" and unit_path is not None:
+        if activate and sys.platform.startswith("linux") and shutil.which("systemctl"):
+            subprocess.run(["systemctl", "--user", "disable", "--now", _DAEMON_SYSTEMD_NAME], capture_output=True, timeout=8)
+        if unit_path.is_file():
+            unit_path.unlink(missing_ok=True)
+            removed = True
+        if activate and sys.platform.startswith("linux") and shutil.which("systemctl"):
+            subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=8)
+    elif kind == "windows_run_key" and sys.platform == "win32":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, "ContextVault")
+                removed = True
+        except OSError:
+            removed = False
+    st = daemon_status_api(platform_name=plat, home=h)
+    st.update({"ok": True, "removed": removed})
+    return st
+
+
+def cmd_daemon(args):
+    """CLI 入口: cv daemon install|uninstall|status。"""
+    sub = getattr(args, "daemon_cmd", "")
+    if sub == "status":
+        st = daemon_status_api()
+        print(f"平台: {st['platform']} · 模式: {st['service_kind']} · 状态: {'已安装' if st['installed'] else '未安装'}")
+        if st.get("unit_path"):
+            print(f"  配置文件: {st['unit_path']}")
+        if st.get("command"):
+            print(f"  启动命令: {st['command']}")
+        return
+    if sub == "install":
+        vault = _cv().vault_dir(args) if getattr(args, "vault", None) else None
+        res = daemon_install_api(
+            vault=vault,
+            port=int(getattr(args, "port", 8791) or 8791),
+            host=str(getattr(args, "host", "127.0.0.1") or "127.0.0.1"),
+            activate=not bool(getattr(args, "no_activate", False)),
+        )
+        print(f"已注册后台守护 ({res['service_kind']}): {res['unit_path'] or 'HKCU Run'}")
+        print(f"  启动命令: {res['command']}")
+        print(f"  激活状态: {'已立即启动' if res.get('activated') else '配置已写入（登录时自动生效）'}")
+        return
+    if sub == "uninstall":
+        res = daemon_uninstall_api(activate=not bool(getattr(args, "no_activate", False)))
+        print(f"{'已移除' if res.get('removed') else '未发现已安装的'}后台守护配置 ({res['service_kind']})")
+        return
+
+
+# ---------------- 一键脱敏诊断包 (cv doctor / /ops/diagnostics) ----------------
+
+_SECRET_PATTERNS = (
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._\-~+/=]{8,}"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)((?:api[_-]?key|token|secret|password|authorization|bridgeToken|X-Bridge-Token|X-CV-Ctl-Token)[\"'\s:=]+)([^\s\"',;&}]{6,})"), r"\1[REDACTED]"),
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{12,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{20,})\b"), "[REDACTED]"),
+)
+
+
+def _sanitize_diag_text(text: str, home: Path | None = None) -> str:
+    s = str(text or "")
+    h = Path(home or _cv().HOME).expanduser()
+    for variant in {str(h), str(h).replace("\\", "/"), str(h).replace("/", "\\")}:
+        if len(variant) >= 4:
+            s = re.sub(re.escape(variant), "<HOME>", s, flags=re.IGNORECASE)
+    for pat, repl in _SECRET_PATTERNS:
+        s = pat.sub(repl, s)
+    return s
+
+
+def _read_sanitized_log_tail(path: Path, home: Path, max_lines: int = 60) -> list[str]:
+    if not path.is_file():
+        return []
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [_sanitize_diag_text(ln, home)[:320] for ln in raw[-max_lines:]]
+
+
+def diagnostics_summary_api(vault: Path) -> dict:
+    """生成可直接附加到 GitHub Issue 的脱敏诊断摘要（绝不含对话正文、密钥或用户名路径）。"""
+    import platform
+    home = Path(_cv().HOME).expanduser().resolve()
+    counts = {"snapshots": 0, "sessions": 0, "memories": 0, "projects": 0}
+    db_ok = False
+    db_path = Path(vault) / "vault.db"
+    if db_path.is_file():
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=3.0)
+            try:
+                cur = conn.cursor()
+                for tbl, key in (
+                    ("snapshots", "snapshots"),
+                    ("memories", "memories"),
+                    ("projects", "projects"),
+                ):
+                    try:
+                        counts[key] = int(cur.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+                    except sqlite3.Error:
+                        pass
+                try:
+                    counts["sessions"] = int(cur.execute("SELECT COUNT(DISTINCT session_id) FROM snapshots").fetchone()[0])
+                except sqlite3.Error:
+                    pass
+                db_ok = True
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            db_ok = False
+
+    mcp_raw = {}
+    try:
+        mcp_raw = _cv().mcp_status_api(vault, probe_cli=False)
+    except Exception as exc:
+        mcp_raw = {"error": _sanitize_diag_text(str(exc), home)}
+    mcp_clients = []
+    for cl in (mcp_raw.get("clients") or []):
+        if not isinstance(cl, dict):
+            continue
+        mcp_clients.append({
+            "id": cl.get("id"),
+            "name": cl.get("name"),
+            "detected": bool(cl.get("detected")),
+            "configured": bool(cl.get("configured")),
+            "config_exists": bool(cl.get("config_exists")),
+            "config_path": _sanitize_diag_text(str(cl.get("config_path") or ""), home),
+        })
+
+    agy_raw = {}
+    try:
+        agy_raw = agy_plugin_status_api(vault)
+    except Exception as exc:
+        agy_raw = {"error": _sanitize_diag_text(str(exc), home)}
+    agy_clean = {
+        k: (_sanitize_diag_text(v, home) if isinstance(v, str) else v)
+        for k, v in agy_raw.items()
+    }
+
+    daemon_raw = daemon_status_api(home=home)
+    daemon_clean = {
+        k: (_sanitize_diag_text(v, home) if isinstance(v, str) else v)
+        for k, v in daemon_raw.items()
+    }
+
+    log_files = {
+        "launcher.log": home / ".context-vault" / "logs" / "launcher.log",
+        "tray.log": home / ".context-vault" / "logs" / "tray.log",
+        "agy_hook.log": _agy_plugin_data_dir() / "hook.log",
+        "agy_sidecar.log": _agy_plugin_data_dir() / "sidecar.log",
+    }
+    logs_tail = {
+        name: _read_sanitized_log_tail(fp, home, max_lines=50)
+        for name, fp in log_files.items()
+        if fp.is_file()
+    }
+
+    rt_ver_raw = (os.environ.get("CV_RUNTIME_VERSION") or "").strip()
+    return {
+        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "version": str(getattr(_cv(), "VERSION", "0.0.0")).lstrip("vV"),
+        "runtime_mode": rt_ver_raw.isdigit() and int(rt_ver_raw) > 0,
+        "runtime_version": int(rt_ver_raw) if rt_ver_raw.isdigit() else 0,
+        "desktop_window": (os.environ.get("CV_DESKTOP_WINDOW") or "").strip() == "1",
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "os": {
+            "system": platform.system(),
+            "release": platform.release(),
+            "machine": platform.machine(),
+            "python": platform.python_version(),
+        },
+        "vault": {
+            "path": _sanitize_diag_text(str(Path(vault).resolve()), home),
+            "db_ok": db_ok,
+            "counts": counts,
+        },
+        "mcp_clients": mcp_clients,
+        "agy_plugin": agy_clean,
+        "daemon": daemon_clean,
+        "logs_tail": logs_tail,
+        "privacy_notice": "本诊断包仅包含版本、运行状态与脱敏日志尾部，不含任何对话正文、项目文件内容或访问令牌。",
+    }
+
+
+def diagnostics_bundle_zip_bytes(vault: Path) -> tuple[str, bytes]:
+    """生成内存中的脱敏诊断 ZIP 包，返回 (filename, bytes)。"""
+    import io
+    summary = diagnostics_summary_api(vault)
+    ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    fname = f"context-vault-diagnostics-{ts}.zip"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        readme = (
+            "Context Vault Sanitized Diagnostics Bundle\n"
+            "==========================================\n"
+            "- No conversation text, prompt content, memories, or API tokens are included.\n"
+            "- Local home directory paths have been redacted to <HOME>.\n"
+            "- You may safely attach this archive to a GitHub Issue at:\n"
+            "  https://github.com/nghqqa/context-vault/issues\n"
+        )
+        zf.writestr("README.txt", readme.encode("utf-8"))
+        summary_no_logs = {k: v for k, v in summary.items() if k != "logs_tail"}
+        zf.writestr("summary.json", (json.dumps(summary_no_logs, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        for lname, lines in (summary.get("logs_tail") or {}).items():
+            zf.writestr(f"logs/{lname}", ("\n".join(lines) + "\n").encode("utf-8"))
+    return fname, buf.getvalue()
     raise SystemExit(f"未知子命令: {sub}")
 
 

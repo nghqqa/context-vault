@@ -61,53 +61,35 @@
 
 ## 🚀 快速开始
 
-> **Windows 桌面应用安装版（推荐 · 独立原生 WebView2 窗口，免 Python 免管理员权限，16.27 MiB / 17.06 MB，应用内 ~868 KiB 不关窗热更新）**：直接下载 [ContextVault-Setup-v0.23.4.exe](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-Setup-v0.23.4.exe)（`SHA-256: bf2b05eb48cf47a0500c5673b184babe8fa571537331fe736645690e853f41e9`）· [热更新包 `ContextVault-app-v0.23.4.zip`（867.7 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-app-v0.23.4.zip) · [Release 页与 SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.23.4)。默认装至 `%LOCALAPPDATA%\ContextVault\`，双击即开独立桌面窗口（点关闭最小化到托盘继续同步），支持**窗口内一键无感热更新与崩溃自动回滚**、**Antigravity 2.0 精确账本直采与保缓存自动续接实时侧边栏插件（`cv agy-plugin install`）**与**免 Python 原生 MCP 服务（`--mcp`，15 工具，新增写入与工作汇报默认关闭）**。
+> **Windows 桌面应用安装版（推荐 · 独立原生 WebView2 窗口，免 Python 免管理员权限，16.27 MiB / 17.06 MB，应用内 ~868 KiB 不关窗热更新）**：直接下载 [ContextVault-Setup-v0.23.4.exe](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-Setup-v0.23.4.exe)（`SHA-256: bf2b05eb48cf47a0500c5673b184babe8fa571537331fe736645690e853f41e9`）· [热更新包 `ContextVault-app-v0.23.4.zip`（867.7 KiB）](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-app-v0.23.4.zip) · [Release 页与 SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.23.4)。
 >
-> **Python Wheel（尚未发布到 PyPI，仅支持本地安装 · 772.2 KiB）**：从 Release 下载 [context_vault-0.23.4-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/context_vault-0.23.4-py3-none-any.whl)（`SHA-256: 231220f47eb08f0b2f2531519b3d5157b9368ff6b5c22181a420acc1f04a3fd3`），执行 `pip install --no-deps ./context_vault-0.23.4-py3-none-any.whl` 即可离线安装。校验清单：[SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/SHA256SUMS.txt)。
+> *Windows SmartScreen 提示说明*：本项目为个人独立开源发布，暂未购买商用 EV 代码签名证书，首次运行可能弹出 SmartScreen 提示。请先对照 `SHA256SUMS.txt` 核验 `SHA-256`，再点击「更多信息 → 仍要运行」即可。默认免管理员装至 `%LOCALAPPDATA%\ContextVault\`（可选将 `cv` CLI 加入用户 PATH、内置免 Python 的 Antigravity 插件运行时、支持热更新 HTTPS 镜像回退与崩溃自动回滚）。
+>
+> **macOS / Linux / Python Wheel（772.2 KiB，纯标准库零依赖）**：从 Release 下载 [context_vault-0.23.4-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/context_vault-0.23.4-py3-none-any.whl)（`SHA-256: 231220f47eb08f0b2f2531519b3d5157b9368ff6b5c22181a420acc1f04a3fd3`），执行 `pip install --no-deps ./context_vault-0.23.4-py3-none-any.whl` 离线安装，再运行 `cv daemon install` 即可一键注册 `launchd` / `systemd --user` 后台常驻服务。
 
-> **v0.18.1 维护升级摘要**（[docs/release-notes-v0.18.1.md](docs/release-notes-v0.18.1.md)）：优化深度检索对比引导与示例查询、无结果一键切回普通搜索、来源定位提示条、交接下一步引导、空库向导顺序；**修复空库/隔离 Vault 混入宿主机 ZCode 全局统计**（零数据库迁移）与快切深度检索防抖竞态。
+## ✨ 最新核心能力
 
-## v0.18.0 发布摘要 — 找回解决方案，而不只是找到过去的对话
-
-完整说明见 [docs/release-notes-v0.18.0.md](docs/release-notes-v0.18.0.md)。本版本保留 v0.17.1 全部功能，核心升级包括：
-
-- **面向全体普通用户的工程证据深度检索**：新增解耦服务 `cv_evidence_service.py`，全面打通：
-  - **CLI**：`cv evidence "SQLite database is locked" --project context-vault --format markdown|json` 与 `cv handoff --query "..." --budget-tokens 4000`（与 `--id` 互斥）。
-  - **MCP（9 工具）**：新增 `vault_evidence`（热服务/冷回退，401 鉴权失败拒绝绕过），`vault_handoff(query=...)` 支持按任务跨会话生成交接简报。
-  - **Web 控制台**：快照工作台内直接切换 **普通搜索 / 深度检索**，支持项目/Agent/时间/预算（`1K–8K`）筛选、长日志折叠与滚动展开、查看来源并高亮消息块、可选正则脱敏复制/导出 Markdown，以及任务交接包预览（严格区分「基于已选证据」与「按任务重新检索」）。
-- **截断前作用域过滤与增量索引（`INDEX_VER 6 → 7`）**：`VaultIndex.block_hits()` 与 `ColdRanker.block_hits()` 在候选池截断前执行 `project` / `agent` / `since` 过滤，避免跨项目高分噪声挤掉目标证据。追加尾块（`term_tail`）减少增量写入重写并保持重复块归属一致（1k 快照重建约 0.5 s，10k 约 14–28 s，原始快照不受影响）。
-- **严格 AML 隔离与配置档区分**：`/aml/*` 缺少 `user_id` 严格返回 `422`（不再回退个人主库）。竞赛档 `competition/aml/profiles/coding.json` 显式钉住 `strategy=evidence`、`1024/512/2048` 预算、`memory=off`、`govern=off`、`abstain=off`，与代码默认值（`total_budget=0`、`memory="boost"`）区分。
-- **本地合成代理评测实测**（Windows, Python 3.9.25 —— **非官方 CAMBench / AML 榜单成绩**，竞赛档指标不代表默认用户入口）：
-
-| 评测集 / 指标 | Recall@10 | 完整证据率 | 备注 |
-|---|---:|---:|---|
-| V1 dev (`cv-ev-budget@2048`) | 98.7% | 97.3% | 平均约 996.5 tokens |
-| V2 dev (`cv-ev-budget@2048`) | 92.7% | 88.0% | 平均约 1,055.3 tokens |
-| Scale 500 (`cv-ev-budget@2048`) | 89.6% | 75.0% | 平均约 1,705.8 tokens |
-| 吞吐参考（合成语料） | — | — | 1k Add P50 约 40–48 ms；10k Search P50 约 54–73 ms |
-
-```bash
-python benchmarks/aml_bench/run_bench.py --split dev   # 复现本地合成代理评测
-python tools/aml_adapter.py --serve --profile competition/aml/profiles/coding.json   # 独立启动 AML 服务 (需设 CV_AML_TOKEN)
-```
-
-- **安全构建与隔离自检**：`desktop/build.py` 支持 `--distpath` / `--no-kill` / `--no-regen-ico`，避免终止运行中的生产实例；`ContextVault.exe --check --vault <临时绝对路径> --port 0` 支持独立端口自检且失败绝不回退连接常驻服务。
-
-> 实际延迟取决于硬件、消息长度与磁盘 IO。跨语言纯词法召回、弃答与独立稠密/LLM/Reranker 仍为后续方向。
+- **Antigravity 保缓存自动续接 & 原生项目聚合**：在控制台「设置与运维」即可一键安装、检测与热同步刷新插件（Windows 桌面版无系统 Python 也可自动使用内置零依赖运行时），通过首轮空对话 `PreInvocation` 自动注入彻底消除第 2 轮缓存重置，并直读 `~/.gemini/config/projects/*.json` 原生项目。
+- **7 端 Skills 中央资产库**：统一纳管 ZCode / Claude Code / Codex / Antigravity / Gemini CLI / Cursor / DeepSeek Harness（坚持真实目录复制 + 内容哈希增量跳过，自动识别 `~/.agents/skills/` 公共共享层）。
+- **中/英双语控制台 & 一键脱敏诊断包**：侧边栏左下支持 `中文 / EN` 一键切换（默认跟随浏览器语言）；「设置与运维」支持一键移除全部已写入 MCP 条目与导出脱敏诊断包（`cv doctor --bundle`，自动隐藏 `<HOME>` 与密钥、绝不含任何对话正文）。
+- **跨平台后台守护 & 工程证据深度检索**：`cv daemon install|status|uninstall` 一键接管 macOS `launchd` / Linux `systemd --user` / Windows 开机自启；`cv evidence` 与 `vault_evidence` 支持带出处的消息级证据检索（本地合成代理评测 `V1 dev 98.7% Recall@10`、`V2 dev 92.7%`，详见 `benchmarks/aml_bench/`）。
 
 ```bash
 pip install -e .                   # 可选：注册全局命令 cv / cv-mcp / cv-aml (零第三方依赖)
-cv setup --mcp                     # 一步式初始化：建库 → 同步全端会话 → 账本 → 提取记忆 → 接入 MCP (支持 --mcp-clients a,b)
-cv serve --open                    # 启动 Web 控制台 + 热索引 + 统一 /aml/* 接口并自动打开浏览器
+cv setup --mcp                     # 一步式初始化：建库 → 同步全端会话 → 账本 → 提取记忆 → 接入 MCP
+cv daemon install                  # 可选：注册 macOS launchd / Linux systemd --user / Windows 后台常驻服务
+cv serve --open                    # 启动 Web 控制台（支持中/英双语）+ 热索引并自动打开浏览器
+cv doctor --bundle                 # 导出脱敏诊断 zip 包（不含对话正文与令牌，方便反馈排查）
 ```
 
 或免安装直接运行（Python 3.9+ 零依赖）：
 
 ```bash
-python tools/cv.py doctor              # 环境体检（Python、会话源、DSH Zstd 后端、MCP 摘要）
+python tools/cv.py doctor              # 环境体检（Python、Vault、MCP、AGY 插件与后台守护状态）
 python tools/cv.py sync                # 自动入库: 扫描全部本地会话源 (增量 + lineage)
 python tools/cv.py serve               # Web 控制台 http://127.0.0.1:8791
 python tools/cv.py mcp install --all   # 接入已检测到主程序的客户端 (或 --clients claude,dsh 多选)
+python tools/cv.py agy-plugin install  # 安装/同步 Antigravity 自动续接与侧边栏插件
 python tools/cv.py mcp uninstall --client cursor  # 安全移除指定客户端 context-vault 配置 (.bak-cv 备份)
 ```
 
@@ -138,7 +120,7 @@ python tools/cv.py import --agent antigravity --target markdown --valid-projects
 | 子代理转录 · 图片 | ❌ 暂不支持 | |
 | env / hooks / MCP 配置 / 权限 | ❌ 留在源端 | 搬不走，也不该搬 |
 
-## 🧠 记忆与进度后端 —— API 一览（v0.19.0 共 14 个 MCP 工具）
+## 🧠 记忆与进度后端 —— API 一览（共 15 个 MCP 工具）
 
 | MCP 工具 | 用途 |
 |---|---|
@@ -147,6 +129,7 @@ python tools/cv.py import --agent antigravity --target markdown --valid-projects
 | `vault_task_list(project[, workstream, status, limit])` | 按项目、工作线与状态查询跨 AI 共享待办 |
 | `vault_task_create(project, title[, ...])` | 创建共享待办（默认禁用，幂等去重，拒绝写入已归档项目） |
 | `vault_task_update(task_id[, ...])` | 更新待办状态/进展（默认禁用，`revision` 乐观锁，保护用户已确认任务） |
+| `vault_work_report(project, summary[, ...])` | 提交结构化 AI 执行汇报与验证证据待用户确认（默认禁用） |
 | `vault_evidence(query[, project, agent, since, limit, budget_tokens, include_memories, include_history, redact])` | 工程证据深度检索：返回含报错日志、根因、修复、验证与原始快照块出处的消息级证据 |
 | `vault_remember(query[, kind, project, since, include_history])` | 长期记忆检索：返回带 `#id` 与快照/时间出处的有效记忆（支持历史演变链） |
 | `vault_memorize(content[, kind, project, pinned, supersedes])` | Agent 直接写入决策/红线/踩坑/偏好（支持置顶与 `supersedes` 推翻旧记忆，永不改快照） |

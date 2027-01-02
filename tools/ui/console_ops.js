@@ -75,7 +75,106 @@ function renderMcpClients(mcp){
     moreHtml+
     '<div class="hint" style="margin-top:8px;overflow-wrap:anywhere">MCP 启动命令：<code class="mono">'+esc((mcp&&mcp.server_cmd)||"")+'</code></div>'+
     '<div id="ops-mcp-out"></div>';
+  const clrBtn=$("#ops-mcp-clear-btn");
+  if(clrBtn)clrBtn.hidden=!rows.some(c=>!!c.installed);
   opsSyncMcpBtn();
+}
+function renderAgyPlugin(agy){
+  const box=$("#ops-agy-box");if(!box)return;
+  if(!agy){box.innerHTML='<div class="hint">未能获取 Antigravity 插件状态</div>';return;}
+  const inst=!!agy.installed;
+  const upd=!!agy.needs_update;
+  const det=agy.antigravity_detected!==false;
+  const srcVer=agy.source_version||"";
+  const insVer=agy.installed_version||"";
+  const runnerMap={
+    system_python:"系统 Python",
+    bundled_runtime:"内置零依赖运行时",
+    invalid_frozen_exe:"旧版运行器（需点击升级修复）",
+    missing:"未配置",
+  };
+  const runLbl=runnerMap[agy.runner_mode]||agy.runner_mode||"—";
+  const stPill=inst
+    ?(upd
+      ?('<span class="pill warn">已安装 v'+esc(insVer||"?")+' · 可升级至 v'+esc(srcVer||"?")+'</span>')
+      :('<span class="pill ok">已安装'+(insVer?(' v'+esc(insVer)):'')+'</span>'))
+    :(det?'<span class="pill warn">已检测到 Antigravity · 未安装</span>':'<span class="pill muted">未检测到 Antigravity</span>');
+  const brPill=agy.bridge_alive?'<span class="pill ok">在线</span>':'<span class="pill muted">离线</span>';
+  const installBtnLbl=inst?(upd?("升级插件"+(srcVer?"至 v"+srcVer:"")):"重新同步插件"):"一键安装插件";
+  box.innerHTML=
+    '<div class="ops-kv">'+
+      '<b>插件状态</b><span>'+stPill+'</span>'+
+      '<b>执行运行时</b><span>'+esc(runLbl)+(inst&&!agy.python_ok?' <span class="pill err">需修复</span>':'')+'</span>'+
+      '<b>Sidecar 侧边栏</b><span>'+brPill+(agy.bridge_url?' · <code class="mono">'+esc(agy.bridge_url)+'</code>':'')+'</span>'+
+      '<b>安装目录</b><span title="'+esc(agy.target||"")+'">'+esc(truncPath(agy.target||"",52))+'</span>'+
+    '</div>'+
+    '<div class="ops-acts" style="margin-top:8px">'+
+      '<button class="btn sm '+(inst&&!upd?'':'primary')+'" onclick="opsInstallAgyPlugin(this)"'+(agy.source_available===false?' disabled':'')+'>'+esc(installBtnLbl)+'</button>'+
+      (inst?'<button class="btn sm" onclick="opsUninstallAgyPlugin(this)">安全卸载</button>':'')+
+    '</div>'+
+    '<div class="hint" style="margin-top:6px">提供冷缓存自动换窗、保缓存首轮注入与实时缓存侧边栏。桌面端热更新时会自动同步刷新已安装的插件；首次安装后请在 Antigravity 插件管理页重新加载生效。</div>'+
+    '<div id="ops-agy-out"></div>';
+}
+async function opsInstallAgyPlugin(btn){
+  const out=$("#ops-agy-out");
+  await withBusy(btn,"安装中…",async()=>{
+    try{
+      const r=await api("/ops/agy-plugin/install",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+      const ins=(r&&r.install)||{};
+      toast("Antigravity 插件已安装/同步"+(ins.version?" (v"+ins.version+")":""));
+      await loadOps(false);
+      const out2=$("#ops-agy-out");
+      if(out2)out2.innerHTML='<div class="ops-out">已同步 '+num(ins.copied_files||0)+' 个文件 · 运行器: '+esc(ins.runner_mode||"python")+'\n下一步：请在 Antigravity 的 Plugins Manager 中启用或重载 Context Vault。</div>';
+    }catch(e){
+      toast("插件安装失败："+e.message,1);
+      if(out)out.innerHTML='<div class="ops-out">'+esc(e.message)+'</div>';
+    }
+  });
+}
+async function opsUninstallAgyPlugin(btn){
+  if(!await askConfirm("将卸载 Antigravity 插件目录（保留 ~/.gemini/antigravity/plugin_data 中的个人阈值与状态，不影响 Vault 记忆数据）。确认卸载？"))return;
+  await withBusy(btn,"卸载中…",async()=>{
+    try{
+      await api("/ops/agy-plugin/uninstall",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+      toast("已安全卸载 Antigravity 插件");
+      await loadOps(false);
+    }catch(e){toast("卸载失败："+e.message,1);}
+  });
+}
+async function opsUninstallAllMcp(){
+  if(!await askConfirm("将从全部已接入客户端的配置中安全移除 context-vault MCP 条目（自动保留 .bak-cv 备份，不删除其他 MCP 或本地 Vault 数据）。确认全部移除？"))return;
+  return _postMcpOp("/ops/mcp/uninstall",{client:"all"},"已从全部客户端移除 context-vault MCP","批量移除失败");
+}
+async function opsDownloadDiagnostics(btn){
+  const out=$("#ops-maint-out");
+  await withBusy(btn,"生成诊断包…",async()=>{
+    const url="/ops/diagnostics/download";
+    try{
+      const r=await fetch(url);
+      if(!r.ok){
+        const j=await r.json().catch(()=>({}));
+        throw new ApiError((j&&j.error)||("HTTP "+r.status),r.status);
+      }
+      const cd=r.headers&&typeof r.headers.get==="function"?(r.headers.get("content-disposition")||""):"";
+      const m=cd.match(/filename="([^"]+)"/i);
+      const fname=(m&&m[1])||"context-vault-diagnostics.zip";
+      if(typeof URL!=="undefined"&&typeof URL.createObjectURL==="function"&&typeof document!=="undefined"&&typeof document.createElement==="function"){
+        const blob=await r.blob();
+        const a=document.createElement("a");
+        const objUrl=URL.createObjectURL(blob);
+        a.href=objUrl;a.download=fname;
+        if(document.body&&document.body.appendChild)document.body.appendChild(a);
+        a.click();
+        if(a.remove)a.remove();
+        setTimeout(()=>{try{URL.revokeObjectURL(objUrl);}catch(e){}},1000);
+      }
+      toast("已导出脱敏诊断包："+fname);
+      if(out)out.innerHTML='<div class="ops-out">已导出脱敏诊断包 '+esc(fname)+'（已自动隐藏用户目录与全部令牌，不含任何对话内容，可直接附在 GitHub Issue 中）。</div>';
+    }catch(e){
+      toast("导出诊断包失败："+((e&&e.message)||e),1);
+      if(out)out.innerHTML='<div class="ops-out">'+esc((e&&e.message)||e)+'</div>';
+    }
+  });
 }
 let opsAuditKind="all";
 function renderOpsBackupsList(bk){
@@ -209,15 +308,17 @@ async function checkDshImports(btn){
 async function loadOps(probeSem){
   refreshOpsStartup();
   try{
-    const [mcp,st,bk,audit,upd]=await opsSeq(()=>Promise.all([
+    const [mcp,st,bk,audit,upd,agy]=await opsSeq(()=>Promise.all([
       api("/ops/mcp"),
       api("/ops/status"+(probeSem?"?probe=1":"")),
       api("/ops/backups").catch(()=>null),
       api("/ops/log?limit=80&kind="+encodeURIComponent(opsAuditKind)).catch(()=>null),
       api("/ops/update/status").catch(()=>null),
+      api("/ops/agy-plugin").catch(()=>null),
     ]));
     if(upd&&typeof renderTopUpdateBadge==="function")renderTopUpdateBadge(upd);
     renderMcpClients(mcp);
+    renderAgyPlugin(agy);
     const sb=$("#ops-sem-box");
     if(sb){
       const sem=(st&&st.semantic)||{};
@@ -275,6 +376,7 @@ async function loadOps(probeSem){
           (ru&&ru.version?'<button class="btn sm primary" onclick="applyHotUpdateFromUi(this)">立即热更新至 v'+esc(ru.version)+'</button>':'')+
           '<button class="btn sm" onclick="checkAppUpdateFromUi(this)">检查热更新</button>'+
           '<button class="btn sm" id="ops-bk-btn" onclick="opsBackupNow()">立即备份 (zip)</button>'+
+          '<button class="btn sm" onclick="opsDownloadDiagnostics(this)">导出脱敏诊断包</button>'+
           '<button class="btn sm" onclick="checkDshImports(this)">检查 Harness 导入</button>'+
           '<button class="btn sm" onclick="opsPrune(false)">预览可裁剪版本</button>'+
           '<button class="btn sm danger" onclick="opsPrune(true)">执行裁剪 (自动先备份)</button>'+

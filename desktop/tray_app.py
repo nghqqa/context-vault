@@ -792,7 +792,7 @@ def _stage_hot_update(rt_ctx: dict, assets: dict) -> dict:
 
 
 def _sync_agy_plugin_from_slot(slot_dir: Path) -> None:
-    """热更新切换前，若本机已安装 AGY 插件且新槽位包含插件源码，则顺带同步更新插件。"""
+    """热更新切换或启动时，若本机已安装 AGY 插件且槽位包含插件源码，则顺带同步更新插件。"""
     try:
         import cv_ops
         st = cv_ops.agy_plugin_status_api()
@@ -801,7 +801,7 @@ def _sync_agy_plugin_from_slot(slot_dir: Path) -> None:
         src = Path(slot_dir) / "plugins" / "context-vault-agy"
         if not (src / "plugin.json").is_file():
             return
-        py_path = st.get("python") if st.get("python_ok") else None
+        py_path = st.get("python") if (st.get("python_ok") and st.get("runner_mode") == "system_python") else None
         cv_ops.agy_plugin_install_api(source=src, python_path=py_path or None)
         log(f"热更新已同步刷新 AGY 插件 ({src})")
     except Exception as exc:
@@ -927,8 +927,28 @@ def toggle_autostart():
 
 # ---------------- 托盘 UI ----------------
 
+def _fetch_mirror_release(headers: dict) -> dict | None:
+    """GitHub 不可达或限流时，回退官网公开 HTTPS 镜像元数据（后续仍强制 SHA-256 验签）。"""
+    import urllib.request
+
+    mirror_url = (os.environ.get("CV_RELEASE_MIRROR_URL") or "").strip()
+    if mirror_url.lower() in ("off", "none", "0", "false"):
+        return None
+    if not mirror_url:
+        mirror_url = "https://vault.nghqqa.cn/releases/latest.json"
+    req = urllib.request.Request(mirror_url, headers={**headers, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as response:
+            data = json.loads(response.read().decode("utf-8"))
+            if isinstance(data, dict) and str(data.get("tag_name") or "").strip():
+                return data
+    except Exception:
+        return None
+    return None
+
+
 def _latest_release():
-    """API 限流时只识别官方稳定版页面；没有可信附件摘要时不自动安装。"""
+    """优先 GitHub Releases API；网络超时或限流时回退官网公开 HTTPS 镜像（均强制 SHA-256 校验）。"""
     import re
     import urllib.error
     import urllib.request
@@ -940,16 +960,32 @@ def _latest_release():
     req = urllib.request.Request(
         api_url,
         headers={**headers, "Accept": "application/vnd.github+json"})
+    limited = False
+    reset = None
+    retry = None
+    net_err: Exception | None = None
     try:
         with urllib.request.urlopen(req, timeout=8) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code not in (403, 429):
+            mirror_data = _fetch_mirror_release(headers)
+            if mirror_data is not None:
+                return mirror_data
             raise
         limited = exc.code == 429 or (exc.headers or {}).get("X-RateLimit-Remaining") == "0"
         reset = (exc.headers or {}).get("X-RateLimit-Reset")
         retry = (exc.headers or {}).get("Retry-After")
         exc.close()
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        net_err = exc
+
+    mirror_data = _fetch_mirror_release(headers)
+    if mirror_data is not None:
+        return mirror_data
+    if net_err is not None:
+        raise net_err
+
     hint = "GitHub 暂时限流" if limited else "GitHub 暂时拒绝检查更新"
     try:
         if retry:
@@ -1641,6 +1677,13 @@ def _run_primary(vault):
                             rs.mark_slot_healthy(rt_ctx["root"], rt_ctx["app_version"])
                         except Exception as exc:
                             log(f"mark_slot_healthy error: {exc}")
+                        try:
+                            import cv_ops as _cvo
+                            pst = _cvo.agy_plugin_status_api(vault)
+                            if pst.get("installed") and pst.get("needs_update"):
+                                _sync_agy_plugin_from_slot(rt_ctx["app_root"])
+                        except Exception as exc:
+                            log(f"startup agy-plugin sync skipped: {exc}")
                     if (os.environ.get("CV_DISABLE_AUTO_UPDATE_CHECK") or "").strip() in ("1", "true", "yes"):
                         return
                     delay = max(0.0, UPDATE_CHECK_INITIAL_DELAY - rs.CRASH_WINDOW_SEC)

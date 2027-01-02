@@ -61,53 +61,35 @@ Your AI coding sessions are your most valuable engineering asset — yet they're
 
 ## 🚀 Quick Start
 
-> **Windows Desktop App Installer (recommended — native Edge WebView2 window, no Python or admin UAC required, 16.27 MiB / 17.06 MB, in-app ~868 KiB hot updates without closing the window)**: Download [ContextVault-Setup-v0.23.4.exe](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-Setup-v0.23.4.exe) (`SHA-256: bf2b05eb48cf47a0500c5673b184babe8fa571537331fe736645690e853f41e9`) · [Hot-update bundle `ContextVault-app-v0.23.4.zip` (867.7 KiB)](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-app-v0.23.4.zip) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.23.4). Installs cleanly into `%LOCALAPPDATA%\ContextVault\` as a standalone native desktop window (closing minimizes to tray) with **in-app one-click hot updates & crash auto-rollback**, **Antigravity 2.0 exact ledger collection & cache-preserving auto-handoff live side-pane plugin (`cv agy-plugin install`)**, and **built-in zero-Python MCP server (`--mcp`, 15 tools; new writes and work reports default to disabled)**.
+> **Windows Desktop App Installer (recommended — native Edge WebView2 window, no Python or admin UAC required, 16.27 MiB / 17.06 MB, in-app ~868 KiB hot updates without closing the window)**: Download [ContextVault-Setup-v0.23.4.exe](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-Setup-v0.23.4.exe) (`SHA-256: bf2b05eb48cf47a0500c5673b184babe8fa571537331fe736645690e853f41e9`) · [Hot-update bundle `ContextVault-app-v0.23.4.zip` (867.7 KiB)](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/ContextVault-app-v0.23.4.zip) · [Release notes & SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/tag/v0.23.4).
 >
-> **Python Wheel (not yet published to PyPI — local install only, 772.2 KiB)**: Download [context_vault-0.23.4-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/context_vault-0.23.4-py3-none-any.whl) (`SHA-256: 231220f47eb08f0b2f2531519b3d5157b9368ff6b5c22181a420acc1f04a3fd3`) and install locally with `pip install --no-deps ./context_vault-0.23.4-py3-none-any.whl`. Verify any download with `Get-FileHash <file> -Algorithm SHA256` against [SHA256SUMS.txt](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/SHA256SUMS.txt).
+> *Windows SmartScreen note*: As an independent open-source release without a paid EV code-signing certificate, Windows may show a SmartScreen prompt on first launch — verify the `SHA-256` above against `SHA256SUMS.txt`, then click **More info → Run anyway**. Installs cleanly into `%LOCALAPPDATA%\ContextVault\` (optional user-level `cv` CLI in PATH, zero-Python Antigravity plugin runtime, in-app hot updates with HTTPS mirror fallback, and crash auto-rollback).
+>
+> **macOS / Linux / Python Wheel (772.2 KiB, zero third-party deps)**: Download [context_vault-0.23.4-py3-none-any.whl](https://github.com/nghqqa/context-vault/releases/download/v0.23.4/context_vault-0.23.4-py3-none-any.whl) (`SHA-256: 231220f47eb08f0b2f2531519b3d5157b9368ff6b5c22181a420acc1f04a3fd3`) and install locally with `pip install --no-deps ./context_vault-0.23.4-py3-none-any.whl`, then run `cv daemon install` for background `launchd` / `systemd --user` persistence.
 
-> **v0.18.1 patch highlights** ([docs/release-notes-v0.18.1.md](docs/release-notes-v0.18.1.md)): clearer Normal vs. Deep Search onboarding & example queries, one-click empty-result fallback, explicit source-block location banner, handoff next-step guidance, reordered empty-vault onboarding, **vault-vs-host ZCode stats isolation fix** (zero schema migration), and debounce race fix when switching quickly to Deep Search.
+## ✨ Recent Platform Highlights
 
-## What's New in v0.18.0 — Find the fix, not just the conversation
-
-See full bilingual notes in [docs/release-notes-v0.18.0.md](docs/release-notes-v0.18.0.md). Highlights:
-
-- **Deep Evidence Retrieval for every user**: New decoupled `cv_evidence_service.py` powers:
-  - **CLI**: `cv evidence "SQLite database is locked" --project context-vault --format markdown|json` and `cv handoff --query "..." --budget-tokens 4000` (mutually exclusive with `--id`).
-  - **MCP (9 tools)**: New `vault_evidence` returns sourced multi-message engineering evidence (with hot-service/cold fallback and strict 401 auth rejection); `vault_handoff(query=...)` builds task-scoped cross-session handoff briefs.
-  - **Web Console**: Toggle **Normal Search / Deep Search** right inside Snapshots, filter by project/agent/time/budget (`1K–8K`), expand folded long logs, jump straight to highlighted source blocks, export Markdown with optional regex redaction, and preview/copy task handoff packages (**selected evidence only** or **re-search by task**).
-- **Pre-truncation scoping & incremental indexing (`INDEX_VER 6 → 7`)**: `VaultIndex.block_hits()` and `ColdRanker.block_hits()` filter `project` / `agent` / `since` *before* candidate pool truncation so high-scoring hits in other repos never crowd out your target project. `term_tail` append chunks reduce posting rewrites on incremental intake and keep duplicate-block lineage ownership consistent across restarts and rebuilds (~0.5 s rebuild at 1k snapshots, ~14–28 s at 10k; raw snapshots untouched).
-- **Strict AML isolation & reproducible proxy benchmark**: Missing `user_id` on `/aml/*` now returns `422` (never falls back to your personal vault). Competition profile (`competition/aml/profiles/coding.json`) pins `strategy=evidence`, budgets `1024/512/2048`, `memory=off`, `govern=off`, `abstain=off` — distinct from `EvidenceConfig` code defaults (`total_budget=0`, `memory="boost"`).
-- **Local synthetic proxy benchmark** (Windows, Python 3.9.25 — **not official CAMBench / AML scores**, and competition-profile numbers do not represent default user search):
-
-| Benchmark / Metric | Recall@10 | Complete Evidence | Note |
-|---|---:|---:|---|
-| V1 dev (`cv-ev-budget@2048`) | 98.7% | 97.3% | ~996.5 avg tokens |
-| V2 dev (`cv-ev-budget@2048`) | 92.7% | 88.0% | ~1,055.3 avg tokens |
-| Scale 500 (`cv-ev-budget@2048`) | 89.6% | 75.0% | ~1,705.8 avg tokens |
-| Throughput (synthetic) | — | — | 1k Add P50 ~40–48 ms; 10k Search P50 ~54–73 ms |
-
-```bash
-python benchmarks/aml_bench/run_bench.py --split dev   # reproduce local synthetic proxy benchmark
-python tools/aml_adapter.py --serve --profile competition/aml/profiles/coding.json   # standalone AML server (set CV_AML_TOKEN)
-```
-
-- **Safe packaging & isolated self-check**: `desktop/build.py --distpath <dir> --no-kill --no-regen-ico` avoids killing running tray instances; `ContextVault.exe --check --vault <tmp_abs_path> --port 0` runs an isolated ephemeral-port check with zero fallback to resident services.
-
-> Latency depends on hardware, message length, and disk I/O. Cross-lingual lexical recall, abstention, and standalone dense/LLM/reranker stages remain future work.
+- **Cache-preserving Antigravity Auto-Handoff & Native Project Registry**: One-click install & auto-sync right inside **Settings & Ops** (supports bundled zero-Python runtime on Windows), preserves Turn-2 KV cache via empty-session `PreInvocation` injection, and reads native Antigravity projects (`~/.gemini/config/projects/*.json`).
+- **7-Harness Central Skills Library**: Unified asset vault and drift audit across ZCode, Claude Code, Codex, Antigravity, Gemini CLI, Cursor, and DeepSeek Harness (real-directory copy only, no brittle symlinks; recognizes `~/.agents/skills/` shared layer).
+- **Bilingual Console (中文 / EN) & Diagnostics Bundle**: Built-in language switcher (`Auto` follows browser locale) in the local console, one-click disconnect of external MCP entries, and `cv doctor --bundle` / **Export Sanitized Diagnostics** (redacts `<HOME>`, tokens, and omits all conversation content for safe GitHub Issue reporting).
+- **Cross-Platform Daemon & Deep Evidence Retrieval**: `cv daemon install|status|uninstall` sets up user-level `launchd` (macOS), `systemd --user` (Linux), or Windows Run key; `cv evidence` and `vault_evidence` retrieve sourced engineering fixes (`V1 dev 98.7% Recall@10`, `V2 dev 92.7%` on local synthetic proxy benchmark — see `benchmarks/aml_bench/`).
 
 ```bash
 pip install -e .                   # optional: installs global `cv`, `cv-mcp`, `cv-aml` commands (zero deps)
-cv setup --mcp                     # one-shot onboarding: init → sync → ledger → memory → MCP install (--mcp-clients a,b)
-cv serve --open                    # start web console + hot index + unified /aml/* API & open browser
+cv setup --mcp                     # one-shot onboarding: init → sync → ledger → memory → MCP install
+cv daemon install                  # optional: register macOS launchd / Linux systemd --user / Windows background service
+cv serve --open                    # start web console (中文 / EN) + hot index & open browser
+cv doctor --bundle                 # export sanitized diagnostics zip (no chat text or tokens)
 ```
 
 Or run directly without installation (zero dependencies, Python 3.9+):
 
 ```bash
-python tools/cv.py doctor              # environment check (Python, session sources, DSH Zstd, MCP summary)
+python tools/cv.py doctor              # environment check (Python, Vault, MCP, AGY plugin, daemon status)
 python tools/cv.py sync                # auto-ingest all local session sources (incremental + lineage)
 python tools/cv.py serve               # web console at http://127.0.0.1:8791
 python tools/cv.py mcp install --all   # register MCP in detected apps (or --clients claude,dsh)
+python tools/cv.py agy-plugin install  # install/sync Antigravity auto-handoff & live side-pane plugin
 python tools/cv.py mcp uninstall --client cursor  # safely remove context-vault entry (.bak-cv backup)
 ```
 
@@ -138,7 +120,7 @@ Honesty first — this is the whole table, not a highlight reel:
 | Sub-agent transcripts · images | ❌ not yet | |
 | env / hooks / MCP config / permissions | ❌ stays with source | cannot and should not be moved |
 
-## 🧠 Memory & Continuity backend — API at a glance (14 MCP tools in v0.19.0)
+## 🧠 Memory & Continuity backend — API at a glance (15 MCP tools)
 
 | MCP tool | Purpose |
 |---|---|
@@ -147,6 +129,7 @@ Honesty first — this is the whole table, not a highlight reel:
 | `vault_task_list(project[, workstream, status, limit])` | query cross-AI shared tasks by project, workstream, and status |
 | `vault_task_create(project, title[, ...])` | create a shared task (disabled by default via `mcp_write_mode=disabled`; idempotent; rejects archived projects) |
 | `vault_task_update(task_id[, ...])` | update task status/progress (disabled by default; optimistic `revision` lock; protects user-confirmed tasks) |
+| `vault_work_report(project, summary[, ...])` | submit structured AI execution report / verification evidence for user review (disabled by default) |
 | `vault_evidence(query[, project, agent, since, limit, budget_tokens, include_memories, include_history, redact])` | message-level engineering evidence (error logs, root cause, fix, verification, and source snapshot blocks) |
 | `vault_remember(query[, kind, project, since, include_history])` | long-term memory with `#id` and snapshot/time provenance (superseded-chain aware) |
 | `vault_memorize(content[, kind, project, pinned, supersedes])` | persist a new decision, constraint, pitfall, or preference directly to `memory_items` (snapshots stay immutable) |

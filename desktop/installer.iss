@@ -41,14 +41,18 @@ ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 CloseApplicationsFilter=ContextVault.exe
 RestartApplications=yes
-ChangesEnvironment=no
+ChangesEnvironment=yes
 
 [Languages]
+#ifexist "compiler:Languages\ChineseSimplified.isl"
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#endif
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式 (Create Desktop Shortcut)"; GroupDescription: "快捷方式与启动:"
-Name: "autostart"; Description: "开机自动启动 Context Vault 托盘服务 (Start with Windows)"; GroupDescription: "快捷方式与启动:"
+Name: "desktopicon"; Description: "创建桌面快捷方式 / Create Desktop Shortcut"; GroupDescription: "快捷方式与启动 / Shortcuts & Startup:"
+Name: "autostart"; Description: "开机静默常驻托盘（推荐） / Start minimized with Windows (Recommended)"; GroupDescription: "快捷方式与启动 / Shortcuts & Startup:"
+Name: "addpath"; Description: "将 cv 命令行工具加入当前用户 PATH / Add cv CLI to user PATH"; GroupDescription: "快捷方式与启动 / Shortcuts & Startup:"
 
 [InstallDelete]
 ; 底座覆盖升级时刷新 _internal 运行时，保留用户已有 app\versions 槽位与 ~/.context-vault/vault 数据
@@ -58,6 +62,7 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "{#SourceDir}\ContextVault.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\bin\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\Context Vault"; Filename: "{app}\ContextVault.exe"; IconFilename: "{app}\ContextVault.exe"
@@ -68,8 +73,55 @@ Name: "{autodesktop}\Context Vault"; Filename: "{app}\ContextVault.exe"; IconFil
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ContextVault"; ValueData: """{app}\ContextVault.exe"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\ContextVault.exe"; Description: "立即打开 Context Vault 桌面应用"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ContextVault.exe"; Description: "立即打开 Context Vault / Launch Context Vault"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; 卸载时清理热更新产生的版本槽位缓存，绝不删除 %USERPROFILE%\.context-vault\vault 数据
+; 卸载时清理热更新产生的版本槽位缓存与 CLI 垫片，绝不删除 %USERPROFILE%\.context-vault\vault 数据
 Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\bin"
+
+[Code]
+procedure EnvAddPath(PathToAdd: string);
+var
+  Paths: string;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths) then
+    Paths := '';
+  if Pos(';' + Uppercase(PathToAdd) + ';', ';' + Uppercase(Paths) + ';') > 0 then
+    exit;
+  if (Length(Paths) > 0) and (Paths[Length(Paths)] <> ';') then
+    Paths := Paths + ';';
+  Paths := Paths + PathToAdd;
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths);
+end;
+
+procedure EnvRemovePath(PathToRemove: string);
+var
+  Paths: string;
+  P: Integer;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths) then
+    exit;
+  P := Pos(';' + Uppercase(PathToRemove) + ';', ';' + Uppercase(Paths) + ';');
+  if P = 0 then
+    exit;
+  if (P = 1) and (Length(Paths) = Length(PathToRemove)) then
+    Paths := ''
+  else if P = 1 then
+    Delete(Paths, 1, Length(PathToRemove) + 1)
+  else
+    Delete(Paths, P - 1, Length(PathToRemove) + 1);
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addpath') then
+    EnvAddPath(ExpandConstant('{app}\bin'));
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    EnvRemovePath(ExpandConstant('{app}\bin'));
+end;
