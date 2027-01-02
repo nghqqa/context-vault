@@ -239,7 +239,7 @@ def test_agy_offline_local_vault_project_context_and_handoff(tmp_path: Path):
         CREATE TABLE projects(project_id TEXT PRIMARY KEY, display_name TEXT, archived INTEGER DEFAULT 0);
         CREATE TABLE project_sources(source_id TEXT PRIMARY KEY, project_id TEXT, path TEXT, norm_path TEXT, active INTEGER DEFAULT 1);
         CREATE TABLE memory_items(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, content TEXT, project TEXT, status TEXT DEFAULT 'active', superseded_by INTEGER, pinned INTEGER DEFAULT 0);
-        CREATE TABLE tasks(task_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, status TEXT, priority TEXT, blocked_reason TEXT, updated_at TEXT);
+        CREATE TABLE tasks(task_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, status TEXT, priority TEXT, blocked_reason TEXT, updated_at TEXT, archived INTEGER DEFAULT 0);
         """
     )
     conn.execute("INSERT INTO projects VALUES ('p_demo', 'my-zero-daemon-app', 0)")
@@ -251,10 +251,13 @@ def test_agy_offline_local_vault_project_context_and_handoff(tmp_path: Path):
         "INSERT INTO memory_items(kind, content, project, status, pinned) VALUES ('decision', 'Prefer zero-daemon MCP mode', 'my-zero-daemon-app', 'active', 1)"
     )
     conn.execute(
-        "INSERT INTO tasks VALUES ('t1', 'p_demo', 'Publish to PyPI', 'todo', 'high', '', '2027-01-02T00:00:00Z')"
+        "INSERT INTO tasks VALUES ('t1', 'p_demo', 'Publish to PyPI', 'todo', 'high', '', '2027-01-02T00:00:00Z', 0)"
     )
     conn.execute(
-        "INSERT INTO tasks VALUES ('t2', 'p_demo', 'Wait for token', 'blocked', 'high', 'Need PyPI OIDC setup', '2027-01-02T00:00:00Z')"
+        "INSERT INTO tasks VALUES ('t2', 'p_demo', 'Wait for token', 'blocked', 'high', 'Need PyPI OIDC setup', '2027-01-02T00:00:00Z', 0)"
+    )
+    conn.execute(
+        "INSERT INTO tasks VALUES ('t3_arch', 'p_demo', 'Old archived task', 'todo', 'low', '', '2027-01-01T00:00:00Z', 1)"
     )
     conn.commit()
     conn.close()
@@ -266,6 +269,16 @@ def test_agy_offline_local_vault_project_context_and_handoff(tmp_path: Path):
     assert len(lp["memories"]) == 1
     assert len(lp["open_tasks"]) == 1
     assert len(lp["blockers"]) == 1
+    assert lp["open_tasks_total"] == 1
+    assert lp["blockers_total"] == 1
+    assert all(t["task_id"] != "t3_arch" for t in lp["open_tasks"] + lp["blockers"])
+
+    # URI special characters in vault path (#, %) still open cleanly in mode=ro
+    special_vault = tmp_path / "vault#hash%dir"
+    special_vault.mkdir()
+    (special_vault / "vault.db").write_bytes(db_path.read_bytes())
+    lp_special = vc.read_local_vault_project_context(str(proj_dir / "src"), vault_dir=special_vault)
+    assert lp_special is not None and lp_special["project_id"] == "p_demo"
 
     handoff = hf.build_offline_handoff(
         conversation_id="conv-123",
@@ -287,12 +300,64 @@ def test_agy_offline_local_vault_project_context_and_handoff(tmp_path: Path):
     assert "Need PyPI OIDC setup" in handoff["handoff_markdown"]
 
 
-def test_close_to_tray_api(tmp_path: Path):
+def test_close_to_tray_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("CV_DESKTOP_WINDOW", raising=False)
     st0 = cv_ops.close_to_tray_api(home=tmp_path)
     assert st0["enabled"] is True
+    assert st0["available"] is False
+    assert st0["reason"]
     st1 = cv_ops.close_to_tray_api(False, home=tmp_path)
     assert st1["enabled"] is False
     assert cv_ops.close_to_tray_api(home=tmp_path)["enabled"] is False
+    monkeypatch.setenv("CV_DESKTOP_WINDOW", "1")
     st2 = cv_ops.close_to_tray_api(True, home=tmp_path)
     assert st2["enabled"] is True
+    assert st2["available"] is True
+    assert st2["reason"] == ""
+
+
+def test_serve_json_cleanup_and_stale_lazy_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import json
+    import cv
+    import cv_sync
+    import mcp_server
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    srv, _ = cv.build_vault_server(vault, 0, defer_index=True)
+    serve_file = vault / "serve.json"
+    assert serve_file.is_file()
+    srv.server_close()
+    assert not serve_file.exists()
+
+    # Simulate stale serve.json left behind after a crash: local_only tool still triggers lazy sync
+    serve_file.write_text(json.dumps({"url": "http://127.0.0.1:1", "port": 1, "pid": 999999}), encoding="utf-8")
+    calls: list[Path] = []
+    monkeypatch.setattr(cv_sync, "sync_vault", lambda v, **kw: calls.append(Path(v)) or {"ok": True})
+    monkeypatch.setenv("CV_MCP_AUTO_SYNC", "1")
+    monkeypatch.setenv("CV_MCP_AUTO_SYNC_TTL", "60")
+    monkeypatch.setenv("CV_MCP_AUTO_SYNC_WAIT", "2.0")
+    mcp_server._AUTO_SYNC_LAST.clear()
+    mcp_server._AUTO_SYNC_INFLIGHT.clear()
+    mcp_server._svc_clear_neg()
+
+    out = mcp_server.dispatch("vault_project_list", {}, vault)
+    assert isinstance(out, str)
+    assert len(calls) == 1
+
+
+def test_cv_mcp_cmd_parts_uvx_and_non_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import cv_mcp
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    fake_uv_file = tmp_path / ".cache" / "uv" / "archive-v0" / "abc123" / "site-packages" / "cv_mcp.py"
+    fake_uv_file.parent.mkdir(parents=True)
+    fake_uv_file.write_text("", encoding="utf-8")
+    monkeypatch.setattr(cv_mcp, "__file__", str(fake_uv_file))
+    monkeypatch.setattr(cv_mcp.shutil, "which", lambda name: "/usr/local/bin/uvx" if name == "uvx" else None)
+
+    cmd, args = cv_mcp._mcp_cmd_parts(vault)
+    assert cmd == "uvx"
+    assert args == ["context-vault-mcp", "--vault", str(vault.resolve())]
 

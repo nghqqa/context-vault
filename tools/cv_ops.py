@@ -1978,7 +1978,9 @@ def agy_plugin_install_api(
     """安装或更新 context-vault-agy 薄插件并固化 Python/内置运行时绝对路径（不改动 config.json）。"""
     src_dir = (Path(source) if source is not None else _agy_plugin_source_dir()).resolve()
     if not src_dir.is_dir() or not (src_dir / "plugin.json").is_file():
-        raise FileNotFoundError(f"未找到插件源码目录: {src_dir}")
+        raise FileNotFoundError(
+            f"未找到插件源码目录: {src_dir}（PyPI 轻量包不含 Antigravity 插件源码；请使用 Windows 桌面安装版或克隆 GitHub 仓库后安装）"
+        )
     dst_dir = (Path(target) if target is not None else _agy_plugin_default_target()).expanduser().resolve()
     py_resolved, runner_args, runner_mode = _resolve_agy_plugin_runner(python_path)
 
@@ -2271,7 +2273,16 @@ def close_to_tray_api(enabled: bool | None = None, *, home: Path | None = None) 
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         _cv().atomic_write_text(cfg_path, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
     cur = bool(cfg.get("close_to_tray", True))
-    return {"available": True, "enabled": cur, "config_path": str(cfg_path)}
+    desktop_avail = bool(
+        (os.environ.get("CV_DESKTOP_WINDOW") or "").strip() == "1"
+        or getattr(sys, "frozen", False)
+    )
+    return {
+        "available": desktop_avail,
+        "enabled": cur,
+        "config_path": str(cfg_path),
+        "reason": "" if desktop_avail else "仅 Windows 桌面安装版生效；当前为命令行/浏览器控制台模式，关闭终端即退出。",
+    }
 
 
 def daemon_status_api(

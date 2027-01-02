@@ -41,7 +41,7 @@ import urllib.request
 from pathlib import Path
 
 SERVER_NAME = "context-vault"
-SERVER_VERSION = "0.24.1"
+SERVER_VERSION = "0.24.2"
 PROTO = "2025-06-18"
 SERVER_INSTRUCTIONS = (
     "Context Vault is a local-first, privacy-preserving cross-agent memory, session history, "
@@ -491,6 +491,33 @@ def _is_temp_vault_path(vault: Path) -> bool:
         return True
     except (OSError, ValueError):
         return False
+
+
+def _serve_json_alive(vault: Path, timeout: float = 0.35) -> bool:
+    """快速判断 vault/serve.json 指向的常驻服务是否真正在线（避免历史残留 serve.json 阻断懒同步）。"""
+    p = Path(vault) / "serve.json"
+    if not p.is_file():
+        return False
+    if _svc_skip():
+        return False
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        url = data.get("url") if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return False
+    if not _svc_url_ok(url):
+        return False
+    try:
+        req = urllib.request.Request(f"{url.rstrip('/')}/healthz", method="GET")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                _svc_clear_neg()
+                return True
+    except Exception:
+        pass
+    _svc_mark_down()
+    return False
 
 
 def _maybe_lazy_sync_cold(vault: Path, tool_name: str) -> bool:
@@ -1946,8 +1973,8 @@ def dispatch(name: str, args_dict: dict, vault: Path) -> str:
     if not local_only or _svc_skip():
         _maybe_lazy_sync_cold(vault, name)
     elif name in _AUTO_SYNC_READ_TOOLS:
-        # local_only 读工具未探活过服务时，也检查 serve.json 决定是否需按需懒同步
-        if not (Path(vault) / "serve.json").is_file():
+        # local_only 读工具未探活过服务时，快速核验 serve.json 指向服务是否真正在线（防止历史残留文件阻断懒同步）
+        if not _serve_json_alive(vault):
             _maybe_lazy_sync_cold(vault, name)
     if name == "vault_search":
         return t_search(vault, args_dict.get("query", ""), _opt_int(args_dict.get("limit"), 5, lo=1, hi=200),

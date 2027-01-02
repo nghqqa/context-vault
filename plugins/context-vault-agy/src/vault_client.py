@@ -146,9 +146,10 @@ def read_local_vault_project_context(
     cwd_name = Path(cwd.replace("\\", "/")).name.strip()
 
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.5)
+        db_uri = db_path.resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(db_uri, uri=True, timeout=1.5)
         conn.row_factory = sqlite3.Row
-    except sqlite3.Error:
+    except (sqlite3.Error, ValueError, OSError):
         return None
 
     try:
@@ -194,16 +195,25 @@ def read_local_vault_project_context(
         if not proj_id and not cwd_name:
             return None
 
-        # 3. Query active memories & open tasks/blockers
+        # 3. Query active memories & open tasks/blockers (plus accurate total counts)
         mem_names = {x.lower() for x in (proj_name, cwd_name) if x}
         memories: list[dict[str, Any]] = []
+        memories_total = 0
         if mem_names:
             try:
                 placeholders = ",".join("?" for _ in mem_names)
+                mem_where = (
+                    "(status IS NULL OR status = 'active') AND superseded_by IS NULL "
+                    f"AND LOWER(COALESCE(project, '')) IN ({placeholders})"
+                )
+                cnt_row = conn.execute(
+                    f"SELECT COUNT(*) FROM memory_items WHERE {mem_where}",
+                    [*mem_names],
+                ).fetchone()
+                memories_total = int(cnt_row[0]) if cnt_row else 0
                 mrows = conn.execute(
                     f"SELECT id, kind, content, pinned FROM memory_items "
-                    f"WHERE (status IS NULL OR status = 'active') AND superseded_by IS NULL "
-                    f"AND LOWER(COALESCE(project, '')) IN ({placeholders}) "
+                    f"WHERE {mem_where} "
                     f"ORDER BY pinned DESC, id DESC LIMIT ?",
                     [*mem_names, max(1, int(max_memories))],
                 ).fetchall()
@@ -221,12 +231,29 @@ def read_local_vault_project_context(
 
         open_tasks: list[dict[str, Any]] = []
         blockers: list[dict[str, Any]] = []
+        open_tasks_total = 0
+        blockers_total = 0
         if proj_id:
             try:
+                tcols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+                arch_clause = "AND COALESCE(archived, 0) = 0 " if "archived" in tcols else ""
+                cnt_rows = conn.execute(
+                    f"SELECT status, COUNT(*) FROM tasks "
+                    f"WHERE project_id = ? {arch_clause}AND status IN ('todo', 'in_progress', 'blocked') "
+                    f"GROUP BY status",
+                    (proj_id,),
+                ).fetchall()
+                for cr in cnt_rows:
+                    st_name = str(cr[0] or "")
+                    cnt = int(cr[1] or 0)
+                    if st_name == "blocked":
+                        blockers_total += cnt
+                    else:
+                        open_tasks_total += cnt
                 trows = conn.execute(
-                    "SELECT task_id, title, status, priority, blocked_reason FROM tasks "
-                    "WHERE project_id = ? AND status IN ('todo', 'in_progress', 'blocked') "
-                    "ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, updated_at DESC LIMIT ?",
+                    f"SELECT task_id, title, status, priority, blocked_reason FROM tasks "
+                    f"WHERE project_id = ? {arch_clause}AND status IN ('todo', 'in_progress', 'blocked') "
+                    f"ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, updated_at DESC LIMIT ?",
                     (proj_id, max(1, int(max_tasks))),
                 ).fetchall()
                 for tr in trows:
@@ -252,6 +279,9 @@ def read_local_vault_project_context(
             "memories": memories,
             "open_tasks": open_tasks,
             "blockers": blockers,
+            "memories_total": max(memories_total, len(memories)),
+            "open_tasks_total": max(open_tasks_total, len(open_tasks)),
+            "blockers_total": max(blockers_total, len(blockers)),
             "vault_dir": str(vdir),
         }
     finally:

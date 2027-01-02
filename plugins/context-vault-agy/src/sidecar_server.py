@@ -247,9 +247,16 @@ class SidecarContext:
                     break
 
             if vault_res is None:
-                ws_cwd = str(ws_paths[0]).strip() if ws_paths else ""
                 allow_local_db = not getattr(self.vault, "_explicit_url", None)
-                local_proj = read_local_vault_project_context(ws_cwd) if (ws_cwd and allow_local_db) else None
+                local_proj = None
+                if allow_local_db:
+                    for raw_ws in ws_paths:
+                        ws_cwd = str(raw_ws or "").strip()
+                        if not ws_cwd:
+                            continue
+                        local_proj = read_local_vault_project_context(ws_cwd)
+                        if local_proj is not None:
+                            break
                 vault_res = build_offline_handoff(
                     conversation_id=conv_id,
                     workspace_paths=ws_paths,
@@ -679,6 +686,11 @@ def _make_handler(ctx: SidecarContext):
                     allow_local_db = not getattr(ctx.vault, "_explicit_url", None)
                     lp = read_local_vault_project_context(cwd) if (cwd and allow_local_db) else None
                     if lp:
+                        top_tasks = [
+                            {"status": t.get("status", "todo"), "title": t.get("title", "")}
+                            for t in ([*(lp.get("blockers") or []), *(lp.get("open_tasks") or [])])[:5]
+                            if t.get("title")
+                        ]
                         vault_state = {
                             "offline_local_db": True,
                             "project": {
@@ -686,9 +698,10 @@ def _make_handler(ctx: SidecarContext):
                                 "name": lp["project_name"],
                                 "is_auto": False,
                                 "match_kind": "local_db_readonly",
-                                "active_memories_count": len(lp.get("memories") or []),
-                                "open_tasks_count": len(lp.get("open_tasks") or []),
-                                "blockers_count": len(lp.get("blockers") or []),
+                                "active_memories_count": int(lp.get("memories_total", len(lp.get("memories") or []))),
+                                "open_tasks_count": int(lp.get("open_tasks_total", len(lp.get("open_tasks") or []))),
+                                "blockers_count": int(lp.get("blockers_total", len(lp.get("blockers") or []))),
+                                "top_tasks": top_tasks,
                             },
                         }
                 pending_info = None

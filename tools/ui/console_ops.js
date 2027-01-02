@@ -112,7 +112,9 @@ function renderAgyPlugin(agy){
       '<button class="btn sm '+(inst&&!upd?'':'primary')+'" onclick="opsInstallAgyPlugin(this)"'+(agy.source_available===false?' disabled':'')+'>'+esc(installBtnLbl)+'</button>'+
       (inst?'<button class="btn sm" onclick="opsUninstallAgyPlugin(this)">安全卸载</button>':'')+
     '</div>'+
-    '<div class="hint" style="margin-top:6px">提供冷缓存自动换窗、保缓存首轮注入与实时缓存侧边栏。桌面端热更新时会自动同步刷新已安装的插件；首次安装后请在 Antigravity 插件管理页重新加载生效。</div>'+
+    '<div class="hint" style="margin-top:6px">'+(agy.source_available===false
+      ?'当前为 PyPI 轻量运行态，不含 Antigravity 插件源码；如需安装或升级此插件，请使用桌面安装版或源码仓库。'
+      :'提供冷缓存自动换窗、保缓存首轮注入与实时缓存侧边栏。桌面端热更新时会自动同步刷新已安装的插件；首次安装后请在 Antigravity 插件管理页重新加载生效。')+'</div>'+
     '<div id="ops-agy-out"></div>';
 }
 async function opsInstallAgyPlugin(btn){
@@ -292,11 +294,18 @@ async function setOpsStartup(enabled){
 let trayCloseSaving=false,trayCloseReadId=0;
 function renderOpsCloseToTray(data){
   const btn=$("#ops-tray-switch");if(!btn)return;
-  const ok=data&&typeof data.enabled==="boolean";
-  btn.disabled=!ok;
-  btn.setAttribute("aria-checked",String(!!(ok&&data.enabled)));
+  const avail=!!(data&&data.available!==false&&typeof data.enabled==="boolean");
+  const hasVal=!!(data&&typeof data.enabled==="boolean");
+  btn.disabled=!avail;
+  btn.setAttribute("aria-checked",String(!!(hasVal&&data.enabled)));
   const st=$("#ops-tray-state");
-  if(st)st.textContent=ok?(data.enabled?"缩回托盘常驻":"关闭即退出"):"不可用";
+  if(st)st.textContent=avail?(data.enabled?"缩回托盘常驻":"关闭即退出"):(hasVal?"仅桌面版":"不可用");
+  const hint=$("#ops-tray-hint");
+  if(hint){
+    hint.textContent=avail
+      ?"开启后点关闭缩回托盘继续同步；关闭则点 × 直接退出应用（零后台进程，纯 MCP 仍可按需懒同步）。"
+      :((data&&data.reason)||"仅 Windows 桌面安装版生效；当前为命令行/浏览器控制台模式，关闭终端即退出。");
+  }
 }
 async function refreshOpsCloseToTray(){
   if(trayCloseSaving||!$("#ops-tray-switch"))return;

@@ -17,12 +17,30 @@ import cv_core
 _cv = cv_core.cv_mod
 
 
+def _is_ephemeral_uv_env(path: Path) -> bool:
+    s = str(path).replace("\\", "/").lower()
+    return any(tok in s for tok in ("/uv/archive-", "/cache/uv/", "/uv-cache/", "/.cache/uv/"))
+
+
 def _mcp_cmd_parts(vault: Path) -> tuple:
+    vault_args = ["--vault", str(vault.resolve())]
     if getattr(sys, "frozen", False):
-        return str(Path(sys.executable).resolve()), ["--mcp", "--vault", str(vault.resolve())]
-    server = (Path(__file__).resolve().parent / "mcp_server.py")
-    py = "python"
-    return py, [str(server), "--vault", str(vault.resolve())]
+        return str(Path(sys.executable).resolve()), ["--mcp", *vault_args]
+    server = Path(__file__).resolve().parent / "mcp_server.py"
+    is_source_repo = (server.parent.parent / "pyproject.toml").is_file()
+    if is_source_repo:
+        # 源码仓库模式：若本机 PATH 有 python 则保持短命令（兼容 Windows 与单测），否则退回当前解释器（适配 macOS/Linux 仅 python3 环境）
+        py = "python" if shutil.which("python") else str(Path(sys.executable).resolve())
+        return py, [str(server), *vault_args]
+    # PyPI / uvx 安装模式：绝不把临时 uvx 缓存路径或可能不存在的裸 "python" 写入用户 IDE 配置
+    if _is_ephemeral_uv_env(server) or _is_ephemeral_uv_env(Path(sys.executable)):
+        uvx_bin = shutil.which("uvx")
+        if uvx_bin:
+            return "uvx", ["context-vault-mcp", *vault_args]
+    entry_bin = shutil.which("context-vault-mcp")
+    if entry_bin and not _is_ephemeral_uv_env(Path(entry_bin)):
+        return str(Path(entry_bin).resolve()), vault_args
+    return str(Path(sys.executable).resolve()), [str(server), *vault_args]
 
 
 def _has_local_bin_cmd(home: Path, names: tuple[str, ...]) -> str | None:

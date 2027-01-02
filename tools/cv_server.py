@@ -351,12 +351,27 @@ def build_vault_server(vault: Path, port: int, token: str | None = None, *, defe
     except OSError:
         pass
     orig_close = srv.server_close
+    serve_file = vault / "serve.json"
+    my_pid = os.getpid()
+
+    def _cleanup_serve_json():
+        try:
+            if not serve_file.is_file():
+                return
+            info = json.loads(serve_file.read_text(encoding="utf-8"))
+            if isinstance(info, dict) and info.get("pid") == my_pid and info.get("port") == actual:
+                serve_file.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
 
     def _close_with_resources():
         try:
-            ctx.close()
+            _cleanup_serve_json()
         finally:
-            orig_close()
+            try:
+                ctx.close()
+            finally:
+                orig_close()
 
     def _warm_async():
         """常驻服务/托盘启动后后台预热首屏高频缓存、实时额度与 Skill 指纹缓存。"""

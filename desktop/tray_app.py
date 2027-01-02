@@ -1730,6 +1730,32 @@ def _run_primary(vault):
                         pass
                 threading.Thread(target=_auto_exit, name="iso-auto-exit", daemon=True).start()
 
+        if (os.environ.get("CV_LAUNCHER_STDIN_QUIT") or "").strip() == "1":
+            def _watch_launcher_quit():
+                try:
+                    stream = sys.stdin
+                    if stream is None:
+                        return
+                    while not st.stop.is_set():
+                        line = stream.readline()
+                        if line == "" or line.strip().upper() == "QUIT":
+                            break
+                except Exception:
+                    return
+                if st.stop.is_set():
+                    return
+                log("收到桌面壳关闭退出指令，正在优雅停止服务与托盘…")
+                try:
+                    popover.destroy()
+                except Exception:
+                    pass
+                try:
+                    active_icon.stop()
+                except Exception:
+                    pass
+
+            threading.Thread(target=_watch_launcher_quit, name="tray-stdin-quit", daemon=True).start()
+
     try:
         icon.run(setup=setup)
     finally:

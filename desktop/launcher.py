@@ -302,10 +302,22 @@ def _run_supervisor_loop(
         _launcher_log(base, f"spawn tray-worker v{ver}: {cmd}")
         t0 = time.monotonic()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        proc = subprocess.Popen(cmd, cwd=str(base), env=env, creationflags=flags)
+        use_stdin_quit = bool(extra_env and extra_env.get("CV_LAUNCHER_STDIN_QUIT") == "1")
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(base),
+            env=env,
+            creationflags=flags,
+            stdin=subprocess.PIPE if use_stdin_quit else None,
+        )
         if worker_ref is not None:
             worker_ref[0] = proc
         rc = proc.wait()
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
         if worker_ref is not None and worker_ref[0] is proc:
             worker_ref[0] = None
         uptime = time.monotonic() - t0
@@ -496,6 +508,7 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
         "CV_WINDOW_CTL_TOKEN": ctl_token,
         "CV_DESKTOP_WINDOW": "1",
         "CV_WINDOW_START_MINIMIZED": "1" if start_minimized else "0",
+        "CV_LAUNCHER_STDIN_QUIT": "1",
     }
 
     win = webview.create_window(
@@ -510,19 +523,44 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
 
     worker_ref: list = [None]
 
-    def _on_closing():
-        if state["allow_close"]:
-            return True
-        if not _read_close_to_tray():
-            # 用户选择「关闭窗口即直接退出，不留后台常驻」
-            stop_event.set()
-            state["allow_close"] = True
-            proc = worker_ref[0]
-            if proc is not None:
+    def _signal_worker_quit(*, wait_sec: float = 0.0) -> None:
+        """向 tray-worker 发送优雅退出指令（触发 stop_all + icon.stop），仅超时时强杀兜底。"""
+        proc = worker_ref[0]
+        if proc is None:
+            return
+        if proc.poll() is not None:
+            return
+        if proc.stdin is not None:
+            try:
+                proc.stdin.write(b"QUIT\n")
+                proc.stdin.flush()
+            except OSError:
+                pass
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if wait_sec > 0:
+            try:
+                proc.wait(timeout=wait_sec)
+            except subprocess.TimeoutExpired:
                 try:
                     proc.terminate()
                 except Exception:
                     pass
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+
+    def _on_closing():
+        if state["allow_close"]:
+            return True
+        if not _read_close_to_tray():
+            # 用户选择「关闭窗口即直接退出，不留后台常驻」：先发优雅退出信号，finally 中等待收敛
+            stop_event.set()
+            state["allow_close"] = True
+            _signal_worker_quit(wait_sec=0.0)
             return True
         # 在独立线程异步触发 hide()，避免在 WinForms WM_CLOSE 回调内同步 Invoke 重入卡死
         def _defer_hide():
@@ -579,6 +617,7 @@ def _run_desktop_host(base: Path, pass_argv: list[str], *, start_minimized: bool
             webview.start(_on_started, **start_kwargs)
     finally:
         stop_event.set()
+        _signal_worker_quit(wait_sec=8.0)
         try:
             ctl_srv.shutdown()
             ctl_srv.server_close()
