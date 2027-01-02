@@ -644,6 +644,10 @@ details[open]>.proj-head .tw,details.card[open]>summary .tw{transform:rotate(90d
   .kv{grid-template-columns:110px minmax(0,1fr)}
 }
 @media(max-width:600px){
+  .brand{padding:0 8px;gap:6px;min-width:0}
+  .brand>span:first-of-type{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+  .side-foot{padding:0 8px;gap:4px}
+  .theme-sw button,.lang-sw button{padding:2px 5px;font-size:10.5px}
   .gsearch{flex:1 1 100%}
   .top-actions{width:100%;justify-content:space-between}
 }

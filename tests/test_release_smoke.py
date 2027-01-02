@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -115,8 +116,11 @@ def test_tray_isolated_run_check_uses_ephemeral_port_and_cleans_up(tmp_path, mon
     assert f"version: {tray.cv.VERSION}" in out
     assert "自检结论: OK" in out
     assert (iso_vault / "dashboard.html").is_file()
-    serve_info = json.loads((iso_vault / "serve.json").read_text(encoding="utf-8"))
-    port = int(serve_info["port"])
+    # 服务正常退出后应自动清理 serve.json，避免残留文件误导零常驻 MCP
+    assert not (iso_vault / "serve.json").exists()
+    m_port = re.search(r"127\.0\.0\.1:(\d+)", out)
+    assert m_port is not None, out
+    port = int(m_port.group(1))
     assert port > 0
     # 服务已关闭，不应残留监听端口
     with pytest.raises(OSError):
