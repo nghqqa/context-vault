@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -122,7 +123,7 @@ def discover_vault_dir() -> Path | None:
 
 def _norm_fs_path(raw: str) -> str:
     s = str(raw or "").strip().replace("\\", "/").rstrip("/")
-    return s.lower() if os.name == "nt" else s
+    return s.lower() if (os.name == "nt" or sys.platform == "darwin") else s
 
 
 def read_local_vault_project_context(
@@ -162,14 +163,17 @@ def read_local_vault_project_context(
                 "WHERE ps.active = 1 AND p.archived = 0"
             ).fetchall()
             for r in rows:
-                cand_p = _norm_fs_path(r["norm_path"] or r["path"] or "")
-                if not cand_p:
-                    continue
-                if cwd_norm == cand_p or cwd_norm.startswith(cand_p + "/"):
-                    if len(cand_p) > best_len:
-                        best_len = len(cand_p)
-                        proj_id = str(r["project_id"])
-                        proj_name = str(r["display_name"] or "").strip()
+                for raw_cand in (r["path"], r["norm_path"]):
+                    cand_p = _norm_fs_path(raw_cand or "")
+                    if not cand_p:
+                        continue
+                    if cwd_norm == cand_p or cwd_norm.startswith(cand_p + "/") or (
+                        cwd_norm.lower() == cand_p.lower() or cwd_norm.lower().startswith(cand_p.lower() + "/")
+                    ):
+                        if len(cand_p) > best_len:
+                            best_len = len(cand_p)
+                            proj_id = str(r["project_id"])
+                            proj_name = str(r["display_name"] or "").strip()
         except sqlite3.Error:
             pass
 
