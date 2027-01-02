@@ -8,28 +8,40 @@ Context Vault is a **100% free, local-first, zero-dependency** asset vault for A
 
 ## 1. 3-Minute Quick Start
 
-### Option A — Windows Ready-to-Run Tray Binary (No Python Required, 17.80 MiB / 18.67 MB)
-1. Download [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe) (`SHA-256: 769b499fbc6b87a63150f5dc2f2fa5bb20dff14476f2d067206a00365753b6c8`) from [GitHub Releases (v0.19.1)](https://github.com/nghqqa/context-vault/releases/tag/v0.19.1) and optionally verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/SHA256SUMS.txt):
-   ```powershell
-   Get-FileHash .\ContextVault.exe -Algorithm SHA256
-   ```
-2. Double-click `ContextVault.exe` (if Windows SmartScreen shows an unknown-publisher dialog on first run, click **More info → Run anyway**). The tray icon appears in the system tray and starts the local Web Console at `http://127.0.0.1:8791/`. If `8791` is taken or sits in a reserved port range, the service falls back to `18791` / `28791` (then any free port) — the tray menu always opens the address actually in use.
-3. **Zero-CLI Onboarding**: On an empty vault, Continue Work offers a 3-step starting point (sync local sessions, preview a synthetic isolated demo project, or create a project). Connect MCP clients (Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness) via **Settings & Ops (`5`)** — the `.exe` itself runs as a native `--mcp` stdio server (14 tools; new task writes default to disabled) without Python!
-4. **Data location & uninstall**: Standalone runs store data in `~/.context-vault/vault` (recorded in `~/.context-vault/config.json` so moving the `.exe` never loses your vault). To uninstall, disable autostart in the tray menu, exit, and delete the `.exe` and `~/.context-vault/`.
+### Option A — Zero-Daemon One-Line MCP via PyPI (Recommended · macOS / Linux / Windows · 0 Background Processes)
+Add one entry to your Claude Code / Cursor / Codex / Antigravity MCP config (`uvx` runs on demand, exits with your IDE, and automatically lazy-syncs recent sessions when no resident server is running):
+```json
+{ "mcpServers": { "context-vault": { "command": "uvx", "args": ["context-vault-mcp"] } } }
+```
+Or install the full CLI & on-demand Web Console via PyPI (Python 3.9+, zero third-party deps):
+```bash
+pip install context-vault-mcp            # registers global `context-vault-mcp`, `cv`, `cv-mcp`, `cv-aml`
+cv serve --open                          # launch bilingual (中文 / EN) Web Console on demand; exits cleanly with 0 daemon
+cv daemon install                        # optional: register macOS launchd / Linux systemd --user / Windows background service
+```
 
-### Option B — Python Wheel (Local Install) or Source CLI (Windows / Linux / macOS, Python 3.9+, Zero Dependencies)
-> **Note**: Context Vault is **not yet published on PyPI**. Do not run `pip install context-vault`; download the `.whl` from GitHub Releases for local installation, or install from source.
+### Option B — Windows Native Desktop App Installer (No Python or Admin UAC Required, 16.28 MiB / 17.07 MB)
+1. Download [`ContextVault-Setup-v0.24.2.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-Setup-v0.24.2.exe) (`SHA-256: 24fb7c75a3971e8204bc17b1311546aed0242fe5e6d629490e2f2d519422c35f`) from [GitHub Releases (v0.24.2)](https://github.com/nghqqa/context-vault/releases/tag/v0.24.2) (or the [fast mirror](https://vault.nghqqa.cn/releases/v0.24.2/ContextVault-Setup-v0.24.2.exe)) and verify against [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/SHA256SUMS.txt):
+   ```powershell
+   Get-FileHash .\ContextVault-Setup-v0.24.2.exe -Algorithm SHA256
+   ```
+2. Install cleanly into `%LOCALAPPDATA%\ContextVault\` (no UAC required; if Windows SmartScreen prompts on first run, verify the SHA-256 above and click **More info → Run anyway**). Launches a native Edge WebView2 desktop window; disable **Minimize to Tray on Close** in **Settings & Ops** to exit completely with zero background processes when closing the window. Optionally adds `cv` CLI to user PATH.
+3. **Zero-CLI Onboarding**: On an empty vault, Continue Work offers a 3-step starting point. In **Settings & Ops (`5`)**, connect MCP clients (`--mcp` stdio server, **15 tools**; new task writes & work reports default to disabled) and install/sync the **Antigravity Auto-Handoff Plugin** using the bundled zero-Python runtime.
+4. **Data location, hot updates & uninstall**: Data lives in `~/.context-vault/vault` (recorded in `~/.context-vault/config.json`; upgrades and uninstalls never delete your data). In-app topbar/settings support one-click ~887 KiB SHA-256-verified hot updates with HTTPS mirror fallback and crash rollback. Uninstall via Windows *Installed Apps*, then optionally remove `~/.context-vault/`.
+
+### Option C — Offline Wheel or Source CLI (Windows / Linux / macOS, Python 3.9+, Zero Dependencies)
+> **Note**: The official PyPI package name is **`context-vault-mcp`**. For offline environments, download the `.whl` from GitHub Releases or install from source:
 
 ```bash
-# Option B1: Local Wheel install (647.1 KiB, SHA-256: 56d51c2193b3ad7cfe42899227b64e9502f3ea42fac4cd6a351866c6344b2420)
-pip install --no-deps ./context_vault-0.19.1-py3-none-any.whl
+# Option C1: Offline Wheel install (788.1 KiB, SHA-256: f04e4c1b2337dbf934b660874544ea91bc0d2c8b2ac3ec9bd90bb35fde0f57b6)
+pip install --no-deps ./context_vault_mcp-0.24.2-py3-none-any.whl
 
-# Option B2: Install from source
+# Option C2: Install from source
 git clone https://github.com/nghqqa/context-vault && cd context-vault
-pip install -e .        # registers global `cv`, `cv-mcp`, `cv-aml` (0 third-party deps)
+pip install -e .        # registers global `context-vault-mcp`, `cv`, `cv-mcp`, `cv-aml` (0 third-party deps)
 cv setup --mcp                       # init -> sync sessions -> ledger -> memory -> install MCP (skips residuals)
 cv setup --mcp --mcp-clients claude,dsh  # or choose explicit MCP clients
-cv serve --open                      # start resident hot-index server & open Web Console automatically
+cv serve --open                      # start local Web Console (中文 / EN) & open browser automatically
 ```
 > Without `pip install -e .`, replace `cv <cmd>` with `python tools/cv.py <cmd>`. Pass `--vault <dir>` before the subcommand to target a custom directory (default `./vault`).
 
@@ -51,9 +63,9 @@ cv serve --open                      # start resident hot-index server & open We
 ## 3. Core Playbooks
 
 ### Normal Search vs. Deep Search (Snapshots Tab)
-The Web Console UI is currently in Chinese; here is the English map for the essential workflow:
-- **普通搜索 (Normal Search)**: Fast full-text lookup across sessions — tells you *which conversation* mentioned a keyword.
-- **深度检索 (Deep Search)**: Message-level engineering evidence search — filters by project / agent / time / token budget (`1K–8K`), returns role-separated cards (user / tool error / assistant root cause & fix), lets you expand folded logs, click **查看来源 (View Source)** to jump to highlighted original blocks, and click **生成任务交接包 (Build Task Handoff)** to copy or export a Markdown brief (with optional regex redaction).
+The Web Console includes a built-in **中文 / EN** language switcher (sidebar bottom-left; `Auto` follows your browser locale):
+- **Normal Search (普通搜索)**: Fast full-text lookup across sessions — tells you *which conversation* mentioned a keyword.
+- **Deep Search (深度检索)**: Message-level engineering evidence search — filters by project / agent / time / token budget (`1K–8K`), returns role-separated cards (user / tool error / assistant root cause & fix), lets you expand folded logs, click **View Source (查看来源)** to jump to highlighted original blocks, and click **Build Task Handoff (生成任务交接包)** to copy or export a Markdown brief (with optional regex redaction).
 
 ### Sync & Redacted Export
 ```bash
@@ -99,7 +111,7 @@ cv skills remove --target antigravity --slugs archify --apply                   
 cv skills backups                                                                # list restorable overwrite/removal/archive/store backups
 cv skills rollback skills-20261125-000001-remove --apply                         # restore backed-up skill directory (including vault_store)
 ```
-Default redlines: Claude `12k / 15k chars` (`claude-code#13099` truncation warning), Codex `6.4k / 8k chars` (default metadata budget), Antigravity / ZCode / Cursor / DSH `3k / 5k tokens`. In the Web Console **Migrate (`3`) → Skill Asset Library**, the default **Matrix** view shows the 6-harness budget bar, drift Diff drawer, and archive/restore actions; **Audit** runs single-flight SWR background scans with noise-filtered zombie rankings (`7 / 30 / 90` days); **Point-to-Point Migration** keeps the legacy A→B flow intact.
+Default redlines: Claude `12k / 15k chars` (`claude-code#13099` truncation warning), Codex `6.4k / 8k chars` (default metadata budget), Antigravity / ZCode / Cursor / DSH `3k / 5k tokens`, Gemini CLI (`~/.gemini/skills`, 12-skill budget; automatically recognizes `~/.agents/skills/` shared layer). In the Web Console **Migrate (`4`) → Skill Asset Library**, the default **Matrix** view shows the 7-harness budget bar, drift Diff drawer, and archive/restore actions; **Audit** runs single-flight SWR background scans with noise-filtered zombie rankings (`7 / 30 / 90` days); **Point-to-Point Migration** keeps the legacy A→B flow intact.
 
 ### Cross-Session Temporal Memory & MCP
 ```bash
@@ -202,15 +214,19 @@ cv semantic refine --limit 10        # distill cross-session memories with local
 cv semantic titles --limit 30        # generate concise session titles
 ```
 
-### Backup, Verification, Pruning & Diagnostics
+### Backup, Verification, Pruning, Daemon & Diagnostics
 ```bash
-cv backup --keep 10                  # consistent online SQLite backup + snapshots zip rotation
+cv backup --keep 5                   # consistent online SQLite backup + snapshots zip rotation
 cv backup --list                     # list local backups & ZIP integrity
 cv backup --verify                   # verify ZIP CRC-32 & embedded vault.db PRAGMA quick_check
+cv cleanup                           # dry-run stale outbox / backup cleanup (--apply to execute)
 cv audit --kind error --days 7       # filter probe/switch/model_missing audit timeline
 cv prune                             # dry-run: keep daily last + leaves + forks + orphaned chains
 cv prune --apply                     # auto-backup first, then prune intermediate versions
-cv doctor                            # inspect Python, local agent dirs, DSH Zstd backend, MCP summary & DB health
+cv daemon install | status | uninstall     # optional macOS launchd / Linux systemd --user / Windows background service
+cv agy-plugin install | status | uninstall # manage Antigravity cache-preserving auto-handoff & live side-pane plugin
+cv doctor                            # inspect Python, local agent dirs, DSH Zstd backend, MCP/AGY plugin & daemon health
+cv doctor --bundle                   # export sanitized diagnostics zip (redacts <HOME> & tokens; zero chat text)
 ```
 
 ---
@@ -219,7 +235,7 @@ cv doctor                            # inspect Python, local agent dirs, DSH Zst
 
 - **Read-only source files**: Context Vault never modifies original agent session logs.
 - **Loopback-only HTTP**: `cv serve` binds strictly to `127.0.0.1` with Host/Origin checks, `POST` JSON enforcement, 32 MB body cap (`413`), and optional `--token` / `CV_SERVE_TOKEN` auth.
-- **No telemetry, no accounts, 100% free**: Core code is MIT; format spec is CC-BY; Windows tray binary is free on GitHub Releases.
+- **No telemetry, no accounts, 100% free**: Core code is MIT; format spec is CC-BY; both the PyPI package (`context-vault-mcp`) and the Windows desktop app installer are free on PyPI and GitHub Releases.
 
 | Variable | Purpose |
 |---|---|

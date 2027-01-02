@@ -758,7 +758,7 @@ var jumpDevInstall=document.getElementById("jump-dev-install");
 if(jumpDevInstall)jumpDevInstall.addEventListener("click",function(){openAncestorDetails("dev-install");});
 
 /* ============ 6. 命令行复制 ============ */
-var CLONE_CMD="git clone https://github.com/nghqqa/context-vault && cd context-vault && pip install -e .\ncv setup --mcp\ncv serve --open";
+var CLONE_CMD="uvx context-vault-mcp\npip install context-vault-mcp\ncv serve --open\ncv daemon install\ncv doctor --bundle";
 var copyBtn=document.getElementById("copy-clone");
 if(copyBtn){
   copyBtn.addEventListener("click",function(){

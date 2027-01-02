@@ -63,7 +63,7 @@
         "统一项目中心：多目录与工作线归拢同一项目，同名目录严格隔离",
         "跨 AI 共享待办，区分用户要求、AI 建议、执行汇报、验证与用户验收",
         "可检查、可编辑、可控范围的项目交接包（默认规则脱敏，不自动外发）",
-        "提供 Windows 免装 Python 绿色版与纯标准库 15 工具 MCP 服务（新增写入默认关闭）"
+        "支持全平台零常驻 PyPI MCP（uvx context-vault-mcp，15 工具且新增写入默认关闭）与 Windows 原生桌面安装版（免 Python，支持关闭即退出）"
       ]
     },
     {
@@ -141,7 +141,7 @@
           "name": "是否需要安装 Python？",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Windows 用户不需要。下载 16 MB 免管理员轻量桌面安装版即可开箱使用（内含原生桌面窗口、cv 命令行与 Antigravity 插件内置运行时，后续支持 ~868 KB 无感热更新）。如果你使用 macOS、Linux，或者偏好命令行安装，则需要 Python 3.9 及以上版本。"
+            "text": "Windows 桌面版用户不需要。下载 16.3 MB 免管理员轻量桌面安装版即可开箱使用（内含原生桌面窗口、cv 命令行与 Antigravity 插件内置运行时，支持关闭即退出与 ~887 KiB 无感热更新）。如果你使用 macOS、Linux，或偏好零常驻 MCP（uvx context-vault-mcp）/ 命令行安装（pip install context-vault-mcp），则需要 Python 3.9 及以上版本。"
           }
         },
         {
@@ -149,7 +149,7 @@
           "name": "Windows 以外的平台如何使用？",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "macOS 和 Linux 可以通过下载 Python Wheel 本地安装，或从源码克隆安装后运行，并可执行 cv daemon install 一键注册系统后台常驻服务（launchd / systemd）。具体步骤和命令都在上方的开发者与高级能力中。"
+            "text": "macOS 和 Linux 推荐直接通过 PyPI 一行零常驻接入 MCP（uvx context-vault-mcp），或执行 pip install context-vault-mcp 安装完整 CLI 与按需控制台；也支持下载离线 Python Wheel 或从源码安装，如需后台热索引还可运行 cv daemon install 一键注册系统常驻服务（launchd / systemd）。具体步骤和命令都在上方的开发者与高级能力中。"
           }
         }
       ]
@@ -265,7 +265,7 @@
           观看演示
         </a>
       </div>
-      <p class="hero-trust">免费开源 · 默认本地运行 · 核心功能无需 API Key</p>
+      <p class="hero-trust">免费开源 · 默认本地运行 · 全平台零常驻 MCP（<a href="#dev-install" style="color:inherit;text-decoration:underline;text-underline-offset:3px"><code>uvx context-vault-mcp</code></a>）或 Windows 桌面版</p>
       <a class="hero-stage" href="#console" aria-label="查看 Context Vault 真实软件界面">
         <div class="stage-chrome" aria-hidden="true">
           <svg class="cv-mark" width="15" height="15" viewBox="0 0 24 24" fill="none"><rect class="cv-rim" x="1.5" y="1.5" width="21" height="21" rx="3" fill="#16181c" stroke-width="0.8"/><path d="M7 4.8H18a1 1 0 0 1 1 1V7.9H9.3a.8.8 0 0 0-.8.8v6.6a.8.8 0 0 0 .8.8H19v2.1a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V6.8a2 2 0 0 1 2-2Z" fill="#ffffff"/><rect x="10.8" y="10.2" width="8.2" height="3.6" rx="0.7" fill="#e1251b"/></svg>
@@ -588,9 +588,9 @@
             <div class="det-body">
               <p>默认情况下，Context Vault 仅在你的电脑本地运行（仅监听本机回环地址），不需要云端账号，核心功能可离线使用。</p>
               <ul>
-                <li><strong>可能访问外部网络的情况（仅当你主动开启或触发）</strong>：查询受支持来源的远程配额、运行上游检查、配置外部模型或向量接口，或在托盘菜单中主动点击「检查更新」（连接 GitHub Releases）。</li>
-                <li><strong>数据存放位置</strong>：Windows 独立版默认保存在 <code>~/.context-vault/vault/</code>，移动程序文件不会丢失已有记录。</li>
-                <li><strong>如何退出与清理</strong>：取消开机自启、退出托盘，删除程序与数据目录即可。</li>
+                <li><strong>可能访问外部网络的情况（仅当你主动开启或触发）</strong>：查询受支持来源的远程配额、运行上游检查、配置外部模型或向量接口，或在桌面版顶栏/设置页主动点击「检查更新」（连接 GitHub Releases 与官网镜像）。</li>
+                <li><strong>数据存放位置</strong>：Windows 桌面版与 <code>cv</code> CLI 均默认保存在 <code>~/.context-vault/vault/</code>，升级或卸载程序不会丢失已有记录。</li>
+                <li><strong>如何退出与清理</strong>：零常驻 MCP 随 IDE 自动退出；桌面版可在设置页关闭托盘常驻实现点 × 直接退出。卸载可通过系统「已安装的应用」移除（保留数据），彻底清理再删除 <code>~/.context-vault/</code> 即可。</li>
               </ul>
             </div>
           </details>
@@ -670,7 +670,7 @@
     <div class="wrap">
       <div class="sec-head">
         <h2 id="quickstart-heading">免费开始使用</h2>
-        <p>下载 Windows 版，双击即可运行，不用配置复杂的开发环境。</p>
+        <p>全平台一行零常驻接入 MCP，或下载 Windows 原生桌面版开箱即用。</p>
       </div>
 
       <div class="dl-hero-card">
@@ -695,7 +695,7 @@
         <div class="dl-steps">
           <div class="dl-step"><b>1. 下载并安装（免管理员）</b><span>免费开源暂未购商用签名，如遇 Windows SmartScreen 提示，核对下方 SHA-256 后点「更多信息 → 仍要运行」即可。</span></div>
           <div class="dl-step"><b>2. 30 秒接入本机 AI 工具</b><span>首次打开按引导一键只读扫描本机对话，并在「设置与运维」一键启用 MCP 与 Antigravity 自动续接插件。</span></div>
-          <div class="dl-step"><b>3. 搜索、排障与无感热更</b><span>随时检索历史方案、中/英双语切换、导出脱敏诊断包，后续应用内 ~868 KB 无感热更新。</span></div>
+          <div class="dl-step"><b>3. 搜索、排障与无感热更</b><span>随时检索历史方案、中/英双语切换、导出脱敏诊断包，后续应用内 ~887 KiB 无感热更新。</span></div>
         </div>
       </div>
 
@@ -762,7 +762,7 @@
               APP:   50ba275ce8bb1fa0b8b44dfe5fa4dc5c4fc153a3ca50207016e64aec62823ec7<br>
               WHL:   f04e4c1b2337dbf934b660874544ea91bc0d2c8b2ac3ec9bd90bb35fde0f57b6
             </div>
-            <p>数据固定存放在 <code>~/.context-vault/vault/</code>（移动 exe 不丢数据）。旧版托盘用户可右键「检查更新」经 SHA-256 校验后自动替换重启，或直接覆盖启动；源码用户 <code>git pull</code> 重启即可。当历史记录较多或搜索功能升级时，Context Vault 会在后台整理搜索索引，期间你仍然可以查看项目、管理待办和阅读历史会话，整理完成后搜索自动恢复。<strong>升级前建议先备份</strong>；v0.18.1 及更早版本不识别 v0.19.x 新增连续工作数据表，如需回退请恢复升级前备份。彻底卸载：取消「开机自启」→ 退出托盘 → 删除 exe 与数据目录。</p>
+            <p>数据固定存放在 <code>~/.context-vault/vault/</code>（升级或卸载程序不丢数据）。桌面安装版支持在顶栏或设置页一键完成 ~887 KiB 无感热更新（强制 SHA-256 校验与异常自动回滚）；PyPI 用户可执行 <code>pip install -U context-vault-mcp</code> 或继续使用 <code>uvx context-vault-mcp</code> 自动获取新版；源码用户 <code>git pull</code> 重启即可。当历史记录较多或搜索功能升级时，Context Vault 会在后台整理搜索索引，期间你仍然可以查看项目、管理待办和阅读历史会话，整理完成后搜索自动恢复。<strong>升级前建议先备份</strong>；v0.18.1 及更早版本不识别 v0.19.x 新增连续工作数据表，如需回退请恢复升级前备份。彻底卸载：通过 Windows「已安装的应用」卸载桌面版（或取消开机自启并退出应用），如需清空全部本地记录再删除 <code>~/.context-vault/</code> 目录即可。</p>
           </div>
         </details>
 
@@ -834,11 +834,11 @@
         </details>
         <details class="faq-item">
           <summary>是否需要安装 Python？</summary>
-          <p>Windows 用户不需要。下载 16 MB 免管理员轻量桌面安装版即可使用（内置原生桌面窗口、<code>cv</code> CLI 与 Antigravity 插件运行时，支持应用内无感热更新）。如果你使用 macOS、Linux，或者偏好命令行安装，则需要 Python 3.9 及以上版本。</p>
+          <p>Windows 桌面版用户不需要。下载 16.3 MB 免管理员轻量桌面安装版即可使用（内置原生桌面窗口、<code>cv</code> CLI 与 Antigravity 插件运行时，支持关闭即退出与 ~887 KiB 应用内无感热更新）。如果你使用 macOS、Linux，或偏好零常驻 MCP（<code>uvx context-vault-mcp</code>）/ 命令行安装（<code>pip install context-vault-mcp</code>），则需要 Python 3.9 及以上版本。</p>
         </details>
         <details class="faq-item">
           <summary>Windows 以外的平台如何使用？</summary>
-          <p>macOS 和 Linux 可以通过下载 Python Wheel 本地安装，或从源码克隆安装后运行，并可运行 <code>cv daemon install</code> 一键配置后台常驻服务（<code>launchd</code> / <code>systemd --user</code>）。具体步骤和命令都在上方的<a href="#developers">开发者与高级能力</a>中。</p>
+          <p>macOS 和 Linux 推荐直接通过 PyPI 一行零常驻接入 MCP（<code>uvx context-vault-mcp</code>），或运行 <code>pip install context-vault-mcp</code> 安装完整 CLI 与按需控制台；也支持下载离线 Python Wheel 或从源码安装，如需后台热索引可运行 <code>cv daemon install</code> 一键配置后台常驻服务（<code>launchd</code> / <code>systemd --user</code>）。具体步骤和命令都在上方的<a href="#developers">开发者与高级能力</a>中。</p>
         </details>
       </div>
     </div>
@@ -2143,7 +2143,7 @@
           <li><a href="#features">核心功能</a></li>
           <li><a href="#console">真实界面</a></li>
           <li><a href="#trust">隐私与数据</a></li>
-          <li><a href="#quickstart">下载 Windows 版</a></li>
+          <li><a href="#quickstart">下载与零常驻接入</a></li>
         </ul>
       </div>
       <div class="foot-col">
@@ -2172,7 +2172,7 @@
     </div>
     <div class="foot-bottom">
       <div>Context Vault v0.24.2 · 代码遵循 MIT 协议 · <a href="https://github.com/nghqqa/context-vault/blob/main/docs/snapshot-format.md">快照格式规范 CC-BY</a> · <a href="mailto:hi@nghqqa.cn">hi@nghqqa.cn</a></div>
-      <div><a href="https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-Setup-v0.24.2.exe">下载 Windows 桌面版</a> · <a href="#dev-sha">SHA-256 校验</a></div>
+      <div><a href="https://pypi.org/project/context-vault-mcp/">零常驻 MCP (PyPI)</a> · <a href="https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-Setup-v0.24.2.exe">下载 Windows 桌面版</a> · <a href="#dev-sha">SHA-256 校验</a></div>
     </div>
   </div>
 </footer>

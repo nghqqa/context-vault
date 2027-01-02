@@ -87,7 +87,7 @@ const ERRIC='<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle
 const indexWaiting=e=>e&&e.indexState&&e.indexState!=="failed";
 const indexFailed=e=>e&&e.indexState==="failed";
 const indexHint='<div class="empty" role="status">搜索索引准备中，完成后会自动刷新。可以先查看项目和待办。</div>';
-const indexFailedHint='<div class="empty" role="alert">'+ERRIC+'<div>搜索索引加载失败，请从托盘重启服务后再试。项目和待办仍可使用。</div></div>';
+const indexFailedHint='<div class="empty" role="alert">'+ERRIC+'<div>搜索索引加载失败，请重启本地服务后再试。项目和待办仍可使用。</div></div>';
 const indexErrHtml=(e,fb,retry)=>indexWaiting(e)?indexHint:(indexFailed(e)?indexFailedHint:errEmpty(fb,retry));
 const errEmpty=(msg,retry)=>'<div class="empty">'+ERRIC+'<div>'+esc(msg)+"</div>"+
   (retry?'<button class="btn sm" onclick="'+retry+'">重试</button>':"")+"</div>";
@@ -489,7 +489,7 @@ async function checkHealth(){
     const failed=phase==="failed";
     const count=h.index_total&&phase!=="saving"&&!failed?" · "+num(h.index_done)+" / "+num(h.index_total):"";
     s.classList.add(failed?"err":"auth");
-    s.title=failed?"搜索不可用，请从托盘重启服务。项目和待办仍可使用。":"搜索准备中，可以先查看项目和待办。";
+    s.title=failed?"搜索不可用，请重启本地服务。项目和待办仍可使用。":"搜索准备中，可以先查看项目和待办。";
     s.innerHTML='<span class="pulse"></span><span>'+esc((labels[phase]||"正在准备搜索索引")+count)+'</span>';
     if(!failed)indexTimer=setTimeout(()=>checkHealth().catch(markSvcBad),1500);
     return h;

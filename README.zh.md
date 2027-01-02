@@ -17,7 +17,7 @@
 | **B. 找回几周前解决过的 Bug** | 在控制台切换「深度检索」（或 `cv evidence` / MCP `vault_evidence`），直接找回报错、根因、修复、验证与原始快照出处 |
 | **C. 多会话打包为任务交接** | 勾选多条证据生成带 Token 预算的 Markdown 交接包，支持可选正则脱敏，直接粘贴给下一个 AI |
 
-- **零配置门槛**：Windows 免装 Python 单文件 EXE 双击即用，或 Python 3.9+ 纯标准库（`53` 模块零第三方依赖）。
+- **零配置门槛**：全球全平台通过 PyPI 一行零常驻接入 MCP（`uvx context-vault-mcp`，0 后台进程），或下载 Windows 免装 Python 原生桌面安装版——纯 Python 3.9+ 标准库（`57` 个打包模块，零第三方依赖）。
 - **本地运行、完全免费**：不需要 API Key、不需要账号、无遥测，MIT 开源。
 - 79.7% 的开发者每周使用两种以上 AI 编程工具（Stack Overflow 2026）——上下文散落各家。
 - 市面上的迁移工具全是**一次性搬运工**；没有一个是**资产库**（持久存储、内容寻址、谱系、账本、审计）。
@@ -26,11 +26,10 @@
 
 > 本地回环 `http://127.0.0.1:8791/` · 瑞士国际主义网格 · 亮/暗/跟随三态 · **首屏并发秒开（< 100ms）**
 
-- **技术演示与开发者教程视频**（基于隔离合成 Vault 本地录制的 1080p H.264 MP4，大型视频放在本地 `dist/` 目录不提交进 Git；45–60 秒品牌故事片与 15 秒宣传短片已由独立创意线另行制作）：
+- **官方宣传片与技术演示**：前往 [官网演示区](https://vault.nghqqa.cn/#demo) 直接观看 **52 秒正式宣传片**、**15 秒速览** 与真实界面截图，或本地运行 `python scripts/build_demo_videos.py` 基于隔离合成 Vault 复现技术录屏与 `.srt` 字幕：
   - `context-vault-promo-30s.mp4` — 开发者功能速览（换工具痛点 → 深度检索 → 工程证据 → 交接包）
-  - `context-vault-demo-80s.mp4` — 技术功能演示（会话资产 → 普通搜索 vs 深度检索 → 溯源 → 脱敏交接 → CLI / 9 工具 MCP）
+  - `context-vault-demo-80s.mp4` — 技术功能演示（会话资产 → 普通搜索 vs 深度检索 → 溯源 → 脱敏交接 → CLI / 15 工具 MCP）
   - `context-vault-tutorial-3m.mp4` — 开发者进阶教程（获取软件 → 首次启动 → 同步 → 深度检索 → 交接 → MCP）
-  - 前往 [官网演示区](https://vault.nghqqa.cn/#demo) 查看场景截图与分步说明，或本地运行 `python scripts/build_demo_videos.py` 复现生成视频、封面与 `.srt` 字幕。
 
 <p>
   <img src="docs/assets/console-overview-dark.png" alt="Context Vault 概览与多端配额窗口（深色主题）" width="100%" />
@@ -47,13 +46,13 @@
 - **交接简报与网页版按项目导出**——`--target markdown --budget-tokens 4000` 在显式 token 预算下按五槽位效用装配（停靠态/关键裁决/已证伪死路/触碰文件拓扑/活上下文尾部），自动折叠重复读文件与重复报错；追加 `--group-by-project`（或在控制台勾选「按项目分文件夹导出」）按项目拆分子目录至 `vault/outbox/projects/<项目名>/` 并生成 `_INDEX.md`，适合直接上传至 ChatGPT / Claude 网页版 Projects。
 - **vault 备份与校验**——`cv backup`（新增 `--list`、`--verify` 校验 ZIP CRC 与 SQLite `PRAGMA quick_check`）：一致性快照 + 轮换 zip，支持审计筛选（`cv audit --kind`）与托盘 SHA-256 自动更新；常驻控制台可选 `CV_SERVE_TOKEN` 鉴权。
 - **诚实迁移与双向同步**——**Codex / ChatGPT 桌面端原生保留项目目录直写**（自动检测 `~/.codex/state_5.sqlite`，写入前拦截运行中桌面端并自动整批备份 1 次，同步写入 `project_id`/`project_roots`/Electron 侧栏双 ID 映射、精确字节偏移 `thread_history_1.sqlite` 与 `session_index.jsonl`；未装桌面端自动回退纯 CLI rollout）、Codex ⇄ Claude Code 双向（双端真机验证）、Antigravity 原生 `.db`/Proto 双向迁回与项目树批量清理/补齐、DeepSeek Harness 原生 V4 拼接式 `.jsonl.zstd` 迁入与 `workspace.json` 工作区自动登记、实验性 ZCode 写回（自动备份），以及**整端全量 / 批量会话迁移**（控制台「迁移工作台 → 会话迁移 → 整端批量迁移」与 `cv import --agent <src> --target <tgt> [--valid-projects-only] [--no-skip-migrated]`，支持按源 Harness/项目/关键词与有效真实项目过滤、同源与 `migrations.jsonl` 已迁会话自动去重、单条失败隔离与整批仅备份 1 次主库/桌面端状态），默认 dry-run，每次迁移产出"什么保住了/什么丢了"的完整报告。
-- **跨工具 Skill 资产库与体检审计**——`cv skills`（`matrix|adopt|pull|import-legacy|sync|archive|restore|audit|list|inspect|migrate|remove|backups|rollback`）与控制台「迁移工作台 → Skill 资产库」在 `vault/skills/`（`store/` + `manifest.json`）建立中央 SSOT，统一纳管 ZCode / Claude Code / Codex / Antigravity / Cursor / DeepSeek Harness 六端：坚持真实目录复制 + 哈希增量跳过（禁用并自动解绑 Windows 软链/Junction）、跨端漂移检测与逐行 Diff、外部源反向 `pull`、`~/.agents` 兼容导入、保留本体的安全归档/恢复（未入库项自动先入库保底）；内置按端上下文预算红线排行（Claude `12k/15k` chars、Codex `6.4k/8k` chars、AGY/ZCode `3k/5k` tokens）、描述分词 Jaccard 重叠检测，以及基于 Vault 已入库快照的僵尸 Skill 真实调用率体检（1MB 分块预筛跳过 `json.loads`、噪声与谱系去重、单飞 SWR 后台增量扫描与一键归档）。原「点对点迁移」与 Antigravity 双模式完整保留。
+- **跨工具 Skill 资产库与体检审计**——`cv skills`（`matrix|adopt|pull|import-legacy|sync|archive|restore|audit|list|inspect|migrate|remove|backups|rollback`）与控制台「迁移工作台 → Skill 资产库」在 `vault/skills/`（`store/` + `manifest.json`）建立中央 SSOT，统一纳管 ZCode / Claude Code / Codex / Antigravity / Gemini CLI / Cursor / DeepSeek Harness **七端**（自动识别 `~/.agents/skills/` 公共共享层）：坚持真实目录复制 + 哈希增量跳过（禁用并自动解绑 Windows 软链/Junction）、跨端漂移检测与逐行 Diff、外部源反向 `pull`、`~/.agents` 兼容导入、保留本体的安全归档/恢复（未入库项自动先入库保底）；内置按端上下文预算红线排行（Claude `12k/15k` chars、Codex `6.4k/8k` chars、AGY/ZCode `3k/5k` tokens）、描述分词 Jaccard 重叠检测，以及基于 Vault 已入库快照的僵尸 Skill 真实调用率体检（1MB 分块预筛跳过 `json.loads`、噪声与谱系去重、单飞 SWR 后台增量扫描与一键归档）。原「点对点迁移」与 Antigravity 双模式完整保留。
 - **深度检索内核**——代码感知分词（camel/snake/路径/错误码复合+子词双索引）、块角色加权 BM25（全局 IDF + 长度归一）、Lineage 折叠（演进链命中折叠到最新版）、有界分化时间衰减（自然语言 `0.65` / 标识符 `0.80` + `no_decay` 开关，`Ours Recall@1` 达 `0.9298`）与可选稠密向量 RRF；SQLite 紧凑倒排取代巨型 pickle。
 - **公开可复现 Benchmark**——`python benchmarks/run_bench.py` 30 秒复现 162 题五维度消融（v0→v2+ 全演进链），见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
 - **token 账本与报表导出**——从你自己会话文件内嵌的 usage 记录聚合出按模型成本、缓存命中率，不需要任何代理。`cv ledger sync` 直接只读采集 Claude Code / Codex / ZCode / Antigravity / DeepSeek Harness（内置 DeepSeek V4/Flash 费率）本地日志形成 `usage_events` 事件流，`cv ledger quota` 输出 5 小时滚动窗口、恢复 ETA 与多维排行，`cv ledger export --format csv|markdown`（含 Web 控制台一键导出）可输出多窗口统计报表——纯本地离线，无需 headroom。
 - **跨会话双时态记忆与规则编译器**——从历史自动提取决策/偏好/摘要/踩坑/架构红线，每条带精确出处（快照#块 + 会话真实时间）与主题签名；方案被推翻时旧记忆自动标记 `superseded` 并默认不再返回，`include_history` 可追溯完整演变链。`cv memory compile-rules`（及 Web 控制台「记忆库 → 编译项目规则」）可将项目有效记忆按 token 预算编译为受哨兵保护的 `AGENTS.md` / `CLAUDE.md` / `.cursorrules`，保留手写段落。
 - **继续工作首页与统一项目中心（v0.19.0）**——控制台默认打开「继续工作」首页（快捷键 `1`，原 4 页顺移为 `2–5`），为项目建立稳定 `project_id`，支持多目录/多 Git Worktree 绑定、工作线隔离、跨 AI 共享待办（`todo / in_progress / blocked / paused / done / cancelled`、幂等去重、`revision` 乐观并发锁与用户确认保护）、需求/建议/执行汇报/验证/验收五类分离，以及「交给另一个 AI 继续」可信交接包（推荐/按工作线/自定义精确选择，默认正则脱敏，复制/Markdown/JSON 严格与最终预览一致，中性文件名且不隐藏带回已删除信息）。
-- **双向 MCP 记忆与进度后端**——**14 个工具**（保留原 9 个兼容 + 新增 5 个：`vault_project_list`、`vault_resume`、`vault_task_list`、`vault_task_create`、`vault_task_update`；原 9 个：`vault_evidence`、`vault_remember`、`vault_memorize`、`vault_handoff`、`vault_context`、`vault_search`、`vault_recent`、`vault_snapshot`、`vault_stats`）。**新增任务写入默认关闭（`mcp_write_mode=disabled`）**，需显式开启并可限制可访问项目；Agent 禁止伪造用户确认或验收。精确识别卸载残留目录，支持 `--clients` 多选接入与 `.bak-cv` 安全移除（`cv mcp uninstall`）。
+- **双向 MCP 记忆与进度后端**——**15 个工具**（保留原 9 个兼容 + 新增 5 个继续工作工具 + `vault_work_report`：`vault_project_list`、`vault_resume`、`vault_task_list`、`vault_task_create`、`vault_task_update`、`vault_work_report`；原 9 个：`vault_evidence`、`vault_remember`、`vault_memorize`、`vault_handoff`、`vault_context`、`vault_search`、`vault_recent`、`vault_snapshot`、`vault_stats`）。**新增任务写入与汇报默认关闭（`mcp_write_mode=disabled`）**，需显式开启并可限制可访问项目；Agent 禁止伪造用户确认或验收。支持通过 PyPI `uvx context-vault-mcp` 零常驻按需运行（无后台服务时自动懒同步最新会话），精确识别卸载残留目录，支持 `--clients` 多选接入与 `.bak-cv` 安全移除（`cv mcp uninstall`）。
 - **通用工程证据检索引擎与 AML 适配**——`tools/cv_evidence_service.py` 把消息级工程证据检索（相邻补全、去重、长日志保尾截取、四级 Token 预算、候选截断前项目/Agent/时间过滤）正式开放给**全部普通用户入口**：CLI（`cv evidence`、`cv handoff --query`）、MCP（`vault_evidence`、`vault_handoff(query=...)`）与 Web 控制台（**深度检索**模式、角色分层卡片、来源定位高亮、可选正则脱敏复制/Markdown 导出与按任务交接包预览）。AML 适配器（`cv-aml` / `/aml/*`）共用同一检索内核，保持严格 `user_id` 隔离（缺失返回 `422`）、`request_id` 幂等重放与 `409 Conflict`、鉴权、`Dockerfile.aml` 及 `competition/aml/` 竞赛配置档。
 - **可选敏感信息脱敏**——`cv export --redact` 或 `CV_REDACT_SECRETS=1` 在入库前自动对常见 API Key / GitHub Token / AWS Key / JWT / PEM 私钥打码。
 - **可选本地语义增强（Ollama / LLM）**——`cv semantic`（及控制台「设置与运维」页）支持接入本地 Ollama 做向量混合重排、LLM 记忆精炼与自动会话标题；默认关闭零外发。
@@ -163,7 +162,7 @@ vault/
 - 195MB Codex rollout → **1.5 秒**导出 → 12MB 快照；39 个压缩边界、2.24 亿 token 用量、838 对工具调用全部保真。
 - **多端双向迁移真机验证全部通过**：Codex→Claude 在 2.1.181 里 resume 续写；Claude→Codex 在 0.153.4 里恢复 **373,160 tokens 全量上下文**；Antigravity → **Codex / ChatGPT 桌面端 (`0.173.0`)** 原生保留项目目录、精确字节偏移投影与 Electron 侧栏双 ID 映射全部直通。
 - 逆向并规避 codex 两代格式与桌面端状态陷阱（`ordinal` 数字/字符串互不兼容、SQLite thread-store + `.codex-global-state.sqlite` 侧栏双 ID 映射）。
-- 测试 **576 passed**（v0.18.0 隔离环境全量实测，含通用证据服务、截断前作用域过滤、`vault_evidence`、`cv evidence`、`cv handoff --query`、Web 深度检索与导出、AML 证据组装、增量索引尾块、隔离防护、缓存指纹、隔离构建与 `--check`、Skill 资产库与体检审计），并完整保留此前 Codex / ChatGPT 桌面端沙箱全链路与幂等重跑（`cv_codex.py`）、Antigravity 子代理自动识别与默认隐藏（`conversation_summaries.db`）、通用来源噪声标题过滤、`--valid-projects-only` 与按项目分文件夹 Markdown 导出（`_INDEX.md`）、有界分化时间衰减（`DEFAULT_DECAY_FLOOR` / `no_decay`）、长项目路径匹配（`<=512` 字符完整保留与跨平台基名兜底）、冷热三路等价与 `project`/`agent`/`since` 作用域过滤（及演进链叶子 `since`）、双向 MCP（`vault_memorize` 推翻链 / `vault_handoff` / 401 与旧版 404 回退保护）、`cv memory compile-rules`（哨兵保护/预算裁剪/`.bak-cv` 备份/HTTP 白名单校验）、账本 CSV/Markdown 导出、备份 ZIP CRC+SQLite 校验与路径穿越防护、审计 SQL 过滤、托盘 SHA-256 自更新、SWR 非阻塞缓存、DeepSeek Harness V4/Zstd/Cordis 全链路、整端全量批量会话迁移（`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`）、MCP 按需自选与卸载残留隔离、Skill 工作台（Diff 预览 / 路径安全移除 / 备份一键回滚 / `connected_only` 与自失效缓存）、HTTP 安全响应头与 IPv6 `[::1]` 守卫、`/stats` 与数据库迁移缓存、POST 413 限流与 gzip 压测——常驻索引与文件扫描回退必须结果一致；并在 **Codex / ChatGPT 桌面端**、**DeepSeek Harness Desktop**（MCP 工具调用、V4 压缩会话渲染、`/tdd` Skill 识别）、**Claude Code 2.1.181** 与 **Codex CLI 0.153.4** 完成真机实测；CI 另有控制台 JS 执行/单元回归（`S1-S8`、`MB1-MB5`、`MR1a-MR1d`、`B07`、`Q7`、`O4-O5`）、真实浏览器多视口显隐与布局探针、44 模块纯标准库导入校验与安装包冒烟测试。
+- 测试 **576 passed**（v0.18.0 隔离环境全量实测，含通用证据服务、截断前作用域过滤、`vault_evidence`、`cv evidence`、`cv handoff --query`、Web 深度检索与导出、AML 证据组装、增量索引尾块、隔离防护、缓存指纹、隔离构建与 `--check`、Skill 资产库与体检审计），并完整保留此前 Codex / ChatGPT 桌面端沙箱全链路与幂等重跑（`cv_codex.py`）、Antigravity 子代理自动识别与默认隐藏（`conversation_summaries.db`）、通用来源噪声标题过滤、`--valid-projects-only` 与按项目分文件夹 Markdown 导出（`_INDEX.md`）、有界分化时间衰减（`DEFAULT_DECAY_FLOOR` / `no_decay`）、长项目路径匹配（`<=512` 字符完整保留与跨平台基名兜底）、冷热三路等价与 `project`/`agent`/`since` 作用域过滤（及演进链叶子 `since`）、双向 MCP（`vault_memorize` 推翻链 / `vault_handoff` / 401 与旧版 404 回退保护）、`cv memory compile-rules`（哨兵保护/预算裁剪/`.bak-cv` 备份/HTTP 白名单校验）、账本 CSV/Markdown 导出、备份 ZIP CRC+SQLite 校验与路径穿越防护、审计 SQL 过滤、托盘 SHA-256 自更新、SWR 非阻塞缓存、DeepSeek Harness V4/Zstd/Cordis 全链路、整端全量批量会话迁移（`plan_batch_migration` / `run_batch_migration` / `/migrate/batch` / `cv import --agent`）、MCP 按需自选与卸载残留隔离、Skill 工作台（Diff 预览 / 路径安全移除 / 备份一键回滚 / `connected_only` 与自失效缓存）、HTTP 安全响应头与 IPv6 `[::1]` 守卫、`/stats` 与数据库迁移缓存、POST 413 限流与 gzip 压测——常驻索引与文件扫描回退必须结果一致；并在 **Codex / ChatGPT 桌面端**、**DeepSeek Harness Desktop**（MCP 工具调用、V4 压缩会话渲染、`/tdd` Skill 识别）、**Claude Code 2.1.181** 与 **Codex CLI 0.153.4** 完成真机实测；CI 另有控制台 JS 执行/单元回归（`S1-S8`、`MB1-MB5`、`MR1a-MR1d`、`B07`、`Q7`、`O4-O5`）、真实浏览器多视口显隐与布局探针、全模块纯标准库导入校验与安装包冒烟测试。
 
 ## 设计原则
 
@@ -214,8 +213,9 @@ vault/
 - **M2 ✅** 常驻服务 + Web 控制台 · MCP 后端 · 缓存预热 · 哨兵/守望 · 18 格式桥接接入
 - **M3 ✅** 记忆层（引擎可插拔）· fork/谱系 · 审计时间线
 - **M4 ✅** 深度检索内核（代码感知 BM25 + Lineage 折叠 + SQLite 倒排）· 双时态记忆（superseded 覆盖）· 预算受限交接压缩 · CodingVault-Bench 公开消融基准
-- **M5 ✅** 本地多端账本与 5h 配额 ETA · 原生 Antigravity WAL 同步 · AML 多租户适配 · 本地 Ollama 语义层（`cv semantic`）· 控制台「设置与运维」工作台 · 首屏并发 SWR 秒开 · 免 Python 单文件 Windows 托盘与原生 `--mcp` 直出
-- **下一步** macOS/Linux 托盘支持 · 可选端到端加密备份 · 持续社区反馈迭代
+- **M5 ✅** 本地多端账本与 5h 配额 ETA · 原生 Antigravity WAL 同步 · AML 多租户适配 · 本地 Ollama 语义层（`cv semantic`）· 控制台「设置与运维」工作台 · 首屏并发 SWR 秒开
+- **M6 ✅** Windows 原生 Edge WebView2 桌面安装版与 ~887 KiB 原子热更新 · Antigravity 保缓存自动续接与原生项目聚合 · 7 端 Skills 资产库 · 中英双语控制台与脱敏诊断包 · PyPI 零常驻首发（`uvx context-vault-mcp`）、MCP 懒同步与桌面关闭即退出
+- **下一步** macOS/Linux 原生桌面伴侣 · 可选端到端加密备份 · 持续社区反馈迭代
 
 ## FAQ
 
@@ -223,7 +223,7 @@ vault/
 
 **有数据离开我的机器吗？** 没有。无遥测、无账号、核心功能不需要任何 API key。`serve` 只绑 127.0.0.1；`probe` 只访问你配置的 relay 端点。
 
-**免费吗？** 完全免费，目前没有任何付费计划。核心代码 MIT 永久开源，格式规范 CC-BY；Windows 绿色托盘版（`ContextVault.exe`）也在 [GitHub Releases](https://github.com/nghqqa/context-vault/releases) 免费提供下载。
+**免费吗？** 完全免费，目前没有任何付费计划。核心代码 MIT 永久开源，格式规范 CC-BY；PyPI 包（`context-vault-mcp`）与 Windows 原生桌面安装版（`ContextVault-Setup-v0.24.2.exe`）均在 [PyPI](https://pypi.org/project/context-vault-mcp/) 与 [GitHub Releases](https://github.com/nghqqa/context-vault/releases) 免费提供。
 
 ## 贡献
 
@@ -231,4 +231,4 @@ Issue 与 PR 欢迎。格式规范的讨论是最高价值的贡献——[snapsh
 
 ## 许可
 
-代码 **MIT** · 格式规范 **CC-BY**（[snapshot-format.md](docs/snapshot-format.md)）。目前所有功能与 Windows 托盘发行版均免费使用。
+代码 **MIT** · 格式规范 **CC-BY**（[snapshot-format.md](docs/snapshot-format.md)）。目前所有功能、PyPI 包与 Windows 桌面发行版均免费使用。

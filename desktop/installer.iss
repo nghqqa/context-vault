@@ -51,7 +51,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式 / Create Desktop Shortcut"; GroupDescription: "快捷方式与启动 / Shortcuts & Startup:"
-Name: "autostart"; Description: "开机静默常驻托盘（推荐） / Start minimized with Windows (Recommended)"; GroupDescription: "快捷方式与启动 / Shortcuts & Startup:"
+Name: "autostart"; Description: "开机静默常驻托盘（可选，开启后台持续同步） / Start minimized with Windows (Optional background sync)"; GroupDescription: "快捷方式与启动 / Shortcuts & Startup:"; Flags: unchecked
 Name: "addpath"; Description: "将 cv 命令行工具加入当前用户 PATH / Add cv CLI to user PATH"; GroupDescription: "快捷方式与启动 / Shortcuts & Startup:"
 
 [InstallDelete]

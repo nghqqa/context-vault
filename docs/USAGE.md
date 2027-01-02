@@ -6,21 +6,35 @@
 
 ## 0. 3 分钟快速上手（90% 用户只需要这 3 步）
 
-> **路径 A · Windows 绿色托盘版（免装 Python，17.80 MiB / 18.67 MB 单文件双击即用）**
-> 1. 前往 [GitHub Releases (v0.19.1)](https://github.com/nghqqa/context-vault/releases/tag/v0.19.1) 下载 [`ContextVault.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/ContextVault.exe)（SHA-256：`769b499fbc6b87a63150f5dc2f2fa5bb20dff14476f2d067206a00365753b6c8`；可用同页 [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.19.1/SHA256SUMS.txt) 校验：`Get-FileHash .\ContextVault.exe -Algorithm SHA256`）。
-> 2. 双击启动：如首次触发 Windows SmartScreen 未知发布者提示，点击「更多信息 → 仍要运行」即可。托盘图标出现在右下角系统托盘，双击图标打开 Web 控制台 `http://127.0.0.1:8791/`。
-> 3. **免命令行用满全部功能**：首次空库会在「继续工作」提供 **3 步起点**——点击即可同步本机对话、体验隔离的合成示例项目或创建首个项目；并在「设置与运维（`5`）」按需勾选将 `ContextVault.exe --mcp`（14 工具，新增任务写入默认关闭）接入 Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness（全程无需安装 Python）。
-> 4. **数据存放在哪 / 如何卸载**：首次在独立目录运行时自动初始化到 `~/.context-vault/vault`，并在 `~/.context-vault/config.json` 记录正本路径（移动 exe 位置也不丢数据）；右键托盘菜单提供「立即同步」「立即备份」「检查新版本」（Windows 冻结版支持 SHA-256 校验后自动更新重启）「开机自启」。如需彻底卸载：先取消勾选「开机自启」→ 退出托盘 → 删除 exe 及 `~/.context-vault/` 即可。
+> **路径 A · 零常驻一行接入 MCP（全平台推荐 · macOS / Linux / Windows · 0 后台进程）**
+> 直接写入 Claude Code / Cursor / Codex / Antigravity 的 MCP 配置，随 IDE 按需启停，无常驻服务时自动按需懒同步最新对话：
+> ```json
+> { "mcpServers": { "context-vault": { "command": "uvx", "args": ["context-vault-mcp"] } } }
+> ```
+> 或从 PyPI 安装完整 CLI 与按需控制台（Python 3.9+ 纯标准库，零第三方依赖）：
+> ```bash
+> pip install context-vault-mcp             # 注册全局命令 context-vault-mcp / cv / cv-mcp / cv-aml
+> cv serve --open                           # 按需启动本地控制台（支持中/英双语），关掉即零常驻进程
+> cv daemon install                         # 可选：注册 macOS launchd / Linux systemd --user / Windows 后台常驻
+> ```
 
-### 路径 B · Python Wheel 本地安装或源码安装（Windows / Linux / macOS，Python 3.9+ 零依赖）
+> **路径 B · Windows 原生桌面应用安装版（免 Python 免管理员权限，16.28 MiB / 17.07 MB，支持关闭即退出与 ~887 KiB 无感热更新）**
+> 1. 前往 [GitHub Releases (v0.24.2)](https://github.com/nghqqa/context-vault/releases/tag/v0.24.2)（或 [官网高速镜像](https://vault.nghqqa.cn/releases/v0.24.2/ContextVault-Setup-v0.24.2.exe)）下载 [`ContextVault-Setup-v0.24.2.exe`](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/ContextVault-Setup-v0.24.2.exe)（SHA-256：`24fb7c75a3971e8204bc17b1311546aed0242fe5e6d629490e2f2d519422c35f`；可用同页 [`SHA256SUMS.txt`](https://github.com/nghqqa/context-vault/releases/download/v0.24.2/SHA256SUMS.txt) 校验：`Get-FileHash .\ContextVault-Setup-v0.24.2.exe -Algorithm SHA256`）。
+> 2. 免管理员安装至 `%LOCALAPPDATA%\ContextVault\`：如首次触发 Windows SmartScreen 未知发布者提示，核验 SHA-256 后点击「更多信息 → 仍要运行」即可。双击打开原生 Edge WebView2 桌面窗口（无浏览器地址栏）；可在「设置与运维」关闭「关闭窗口时常驻托盘」，实现点 `×` 直接优雅退出零常驻。安装时也可选将 `cv` CLI 加入用户 PATH。
+> 3. **免命令行用满全部功能**：首次空库会在「继续工作」提供 **3 步起点**——点击即可同步本机对话、体验隔离的合成示例项目或创建首个项目；在「设置与运维（`5`）」可一键勾选将原生 `--mcp`（15 工具，新增任务写入与汇报默认关闭）接入 Claude Code / Codex / Cursor / Antigravity / DeepSeek Harness，并一键安装/同步 **Antigravity 自动续接插件**（内置免 Python 运行时）。
+> 4. **数据存放在哪 / 如何更新与卸载**：数据固定保存在 `~/.context-vault/vault`，并在 `~/.context-vault/config.json` 记录正本路径（升级或卸载程序不会丢失记录）。应用内顶栏与设置页支持一键 ~887 KiB 无感热更新（强制 SHA-256 校验与官网镜像回退，崩溃自动回滚）。彻底卸载：通过 Windows「已安装的应用」卸载程序，如需清空本地记录再删除 `~/.context-vault/` 即可。
 
-> **说明**：Context Vault 尚未发布到 PyPI，请勿使用 `pip install context-vault`；请从 GitHub Release 下载 `.whl` 文件本地安装，或从源码目录安装。
+### 路径 C · 离线 Wheel 或源码安装（Windows / Linux / macOS，Python 3.9+ 零依赖）
+
+> **说明**：PyPI 正式包名为 **`context-vault-mcp`**（请勿安装其他无关同名包）。离线环境可从 GitHub Release 下载 `.whl`，或直接从源码目录安装：
 
 ```bash
-# 方式 1：本地安装 Wheel（647.1 KiB，SHA-256: 56d51c2193b3ad7cfe42899227b64e9502f3ea42fac4cd6a351866c6344b2420）
-pip install --no-deps ./context_vault-0.19.1-py3-none-any.whl
+# 方式 1：PyPI 一键安装（推荐）或离线 Wheel 安装（788.1 KiB，SHA-256: f04e4c1b2337dbf934b660874544ea91bc0d2c8b2ac3ec9bd90bb35fde0f57b6）
+pip install context-vault-mcp
+# 或离线包：
+pip install --no-deps ./context_vault_mcp-0.24.2-py3-none-any.whl
 
-# 方式 2：从源码安装（注册全局命令 cv / cv-mcp / cv-aml，不装任何外部依赖）
+# 方式 2：从源码安装（注册全局命令 context-vault-mcp / cv / cv-mcp / cv-aml，零外部依赖）
 git clone https://github.com/nghqqa/context-vault
 cd context-vault
 pip install -e .
@@ -69,17 +83,18 @@ cv serve --open
 1. **源会话文件只读**：`sync`、`export`、`ledger sync` 绝不修改各 Agent 写入的原始文件；派生数据全部存放在 `vault.db` / `search_index.db`。
 2. **写入真实目录默认 dry-run**：`import`、`migrate`、`prune`、`sync-antigravity` 默认只预览或输出到 `vault/outbox/`，**必须显式追加 `--apply`** 才会写入真实目标目录。
 
-### 1.3 环境体检
+### 1.3 环境体检与脱敏诊断包
 ```bash
-cv doctor        # 检查 Python 版本、本机各 Agent 会话目录、DSH Zstd 后端、MCP 接入摘要与数据库状态
-cv init          # 如需显式初始化空 vault（setup / sync 也会按需自动初始化）
+cv doctor            # 检查 Python 版本、本机各 Agent 会话目录、DSH Zstd 后端、MCP/AGY 插件与后台守护状态
+cv doctor --bundle   # 一键导出脱敏诊断 zip 包（自动隐藏 <HOME> 与全部密钥，绝不含对话正文，便于提交 Issue）
+cv init              # 如需显式初始化空 vault（setup / sync 也会按需自动初始化）
 ```
 
 ---
 
 ## 2. Web 控制台速查
 
-运行 `cv serve --open` 或双击托盘图标后访问 `http://127.0.0.1:8791/`（仅绑本地回环，带 Host/Origin 跨站防护、自动 gzip 压缩与 SWR 后台预热，首屏并发渲染 < 100ms，浅色/深色/跟随三态主题）：
+运行 `cv serve --open` 或打开 Windows 原生桌面版后访问 `http://127.0.0.1:8791/`（仅绑本地回环，带 Host/Origin 跨站防护、自动 gzip 压缩与 SWR 后台预热，首屏并发渲染 < 100ms，支持浅色/深色/跟随三态主题以及侧边栏左下 **中文 / EN 双语切换**）：
 
 ![Context Vault 概览视图](assets/console-overview-dark.png)
 
@@ -286,8 +301,8 @@ cv export-harness cv_xxxxxxxx --to opencode
 cv export-harness --project context-vault --to cursor --limit 5
 ```
 
-### 4.5 跨工具 Skill 资产库与体检审计（中央 SSOT / 预算红线 / 僵尸体检）
-支持 `zcode`、`claude`、`codex`、`antigravity`、`cursor`、`dsh` 六端，以 `vault/skills/`（`store/` + `manifest.json`）作为唯一权威副本，落盘始终采用真实目录复制 + 哈希增量跳过 + 备份回滚（绝不创建 Windows Symlink/Junction）：
+### 4.5 跨工具 Skill 资产库与体检审计（中央 SSOT / 7 端纳管 / 预算红线 / 僵尸体检）
+支持 `zcode`、`claude`、`codex`、`antigravity`、`gemini`（Gemini CLI `~/.gemini/skills`）、`cursor`、`dsh` **七端**，自动识别 `~/.agents/skills/` 公共共享层防双轨加载，以 `vault/skills/`（`store/` + `manifest.json`）作为唯一权威副本，落盘始终采用真实目录复制 + 哈希增量跳过 + 备份回滚（绝不创建 Windows Symlink/Junction）：
 ```bash
 # 中央资产库与多端矩阵
 cv skills import-legacy --apply                                                  # 兼容只读导入 ~/.agents/skills_manifest.json 与 skills_store
@@ -472,23 +487,18 @@ cv semantic titles --limit 30 --heuristic-only
 ## 9. 常驻服务、上游哨兵与日常运维
 
 ```bash
+# 跨平台后台守护（可选，支持 macOS launchd / Linux systemd --user / Windows）与 Antigravity 插件管理
+cv daemon install | status | uninstall
+cv agy-plugin install | status | uninstall
+
 # 常驻服务与鉴权（首访 http://127.0.0.1:8791/?token=xxx 自动种 cookie）
 cv serve --open --port 8791 --token my-secret-token
 
-# 上游哨兵 / 缓存预热 / 切换守望 / 审计回放
-cv probe --profile myrelay --watch 300
-cv warm --snapshot cv_xxxxxxxx --profile myrelay --cap 20000
-cv watch --interval 2 --hours 8
-cv audit --days 7 --kind all             # 支持 all|ok|switch|warm|model_missing|error|abnormal
-
-# 快照分叉与谱系树
-cv fork cv_xxxxxxxx --message "尝试方案 B"
-cv tree cv_xxxxxxxx
-
-# 一致性备份、清单/校验、中间版本 GC 与数据修复
-cv backup --out D:\backups\cv --keep 14
+# 一致性备份、清单/校验、磁盘瘦身、中间版本 GC 与数据修复
+cv backup --out D:\backups\cv --keep 5
 cv backup --list                           # 列出全部本地备份并检查 zip 有效性
 cv backup --verify                         # 校验最新备份 ZIP CRC-32 与 vault.db quick_check(1)
+cv cleanup                                 # 默认 dry-run 清理过期 outbox 与超额旧备份（--apply 执行）
 cv prune                  # 默认 dry-run 预览
 cv prune --apply          # 执行前自动先做一次 backup
 cv repair                 # 一次性 lineage 与历史用量回填（幂等）
